@@ -150,13 +150,17 @@ fun QuarkLoginScreen(
                                 val cookie = CookieManager.getInstance()
                                     .getCookie(QuarkConstants.COOKIE_DOMAIN)
                                     .orEmpty()
-                                val saved = viewModel.saveQuarkAccount(cookie)
+                                val result = runCatching { viewModel.saveQuarkAccount(cookie) }
                                 isSaving = false
-                                if (saved) {
-                                    SnackbarController.show("登录成功")
-                                    onSaved()
-                                } else {
-                                    SnackbarController.show("未检测到登录态，请先完成登录")
+                                result.onSuccess { saved ->
+                                    if (saved) {
+                                        SnackbarController.show("登录成功")
+                                        onSaved()
+                                    } else {
+                                        SnackbarController.show("未检测到登录态，请先完成登录")
+                                    }
+                                }.onFailure { err ->
+                                    SnackbarController.show("保存登录失败：${err.message ?: "请重试"}")
                                 }
                             }
                         },
@@ -295,14 +299,18 @@ fun QuarkLoginScreen(
                     onClick = {
                         scope.launch {
                             isSavingManual = true
-                            val saved = viewModel.saveQuarkAccount(cookieInput.trim())
+                            val result = runCatching { viewModel.saveQuarkAccount(cookieInput.trim()) }
                             isSavingManual = false
-                            if (saved) {
-                                SnackbarController.show("登录成功")
-                                showCookieDialog = false
-                                onSaved()
-                            } else {
-                                SnackbarController.show("Cookie 无效，请检查是否包含 __pus= 与 __puus=")
+                            result.onSuccess { saved ->
+                                if (saved) {
+                                    SnackbarController.show("登录成功")
+                                    showCookieDialog = false
+                                    onSaved()
+                                } else {
+                                    SnackbarController.show("Cookie 无效，请检查是否包含 __pus= 与 __puus=")
+                                }
+                            }.onFailure { err ->
+                                SnackbarController.show("保存登录失败：${err.message ?: "请重试"}")
                             }
                         }
                     },

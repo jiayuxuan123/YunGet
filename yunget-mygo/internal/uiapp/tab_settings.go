@@ -1,0 +1,553 @@
+package uiapp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
+	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+)
+
+// renderSettingsTab 1:1 复刻 DesktopSettingsTab.kt 全部 10 大分区（零删减）。
+func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
+	caps := a.capabilitiesMap()
+
+	ui.Scroll(c).Fill().Padding(24).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
+				// Header
+				ui.Column(c).FillWidth().Gap(2).Children(func() {
+					ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
+					ui.Text(c, "配置下载目录、TurboDL 原生引擎参数、网络代理、外观、插件与网盘账号").FontSize(12).TextColor(p.OnSurfaceVariant)
+				})
+
+				// 1. 存储与文件
+				SettingsSection(c, p, "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.TextInput(c.Key("set-dldir-in"), &a.dlDirInput).Placeholder("下载目录路径").FillWidth()
+						})
+						if OutlinedBtn(c.Key("set-dldir-pick"), p, "浏览选择…").Clicked() {
+							go func() {
+								paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+									Parent:      a.win,
+									Title:       "选择默认下载目录",
+									DefaultPath: cfg.DownloadDir,
+									Directory:   true,
+								})
+								if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+									a.mu.Lock()
+									a.dlDirInput = paths[0]
+									_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = paths[0] })
+									a.setToastLocked("默认下载目录已设为：" + paths[0])
+									a.mu.Unlock()
+									a.invalidate()
+								}
+							}()
+						}
+						if OutlinedBtn(c.Key("set-dldir-open"), p, "打开目录").Clicked() {
+							_ = platform.OpenFolder(cfg.DownloadDir)
+						}
+						if TonalButton(c.Key("set-dldir-save"), p, "保存目录").Clicked() {
+							d := strings.TrimSpace(a.dlDirInput)
+							if d != "" {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = d })
+								a.setToastLocked("默认下载目录已更新")
+							}
+						}
+					})
+					HDivider(c, p)
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, "重名文件处理策略").FontSize(14).Bold().TextColor(p.OnSurface)
+						ui.Row(c).Gap(8).Children(func() {
+							if FilterChip(c.Key("cp-auto"), p, "自动重命名", cfg.ConflictPolicy == store.ConflictAutoRename).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = store.ConflictAutoRename })
+							}
+							if FilterChip(c.Key("cp-keep"), p, "保留原文件并提示", cfg.ConflictPolicy == store.ConflictKeepExisting).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = store.ConflictKeepExisting })
+							}
+						})
+						desc := "目标文件已存在时自动生成新文件名（如 file (1).zip）"
+						if cfg.ConflictPolicy == store.ConflictKeepExisting {
+							desc = "不覆盖已有文件，保留下载缓存等待手动处理"
+						}
+						ui.Text(c, desc).FontSize(12).TextColor(p.OnSurfaceVariant)
+					})
+				})
+
+				// 2. TurboDL 下载引擎
+				SettingsSection(c, p, "TurboDL 下载引擎", "协议策略、并发任务数、单任务分片线程数与全局限速。", func() {
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, "HTTP 协议策略").FontSize(14).Bold().TextColor(p.OnSurface)
+						httpOpts := []struct {
+							val   int
+							label string
+						}{
+							{0, "自动协商"},
+							{1, "HTTP/1.1"},
+							{2, "HTTP/2"},
+							{3, "HTTP/3 (QUIC)"},
+						}
+						ui.Row(c).Gap(8).Wrap().Children(func() {
+							for _, o := range httpOpts {
+								opt := o
+								if FilterChip(c.Key(fmt.Sprintf("hp-%d", opt.val)), p, opt.label, cfg.HTTPPolicy == opt.val).Clicked() {
+									_ = a.store.UpdateSettings(func(s *store.Settings) { s.HTTPPolicy = opt.val })
+								}
+							}
+						})
+					})
+					HDivider(c, p)
+					StepperRow(c, p, "st-maxtasks", "最大同时下载任务数", "超过上限的新任务将自动排队等待", cfg.MaxConcurrentTasks, 1, 8, 1, "个", func(v int) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.MaxConcurrentTasks = v })
+					})
+					step := 2
+					if cfg.GlobalThreads >= 16 {
+						step = 4
+					}
+					StepperRow(c, p, "st-conns", "单任务并发连接数", "HTTP 分片上限取决于服务器的 Range 支持和实际传输情况", cfg.GlobalThreads, 1, policy.MaxDownloadThreads, step, "线程", func(v int) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
+					})
+					ui.Row(c).Gap(8).Wrap().Children(func() {
+						for _, n := range []int{16, 32, 64, 128, 256, 512} {
+							v := n
+							if FilterChip(c.Key(fmt.Sprintf("th-%d", v)), p, fmt.Sprintf("%d 线程", v), cfg.GlobalThreads == v).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
+							}
+						}
+					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "分网盘安全并发与快捷调节").FontSize(14).Bold().TextColor(p.OnSurface)
+							sub := fmt.Sprintf("默认开启（百度 4 / 迅雷 8 / UC·115 16 / 123·139 等 32 / 夸克 64；已自定义 %d 项），可随时调高或关闭", len(cfg.ProviderThreadOverrides))
+							if !cfg.ProviderSafeCapEnabled {
+								sub = fmt.Sprintf("已关闭默认兜底：未单独设置的网盘全部跟随全局 %d 线程", cfg.GlobalThreads)
+							}
+							ui.Text(c, sub).FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						if TonalButton(c.Key("set-prov-quick"), p, "快捷调节").Clicked() {
+							a.showProviderConcurrency = true
+						}
+					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("set-spdlmt"), &a.speedLimitInput).Placeholder("全局限速（MB/s，留空或 0 表示不限速）").Grow(1)
+						if TonalButton(c.Key("set-spdlmt-apply"), p, "应用").Clicked() {
+							v, _ := strconv.ParseFloat(strings.TrimSpace(a.speedLimitInput), 64)
+							if v < 0 {
+								v = 0
+							}
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.SpeedLimitMBPerSec = v })
+							_ = a.engine.SetSpeedLimit(uint64(v * 1024 * 1024))
+							if v <= 0 {
+								a.setToastLocked("已取消全局限速")
+							} else {
+								a.setToastLocked(fmt.Sprintf("全局限速已设为 %.1f MB/s", v))
+							}
+						}
+					})
+				})
+
+				// 3. 网络、代理与镜像加速（含 SFTP）
+				SettingsSection(c, p, "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("set-proxy"), &a.proxyInput).Placeholder("网络代理（例如 http://127.0.0.1:7897 或 socks5://127.0.0.1:7891）").Grow(1)
+						if TonalButton(c.Key("set-proxy-save"), p, "保存").Clicked() {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.ProxyURL = strings.TrimSpace(a.proxyInput) })
+							a.setToastLocked("代理设置已保存")
+						}
+					})
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("set-doh"), &a.dohInput).Placeholder("DoH 地址（可选，例如 https://dns.alidns.com/dns-query）").Grow(1)
+						if TonalButton(c.Key("set-doh-save"), p, "保存").Clicked() {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.DoHURL = strings.TrimSpace(a.dohInput) })
+							a.setToastLocked("DoH 设置已保存")
+						}
+					})
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("set-mirror"), &a.mirrorInput).Placeholder("GitHub 下载镜像前缀（可选，例如 https://ghfast.top/）").Grow(1)
+						if TonalButton(c.Key("set-mirror-save"), p, "保存").Clicked() {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.GitHubMirrorPrefix = strings.TrimSpace(a.mirrorInput) })
+							a.setToastLocked("GitHub 镜像前缀已保存")
+						}
+					})
+					ui.Row(c).Gap(8).Children(func() {
+						if OutlinedBtn(c.Key("set-ghfast"), p, "填入 ghfast.top").Clicked() {
+							a.mirrorInput = "https://ghfast.top/"
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.GitHubMirrorPrefix = a.mirrorInput })
+							a.setToastLocked("已启用镜像 https://ghfast.top/")
+						}
+						if cfg.GitHubMirrorPrefix != "" {
+							if OutlinedBtn(c.Key("set-ghdirect"), p, "恢复直连").Clicked() {
+								a.mirrorInput = ""
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.GitHubMirrorPrefix = "" })
+								a.setToastLocked("已清除 GitHub 镜像前缀")
+							}
+						}
+					})
+					HDivider(c, p)
+					ui.Text(c, "SFTP 凭据与主机校验").FontSize(14).Bold().TextColor(p.OnSurface)
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						ui.TextInput(c.Key("sftp-u"), &a.sftpUserInput).Placeholder("SFTP 用户名").Grow(1)
+						ui.TextInput(c.Key("sftp-p"), &a.sftpPassInput).Password().Placeholder("SFTP 密码（可选）").Grow(1)
+					})
+					ui.TextInput(c.Key("sftp-kh"), &a.sftpKnownInput).Placeholder("known_hosts 文件路径（主机校验）").FillWidth()
+					ui.Row(c).FillWidth().Gap(10).Children(func() {
+						ui.TextInput(c.Key("sftp-pub"), &a.sftpPubInput).Placeholder("SSH 公钥路径（可选）").Grow(1)
+						ui.TextInput(c.Key("sftp-priv"), &a.sftpPrivInput).Placeholder("SSH 私钥路径（可选）").Grow(1)
+					})
+					ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+						if TonalButton(c.Key("sftp-save"), p, "保存 SFTP 配置").Clicked() {
+							_ = a.store.UpdateSettings(func(s *store.Settings) {
+								s.SFTPUsername = strings.TrimSpace(a.sftpUserInput)
+								s.SFTPPassword = a.sftpPassInput
+								s.SFTPKnownHosts = strings.TrimSpace(a.sftpKnownInput)
+								s.SFTPPublicKey = strings.TrimSpace(a.sftpPubInput)
+								s.SFTPPrivateKey = strings.TrimSpace(a.sftpPrivInput)
+							})
+							a.setToastLocked("SFTP 配置已保存")
+						}
+					})
+				})
+
+				// 4. 外观与主题
+				SettingsSection(c, p, "外观与主题", "支持浅色/深色主题、现代/经典风格与 Windows 11 液态玻璃质感。", func() {
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "主题模式").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "支持跟随系统或手动切换浅色 / 深色主题").FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						ui.Row(c).Gap(8).Children(func() {
+							if FilterChip(c.Key("tm-sys"), p, "跟随系统", cfg.ThemeMode == store.ThemeSystem).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeSystem })
+							}
+							if FilterChip(c.Key("tm-lt"), p, "浅色", cfg.ThemeMode == store.ThemeLight).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeLight })
+							}
+							if FilterChip(c.Key("tm-dk"), p, "深色", cfg.ThemeMode == store.ThemeDark).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeDark })
+							}
+						})
+					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "界面风格（现代 / 经典）").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "现代风格采用 Astryx 蓝灰色板，经典风格采用原版高亮蓝 + 深色纯黑 OLED 色板").FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						ui.Row(c).Gap(8).Children(func() {
+							if FilterChip(c.Key("st-mod"), p, "现代风格", cfg.UIStyle != "classic").Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.UIStyle = "modern" })
+							}
+							if FilterChip(c.Key("st-cls"), p, "经典风格", cfg.UIStyle == "classic").Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.UIStyle = "classic" })
+							}
+						})
+					})
+					HDivider(c, p)
+					glassOn := cfg.LiquidGlassEnabled
+					if ToggleRow(c, p, "set-glass", "液态玻璃质感（Windows 11 原生 Acrylic + 悬浮透镜玻璃）", "开启后侧边栏直接透出系统亚克力毛玻璃背景，浮层采用 GPU 着色器液态玻璃（即时生效）", &glassOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.LiquidGlassEnabled = glassOn })
+						if a.win != nil {
+							a.win.SetVibrancy(vibrancyFor(a.store.Settings()))
+						}
+					}
+				})
+
+				// 5. 账号与凭证（11 网盘 + 4 视频/GitHub，点击打开多账号管理弹窗）
+				SettingsSection(c, p, "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
+					ui.Text(c, "网盘账号（11 个平台）").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
+					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
+						for _, k := range AllDriveKinds {
+							kind := k
+							if kind.IsVideoPlatform || kind.Key == "github" {
+								continue
+							}
+							a.renderAccountGridCard(c, p, kind)
+						}
+					})
+					HDivider(c, p)
+					ui.Text(c, "视频解析与 GitHub 凭证").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
+					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
+						for _, k := range AllDriveKinds {
+							kind := k
+							if !kind.IsVideoPlatform && kind.Key != "github" {
+								continue
+							}
+							a.renderAccountGridCard(c, p, kind)
+						}
+					})
+				})
+
+				// 6. 桌面体验与通知
+				SettingsSection(c, p, "桌面体验与通知", "控制系统托盘常驻、下载完成通知、剪贴板自动识别、防休眠与下载后自动关机。", func() {
+					trayOn := cfg.MinimizeToTray
+					if ToggleRow(c, p, "set-tray", "关闭窗口时最小化到系统托盘", "在后台继续运行下载任务", &trayOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.MinimizeToTray = trayOn })
+					}
+					HDivider(c, p)
+					notifOn := cfg.SystemNotifications
+					if ToggleRow(c, p, "set-notif", "下载完成 / 失败系统通知", "任务完成或发生错误时弹出系统通知", &notifOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.SystemNotifications = notifOn })
+					}
+					HDivider(c, p)
+					clipOn := cfg.ClipboardMonitor
+					if ToggleRow(c, p, "set-clip", "剪贴板自动监听", "复制网盘分享、视频链接、GitHub 或磁力链接时弹出顶部快捷解析提示", &clipOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.ClipboardMonitor = clipOn })
+					}
+					HDivider(c, p)
+					sleepOn := cfg.PreventSleepWhileDL
+					if ToggleRow(c, p, "set-sleep", "下载时阻止系统休眠", "挂机下载大文件时防止 Windows 进入睡眠中断网络（不影响屏幕熄屏）", &sleepOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.PreventSleepWhileDL = sleepOn })
+					}
+					HDivider(c, p)
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, "全部任务完成后动作").FontSize(14).Bold().TextColor(p.OnSurface)
+						ui.Row(c).Gap(8).Wrap().Children(func() {
+							if FilterChip(c.Key("pa-none"), p, "无操作", cfg.PostDownloadAction == store.PostActionNone).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.PostDownloadAction = store.PostActionNone })
+							}
+							if FilterChip(c.Key("pa-open"), p, "打开下载目录", cfg.PostDownloadAction == store.PostActionOpenFolder).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.PostDownloadAction = store.PostActionOpenFolder })
+							}
+							if FilterChip(c.Key("pa-shut"), p, "60 秒后自动关机", cfg.PostDownloadAction == store.PostActionShutdownPC).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.PostDownloadAction = store.PostActionShutdownPC })
+							}
+						})
+					})
+				})
+
+				// 7. 浏览器扩展接管与手机局域网推送
+				SettingsSection(c, p, "浏览器扩展接管与手机局域网推送", "配合「云取链接助手 v2.1.0」一键发送网页链接，或让手机端云取把大文件推送到电脑满速下载。", func() {
+					relayOn := cfg.RelayEnabled
+					if ToggleRow(c, p, "set-relay", "启用本地链接接收服务", fmt.Sprintf("监听 127.0.0.1:%d，接收本机浏览器「云取链接助手」扩展发来的链接", cfg.RelayPort), &relayOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RelayEnabled = relayOn })
+						a.syncRelayServer(a.store.Settings())
+					}
+					if cfg.RelayEnabled {
+						HDivider(c, p)
+						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+							ui.TextInput(c.Key("set-rport"), &a.relayPortInput).Placeholder("监听端口").Width(150)
+							if TonalButton(c.Key("set-rport-save"), p, "保存端口").Clicked() {
+								port, err := strconv.Atoi(strings.TrimSpace(a.relayPortInput))
+								if err != nil || port < 1024 || port > 65535 {
+									a.setToastLocked("端口需在 1024–65535 之间")
+								} else {
+									_ = a.store.UpdateSettings(func(s *store.Settings) { s.RelayPort = port })
+									a.syncRelayServer(a.store.Settings())
+									a.setToastLocked(fmt.Sprintf("接收端口已更新为 %d", port))
+								}
+							}
+						})
+						HDivider(c, p)
+						lanOn := cfg.RelayAllowLan
+						if ToggleRow(c, p, "set-rlan", "允许局域网手机推送（需配对令牌）", "开启后手机端云取可把分享链接或直链推送到本机解析/下载", &lanOn) {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.RelayAllowLan = lanOn })
+						}
+						if cfg.RelayAllowLan {
+							ips := platform.LocalLanAddresses()
+							host := "127.0.0.1"
+							if len(ips) > 0 {
+								host = ips[0]
+							}
+							endpoint := fmt.Sprintf("http://%s:%d", host, cfg.RelayPort)
+							ui.Text(c, "手机端填写地址："+endpoint).FontSize(12).TextColor(p.OnSurface)
+							ui.Text(c, "配对令牌："+cfg.RelayToken).FontSize(12).TextColor(p.OnSurface)
+							ui.Row(c).Gap(8).Children(func() {
+								if OutlinedBtn(c.Key("lan-cp-ep"), p, "复制地址").Clicked() {
+									mygo.Clipboard.WriteText(endpoint)
+									a.setToastLocked("已复制局域网接收地址")
+								}
+								if OutlinedBtn(c.Key("lan-cp-tk"), p, "复制令牌").Clicked() {
+									mygo.Clipboard.WriteText(cfg.RelayToken)
+									a.setToastLocked("已复制配对令牌")
+								}
+							})
+						}
+					}
+				})
+
+				// 8. JS 插件沙箱与插件市场
+				SettingsSection(c, p, "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
+					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件市场与回滚中心").Clicked() {
+							a.showPluginMarket = true
+						}
+					})
+					loaded := a.plugins.List()
+					for _, lp := range loaded {
+						ui.Row(c.Key("pl-"+lp.ID)).FillWidth().Padding(8, 12).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Grow(1).Gap(2).Children(func() {
+								ui.Textf(c, "%s (%s) v%s", lp.Meta.Name, lp.ID, lp.Meta.Version).FontSize(13).Bold().TextColor(p.OnSurface)
+								ui.Textf(c, "解析器：%d · 权限：%s", lp.Parsers, strings.Join(lp.Permissions, ", ")).FontSize(11).TextColor(p.OnSurfaceVariant)
+							})
+							DesktopPillColors(c, "运行中", p.TertiaryContainer, p.OnTertiaryContainer)
+						})
+					}
+					ui.TextInput(c.Key("pl-id"), &a.pluginIDInput).Placeholder("插件 ID，例如 parser.custom").FillWidth()
+					ui.TextArea(c.Key("pl-script"), &a.pluginScriptInput).Height(140)
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("pl-test-in"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1)
+						if PrimaryBtn(c.Key("pl-run"), p, "加载并测试").Clicked() {
+							if _, err := a.plugins.LoadScript(a.pluginIDInput, "editor:inline", a.pluginScriptInput); err != nil {
+								a.pluginTestOutput = "加载失败：" + err.Error()
+							} else {
+								items, name, err := a.plugins.Parse(context.Background(), a.pluginTestInput)
+								if err != nil {
+									a.pluginTestOutput = "运行错误：" + err.Error()
+								} else if len(items) == 0 {
+									a.pluginTestOutput = "插件已加载，未命中该测试链接"
+								} else {
+									a.pluginTestOutput = fmt.Sprintf("命中「%s」→ %s (%s)", name, items[0].FileName, items[0].URL)
+								}
+							}
+						}
+					})
+					if a.pluginTestOutput != "" {
+						ui.Text(c, a.pluginTestOutput).FontSize(12).TextColor(p.Primary)
+					}
+				})
+
+				// 9. 配置备份、诊断与更新
+				SettingsSection(c, p, "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或检查新版本（当前版本 3.0.0）。", func() {
+					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						if TonalButton(c.Key("cfg-exp"), p, "导出配置备份").Clicked() {
+							if raw, err := a.store.ExportConfigJSON(); err == nil {
+								outPath := filepath.Join(cfg.DownloadDir, "yunget-config-backup.json")
+								_ = os.MkdirAll(cfg.DownloadDir, 0o755)
+								if werr := os.WriteFile(outPath, []byte(raw), 0o600); werr == nil {
+									a.setToastLocked("已导出配置到：" + outPath)
+								}
+							}
+						}
+						if OutlinedBtn(c.Key("cfg-wd"), p, "WebDAV 加密备份").Clicked() {
+							a.showWebDAV = true
+						}
+						if OutlinedBtn(c.Key("cfg-logs"), p, "打开日志查看器").Clicked() {
+							a.showLogViewer = true
+						}
+						updLbl := "检查更新"
+						if a.checkingUpdate {
+							updLbl = "检查中…"
+						}
+						if OutlinedBtn(c.Key("cfg-upd"), p, updLbl).Disabled(a.checkingUpdate).Clicked() {
+							a.checkUpdateLocked()
+						}
+					})
+					if a.updateStatus != "" {
+						ui.Text(c, a.updateStatus).FontSize(12).TextColor(p.Primary)
+					}
+					ui.Text(c, "提示：配置导出默认不包含账号凭据（账号凭据已由纯 Go AES-256-GCM 加密保护）与 SFTP 私钥/密码。").FontSize(11).TextColor(p.OnSurfaceVariant)
+				})
+
+				// 9.5 隐私与匿名统计（Cloudflare Workers Analytics Engine · 零 D1 · 免谷歌账号）
+				SettingsSection(c, p, "隐私与最小化匿名统计", "自建于 Cloudflare Workers Analytics Engine（不占 D1 写入、无需谷歌账号）。仅上报版本/平台/架构与解析下载成败计数，绝不采集任何链接、文件名、账号、Cookie、剪贴板或 IP。", func() {
+					anOn := cfg.AnonymousAnalyticsEnabled
+					if ToggleRow(c, p, "set-anon-stats", "启用最小化匿名健康统计（默认关闭，随时可关）", "仅包含 5 类基础健康事件（启动/解析成败/下载成败），服务端仅存不可逆哈希", &anOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AnonymousAnalyticsEnabled = anOn })
+						if a.analytics != nil {
+							a.analytics.SetEnabled(anOn)
+							if anOn {
+								a.analytics.Track("app_open", nil)
+							}
+						}
+					}
+				})
+
+				// 10. 引擎能力与数据目录
+				SettingsSection(c, p, "引擎能力与数据目录", "YunGet 3.0.0（原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL 原生高速内核）。", func() {
+					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						capItems := []struct {
+							name string
+							ok   bool
+						}{
+							{"TurboDL 原生内核", a.engine.NativeLoaded()},
+							{"JS 插件沙箱", true},
+							{"HTTP/3 (QUIC)", caps["http3_compiled"] || caps["http3"]},
+							{"HTTP/2", caps["http2_compiled"] || caps["http2"]},
+							{"HLS / DASH", caps["hls"] || caps["dash"]},
+							{"BitTorrent", caps["bittorrent"]},
+							{"Metalink", caps["metalink"]},
+							{"SFTP", caps["sftp"]},
+							{"Browser CDP", platform.FindChromiumBrowser() != ""},
+							{"AES-256-GCM 加密存储", true},
+						}
+						for _, ci := range capItems {
+							if ci.ok {
+								DesktopPillColors(c, ci.name+" ✓", p.TertiaryContainer, p.OnTertiaryContainer)
+							} else {
+								DesktopPillColors(c, ci.name+" —", p.SurfaceContainerHighest, p.OnSurfaceVariant)
+							}
+						}
+					})
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "配置与缓存目录："+a.store.DataDir()).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+						if OutlinedBtn(c.Key("open-datadir"), p, "打开数据目录").Clicked() {
+							_ = platform.OpenFolder(a.store.DataDir())
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) renderAccountGridCard(c *ui.Context, p Palette, kind DriveKind) {
+	acc, logged := a.store.PrimaryAccount(kind.Key)
+	bg := p.Surface
+	if logged {
+		bg = p.PrimaryContainer
+	}
+	card := ui.ButtonBase(c.Key("sacc-"+kind.Key)).Width(190).Padding(12).Radius(12).Background(bg).Border(1, p.OutlineVariant).Children(func() {
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				StatusDot(c, p, logged)
+				ui.Text(c, kind.DisplayName).FontSize(13).Bold().TextColor(p.OnSurface)
+			})
+			sub := "点击配置"
+			if logged {
+				sub = acc.DisplayLabel()
+			}
+			ui.Text(c, sub).FontSize(11).TextColor(p.OnSurfaceVariant)
+		})
+	})
+	if card.Clicked() {
+		a.openAccountDialogLocked(kind.Key)
+	}
+}
+
+func (a *App) checkUpdateLocked() {
+	a.checkingUpdate = true
+	a.updateStatus = "正在检查 GitHub 最新版本…"
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/jiayuxuan123/YunGet/releases/latest", nil)
+		req.Header.Set("User-Agent", "YunGet/3.0.0")
+		resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+		msg := ""
+		if err != nil {
+			msg = "检查更新失败：" + err.Error()
+		} else {
+			defer resp.Body.Close()
+			msg = fmt.Sprintf("检查完成（HTTP %d），当前为 3.0.0", resp.StatusCode)
+		}
+		a.mu.Lock()
+		a.checkingUpdate = false
+		a.updateStatus = msg
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}

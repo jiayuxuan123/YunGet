@@ -1,0 +1,19 @@
+{
+  "name": "YunGet",
+  "slug": "yunget",
+  "identifier": "com.yunget.app",
+  "version": "3.0.0",
+  "copyright": "© 2026 YunGet",
+  "publisher": "YunGet",
+  "main": ".",
+  "out": "build",
+  "android": {
+    "permissions": [
+      "INTERNET",
+      "ACCESS_NETWORK_STATE",
+      "POST_NOTIFICATIONS",
+      "READ_EXTERNAL_STORAGE",
+      "WRITE_EXTERNAL_STORAGE"
+    ]
+  }
+}

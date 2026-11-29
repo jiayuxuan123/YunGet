@@ -1,0 +1,11 @@
+# 构建产物、依赖与原生二进制（通过 GitHub Releases 发布，不进源码仓库）
+build/
+frontend/node_modules/
+frontend/dist/
+.mygo/
+*.exe
+*.dll
+*.so
+*.apk
+*.zip
+*.syso

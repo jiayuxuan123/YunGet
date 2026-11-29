@@ -135,7 +135,10 @@ internal val externalDrives = mapOf(
     }
     drive.id to ExternalDrive(
         drive.displayName, avatar, drive.entryUrl,
-        desktopUserAgent = drive != OfficialWebDrive.CTFILE && drive != OfficialWebDrive.WOPAN && drive != OfficialWebDrive.TIANYI,
+        desktopUserAgent = drive != OfficialWebDrive.CTFILE &&
+            drive != OfficialWebDrive.WOPAN &&
+            drive != OfficialWebDrive.TIANYI &&
+            drive != OfficialWebDrive.WEIYUN,
         additionalSessionSites = extraSites,
     )
 }
@@ -425,7 +428,7 @@ fun ExternalDriveLoginScreen(
                 } else {
                     if (!browseMode) {
                         Text(
-                            "请在官网完成登录。网页触发的下载会交给云取，登录后可点“保存”保留入口。",
+                            "请在官网完成登录。网页触发的下载会交给云取，登录后点「保存」保留入口；若遇空白可点右上角切换移动/桌面版或刷新。",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -506,7 +509,7 @@ fun ExternalDriveLoginScreen(
                                                     desktopMode = useDesktopMode,
                                                     supportMultipleWindows = false,
                                                 )
-                                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                                 webViewClient = object : WebViewClient() {
                                                     override fun shouldOverrideUrlLoading(
                                                         childView: WebView,

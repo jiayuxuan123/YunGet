@@ -31,6 +31,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import java.io.File
+import java.security.SecureRandom
 
 /**
  * 本机密钥不可用的两种口径。
@@ -140,6 +143,7 @@ object CredentialStore {
     fun installRecovery(context: Context) {
         val app = context.applicationContext
         appContext = app
+        AndroidKeystoreCredentialCipher.shared.installFallbackDir(app.filesDir)
         AndroidKeystoreCredentialCipher.shared.onKeyProvisioned { markKeyLost(app) }
     }
 }
@@ -158,6 +162,9 @@ internal interface CredentialCipher {
      * **此前的密文必然由另一把密钥加密**、已经读不回来，才该去清残留。
      */
     fun onKeyProvisioned(listener: () -> Unit)
+
+    /** 安装软件密钥降级目录：当设备 Keystore 硬件永久异常时，降级到应用私有 AES-256-GCM 密钥，避免保存登录时崩溃。 */
+    fun installFallbackDir(dir: File) = Unit
 }
 
 /**
@@ -188,30 +195,61 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
     private var cachedKey: SecretKey? = null
 
     @Volatile
+    private var fallbackDir: File? = null
+
+    @Volatile
+    private var cachedSoftwareKey: SecretKey? = null
+
+    @Volatile
     private var provisionedListener: (() -> Unit)? = null
 
     override fun onKeyProvisioned(listener: () -> Unit) {
         provisionedListener = listener
     }
 
+    override fun installFallbackDir(dir: File) {
+        fallbackDir = dir
+    }
+
     override fun encrypt(plaintext: String, purpose: String): String {
         val aad = purpose.toByteArray(Charsets.UTF_8)
         val plain = plaintext.toByteArray(Charsets.UTF_8)
-        return withRetry {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            cipher.updateAAD(aad)
-            val ciphertext = cipher.doFinal(plain)
-            listOf(
-                PREFIX,
-                Base64.encodeToString(cipher.iv, Base64.NO_WRAP),
-                Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-            ).joinToString(":")
+        return try {
+            withRetry {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                cipher.updateAAD(aad)
+                val ciphertext = cipher.doFinal(plain)
+                listOf(
+                    PREFIX,
+                    Base64.encodeToString(cipher.iv, Base64.NO_WRAP),
+                    Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+                ).joinToString(":")
+            }
+        } catch (error: CredentialKeyException.PermanentlyInvalid) {
+            val swKey = softwareKeyOrNull() ?: throw error
+            Log.w(TAG, "AndroidKeyStore 不可用，降级为应用私有软件密钥加密：$purpose (${error.message})")
+            encryptWithSoftwareKey(swKey, plain, aad)
         }
     }
 
     override fun decrypt(stored: String, purpose: String): String {
         if (!isEncrypted(stored)) return stored
+        if (stored.startsWith("$SW_PREFIX:")) {
+            val parts = stored.split(':', limit = 4)
+            require(parts.size == 4 && parts[0] == VENDOR && parts[1] == SW_VERSION) {
+                "Unsupported encrypted credential format"
+            }
+            val swKey = softwareKeyOrNull()
+                ?: throw CredentialKeyException.PermanentlyInvalid("软件密钥目录未初始化")
+            val iv = Base64.decode(parts[2], Base64.NO_WRAP)
+            val ciphertext = Base64.decode(parts[3], Base64.NO_WRAP)
+            val aad = purpose.toByteArray(Charsets.UTF_8)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, swKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(aad)
+            return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+        }
         val parts = stored.split(':', limit = 4)
         require(parts.size == 4 && parts[0] == VENDOR && parts[1] == VERSION) {
             "Unsupported encrypted credential format"
@@ -227,7 +265,46 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
         }
     }
 
-    override fun isEncrypted(stored: String): Boolean = stored.startsWith("$PREFIX:")
+    override fun isEncrypted(stored: String): Boolean =
+        stored.startsWith("$PREFIX:") || stored.startsWith("$SW_PREFIX:")
+
+    private fun encryptWithSoftwareKey(swKey: SecretKey, plain: ByteArray, aad: ByteArray): String {
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, swKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(aad)
+        val ciphertext = cipher.doFinal(plain)
+        return listOf(
+            SW_PREFIX,
+            Base64.encodeToString(iv, Base64.NO_WRAP),
+            Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+        ).joinToString(":")
+    }
+
+    private fun softwareKeyOrNull(): SecretKey? {
+        cachedSoftwareKey?.let { return it }
+        val dir = fallbackDir ?: return null
+        return synchronized(this) {
+            cachedSoftwareKey?.let { return it }
+            runCatching {
+                dir.mkdirs()
+                val file = File(dir, SW_KEY_FILE)
+                val bytes = if (file.isFile && file.length() == 32L) {
+                    file.readBytes()
+                } else {
+                    ByteArray(32).also { generated ->
+                        SecureRandom().nextBytes(generated)
+                        file.writeBytes(generated)
+                        file.setReadable(false, false)
+                        file.setReadable(true, true)
+                        file.setWritable(false, false)
+                        file.setWritable(true, true)
+                    }
+                }
+                SecretKeySpec(bytes, "AES").also { cachedSoftwareKey = it }
+            }.getOrNull()
+        }
+    }
 
     /**
      * 跑一次加解密；遇到「条目坏了」先删掉坏条目，再原样重跑一次。
@@ -345,10 +422,13 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
         const val KEY_ALIAS = "yunx.account.credentials.v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-        /** 密文前缀标记。沿用上游 `yunx:v1`，理由同上（识别旧密文需要它）。 */
+        /** 密文前缀标记。沿用上游 `yunx:v1`，软件降级密钥使用 `yunx:sw1`。 */
         const val VENDOR = "yunx"
         const val VERSION = "v1"
         const val PREFIX = "$VENDOR:$VERSION"
+        const val SW_VERSION = "sw1"
+        const val SW_PREFIX = "$VENDOR:$SW_VERSION"
+        const val SW_KEY_FILE = ".yunget_cred_sw_key"
         const val GCM_TAG_BITS = 128
 
         /**

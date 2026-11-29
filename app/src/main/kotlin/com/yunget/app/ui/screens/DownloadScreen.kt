@@ -198,6 +198,7 @@ fun DownloadScreen(
         onPauseAll = { viewModel.pauseAll() },
         onResumeAll = { viewModel.resumeAll() },
         onDeleteAll = { showDeleteAllConfirm = true },
+        onOpenDownloadFolder = { openDownloadFolder(context) },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         activeTabRequest = activeTabRequest + localActiveTabRequest,
     )
@@ -255,19 +256,21 @@ private fun DownloadPageContent(
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onDeleteAll: () -> Unit,
+    onOpenDownloadFolder: () -> Unit = {},
     modifier: Modifier = Modifier,
     initialCompletedTab: Boolean = false,
     activeTabRequest: Int = 0,
 ) {
     val ui = LocalUiMetrics.current
     val haptic = LocalHapticFeedback.current
+    var handledActiveTabRequest by rememberSaveable { mutableStateOf(0) }
+    val pendingActiveSwitch = shouldSwitchToActiveDownloadTab(activeTabRequest, handledActiveTabRequest)
     val pagerState = rememberPagerState(
-        initialPage = if (initialCompletedTab) 1 else 0,
+        initialPage = if (pendingActiveSwitch) 0 else if (initialCompletedTab) 1 else 0,
         pageCount = { 2 },
     )
     val scope = rememberCoroutineScope()
-    var completedTab by rememberSaveable { mutableStateOf(initialCompletedTab) }
-    var handledActiveTabRequest by rememberSaveable { mutableStateOf(0) }
+    var completedTab by rememberSaveable { mutableStateOf(if (pendingActiveSwitch) false else initialCompletedTab) }
     var collapsedFolders by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val activeListState = rememberLazyListState()
     val completedListState = rememberLazyListState()
@@ -278,7 +281,7 @@ private fun DownloadPageContent(
             handledActiveTabRequest = activeTabRequest
             completedTab = false
             if (pagerState.currentPage != 0 || pagerState.targetPage != 0) {
-                pagerState.animateScrollToPage(0)
+                pagerState.scrollToPage(0)
             }
         }
     }
@@ -308,6 +311,16 @@ private fun DownloadPageContent(
                     },
                     modifier = Modifier.weight(1f),
                 )
+                FilledTonalIconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onOpenDownloadFolder()
+                    },
+                    modifier = Modifier.size(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
+                }
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -1101,6 +1114,30 @@ private fun openSavedFile(context: android.content.Context, savePath: String, fi
     }.onFailure {
         SnackbarController.show("文件不存在或无法打开")
     }
+}
+
+private fun openDownloadFolder(context: android.content.Context) {
+    val candidates = listOf(
+        Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS),
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(
+                Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"),
+                "vnd.android.document/directory",
+            )
+        },
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        },
+    )
+    for (intent in candidates) {
+        val opened = runCatching {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.isSuccess
+        if (opened) return
+    }
+    SnackbarController.show("未能找到可用的系统文件管理器，请手动查看 Download 目录")
 }
 
 /** 安装 APK：检查「安装未知来源应用」权限（Android 8+），ACTION_VIEW 调起系统安装器 */

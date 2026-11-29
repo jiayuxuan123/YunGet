@@ -1163,10 +1163,9 @@ class TurboDownloadManager(
                 connectionsOverride = RateLimitCooldown.connectionLimit(
                     platform = task.platform,
                     url = task.url,
-                    configured = TaskTransferPolicies.connectionLimit(
-                        task.transferPolicyJson,
-                        threadProvider(),
-                        nativeHttp = isNativeHttp,
+                    configured = threadProvider().coerceIn(
+                        1,
+                        if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
                     ),
                     failures = rateLimitFailures[id] ?: 0,
                     safeCapEnabled = settings.providerSafeCapEnabled,

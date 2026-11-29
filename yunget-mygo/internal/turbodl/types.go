@@ -1,0 +1,121 @@
+package turbodl
+
+import "context"
+
+// ABI 常量与 TurboDL/native/engine/include/turbodl/engine.h 完全对齐。
+const (
+	ABIVersion uint32 = 1
+
+	ResultOK          int32 = 0
+	ResultInvalid     int32 = 1
+	ResultNotFound    int32 = 2
+	ResultBusy        int32 = 3
+	ResultIOError     int32 = 4
+	ResultUnsupported int32 = 5
+	ResultInternal    int32 = 6
+
+	StateQueued       uint32 = 0
+	StateProbing      uint32 = 1
+	StateTransferring uint32 = 2
+	StatePausing      uint32 = 3
+	StatePaused       uint32 = 4
+	StateVerifying    uint32 = 5
+	StateCompleted    uint32 = 6
+	StateFailed       uint32 = 7
+	StateCancelled    uint32 = 8
+
+	CmdPause  uint32 = 1
+	CmdResume uint32 = 2
+	CmdCancel uint32 = 3
+
+	EventState    uint32 = 1
+	EventProgress uint32 = 2
+
+	MediaAuto uint32 = 0
+	MediaHLS  uint32 = 1
+	MediaDASH uint32 = 2
+)
+
+type EngineOptions struct {
+	CheckpointDir         string
+	MaxActiveTasks        uint32
+	MaxTotalConnections   uint32
+	BufferBudgetBytes     uint64
+	GlobalSpeedLimitBytes uint64
+}
+
+type TaskOptions struct {
+	URL            string
+	Destination    string
+	StableKey      string
+	Headers        map[string]string
+	Connections    uint32
+	CooldownGroup  string
+	RetryCount     uint32
+	ConnectTimeout uint32
+	ReadTimeout    uint32
+}
+
+type Snapshot struct {
+	TaskID             uint64
+	Generation         uint64
+	State              uint32
+	Error              uint32
+	DownloadedBytes    uint64
+	DurableBytes       uint64
+	WireBytes          uint64
+	TotalBytes         int64
+	RequestCount       uint64
+	ActiveRequests     uint32
+	PeakActiveRequests uint32
+	HTTPStatus         uint32
+	SHA256             string
+	Message            string
+}
+
+type Event struct {
+	Sequence uint64
+	Kind     uint32
+	Snapshot Snapshot
+}
+
+// Engine 是 TurboDL 原生 C-ABI 引擎的跨平台纯 Go 接口（零 JVM）。
+type Engine interface {
+	BackendName() string
+	NativeLoaded() bool
+	Capabilities() string
+	Submit(ctx context.Context, opts TaskOptions) (uint64, error)
+	SubmitMedia(ctx context.Context, opts TaskOptions, protocol uint32, parallelSegments uint32) (uint64, error)
+	SubmitTorrent(ctx context.Context, torrentOrMagnet, destDir, stableKey string, peerLimit uint32) (uint64, error)
+	ReplaceSource(taskID uint64, newURL string, headers map[string]string) error
+	Control(taskID uint64, command uint32) error
+	Query(taskID uint64) (Snapshot, error)
+	Poll(maxEvents int) ([]Event, error)
+	SetSpeedLimit(bytesPerSec uint64) error
+	Close() error
+}
+
+func StateLabel(state uint32) string {
+	switch state {
+	case StateQueued:
+		return "等待中"
+	case StateProbing:
+		return "探测中"
+	case StateTransferring:
+		return "下载中"
+	case StatePausing:
+		return "暂停中"
+	case StatePaused:
+		return "已暂停"
+	case StateVerifying:
+		return "校验中"
+	case StateCompleted:
+		return "已完成"
+	case StateFailed:
+		return "失败"
+	case StateCancelled:
+		return "已取消"
+	default:
+		return "未知"
+	}
+}

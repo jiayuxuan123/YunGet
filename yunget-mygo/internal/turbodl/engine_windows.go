@@ -1,0 +1,646 @@
+//go:build windows
+
+package turbodl
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+// Windows 端纯 Go 零 CGO、零 JVM 绑定：通过 syscall.NewLazyDLL 直接调用 turbodl_engine.dll。
+// 结构体布局逐字段严格对应 TurboDL/native/engine/include/turbodl/engine.h (x64 LP64/LLP64)。
+
+type cEngineOptions struct {
+	StructSize            uint32
+	ABIVersion            uint32
+	CheckpointDirectory   *byte
+	MaxActiveTasks        uint32
+	MaxTotalConnections   uint32
+	BufferBudgetBytes     uint64
+	Flags                 uint32
+	Reserved              uint32
+	GlobalSpeedLimitBytes uint64
+}
+
+type cHeader struct {
+	Name  *byte
+	Value *byte
+}
+
+type cTransferPolicy struct {
+	StructSize           uint32
+	ABIVersion           uint32
+	RetryCount           uint32
+	MaxConnectionsPerHost uint32
+	CooldownGroup        *byte
+}
+
+type cTaskOptions struct {
+	StructSize           uint32
+	ABIVersion           uint32
+	URL                  *byte
+	Destination          *byte
+	StableKey            *byte
+	ExpectedSHA256       *byte
+	Headers              *cHeader
+	HeaderCount          uint32
+	Connections          uint32
+	RequestWindowBytes   uint64
+	ConnectTimeoutMs     uint32
+	ReadTimeoutMs        uint32
+	Network              uintptr
+	Policy               *cTransferPolicy
+	Slice                uintptr
+	MaximumResponseBytes uint64
+	RepresentationID     *byte
+	Mirrors              uintptr
+	MirrorCount          uint32
+	Reserved             uint32
+	ExpectedSize         *int64
+	TransferFlags        uint32
+	Reserved2            uint32
+}
+
+type cSnapshot struct {
+	StructSize         uint32
+	ABIVersion         uint32
+	TaskID             uint64
+	Generation         uint64
+	State              uint32
+	Error              uint32
+	DownloadedBytes    uint64
+	DurableBytes       uint64
+	WireBytes          uint64
+	TotalBytes         int64
+	RequestCount       uint64
+	ActiveRequests     uint32
+	PeakActiveRequests uint32
+	HTTPStatus         uint32
+	Reserved           uint32
+	SHA256             [65]byte
+	Message            [192]byte
+}
+
+type cEvent struct {
+	StructSize uint32
+	ABIVersion uint32
+	Sequence   uint64
+	Kind       uint32
+	Reserved   uint32
+	Snapshot   cSnapshot
+}
+
+type cSourceOptions struct {
+	StructSize       uint32
+	ABIVersion       uint32
+	URL              *byte
+	Headers          *cHeader
+	HeaderCount      uint32
+	Reserved         uint32
+	RepresentationID *byte
+}
+
+type cTorrentOptions struct {
+	StructSize          uint32
+	ABIVersion          uint32
+	TorrentFileOrMagnet *byte
+	DestinationDir      *byte
+	StableKey           *byte
+	PeerLimit           uint32
+	SeedSeconds         uint32
+	SelectedFiles       *int32
+	SelectedFileCount   uint32
+	Reserved            uint32
+}
+
+type cMediaOptions struct {
+	StructSize          uint32
+	ABIVersion          uint32
+	Transfer            *cTaskOptions
+	Protocol            uint32
+	ParallelSegments    uint32
+	MaximumBandwidth    uint64
+	MaximumSegmentBytes uint64
+	AudioLanguage       *byte
+	VideoRepresentation *byte
+	AudioRepresentation *byte
+	RecordingSeconds    uint32
+	Reserved            uint32
+}
+
+type windowsNativeEngine struct {
+	mu            sync.Mutex
+	dll           *syscall.DLL
+	handle        uintptr
+	abiVersion    *syscall.Proc
+	create        *syscall.Proc
+	destroy       *syscall.Proc
+	setLimit      *syscall.Proc
+	taskSubmit    *syscall.Proc
+	taskControl   *syscall.Proc
+	taskQuery     *syscall.Proc
+	taskReplace   *syscall.Proc
+	torrentSubmit *syscall.Proc
+	mediaSubmit   *syscall.Proc
+	enginePoll    *syscall.Proc
+	caps          *syscall.Proc
+	dllPath       string
+}
+
+// Open 优先加载原生 turbodl_engine.dll（零 JVM、零 CGO），找不到 DLL 时优雅回退到内置纯 Go 引擎。
+func Open(opts EngineOptions) (Engine, error) {
+	eng, err := openWindowsNative(opts)
+	if err == nil {
+		return eng, nil
+	}
+	return newFallbackEngine(opts, fmt.Sprintf("原生 DLL 未加载（%v），已使用纯 Go HTTP 引擎", err)), nil
+}
+
+func findWindowsDLL() (string, error) {
+	candidates := []string{}
+	if env := os.Getenv("TURBODL_ENGINE_DLL"); env != "" {
+		candidates = append(candidates, env)
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(dir, "turbodl_engine.dll"),
+			filepath.Join(dir, "native", "turbodl_engine.dll"),
+		)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(wd, "turbodl_engine.dll"),
+			filepath.Join(wd, "native", "windows-x86_64", "turbodl_engine.dll"),
+		)
+	}
+	candidates = append(candidates,
+		`D:\CodexResearch\turbodl-rebuild-20261116\05010-release-inputs\shared\windows-x86_64\turbodl_engine.dll`,
+	)
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return "", errors.New("turbodl_engine.dll not found")
+}
+
+func openWindowsNative(opts EngineOptions) (Engine, error) {
+	dllPath, err := findWindowsDLL()
+	if err != nil {
+		return nil, err
+	}
+	// 将 DLL 所在目录加入依赖搜索路径（libcurl-x64.dll / libtorrent-rasterbar.dll / av*.dll 同目录）
+	dllDir := filepath.Dir(dllPath)
+	k32 := syscall.NewLazyDLL("kernel32.dll")
+	if setDllDir := k32.NewProc("SetDllDirectoryW"); setDllDir.Find() == nil {
+		if p, e := syscall.UTF16PtrFromString(dllDir); e == nil {
+			_, _, _ = setDllDir.Call(uintptr(unsafe.Pointer(p)))
+		}
+	}
+
+	dll, err := syscall.LoadDLL(dllPath)
+	if err != nil {
+		return nil, err
+	}
+	find := func(name string) (*syscall.Proc, error) {
+		return dll.FindProc(name)
+	}
+	abiProc, err := find("td_abi_version")
+	if err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	ver, _, _ := abiProc.Call()
+	if uint32(ver) != ABIVersion {
+		_ = dll.Release()
+		return nil, fmt.Errorf("unexpected TurboDL ABI version: %d", ver)
+	}
+
+	e := &windowsNativeEngine{dll: dll, abiVersion: abiProc, dllPath: dllPath}
+	if e.create, err = find("td_engine_create"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.destroy, err = find("td_engine_destroy"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.setLimit, err = find("td_engine_set_speed_limit"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.taskSubmit, err = find("td_task_submit"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.taskControl, err = find("td_task_control"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.taskQuery, err = find("td_task_query"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	if e.enginePoll, err = find("td_engine_poll"); err != nil {
+		_ = dll.Release()
+		return nil, err
+	}
+	e.caps, _ = find("td_engine_capabilities")
+	e.taskReplace, _ = find("td_task_replace_source")
+	e.torrentSubmit, _ = find("td_torrent_submit")
+	e.mediaSubmit, _ = find("td_media_submit")
+
+	if opts.CheckpointDir != "" {
+		_ = os.MkdirAll(opts.CheckpointDir, 0o755)
+	}
+	if opts.MaxActiveTasks == 0 {
+		opts.MaxActiveTasks = 4
+	}
+	if opts.MaxTotalConnections == 0 {
+		opts.MaxTotalConnections = 512
+	}
+	if opts.BufferBudgetBytes == 0 {
+		opts.BufferBudgetBytes = 64 << 20
+	}
+
+	var cpBytes []byte
+	var cpPtr *byte
+	if opts.CheckpointDir != "" {
+		cpBytes = append([]byte(opts.CheckpointDir), 0)
+		cpPtr = &cpBytes[0]
+	}
+
+	cOpts := cEngineOptions{
+		StructSize:            uint32(unsafe.Sizeof(cEngineOptions{})),
+		ABIVersion:            ABIVersion,
+		CheckpointDirectory:   cpPtr,
+		MaxActiveTasks:        opts.MaxActiveTasks,
+		MaxTotalConnections:   opts.MaxTotalConnections,
+		BufferBudgetBytes:     opts.BufferBudgetBytes,
+		GlobalSpeedLimitBytes: opts.GlobalSpeedLimitBytes,
+	}
+	var handle uintptr
+	rc, _, _ := e.create.Call(uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&handle)))
+	if int32(rc) != ResultOK || handle == 0 {
+		_ = dll.Release()
+		return nil, fmt.Errorf("td_engine_create failed: rc=%d", int32(rc))
+	}
+	e.handle = handle
+	return e, nil
+}
+
+func (e *windowsNativeEngine) BackendName() string {
+	return "TurboDL C++20 原生内核 (" + filepath.Base(e.dllPath) + ")"
+}
+
+func (e *windowsNativeEngine) NativeLoaded() bool { return true }
+
+func (e *windowsNativeEngine) Capabilities() string {
+	if e.caps == nil {
+		return "{}"
+	}
+	ptr, _, _ := e.caps.Call()
+	if ptr == 0 {
+		return "{}"
+	}
+	return readCStringPtr(ptr, 8192)
+}
+
+func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return 0, errors.New("engine closed")
+	}
+	urlB := cstr(opts.URL)
+	dstB := cstr(opts.Destination)
+	keyB := cstr(opts.StableKey)
+
+	var keepAlive [][]byte
+	keepAlive = append(keepAlive, urlB, dstB, keyB)
+
+	var headers []cHeader
+	for k, v := range opts.Headers {
+		kb := cstr(k)
+		vb := cstr(v)
+		keepAlive = append(keepAlive, kb, vb)
+		headers = append(headers, cHeader{Name: &kb[0], Value: &vb[0]})
+	}
+	var hdrPtr *cHeader
+	if len(headers) > 0 {
+		hdrPtr = &headers[0]
+	}
+
+	var pol *cTransferPolicy
+	if opts.CooldownGroup != "" || opts.RetryCount > 0 {
+		var cgPtr *byte
+		if opts.CooldownGroup != "" {
+			cgb := cstr(opts.CooldownGroup)
+			keepAlive = append(keepAlive, cgb)
+			cgPtr = &cgb[0]
+		}
+		retry := opts.RetryCount
+		if retry == 0 {
+			retry = 3
+		}
+		p := cTransferPolicy{
+			StructSize:            uint32(unsafe.Sizeof(cTransferPolicy{})),
+			ABIVersion:            ABIVersion,
+			RetryCount:            retry,
+			MaxConnectionsPerHost: opts.Connections,
+			CooldownGroup:         cgPtr,
+		}
+		pol = &p
+	}
+
+	conns := opts.Connections
+	if conns == 0 {
+		conns = 16
+	}
+	cOpts := cTaskOptions{
+		StructSize:       uint32(unsafe.Sizeof(cTaskOptions{})),
+		ABIVersion:       ABIVersion,
+		URL:              &urlB[0],
+		Destination:      &dstB[0],
+		StableKey:        &keyB[0],
+		Headers:          hdrPtr,
+		HeaderCount:      uint32(len(headers)),
+		Connections:      conns,
+		ConnectTimeoutMs: opts.ConnectTimeout,
+		ReadTimeoutMs:    opts.ReadTimeout,
+		Policy:           pol,
+	}
+	var taskID uint64
+	rc, _, _ := e.taskSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&taskID)))
+	_ = keepAlive
+	if int32(rc) != ResultOK {
+		return 0, fmt.Errorf("td_task_submit failed: rc=%d", int32(rc))
+	}
+	return taskID, nil
+}
+
+func (e *windowsNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, protocol uint32, parallelSegments uint32) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return 0, errors.New("engine closed")
+	}
+	if e.mediaSubmit == nil {
+		return 0, errors.New("td_media_submit unavailable in loaded DLL")
+	}
+	urlB := cstr(opts.URL)
+	dstB := cstr(opts.Destination)
+	keyB := cstr(opts.StableKey)
+	keepAlive := [][]byte{urlB, dstB, keyB}
+	var headers []cHeader
+	for k, v := range opts.Headers {
+		kb := cstr(k)
+		vb := cstr(v)
+		keepAlive = append(keepAlive, kb, vb)
+		headers = append(headers, cHeader{Name: &kb[0], Value: &vb[0]})
+	}
+	var hdrPtr *cHeader
+	if len(headers) > 0 {
+		hdrPtr = &headers[0]
+	}
+	conns := opts.Connections
+	if conns == 0 {
+		conns = 8
+	}
+	cTransfer := cTaskOptions{
+		StructSize:  uint32(unsafe.Sizeof(cTaskOptions{})),
+		ABIVersion:  ABIVersion,
+		URL:         &urlB[0],
+		Destination: &dstB[0],
+		StableKey:   &keyB[0],
+		Headers:     hdrPtr,
+		HeaderCount: uint32(len(headers)),
+		Connections: conns,
+	}
+	if parallelSegments == 0 {
+		parallelSegments = 4
+	}
+	cMedia := cMediaOptions{
+		StructSize:       uint32(unsafe.Sizeof(cMediaOptions{})),
+		ABIVersion:       ABIVersion,
+		Transfer:         &cTransfer,
+		Protocol:         protocol,
+		ParallelSegments: parallelSegments,
+	}
+	var taskID uint64
+	rc, _, _ := e.mediaSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cMedia)), uintptr(unsafe.Pointer(&taskID)))
+	_ = keepAlive
+	if int32(rc) != ResultOK {
+		return 0, fmt.Errorf("td_media_submit failed: rc=%d", int32(rc))
+	}
+	return taskID, nil
+}
+
+func (e *windowsNativeEngine) SubmitTorrent(_ context.Context, torrentOrMagnet, destDir, stableKey string, peerLimit uint32) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return 0, errors.New("engine closed")
+	}
+	if e.torrentSubmit == nil {
+		return 0, errors.New("td_torrent_submit unavailable in loaded DLL")
+	}
+	uriB := cstr(torrentOrMagnet)
+	dirB := cstr(destDir)
+	keyB := cstr(stableKey)
+	cTor := cTorrentOptions{
+		StructSize:          uint32(unsafe.Sizeof(cTorrentOptions{})),
+		ABIVersion:          ABIVersion,
+		TorrentFileOrMagnet: &uriB[0],
+		DestinationDir:      &dirB[0],
+		StableKey:           &keyB[0],
+		PeerLimit:           peerLimit,
+	}
+	var taskID uint64
+	rc, _, _ := e.torrentSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cTor)), uintptr(unsafe.Pointer(&taskID)))
+	_ = uriB
+	_ = dirB
+	_ = keyB
+	if int32(rc) != ResultOK {
+		return 0, fmt.Errorf("td_torrent_submit failed: rc=%d", int32(rc))
+	}
+	return taskID, nil
+}
+
+func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, headers map[string]string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return errors.New("engine closed")
+	}
+	if e.taskReplace == nil {
+		return errors.New("td_task_replace_source unavailable in loaded DLL")
+	}
+	urlB := cstr(newURL)
+	keepAlive := [][]byte{urlB}
+	var cHdrs []cHeader
+	for k, v := range headers {
+		kb := cstr(k)
+		vb := cstr(v)
+		keepAlive = append(keepAlive, kb, vb)
+		cHdrs = append(cHdrs, cHeader{Name: &kb[0], Value: &vb[0]})
+	}
+	var hdrPtr *cHeader
+	if len(cHdrs) > 0 {
+		hdrPtr = &cHdrs[0]
+	}
+	cSrc := cSourceOptions{
+		StructSize:  uint32(unsafe.Sizeof(cSourceOptions{})),
+		ABIVersion:  ABIVersion,
+		URL:         &urlB[0],
+		Headers:     hdrPtr,
+		HeaderCount: uint32(len(cHdrs)),
+	}
+	rc, _, _ := e.taskReplace.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&cSrc)))
+	_ = keepAlive
+	if int32(rc) != ResultOK {
+		return fmt.Errorf("td_task_replace_source failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) Control(taskID uint64, command uint32) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return errors.New("engine closed")
+	}
+	rc, _, _ := e.taskControl.Call(e.handle, uintptr(taskID), uintptr(command))
+	if int32(rc) != ResultOK {
+		return fmt.Errorf("td_task_control(%d) failed: rc=%d", command, int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) Query(taskID uint64) (Snapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return Snapshot{}, errors.New("engine closed")
+	}
+	var raw cSnapshot
+	raw.StructSize = uint32(unsafe.Sizeof(cSnapshot{}))
+	raw.ABIVersion = ABIVersion
+	rc, _, _ := e.taskQuery.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&raw)))
+	if int32(rc) != ResultOK {
+		return Snapshot{}, fmt.Errorf("td_task_query failed: rc=%d", int32(rc))
+	}
+	return convertSnapshot(raw), nil
+}
+
+func (e *windowsNativeEngine) Poll(maxEvents int) ([]Event, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return nil, nil
+	}
+	if maxEvents <= 0 {
+		maxEvents = 32
+	}
+	buf := make([]cEvent, maxEvents)
+	for i := range buf {
+		buf[i].StructSize = uint32(unsafe.Sizeof(cEvent{}))
+		buf[i].ABIVersion = ABIVersion
+		buf[i].Snapshot.StructSize = uint32(unsafe.Sizeof(cSnapshot{}))
+		buf[i].Snapshot.ABIVersion = ABIVersion
+	}
+	var count uint32
+	rc, _, _ := e.enginePoll.Call(
+		e.handle,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(uint32(maxEvents)),
+		uintptr(unsafe.Pointer(&count)),
+	)
+	if int32(rc) != ResultOK {
+		return nil, fmt.Errorf("td_engine_poll failed: rc=%d", int32(rc))
+	}
+	out := make([]Event, 0, count)
+	for i := uint32(0); i < count && int(i) < len(buf); i++ {
+		out = append(out, Event{
+			Sequence: buf[i].Sequence,
+			Kind:     buf[i].Kind,
+			Snapshot: convertSnapshot(buf[i].Snapshot),
+		})
+	}
+	return out, nil
+}
+
+func (e *windowsNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return nil
+	}
+	rc, _, _ := e.setLimit.Call(e.handle, uintptr(bytesPerSec))
+	if int32(rc) != ResultOK {
+		return fmt.Errorf("td_engine_set_speed_limit failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle != 0 {
+		_, _, _ = e.destroy.Call(e.handle)
+		e.handle = 0
+	}
+	if e.dll != nil {
+		_ = e.dll.Release()
+		e.dll = nil
+	}
+	return nil
+}
+
+func cstr(s string) []byte {
+	b := make([]byte, len(s)+1)
+	copy(b, s)
+	return b
+}
+
+func convertSnapshot(s cSnapshot) Snapshot {
+	return Snapshot{
+		TaskID:             s.TaskID,
+		Generation:         s.Generation,
+		State:              s.State,
+		Error:              s.Error,
+		DownloadedBytes:    s.DownloadedBytes,
+		DurableBytes:       s.DurableBytes,
+		WireBytes:          s.WireBytes,
+		TotalBytes:         s.TotalBytes,
+		RequestCount:       s.RequestCount,
+		ActiveRequests:     s.ActiveRequests,
+		PeakActiveRequests: s.PeakActiveRequests,
+		HTTPStatus:         s.HTTPStatus,
+		SHA256:             cArrayToString(s.SHA256[:]),
+		Message:            cArrayToString(s.Message[:]),
+	}
+}
+
+func cArrayToString(b []byte) string {
+	if idx := bytes.IndexByte(b, 0); idx >= 0 {
+		b = b[:idx]
+	}
+	return string(b)
+}
+
+func readCStringPtr(ptr uintptr, maxLen int) string {
+	if ptr == 0 {
+		return ""
+	}
+	slice := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), maxLen)
+	return cArrayToString(slice)
+}

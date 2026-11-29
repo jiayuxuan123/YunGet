@@ -1,6 +1,7 @@
 import {createAdminVerifier} from './auth.mjs';
 import {html, style, script} from './web.mjs';
 import {analyticsHtml, analyticsScript, analyticsStyle} from './analytics.mjs';
+import {ANALYTICS_MAX_DAYS, queryAnalyticsEngine, writeAnalyticsBatch} from './analytics-data.mjs';
 import {consumeVerification, issueVerification, scopeForPath, verificationConfig, VerificationError} from './verification.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createSocial} from './social.mjs';
@@ -151,17 +152,20 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         return secureResponse({items: results.map(row => ({...row, pinned: Boolean(row.pinned), important: Boolean(row.important)}))}, 200, {'Cache-Control': 'public,max-age=15'});
       }
       if (request.method === 'POST' && path === '/api/analytics') {
-        // New clients use Google Analytics. Acknowledge old clients without
-        // touching D1 so they stop retrying and cannot refill the old table.
-        return secureResponse({accepted: 0, disabled: true}, 202);
+        const body = await readJson(request);
+        const installId = typeof body?.install_id === 'string' ? body.install_id.trim() : '';
+        if (!installId || installId.length > 128) fail(422, '安装标识无效');
+        const installHash = (await hash(`analytics:${env.COMMUNITY_VERIFICATION_SECRET || env.PUBLIC_ORIGIN}:${installId}`)).slice(0, 24);
+        const accepted = writeAnalyticsBatch(env.ANALYTICS, installHash, body?.events);
+        return secureResponse({accepted, provider: 'cloudflare-analytics-engine'}, 202);
       }
       if (request.method === 'GET' && path === '/admin/api/session') return secureResponse({developer: true});
       if (request.method === 'GET' && path === '/admin/api/analytics') {
-        return secureResponse({
-          migrated: true,
-          provider: 'google-analytics',
-          message: '匿名统计已迁移至 Google Analytics，旧 D1 数据不再提供查询。',
-        }, 410);
+        const rawDays = Number(url.searchParams.get('days') || 7);
+        if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
+        const version = url.searchParams.get('version') || undefined;
+        if (version && !/^\d+(?:\.\d+){2,3}(?:-[A-Za-z0-9.]+)?$/.test(version)) fail(422, '版本筛选无效');
+        return secureResponse(await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version}));
       }
       const owner = await session(request, env);
       if (request.method === 'GET' && path === '/api/session') return await accounts.who(request, env, owner);

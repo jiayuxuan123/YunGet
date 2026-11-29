@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+
+1 ICON "icon.ico"
+1 24 "yunget.manifest"
+
+1 VERSIONINFO
+FILEVERSION 2,7,49,0
+PRODUCTVERSION 2,7,49,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "YunGet"
+      VALUE "FileDescription", "YunGet"
+      VALUE "FileVersion", "2.7.49"
+      VALUE "InternalName", "YunGet"
+      VALUE "OriginalFilename", "YunGet.exe"
+      VALUE "ProductName", "YunGet"
+      VALUE "ProductVersion", "2.7.49"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

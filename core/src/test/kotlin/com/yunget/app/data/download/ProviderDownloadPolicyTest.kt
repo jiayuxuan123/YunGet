@@ -12,7 +12,7 @@ class ProviderDownloadPolicyTest {
         val directUrl = "https://releases.example.com/archive.bin"
         assertEquals(512, ProviderDownloadPolicy.effectiveConnections("direct", directUrl, 512))
         assertEquals(8, ProviderDownloadPolicy.effectiveConnections("xunlei", directUrl, 512))
-        assertEquals(16, ProviderDownloadPolicy.effectiveConnections("baidu", directUrl, 512))
+        assertEquals(4, ProviderDownloadPolicy.effectiveConnections("baidu", directUrl, 512))
         assertEquals(16, ProviderDownloadPolicy.effectiveConnections("uc", directUrl, 512))
         assertEquals(16, ProviderDownloadPolicy.effectiveConnections("pan115", directUrl, 512))
         assertEquals(32, ProviderDownloadPolicy.effectiveConnections("pan123", directUrl, 512))
@@ -67,7 +67,7 @@ class ProviderDownloadPolicyTest {
         assertEquals(listOf(8, 4, 2, 1, 1), (0..4).map {
             ProviderDownloadPolicy.effectiveConnections("xunlei", url, 64, failures = it)
         })
-        assertEquals(listOf(16, 8, 4, 2, 2), (0..4).map {
+        assertEquals(listOf(4, 2, 1, 1, 1), (0..4).map {
             ProviderDownloadPolicy.effectiveConnections("baidu", "https://d.baidupcs.com/f", 64, failures = it)
         })
     }

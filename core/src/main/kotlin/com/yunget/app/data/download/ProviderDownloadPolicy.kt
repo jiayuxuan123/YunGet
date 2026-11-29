@@ -26,7 +26,7 @@ object ProviderDownloadPolicy {
 
     val managedProviders: List<ProviderProfile> = listOf(
         ProviderProfile("xunlei", "迅雷网盘", 8, strictThrottle = true),
-        ProviderProfile("baidu", "百度网盘", 16, strictThrottle = true),
+        ProviderProfile("baidu", "百度网盘", 4, strictThrottle = true),
         ProviderProfile("uc", "UC 网盘", 16, strictThrottle = true),
         ProviderProfile("pan115", "115 网盘", 16, strictThrottle = true),
         ProviderProfile("quark", "夸克网盘", 64),

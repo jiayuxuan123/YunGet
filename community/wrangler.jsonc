@@ -20,13 +20,20 @@
   "vars": {
     "PUBLIC_ORIGIN": "https://community.yunget.yunl.us.ci",
     "ACCESS_ISSUER": "https://yuolui.cloudflareaccess.com",
-    "ACCESS_AUD": "3b47b45b6413d7659b13dc0a34cd6660d1aa4b9cd1dca1ea95dfccab30a95bb5"
+    "ACCESS_AUD": "3b47b45b6413d7659b13dc0a34cd6660d1aa4b9cd1dca1ea95dfccab30a95bb5",
+    "CF_ACCOUNT_ID": "aca71328ed309fb9b4eefecdf36a9e22"
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "yunget-community",
       "database_id": "7626cfff-86e4-4323-8cdc-96acb224c273"
+    }
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "ANALYTICS",
+      "dataset": "yunget_analytics"
     }
   ],
   "routes": [

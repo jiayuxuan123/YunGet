@@ -30,8 +30,8 @@ test('developer and mobile navigation expose every management destination', () =
   assert.match(style, /\.social-community \.primary-nav button\{[^}]*align-items:center/);
 });
 
-test('analytics page reports the migration without querying the retired D1 table', () => {
-  assert.match(analyticsHtml, /Google Analytics Measurement Protocol/);
-  assert.match(analyticsHtml, /不会写入社区数据库/);
-  assert.doesNotMatch(analyticsHtml, /\/admin\/api\/analytics/);
+test('analytics dashboard exposes 1/3/7/30/90-day Analytics Engine controls', () => {
+  assert.match(analyticsHtml, /匿名使用统计/);
+  assert.match(analyticsHtml, /data-days="30"/);
+  assert.match(analyticsHtml, /data-days="90"/);
 });

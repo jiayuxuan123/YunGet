@@ -1350,13 +1350,19 @@ class ResolveViewModel(
      * [com.yunget.app.data.network.video.VideoParseException] 并在 message 里说明。
      */
     private suspend fun resolveVideo(link: com.yunget.app.data.network.video.DetectedVideoLink) {
-        val parser = com.yunget.app.data.network.video.VideoParsers.of(link.platform)
-        if (parser == null) {
-            uiState = ResolveUiState.Error("暂不支持 ${link.platform.displayName}")
-            return
-        }
+        val repo = videoParseRepository
         try {
-            val result = parser.parse(link, cookie = "")
+            val result = if (repo != null) {
+                repo.parse(link)
+            } else {
+                val parser = com.yunget.app.data.network.video.VideoParsers.of(link.platform)
+                if (parser == null) {
+                    uiState = ResolveUiState.Error("暂不支持 ${link.platform.displayName}")
+                    return
+                }
+                parser.parse(link, cookie = "")
+            }
+            result.notice.takeIf { it.isNotBlank() }?.let { SnackbarController.show(it) }
             uiState = ResolveUiState.Video(result)
         } catch (e: com.yunget.app.data.network.video.VideoParseException) {
             uiState = ResolveUiState.Error(e.userMessage())

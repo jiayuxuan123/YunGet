@@ -1,0 +1,1147 @@
+package uiapp
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/analytics"
+	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
+	"github.com/jiayuxuan123/yunget-mygo/internal/community"
+	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
+	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
+	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
+	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
+	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+)
+
+const (
+	TabResolve   = 0
+	TabDrive     = 1
+	TabDownload  = 2
+	TabSettings  = 3
+)
+
+const (
+	DlFilterAll    = 0
+	DlFilterActive = 1
+	DlFilterDone   = 2
+	DlFilterIssues = 3
+)
+
+type DriveKind struct {
+	Key                   string
+	DisplayName           string
+	CredentialLabel       string
+	CredentialHint        string
+	SupportsPersonalDrive bool
+	SupportsPasswordLogin bool
+	IsVideoPlatform       bool
+	WebLoginURL           string
+}
+
+var AllDriveKinds = []DriveKind{
+	{Key: "quark", DisplayName: "夸克网盘", CredentialLabel: "Cookie", CredentialHint: "从 pan.quark.cn 请求头复制完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://pan.quark.cn"},
+	{Key: "baidu", DisplayName: "百度网盘", CredentialLabel: "Cookie", CredentialHint: "从 pan.baidu.com 复制含 BDUSS / STOKEN 的 Cookie（默认安全并发 4）", SupportsPersonalDrive: true, WebLoginURL: "https://pan.baidu.com"},
+	{Key: "uc", DisplayName: "UC 网盘", CredentialLabel: "Cookie", CredentialHint: "从 drive.uc.cn 请求头复制完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://drive.uc.cn"},
+	{Key: "xunlei", DisplayName: "迅雷云盘", CredentialLabel: "网页凭据 JSON / AccessToken", CredentialHint: "支持账号密码登录或粘贴 pan.xunlei.com localStorage 凭据 / access_token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pan.xunlei.com"},
+	{Key: "c139", DisplayName: "移动云盘", CredentialLabel: "Cookie", CredentialHint: "从 yun.139.com 复制登录后的完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://yun.139.com"},
+	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码登录或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.123pan.com"},
+	{Key: "pan115", DisplayName: "115 网盘", CredentialLabel: "Cookie", CredentialHint: "从 115.com 复制含 UID / CID / SEID 的 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://115.com"},
+	{Key: "ilanzou", DisplayName: "蓝奏优享", CredentialLabel: "appToken", CredentialHint: "支持账号密码登录或粘贴 appToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.ilanzou.com"},
+	{Key: "guangya", DisplayName: "光鸭网盘", CredentialLabel: "AccessToken", CredentialHint: "支持账号密码/短信直登或粘贴 AccessToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.guangyapan.com"},
+	{Key: "lanzou", DisplayName: "蓝奏云", CredentialLabel: "Cookie", CredentialHint: "支持网页登录、账号密码或粘贴含 phpdisk_info 的 Cookie", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pc.woozooo.com"},
+	{Key: "feijipan", DisplayName: "小飞机网盘", CredentialLabel: "Token", CredentialHint: "支持账号密码直登或粘贴 Token JSON", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.feijipan.com"},
+	{Key: "bilibili", DisplayName: "哔哩哔哩", CredentialLabel: "Cookie", CredentialHint: "从 bilibili.com 复制含 SESSDATA 的 Cookie 解锁高清视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.bilibili.com"},
+	{Key: "xhs", DisplayName: "小红书", CredentialLabel: "Cookie", CredentialHint: "从 xiaohongshu.com 复制含 web_session 的 Cookie 用于图文/视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.xiaohongshu.com"},
+	{Key: "pixiv", DisplayName: "Pixiv", CredentialLabel: "Cookie", CredentialHint: "从 pixiv.net 复制含 PHPSESSID 的 Cookie 解析全量作品", IsVideoPlatform: true, WebLoginURL: "https://www.pixiv.net"},
+	{Key: "github", DisplayName: "GitHub", CredentialLabel: "Personal Access Token", CredentialHint: "可选：填写 ghp_... / github_pat_... 提升 API 限额到 5000 次/小时", WebLoginURL: "https://github.com/settings/tokens"},
+}
+
+type WebDriveMeta struct {
+	ID          string
+	DisplayName string
+	EntryURL    string
+}
+
+var OfficialWebDrives = []WebDriveMeta{
+	{ID: "ctfile", DisplayName: "城通网盘", EntryURL: "https://www.ctfile.com"},
+	{ID: "aliyun", DisplayName: "阿里云盘", EntryURL: "https://www.alipan.com"},
+	{ID: "tianyi", DisplayName: "天翼云盘", EntryURL: "https://cloud.189.cn"},
+	{ID: "weiyun", DisplayName: "腾讯微云", EntryURL: "https://www.weiyun.com/disk"},
+	{ID: "wopan", DisplayName: "联通沃盘", EntryURL: "https://pan.wo.cn"},
+	{ID: "pikpak", DisplayName: "PikPak", EntryURL: "https://mypikpak.com"},
+}
+
+func FindDriveKind(key string) DriveKind {
+	for _, k := range AllDriveKinds {
+		if k.Key == key {
+			return k
+		}
+	}
+	return AllDriveKinds[0]
+}
+
+const sampleMoeJSPlugin = `plugin.defineMeta({
+  id: "parser.custom.demo",
+  name: "示例直链解析器",
+  version: "1.0.0"
+});
+plugin.requires({ permissions: ["crypto", "log", "time"], abiMajor: 1 });
+
+plugin.registerParser({
+  priority: 300,
+  parse(payload) {
+    if (!payload.input.startsWith("custom://")) return null;
+    const raw = payload.input.slice("custom://".length);
+    const sig = host.crypto.sha256(raw).slice(0, 8);
+    host.log.info("插件解析命中：" + raw + " sig=" + sig);
+    return {
+      url: "https://" + raw,
+      fileName: "item_" + sig + ".bin",
+      platform: "direct"
+    };
+  }
+});`
+
+type App struct {
+	mu       sync.Mutex
+	store      *store.Store
+	engine     turbodl.Engine
+	resolver   *parser.Resolver
+	plugins    *plugin.Manager
+	pluginRepo *plugin.Repository
+	analytics  *analytics.Client
+	relaySrv   *relay.Server
+	win        *mygo.Window
+
+	currentTab       int
+	toastText        string
+	toastUntil       time.Time
+	mobileStack      []string
+	mobileRouter     *ui.Router
+	mobileShowPwd    bool
+	onboardingStep   int
+	exportLinkItem   *parser.ResolvedItem
+	pcPushEndpointIn string
+	pcPushTokenIn    string
+	pcPushBusy       bool
+	communityTab     int // 0=应用内社区网页, 1=帖子直览
+	communityWebView *mygo.WebView
+	authBackupInput  string
+	authBackupStatus string
+	editRemarkAccID  string
+	editRemarkInput  string
+	supportTab       int // 0=微信赞赏, 1=支付宝赞赏
+	enginePane       int // 0=内置实现, 1=Gopeed 内核
+
+	// Clipboard banner
+	clipboardCandidate string
+	lastClipboardSeen  string
+
+	// Resolve tab state
+	rawInput       string
+	passcode       string
+	resolveBusy    bool
+	resolveNotice  string
+	resolveErr     string
+	resolvedItems  []parser.ResolvedItem
+	resolvedSource string
+	resolveFilter  string
+	selectedResIDs map[string]bool
+	historyTab     int // 0=最近解析, 1=收藏夹
+
+	// Drive tab state
+	selectedDrive    string
+	selectedWebDrive string
+	driveSearch      string
+	driveFileSearch  string
+	driveBusy        bool
+	driveErr         string
+	driveFiles       []parser.ResolvedItem
+	driveSelectedIDs map[string]bool
+	driveBreadcrumbs []driveCrumb
+	showNewFolder    bool
+	newFolderInput   string
+	showUploadBar    bool
+	uploadPathInput  string
+	showMoveBar      bool
+	moveTargetInput  string
+	renameItemID     string
+	renameInput      string
+
+	// CDP auto web login, password login & SMS login state
+	cdpBusy         bool
+	cdpStatus       string
+	accUserInput    string
+	accPassInput    string
+	accPwdBusy      bool
+	accSmsPhone     string
+	accSmsCode      string
+	accSmsBusy      bool
+	accSmsHint      string
+	accSmsChallenge *parser.SmsChallenge
+	tray            *mygo.Tray
+
+	// Downloads tab state
+	tasks        []store.DownloadRecord
+	speedHistory map[string][]uint64
+	dlFilter     int
+	dlSearch     string
+	prevActive   int
+
+	// Settings input buffers
+	speedLimitInput string
+	proxyInput      string
+	dohInput        string
+	mirrorInput     string
+	sftpUserInput   string
+	sftpPassInput   string
+	sftpKnownInput  string
+	sftpPubInput    string
+	sftpPrivInput   string
+	relayPortInput  string
+	dlDirInput      string
+
+	// moejs plugin editor
+	pluginIDInput     string
+	pluginScriptInput string
+	pluginTestInput   string
+	pluginTestOutput  string
+
+	// Modal dialogs
+	showProviderConcurrency bool
+	accountDialogKey        string
+	accMode                 int // 0=手动凭证, 1=网页登录, 2=账号密码
+	accCredInput            string
+	accNickInput            string
+	accRemarkInput          string
+	accAddAsNew             bool
+	accErr                  string
+
+	showNewDownload bool
+	newDlURL        string
+	newDlName       string
+	newDlSHA        string
+
+	showCommandPalette bool
+	cmdQuery           string
+
+	showLogViewer bool
+	logFilter     string
+
+	showWebDAV     bool
+	webdavURLIn    string
+	webdavUserIn   string
+	webdavPassIn   string
+	webdavStatus   string
+
+	detailTaskID      string
+	removeTaskID      string
+	removeDeleteLocal bool
+
+	// Embedded WebView login, 6 official web drives & in-app image preview
+	webLoginKind    string
+	webLoginHint    string
+	webLoginSession *mygo.Session
+	webLoginView    *mygo.WebView
+	webLoginCancel  func()
+	webDriveViews   map[string]*mygo.WebView
+	previewItem     *parser.ResolvedItem
+	previewImg      ui.ImageSource
+	previewBusy     bool
+	previewErr      string
+
+	shutdownScheduled bool
+	checkingUpdate    bool
+	updateStatus      string
+
+	// Phase 2 modals: bookmarks / announcements / community / plugin market
+	showBookmarks      bool
+	bmCategoryFilter   string
+	bmLinkInput        string
+	bmTitleInput       string
+	bmPwdInput         string
+	bmPinNew           bool
+	showAnnouncements  bool
+	announceBusy       bool
+	announceErr        string
+	announceSource     string
+	announcements      []community.Announcement
+	showCommunity      bool
+	communityBusy      bool
+	communityErr       string
+	communityPosts     []community.Post
+	showPluginMarket   bool
+	marketBusy         bool
+	marketStatus       string
+	marketSrcNameInput string
+	marketSrcURLInput  string
+	marketIndexes      map[string]*plugin.MarketIndex
+
+	// 零轮询剪贴板与系统栏状态去重 + 移动端新增交互状态
+	lastClipCheckAt       time.Time
+	clipWatchOff          func()
+	lastBarStyle          mygo.BarStyle
+	communityURL          string
+	communityFromAnnounce bool
+	communityUnread       int
+	showDevMenu           bool
+	devDiagURLInput       string
+	devDiagStatus         string
+	devDiagResult         string
+	dlMoreMenuOpen        bool
+	dlPageState           mobile.PageState
+	dlDeleteTargetID      string
+	dlDeleteAllOpen       bool
+	dlDeleteLocalFiles    bool
+	dlCollapsedFolders    map[string]bool
+	driveActionSheetKey   string
+	colorPickerOpen       bool
+	colorPickerHexIn      string
+	dynamicColorsCache    map[string]string
+	dynamicColorsFetched  bool
+}
+
+func NewApp() *App {
+	st, err := store.Open("")
+	if err != nil {
+		log.Fatalf("init store: %v", err)
+	}
+	cfg := st.Settings()
+	eng, _ := turbodl.Open(turbodl.EngineOptions{
+		CheckpointDir:         filepath.Join(st.DataDir(), "checkpoints"),
+		MaxActiveTasks:        uint32(cfg.MaxConcurrentTasks),
+		MaxTotalConnections:   policy.MaxDownloadThreads,
+		BufferBudgetBytes:     64 << 20,
+		GlobalSpeedLimitBytes: uint64(cfg.SpeedLimitMBPerSec * 1024 * 1024),
+	})
+	pm := plugin.NewManager()
+	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
+	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
+	anCl := analytics.NewClient(cfg.InstallID, "3.0.0", cfg.AnonymousAnalyticsEnabled)
+	if cfg.AnonymousAnalyticsEnabled {
+		anCl.Track("app_open", nil)
+	}
+
+	speedText := ""
+	if cfg.SpeedLimitMBPerSec > 0 {
+		speedText = fmt.Sprintf("%.1f", cfg.SpeedLimitMBPerSec)
+	}
+
+	a := &App{
+		store:             st,
+		engine:            eng,
+		resolver:          parser.NewResolver(),
+		plugins:           pm,
+		pluginRepo:        prepo,
+		analytics:         anCl,
+		mobileRouter:      ui.NewRouter("/"),
+		selectedResIDs:    map[string]bool{},
+		selectedDrive:     "quark",
+		driveSelectedIDs:  map[string]bool{},
+		marketIndexes:     map[string]*plugin.MarketIndex{},
+		tasks:             st.Tasks(),
+		speedHistory:      map[string][]uint64{},
+		speedLimitInput:   speedText,
+		proxyInput:        cfg.ProxyURL,
+		dohInput:          cfg.DoHURL,
+		mirrorInput:       cfg.GitHubMirrorPrefix,
+		sftpUserInput:     cfg.SFTPUsername,
+		sftpPassInput:     cfg.SFTPPassword,
+		sftpKnownInput:    cfg.SFTPKnownHosts,
+		sftpPubInput:      cfg.SFTPPublicKey,
+		sftpPrivInput:     cfg.SFTPPrivateKey,
+		relayPortInput:    fmt.Sprintf("%d", cfg.RelayPort),
+		dlDirInput:        cfg.DownloadDir,
+		webdavURLIn:       cfg.WebDAVURL,
+		webdavUserIn:      cfg.WebDAVUser,
+		pluginIDInput:     "parser.custom.demo",
+		pluginScriptInput: sampleMoeJSPlugin,
+		pluginTestInput:   "custom://example.com/demo.bin",
+	}
+
+	if runtime.GOOS == "windows" {
+		a.resolver.BrowserExtractor = cdp.ExtractPageHTML
+	}
+	st.AddLog("INFO", "engine", fmt.Sprintf("下载引擎已就绪：%s (native=%v)", eng.BackendName(), eng.NativeLoaded()))
+	a.syncRelayServer(cfg)
+
+	go a.pollLoop()
+	return a
+}
+
+func (a *App) syncRelayServer(cfg store.Settings) {
+	if a.relaySrv != nil {
+		a.relaySrv.Stop()
+		a.relaySrv = nil
+	}
+	if !cfg.RelayEnabled || runtime.GOOS != "windows" {
+		return
+	}
+	a.relaySrv = relay.NewServerWithLAN(cfg.RelayPort, cfg.RelayAllowLan, cfg.RelayToken, func(in relay.IncomingLink) {
+		a.mu.Lock()
+		a.rawInput = in.URL
+		a.currentTab = TabResolve
+		a.setToastLocked("已接收来自「云取链接助手」扩展的链接")
+		a.mu.Unlock()
+		a.store.AddLog("INFO", "relay", "收到扩展推送链接："+in.URL)
+		a.startResolve(in.URL)
+	})
+	_ = a.relaySrv.Start()
+}
+
+func (a *App) invalidate() {
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *App) setToastLocked(msg string) {
+	a.toastText = msg
+	a.toastUntil = time.Now().Add(4 * time.Second)
+}
+
+func (a *App) notify(msg string) {
+	a.mu.Lock()
+	a.setToastLocked(msg)
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *App) pollLoop() {
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	lastBytes := map[uint64]uint64{}
+	lastTick := time.Now()
+	var lastFGUpdate time.Time
+	var fgNotif *mygo.Notification
+	for range ticker.C {
+		events, _ := a.engine.Poll(64)
+		now := time.Now()
+		dt := now.Sub(lastTick).Seconds()
+		if dt < 0.05 {
+			dt = 0.4
+		}
+		lastTick = now
+
+		a.mu.Lock()
+		changed := false
+		for _, ev := range events {
+			for i := range a.tasks {
+				if a.tasks[i].EngineTaskID != ev.Snapshot.TaskID {
+					continue
+				}
+				prev := lastBytes[ev.Snapshot.TaskID]
+				var spd uint64
+				if ev.Snapshot.DownloadedBytes >= prev && ev.Snapshot.State == turbodl.StateTransferring {
+					spd = uint64(float64(ev.Snapshot.DownloadedBytes-prev) / dt)
+				}
+				lastBytes[ev.Snapshot.TaskID] = ev.Snapshot.DownloadedBytes
+				a.tasks[i].SpeedBytesSec = spd
+				a.tasks[i].Downloaded = ev.Snapshot.DownloadedBytes
+				a.tasks[i].ActiveConns = ev.Snapshot.ActiveRequests
+				if ev.Snapshot.TotalBytes > 0 {
+					a.tasks[i].TotalBytes = ev.Snapshot.TotalBytes
+				}
+				prevState := a.tasks[i].State
+				a.tasks[i].State = ev.Snapshot.State
+				if ev.Snapshot.Message != "" {
+					a.tasks[i].ErrorMessage = ev.Snapshot.Message
+				}
+				if a.analytics != nil && prevState != ev.Snapshot.State {
+					engName := "turbodl"
+					if !a.engine.NativeLoaded() {
+						engName = "legacy"
+					}
+					if ev.Snapshot.State == turbodl.StateCompleted {
+						a.analytics.Track("download_completed", map[string]any{"source": a.tasks[i].Platform, "engine": engName})
+					} else if ev.Snapshot.State == turbodl.StateFailed {
+						props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": "network"}
+						if ev.Snapshot.HTTPStatus >= 400 && ev.Snapshot.HTTPStatus <= 699 {
+							props["http_status"] = int(ev.Snapshot.HTTPStatus)
+						}
+						a.analytics.Track("download_failed", props)
+					}
+				}
+				hist := append(a.speedHistory[a.tasks[i].ID], spd)
+				if len(hist) > 60 {
+					hist = hist[len(hist)-60:]
+				}
+				a.speedHistory[a.tasks[i].ID] = hist
+				changed = true
+			}
+		}
+
+		active, _, _, totalSpd := a.activeStatsLocked()
+		cfg := a.store.Settings()
+		if runtime.GOOS == "android" {
+			if active > 0 && time.Since(lastFGUpdate) >= 2*time.Second {
+				lastFGUpdate = now
+				fgNotif = mygo.NewNotification(mygo.NotificationOptions{
+					ID:     "yunget-dl-progress",
+					Title:  fmt.Sprintf("云取正在高速下载（%d 个任务）", active),
+					Body:   fmt.Sprintf("实时总速度 %s", FormatSpeed(totalSpd)),
+					Silent: true,
+				})
+				go func(n *mygo.Notification) { _ = n.Show() }(fgNotif)
+			} else if active == 0 && fgNotif != nil {
+				old := fgNotif
+				fgNotif = nil
+				go old.Close()
+			}
+		}
+		if cfg.PreventSleepWhileDL {
+			platform.SetPreventSleep(active > 0)
+		} else {
+			platform.SetPreventSleep(false)
+		}
+		if a.prevActive > 0 && active == 0 {
+			switch cfg.PostDownloadAction {
+			case store.PostActionOpenFolder:
+				_ = platform.OpenFolder(cfg.DownloadDir)
+				a.setToastLocked("全部下载已完成，已打开下载目录")
+				changed = true
+			case store.PostActionShutdownPC:
+				if err := platform.ScheduleShutdown60s(); err == nil {
+					a.shutdownScheduled = true
+					changed = true
+				}
+			}
+			if cfg.SystemNotifications && mygo.NotificationsSupported() {
+				go func() {
+					_ = mygo.NewNotification(mygo.NotificationOptions{
+						Title: "云取下载完成",
+						Body:  "全部下载任务已完成，可前往下载目录查看。",
+					}).Show()
+				}()
+			}
+		}
+		a.prevActive = active
+
+		if changed {
+			_ = a.store.SaveTasks(a.tasks)
+		}
+		toastExpired := a.toastText != "" && now.After(a.toastUntil)
+		if toastExpired {
+			a.toastText = ""
+			changed = true
+		}
+		a.mu.Unlock()
+		if changed {
+			a.invalidate()
+		}
+	}
+}
+
+// triggerClipboardCheckAsync 异步防抖检测剪贴板：彻底替代原先 1.2s 轮询（消除 Android 主线程 JNI 阻塞与粘贴气泡）。
+func (a *App) triggerClipboardCheckAsync(force bool) {
+	a.mu.Lock()
+	cfg := a.store.Settings()
+	if !cfg.ClipboardMonitor {
+		a.mu.Unlock()
+		return
+	}
+	if !force && time.Since(a.lastClipCheckAt) < 1500*time.Millisecond {
+		a.mu.Unlock()
+		return
+	}
+	a.lastClipCheckAt = time.Now()
+	a.mu.Unlock()
+
+	go func() {
+		clip := strings.TrimSpace(mygo.Clipboard.ReadText())
+		if clip == "" || len(clip) > 2048 {
+			return
+		}
+		a.mu.Lock()
+		if clip == a.lastClipboardSeen {
+			a.mu.Unlock()
+			return
+		}
+		a.lastClipboardSeen = clip
+		parsed := parser.Detect(clip)
+		if parsed != nil && parsed.Kind != parser.KindDirect {
+			a.clipboardCandidate = clip
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+		a.mu.Unlock()
+	}()
+}
+
+// syncMobileSystemBarsLocked 同步根背景色与系统状态栏/导航栏图标深浅色（带去重，避免逐帧发消息）。
+func (a *App) syncMobileSystemBarsLocked(c *ui.Context, bg ui.Color, dark bool) {
+	c.Root().Background(bg)
+	style := mygo.BarStyleDark
+	if dark {
+		style = mygo.BarStyleLight
+	}
+	if a.lastBarStyle != style {
+		a.lastBarStyle = style
+		mygo.SystemBars.SetStyle(style)
+	}
+}
+
+func (a *App) paletteFor(cfg store.Settings, sysDark bool) Palette {
+	dark := sysDark
+	switch cfg.ThemeMode {
+	case store.ThemeDark:
+		dark = true
+	case store.ThemeLight:
+		dark = false
+	}
+	var pal Palette
+	if cfg.UIStyle == "classic" {
+		if dark {
+			pal = ClassicDarkPalette
+		} else {
+			pal = ClassicLightPalette
+		}
+	} else {
+		if dark {
+			pal = DarkPalette
+		} else {
+			pal = LightPalette
+		}
+	}
+	return applyMobileThemeColor(pal, cfg.ThemeColor, dark)
+}
+
+func (a *App) activeStatsLocked() (active int, done int, issues int, totalSpeed uint64) {
+	for _, t := range a.tasks {
+		switch t.State {
+		case turbodl.StateCompleted:
+			done++
+		case turbodl.StatePaused, turbodl.StateFailed, turbodl.StateCancelled:
+			issues++
+		default:
+			active++
+			if t.State == turbodl.StateTransferring {
+				totalSpeed += t.SpeedBytesSec
+			}
+		}
+	}
+	return
+}
+
+func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
+	for i := range a.tasks {
+		if a.tasks[i].ID == id {
+			row := a.tasks[i]
+			_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+			if deleteLocal && row.SavePath != "" {
+				_ = os.Remove(row.SavePath)
+			}
+			a.tasks = append(a.tasks[:i], a.tasks[i+1:]...)
+			_ = a.store.SaveTasks(a.tasks)
+			a.setToastLocked("已删除任务：" + row.FileName)
+			return
+		}
+	}
+}
+
+func (a *App) removeAllTasksLocked(deleteLocal bool) {
+	n := len(a.tasks)
+	for _, row := range a.tasks {
+		_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+		if deleteLocal && row.State == turbodl.StateCompleted && row.SavePath != "" {
+			_ = os.Remove(row.SavePath)
+		}
+	}
+	a.tasks = nil
+	_ = a.store.SaveTasks(a.tasks)
+	a.setToastLocked(fmt.Sprintf("已清空全部 %d 个任务", n))
+}
+
+func vibrancyFor(cfg store.Settings) mygo.Vibrancy {
+	if cfg.LiquidGlassEnabled {
+		return mygo.VibrancyAcrylic
+	}
+	return mygo.VibrancyNone
+}
+
+func (a *App) view(c *ui.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	cfg := a.store.Settings()
+	p := a.paletteFor(cfg, c.Theme().Dark)
+	p.ApplyTo(c)
+	vibrant := c.Vibrancy() && cfg.LiquidGlassEnabled
+	if vibrant {
+		c.Root().Background(ui.Transparent)
+	}
+
+	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..4 / Ctrl+N / Esc
+	if c.Shortcut(ui.Ctrl, ui.KeyK) {
+		a.showCommandPalette = !a.showCommandPalette
+		a.cmdQuery = ""
+	}
+	if c.Shortcut(ui.Ctrl, ui.Key1) {
+		a.currentTab = TabResolve
+	}
+	if c.Shortcut(ui.Ctrl, ui.Key2) {
+		a.currentTab = TabDrive
+	}
+	if c.Shortcut(ui.Ctrl, ui.Key3) {
+		a.currentTab = TabDownload
+	}
+	if c.Shortcut(ui.Ctrl, ui.Key4) {
+		a.currentTab = TabSettings
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyN) {
+		a.showNewDownload = true
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		if a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()) {
+			a.popMobilePage()
+		}
+		a.showCommandPalette = false
+		a.showProviderConcurrency = false
+		a.accountDialogKey = ""
+		a.showNewDownload = false
+		a.showLogViewer = false
+		a.showWebDAV = false
+		a.detailTaskID = ""
+		a.removeTaskID = ""
+	}
+
+	activeCount, _, _, totalSpeed := a.activeStatsLocked()
+	vw, _ := c.Size()
+
+	// Android 真机或移动端窄视口：1:1 渲染原版 Android 2.7.39+ Material 3 专属移动界面，与 Windows 桌面界面完全解耦
+	if runtime.GOOS == "android" || vw < 680 {
+		a.renderMobileShell(c, p, cfg, p.Dark, activeCount)
+		return
+	}
+
+	useRail := vw >= 720
+
+	root := ui.Box(c).Fill()
+	if !vibrant {
+		root.Background(p.Background)
+	}
+	root.Children(func() {
+		if useRail {
+			ui.Row(c).Fill().Children(func() {
+				a.renderNavRail(c, p, cfg.LiquidGlassEnabled, vibrant, activeCount, totalSpeed)
+				ui.Box(c).Width(1).FillHeight().Background(p.OutlineVariant)
+				pane := ui.Column(c).Grow(1).FillHeight()
+				if vibrant {
+					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: 214})
+				}
+				pane.Children(func() {
+					a.renderClipboardBanner(c, p)
+					ui.Box(c).Grow(1).FillWidth().Children(func() {
+						a.renderTabBody(c, p, cfg)
+					})
+				})
+			})
+		} else {
+			ui.Column(c).Fill().Children(func() {
+				a.renderClipboardBanner(c, p)
+				ui.Box(c).Grow(1).FillWidth().Padding(0, 0, 72, 0).Children(func() {
+					a.renderTabBody(c, p, cfg)
+				})
+			})
+			a.renderBottomBar(c, p, cfg.LiquidGlassEnabled, activeCount)
+		}
+
+		// Toast Snackbar（液态玻璃开启时采用真 GPU 着色器透镜折射）
+		if a.toastText != "" {
+			toast := ui.Box(c).Absolute().Bottom(20).Right(24).Padding(10, 16).Radius(16)
+			if cfg.LiquidGlassEnabled {
+				toast.Material(glass.Glass{Interactive: true}).Border(1, p.OutlineVariant).Children(func() {
+					ui.Text(c, a.toastText).FontSize(12).Bold().TextColor(p.OnSurface)
+				})
+			} else {
+				toast.Background(p.OnSurface).Children(func() {
+					ui.Text(c, a.toastText).FontSize(12).TextColor(p.Surface)
+				})
+			}
+		}
+
+		// 全部原版弹窗覆盖层
+		a.renderModals(c, p, cfg)
+	})
+}
+
+func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, activeCount int, totalSpeed uint64) {
+	rail := ui.Column(c).Width(84).FillHeight().Padding(12, 8).Gap(8).AlignItems(ui.Center)
+	if vibrant {
+		// Windows 11 原生 Acrylic 穿透侧边栏（与 MyGo 官方 Vibrancy 示例 1:1 一致）
+	} else if useGlass {
+		rail.Material(glass.Glass{Clarity: 0.72, Interactive: true})
+	} else {
+		rail.Background(p.Surface)
+	}
+	rail.Children(func() {
+		// 原版 Header：云取 + Windows
+		ui.Column(c).Padding(6, 0, 10, 0).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "云取").FontSize(16).Bold().TextColor(p.Primary)
+			osTag := "Windows"
+			if runtime.GOOS == "android" {
+				osTag = "Android"
+			}
+			ui.Text(c, osTag).FontSize(11).TextColor(p.OnSurfaceVariant)
+		})
+
+		tabs := []struct {
+			id    int
+			title string
+			icon  *ui.SVG
+		}{
+			{TabResolve, "解析", IconLink},
+			{TabDrive, "网盘", IconCloud},
+			{TabDownload, "下载", IconDownload},
+			{TabSettings, "设置", IconSettings},
+		}
+		for _, tb := range tabs {
+			selected := a.currentTab == tb.id
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("rail-%d", tb.id))).Width(68).Padding(4).Radius(12).Children(func() {
+				ui.Column(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					pill := ui.Row(c).Width(56).Height(32).Center().Gap(3).Radius(16)
+					if selected {
+						pill.Background(p.PrimaryContainer)
+					}
+					pill.Children(func() {
+						ic := ui.Icon(c, tb.icon).Size(20, 20)
+						if selected {
+							ic.TextColor(p.Primary)
+						} else {
+							ic.TextColor(p.OnSurfaceVariant)
+						}
+						if tb.id == TabDownload && activeCount > 0 {
+							ui.Box(c).Padding(1, 5).Radius(8).Background(p.Error).Children(func() {
+								ui.Textf(c, "%d", activeCount).FontSize(10).Bold().TextColor(p.OnPrimary)
+							})
+						}
+					})
+					lbl := ui.Text(c, tb.title).FontSize(12)
+					if selected {
+						lbl.Bold().TextColor(p.Primary)
+					} else {
+						lbl.TextColor(p.OnSurfaceVariant)
+					}
+				})
+			})
+			if btn.Clicked() {
+				a.currentTab = tb.id
+			}
+		}
+
+		ui.Box(c).Grow(1)
+
+		// 底部 Ctrl+K 按钮与活跃速度（1:1 复刻 DesktopNavRail）
+		if OutlinedBtn(c.Key("rail-cmdk"), p, "Ctrl+K").Padding(5, 10).Clicked() {
+			a.showCommandPalette = true
+			a.cmdQuery = ""
+		}
+		if activeCount > 0 {
+			ui.Column(c).Padding(4, 0, 4, 0).Gap(2).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(11).Bold().TextColor(p.Primary)
+				ui.Textf(c, "%d 个活跃", activeCount).FontSize(10).TextColor(p.OnSurfaceVariant)
+			})
+		}
+	})
+}
+
+func (a *App) renderBottomBar(c *ui.Context, p Palette, useGlass bool, activeCount int) {
+	bar := ui.Row(c).Absolute().Bottom(0).Left(0).Right(0).Padding(8, 10).Gap(6).Border(1, p.OutlineVariant)
+	if useGlass {
+		bar.Material(glass.Glass{})
+	} else {
+		bar.Background(p.Surface)
+	}
+	bar.Children(func() {
+		tabs := []struct {
+			id    int
+			title string
+			icon  *ui.SVG
+		}{
+			{TabResolve, "解析", IconLink},
+			{TabDrive, "网盘", IconCloud},
+			{TabDownload, "下载", IconDownload},
+			{TabSettings, "设置", IconSettings},
+		}
+		for _, tb := range tabs {
+			selected := a.currentTab == tb.id
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("bbar-%d", tb.id))).Grow(1).Padding(4).Radius(14).Children(func() {
+				ui.Column(c).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
+					pill := ui.Row(c).Width(48).Height(28).Center().Gap(2).Radius(14)
+					if selected {
+						pill.Background(p.PrimaryContainer)
+					}
+					pill.Children(func() {
+						ic := ui.Icon(c, tb.icon).Size(18, 18)
+						if selected {
+							ic.TextColor(p.Primary)
+						} else {
+							ic.TextColor(p.OnSurfaceVariant)
+						}
+					})
+					lbl := tb.title
+					if tb.id == TabDownload && activeCount > 0 {
+						lbl = fmt.Sprintf("下载(%d)", activeCount)
+					}
+					t := ui.Text(c, lbl).FontSize(11)
+					if selected {
+						t.Bold().TextColor(p.Primary)
+					} else {
+						t.TextColor(p.OnSurfaceVariant)
+					}
+				})
+			})
+			if btn.Clicked() {
+				a.currentTab = tb.id
+			}
+		}
+	})
+}
+
+func (a *App) renderClipboardBanner(c *ui.Context, p Palette) {
+	if a.clipboardCandidate == "" {
+		return
+	}
+	preview := strings.ReplaceAll(a.clipboardCandidate, "\n", " ")
+	if len(preview) > 96 {
+		preview = preview[:96] + "…"
+	}
+	ui.Row(c).FillWidth().Padding(8, 16).Gap(10).Background(p.SecondaryContainer).AlignItems(ui.Center).Children(func() {
+		DesktopPill(c, p, "剪贴板检测")
+		ui.Text(c, preview).FontSize(12).TextColor(p.OnSecondaryContainer).Grow(1)
+		if TonalButton(c.Key("clip-go"), p, "一键解析").Clicked() {
+			clip := a.clipboardCandidate
+			a.clipboardCandidate = ""
+			a.rawInput = clip
+			a.currentTab = TabResolve
+			a.startResolveLocked(clip)
+		}
+		if ui.Button(c.Key("clip-ign"), "忽略").Clicked() {
+			a.clipboardCandidate = ""
+		}
+	})
+}
+
+func (a *App) renderTabBody(c *ui.Context, p Palette, cfg store.Settings) {
+	switch a.currentTab {
+	case TabResolve:
+		a.renderResolveTab(c, p, cfg)
+	case TabDrive:
+		a.renderDriveTab(c, p, cfg)
+	case TabDownload:
+		a.renderDownloadsTab(c, p, cfg)
+	case TabSettings:
+		a.renderSettingsTab(c, p, cfg)
+	}
+}
+
+func (a *App) capabilitiesMap() map[string]bool {
+	out := map[string]bool{}
+	raw := a.engine.Capabilities()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err == nil {
+		for k, v := range m {
+			if b, ok := v.(bool); ok {
+				out[k] = b
+			}
+		}
+	}
+	return out
+}
+
+func (a *App) handleDroppedFiles(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, p := range paths {
+		low := strings.ToLower(p)
+		switch {
+		case strings.HasSuffix(low, ".torrent"):
+			a.enqueueItemLocked(parser.ResolvedItem{
+				ID:       p,
+				Name:     filepath.Base(p),
+				URL:      p,
+				Platform: "magnet",
+			})
+			a.currentTab = TabDownload
+			a.dlFilter = DlFilterActive
+		case strings.HasSuffix(low, ".txt") || strings.HasSuffix(low, ".url"):
+			if b, err := os.ReadFile(p); err == nil {
+				text := strings.TrimSpace(string(b))
+				if text != "" {
+					a.rawInput = text
+					a.currentTab = TabResolve
+					a.startResolveLocked(text)
+				}
+			}
+		default:
+			a.setToastLocked("已拖入文件：" + filepath.Base(p) + "（支持 .torrent / .txt 链接文件）")
+		}
+	}
+	a.invalidate()
+}
+
+func Run() {
+	app := NewApp()
+	cfg := app.store.Settings()
+	mygo.KeepState(&app.currentTab)
+	mygo.App.OnOpenURL(func(rawURL string) {
+		incoming := strings.TrimSpace(rawURL)
+		if incoming == "" {
+			return
+		}
+		incoming = strings.TrimPrefix(incoming, "yunget://resolve?url=")
+		app.mu.Lock()
+		app.rawInput = incoming
+		app.currentTab = TabResolve
+		app.setToastLocked("已接收外部分享 / 扫码链接，正在解析…")
+		app.startResolveLocked(incoming)
+		if runtime.GOOS == "android" {
+			app.pushMobilePage("resolve_result")
+		}
+		app.mu.Unlock()
+		app.invalidate()
+	})
+	mygo.App.WhenReady(func() {
+		initVib := vibrancyFor(cfg)
+		if runtime.GOOS == "windows" && initVib == mygo.VibrancyNone {
+			// Windows 仅允许对创建时启用材质的窗口动态 SetVibrancy，先申请 Acrylic 再按需即时关闭
+			initVib = mygo.VibrancyAcrylic
+		}
+		app.win = mygo.NewWindow(mygo.WindowOptions{
+			Title:    "YunGet",
+			Width:    cfg.WindowWidth,
+			Height:   cfg.WindowHeight,
+			Vibrancy: initVib,
+			Content:  ui.View(app.view),
+		})
+		if !cfg.LiquidGlassEnabled && runtime.GOOS == "windows" {
+			app.win.SetVibrancy(mygo.VibrancyNone)
+		}
+		if runtime.GOOS == "windows" {
+			app.clipWatchOff = mygo.Clipboard.OnChanged(func() {
+				app.triggerClipboardCheckAsync(true)
+			})
+		} else if runtime.GOOS == "android" {
+			mygo.App.OnDidBecomeActive(func() {
+				app.triggerClipboardCheckAsync(false)
+			})
+			go app.refreshAndroidDynamicColors()
+		}
+		app.win.OnFileDrop(func(ev *mygo.FileDropEvent) {
+			if ev != nil && len(ev.Paths) > 0 {
+				app.handleDroppedFiles(ev.Paths)
+			}
+		})
+		if runtime.GOOS == "windows" {
+			var iconBytes []byte
+			if exe, err := os.Executable(); err == nil {
+				for _, cand := range []string{
+					filepath.Join(filepath.Dir(exe), "resources", "icon.png"),
+					filepath.Join("resources", "icon.png"),
+				} {
+					if b, err := os.ReadFile(cand); err == nil && len(b) > 0 {
+						iconBytes = b
+						break
+					}
+				}
+			}
+			trayMenu := mygo.NewMenu([]*mygo.MenuItem{
+				{
+					Label: "显示云取主窗口",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						if app.win != nil {
+							app.win.Show()
+							app.win.Focus()
+						}
+					},
+				},
+				mygo.Separator(),
+				{
+					Label: "全部继续下载",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						app.mu.Lock()
+						app.resumeAllLocked()
+						app.mu.Unlock()
+						app.invalidate()
+					},
+				},
+				{
+					Label: "全部暂停下载",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						app.mu.Lock()
+						app.pauseAllLocked()
+						app.mu.Unlock()
+						app.invalidate()
+					},
+				},
+				{
+					Label: "打开下载目录",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						_ = platform.OpenFolder(app.store.Settings().DownloadDir)
+					},
+				},
+				mygo.Separator(),
+				{
+					Label: "退出云取",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						mygo.App.Quit()
+					},
+				},
+			})
+			if tr, err := mygo.NewTray(mygo.TrayOptions{
+				ID:      "yunget-tray",
+				ToolTip: "云取 YunGet",
+				Icon:    iconBytes,
+				Menu:    trayMenu,
+			}); err == nil {
+				app.tray = tr
+			}
+		}
+	})
+	defer func() {
+		if app.clipWatchOff != nil {
+			app.clipWatchOff()
+		}
+		platform.SetPreventSleep(false)
+		if app.relaySrv != nil {
+			app.relaySrv.Stop()
+		}
+		if app.engine != nil {
+			_ = app.engine.Close()
+		}
+		app.mu.Lock()
+		app.closeInAppWebLoginLocked()
+		if app.communityWebView != nil {
+			app.communityWebView.Destroy()
+			app.communityWebView = nil
+		}
+		for _, wv := range app.webDriveViews {
+			if wv != nil {
+				wv.Destroy()
+			}
+		}
+		app.mu.Unlock()
+	}()
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
