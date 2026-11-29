@@ -1,8 +1,8 @@
 ﻿param(
     [switch]$SkipWindows,
-    [switch]$SkipFrontend,
+    [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
-    [string]$Version = "2.7.49",
+    [string]$Version = "2.7.50",
     [string[]]$AndroidAbis = @("arm64-v8a", "armeabi-v7a", "x86_64"),
     [string]$GoExe = "D:\env\go1.27.4\bin\go.exe",
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
@@ -15,8 +15,8 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-if (-not $SkipFrontend) {
-    Write-Host "==> [0/5] Building Astryx React frontend (frontend/dist)..."
+if ($IncludeFrontend) {
+    Write-Host "==> [0/5] Building optional Astryx React frontend (frontend/dist)..."
     $feDir = Join-Path $Root "frontend"
     if (-not (Test-Path (Join-Path $feDir "node_modules"))) {
         throw "Missing frontend/node_modules. Run npm install in frontend/ first."
@@ -36,7 +36,7 @@ $env:CGO_ENABLED = "0"
 if ($LASTEXITCODE -ne 0) { throw "go test failed" }
 
 if (-not $SkipWindows) {
-    Write-Host "==> [2/5] Building Windows x64 binary (Astryx + MyGo + TurboDL), portable zip & NSIS installer..."
+    Write-Host "==> [2/5] Building Windows x64 binary (MyGo Native UI + TurboDL), portable zip & NSIS installer..."
     $winOut = Join-Path $Root "build\windows-x64"
     New-Item -ItemType Directory -Force -Path $winOut | Out-Null
 

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -34,12 +36,27 @@ type cHeader struct {
 	Value *byte
 }
 
+type cNetworkOptions struct {
+	StructSize    uint32
+	ABIVersion    uint32
+	Username      *byte
+	Password      *byte
+	Proxy         *byte
+	CABundle      *byte
+	SSHKnownHosts *byte
+	SSHPublicKey  *byte
+	SSHPrivateKey *byte
+	DoHURL        *byte
+	HTTPVersion   uint32
+	Reserved      uint32
+}
+
 type cTransferPolicy struct {
-	StructSize           uint32
-	ABIVersion           uint32
-	RetryCount           uint32
+	StructSize            uint32
+	ABIVersion            uint32
+	RetryCount            uint32
 	MaxConnectionsPerHost uint32
-	CooldownGroup        *byte
+	CooldownGroup         *byte
 }
 
 type cTaskOptions struct {
@@ -55,7 +72,7 @@ type cTaskOptions struct {
 	RequestWindowBytes   uint64
 	ConnectTimeoutMs     uint32
 	ReadTimeoutMs        uint32
-	Network              uintptr
+	Network              *cNetworkOptions
 	Policy               *cTransferPolicy
 	Slice                uintptr
 	MaximumResponseBytes uint64
@@ -145,6 +162,7 @@ type windowsNativeEngine struct {
 	setLimit      *syscall.Proc
 	taskSubmit    *syscall.Proc
 	taskControl   *syscall.Proc
+	taskForget    *syscall.Proc
 	taskQuery     *syscall.Proc
 	taskReplace   *syscall.Proc
 	torrentSubmit *syscall.Proc
@@ -254,6 +272,7 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		return nil, err
 	}
 	e.caps, _ = find("td_engine_capabilities")
+	e.taskForget, _ = find("td_task_forget")
 	e.taskReplace, _ = find("td_task_replace_source")
 	e.torrentSubmit, _ = find("td_torrent_submit")
 	e.mediaSubmit, _ = find("td_media_submit")
@@ -264,8 +283,14 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	if opts.MaxActiveTasks == 0 {
 		opts.MaxActiveTasks = 4
 	}
+	if opts.MaxActiveTasks > 64 {
+		opts.MaxActiveTasks = 64
+	}
 	if opts.MaxTotalConnections == 0 {
 		opts.MaxTotalConnections = 512
+	}
+	if opts.MaxTotalConnections > 4096 {
+		opts.MaxTotalConnections = 4096
 	}
 	if opts.BufferBudgetBytes == 0 {
 		opts.BufferBudgetBytes = 64 << 20
@@ -277,6 +302,10 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		cpBytes = append([]byte(opts.CheckpointDir), 0)
 		cpPtr = &cpBytes[0]
 	}
+	var flags uint32
+	if opts.AllowLoopback {
+		flags = 1 // TD_TEST_ALLOW_LOOPBACK
+	}
 
 	cOpts := cEngineOptions{
 		StructSize:            uint32(unsafe.Sizeof(cEngineOptions{})),
@@ -285,10 +314,13 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		MaxActiveTasks:        opts.MaxActiveTasks,
 		MaxTotalConnections:   opts.MaxTotalConnections,
 		BufferBudgetBytes:     opts.BufferBudgetBytes,
+		Flags:                 flags,
 		GlobalSpeedLimitBytes: opts.GlobalSpeedLimitBytes,
 	}
 	var handle uintptr
 	rc, _, _ := e.create.Call(uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&handle)))
+	runtime.KeepAlive(cpBytes)
+	runtime.KeepAlive(&cOpts)
 	if int32(rc) != ResultOK || handle == 0 {
 		_ = dll.Release()
 		return nil, fmt.Errorf("td_engine_create failed: rc=%d", int32(rc))
@@ -314,21 +346,78 @@ func (e *windowsNativeEngine) Capabilities() string {
 	return readCStringPtr(ptr, 8192)
 }
 
-func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint64, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handle == 0 {
-		return 0, errors.New("engine closed")
+func normalizeWindowBytes(w uint64) uint64 {
+	const (
+		minWindow     = 8192
+		defaultWindow = 4 << 20 // 4 MiB
+		maxWindow     = 67108864
+	)
+	if w == 0 {
+		return defaultWindow
 	}
+	if w < minWindow {
+		return minWindow
+	}
+	if w > maxWindow {
+		return maxWindow
+	}
+	return w
+}
+
+func normalizeTimeoutMs(v uint32) uint32 {
+	if v == 0 {
+		return 0
+	}
+	if v < 1000 {
+		return v * 1000
+	}
+	return v
+}
+
+func normalizeConnections(n, def uint32) uint32 {
+	if n == 0 {
+		n = def
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > 512 {
+		n = 512
+	}
+	return n
+}
+
+func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][]byte, []cHeader, *cNetworkOptions, *cTransferPolicy) {
 	urlB := cstr(opts.URL)
 	dstB := cstr(opts.Destination)
 	keyB := cstr(opts.StableKey)
+	keepAlive := [][]byte{urlB, dstB, keyB}
 
-	var keepAlive [][]byte
-	keepAlive = append(keepAlive, urlB, dstB, keyB)
+	var shaPtr *byte
+	if sha := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256)); len(sha) == 64 {
+		validHex := true
+		for i := 0; i < len(sha); i++ {
+			ch := sha[i]
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+				validHex = false
+				break
+			}
+		}
+		if validHex {
+			shaB := cstr(sha)
+			keepAlive = append(keepAlive, shaB)
+			shaPtr = &shaB[0]
+		}
+	}
 
 	var headers []cHeader
 	for k, v := range opts.Headers {
+		if len(headers) >= 64 {
+			break
+		}
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
 		kb := cstr(k)
 		vb := cstr(v)
 		keepAlive = append(keepAlive, kb, vb)
@@ -337,6 +426,39 @@ func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint6
 	var hdrPtr *cHeader
 	if len(headers) > 0 {
 		hdrPtr = &headers[0]
+	}
+
+	conns := normalizeConnections(opts.Connections, defaultConns)
+
+	var netOpts *cNetworkOptions
+	if opts.ProxyURL != "" || opts.DoHURL != "" || opts.HTTPVersion > 0 ||
+		opts.SFTPUsername != "" || opts.SFTPPassword != "" ||
+		opts.SFTPKnownHosts != "" || opts.SFTPPublicKey != "" || opts.SFTPPrivateKey != "" {
+		optPtr := func(s string) *byte {
+			if strings.TrimSpace(s) == "" {
+				return nil
+			}
+			b := cstr(strings.TrimSpace(s))
+			keepAlive = append(keepAlive, b)
+			return &b[0]
+		}
+		httpVer := opts.HTTPVersion
+		if httpVer > 3 {
+			httpVer = 0
+		}
+		n := cNetworkOptions{
+			StructSize:    uint32(unsafe.Sizeof(cNetworkOptions{})),
+			ABIVersion:    ABIVersion,
+			Username:      optPtr(opts.SFTPUsername),
+			Password:      optPtr(opts.SFTPPassword),
+			Proxy:         optPtr(opts.ProxyURL),
+			SSHKnownHosts: optPtr(opts.SFTPKnownHosts),
+			SSHPublicKey:  optPtr(opts.SFTPPublicKey),
+			SSHPrivateKey: optPtr(opts.SFTPPrivateKey),
+			DoHURL:        optPtr(opts.DoHURL),
+			HTTPVersion:   httpVer,
+		}
+		netOpts = &n
 	}
 
 	var pol *cTransferPolicy
@@ -351,36 +473,52 @@ func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint6
 		if retry == 0 {
 			retry = 3
 		}
+		if retry > 50 {
+			retry = 50
+		}
 		p := cTransferPolicy{
 			StructSize:            uint32(unsafe.Sizeof(cTransferPolicy{})),
 			ABIVersion:            ABIVersion,
 			RetryCount:            retry,
-			MaxConnectionsPerHost: opts.Connections,
+			MaxConnectionsPerHost: conns,
 			CooldownGroup:         cgPtr,
 		}
 		pol = &p
 	}
 
-	conns := opts.Connections
-	if conns == 0 {
-		conns = 16
-	}
 	cOpts := cTaskOptions{
-		StructSize:       uint32(unsafe.Sizeof(cTaskOptions{})),
-		ABIVersion:       ABIVersion,
-		URL:              &urlB[0],
-		Destination:      &dstB[0],
-		StableKey:        &keyB[0],
-		Headers:          hdrPtr,
-		HeaderCount:      uint32(len(headers)),
-		Connections:      conns,
-		ConnectTimeoutMs: opts.ConnectTimeout,
-		ReadTimeoutMs:    opts.ReadTimeout,
-		Policy:           pol,
+		StructSize:         uint32(unsafe.Sizeof(cTaskOptions{})),
+		ABIVersion:         ABIVersion,
+		URL:                &urlB[0],
+		Destination:        &dstB[0],
+		StableKey:          &keyB[0],
+		ExpectedSHA256:     shaPtr,
+		Headers:            hdrPtr,
+		HeaderCount:        uint32(len(headers)),
+		Connections:        conns,
+		RequestWindowBytes: normalizeWindowBytes(opts.RequestWindowBytes),
+		ConnectTimeoutMs:   normalizeTimeoutMs(opts.ConnectTimeout),
+		ReadTimeoutMs:      normalizeTimeoutMs(opts.ReadTimeout),
+		Network:            netOpts,
+		Policy:             pol,
 	}
+	return cOpts, keepAlive, headers, netOpts, pol
+}
+
+func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return 0, errors.New("engine closed")
+	}
+	cOpts, keepAlive, headers, netOpts, pol := buildCTaskOptions(opts, 16)
 	var taskID uint64
 	rc, _, _ := e.taskSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&taskID)))
-	_ = keepAlive
+	runtime.KeepAlive(keepAlive)
+	runtime.KeepAlive(headers)
+	runtime.KeepAlive(netOpts)
+	runtime.KeepAlive(pol)
+	runtime.KeepAlive(&cOpts)
 	if int32(rc) != ResultOK {
 		return 0, fmt.Errorf("td_task_submit failed: rc=%d", int32(rc))
 	}
@@ -396,37 +534,15 @@ func (e *windowsNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, p
 	if e.mediaSubmit == nil {
 		return 0, errors.New("td_media_submit unavailable in loaded DLL")
 	}
-	urlB := cstr(opts.URL)
-	dstB := cstr(opts.Destination)
-	keyB := cstr(opts.StableKey)
-	keepAlive := [][]byte{urlB, dstB, keyB}
-	var headers []cHeader
-	for k, v := range opts.Headers {
-		kb := cstr(k)
-		vb := cstr(v)
-		keepAlive = append(keepAlive, kb, vb)
-		headers = append(headers, cHeader{Name: &kb[0], Value: &vb[0]})
-	}
-	var hdrPtr *cHeader
-	if len(headers) > 0 {
-		hdrPtr = &headers[0]
-	}
-	conns := opts.Connections
-	if conns == 0 {
-		conns = 8
-	}
-	cTransfer := cTaskOptions{
-		StructSize:  uint32(unsafe.Sizeof(cTaskOptions{})),
-		ABIVersion:  ABIVersion,
-		URL:         &urlB[0],
-		Destination: &dstB[0],
-		StableKey:   &keyB[0],
-		Headers:     hdrPtr,
-		HeaderCount: uint32(len(headers)),
-		Connections: conns,
-	}
+	cTransfer, keepAlive, headers, netOpts, pol := buildCTaskOptions(opts, 8)
 	if parallelSegments == 0 {
 		parallelSegments = 4
+	}
+	if parallelSegments > 16 {
+		parallelSegments = 16
+	}
+	if protocol > MediaDASH {
+		protocol = MediaAuto
 	}
 	cMedia := cMediaOptions{
 		StructSize:       uint32(unsafe.Sizeof(cMediaOptions{})),
@@ -437,7 +553,12 @@ func (e *windowsNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, p
 	}
 	var taskID uint64
 	rc, _, _ := e.mediaSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cMedia)), uintptr(unsafe.Pointer(&taskID)))
-	_ = keepAlive
+	runtime.KeepAlive(keepAlive)
+	runtime.KeepAlive(headers)
+	runtime.KeepAlive(netOpts)
+	runtime.KeepAlive(pol)
+	runtime.KeepAlive(&cTransfer)
+	runtime.KeepAlive(&cMedia)
 	if int32(rc) != ResultOK {
 		return 0, fmt.Errorf("td_media_submit failed: rc=%d", int32(rc))
 	}
@@ -453,6 +574,12 @@ func (e *windowsNativeEngine) SubmitTorrent(_ context.Context, torrentOrMagnet, 
 	if e.torrentSubmit == nil {
 		return 0, errors.New("td_torrent_submit unavailable in loaded DLL")
 	}
+	if peerLimit == 0 {
+		peerLimit = 64
+	}
+	if peerLimit > 256 {
+		peerLimit = 256
+	}
 	uriB := cstr(torrentOrMagnet)
 	dirB := cstr(destDir)
 	keyB := cstr(stableKey)
@@ -466,9 +593,10 @@ func (e *windowsNativeEngine) SubmitTorrent(_ context.Context, torrentOrMagnet, 
 	}
 	var taskID uint64
 	rc, _, _ := e.torrentSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cTor)), uintptr(unsafe.Pointer(&taskID)))
-	_ = uriB
-	_ = dirB
-	_ = keyB
+	runtime.KeepAlive(uriB)
+	runtime.KeepAlive(dirB)
+	runtime.KeepAlive(keyB)
+	runtime.KeepAlive(&cTor)
 	if int32(rc) != ResultOK {
 		return 0, fmt.Errorf("td_torrent_submit failed: rc=%d", int32(rc))
 	}
@@ -488,6 +616,12 @@ func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, header
 	keepAlive := [][]byte{urlB}
 	var cHdrs []cHeader
 	for k, v := range headers {
+		if len(cHdrs) >= 64 {
+			break
+		}
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
 		kb := cstr(k)
 		vb := cstr(v)
 		keepAlive = append(keepAlive, kb, vb)
@@ -505,7 +639,9 @@ func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, header
 		HeaderCount: uint32(len(cHdrs)),
 	}
 	rc, _, _ := e.taskReplace.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&cSrc)))
-	_ = keepAlive
+	runtime.KeepAlive(keepAlive)
+	runtime.KeepAlive(cHdrs)
+	runtime.KeepAlive(&cSrc)
 	if int32(rc) != ResultOK {
 		return fmt.Errorf("td_task_replace_source failed: rc=%d", int32(rc))
 	}
@@ -521,6 +657,19 @@ func (e *windowsNativeEngine) Control(taskID uint64, command uint32) error {
 	rc, _, _ := e.taskControl.Call(e.handle, uintptr(taskID), uintptr(command))
 	if int32(rc) != ResultOK {
 		return fmt.Errorf("td_task_control(%d) failed: rc=%d", command, int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) Forget(taskID uint64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.taskForget == nil || taskID == 0 {
+		return nil
+	}
+	rc, _, _ := e.taskForget.Call(e.handle, uintptr(taskID))
+	if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
+		return fmt.Errorf("td_task_forget failed: rc=%d", int32(rc))
 	}
 	return nil
 }

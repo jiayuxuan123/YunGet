@@ -18,11 +18,45 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
 
+func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expectedSHA, cooldownGroup string, headers map[string]string, conns int) turbodl.TaskOptions {
+	retry := uint32(cfg.RetryCount)
+	if retry == 0 {
+		retry = 3
+	}
+	connMs := uint32(cfg.ConnectTimeoutSec) * 1000
+	readMs := uint32(cfg.ReadTimeoutSec) * 1000
+	return turbodl.TaskOptions{
+		URL:                urlStr,
+		Destination:        dst,
+		StableKey:          stableKey,
+		ExpectedSHA256:     strings.TrimSpace(expectedSHA),
+		Headers:            headers,
+		Connections:        uint32(conns),
+		RequestWindowBytes: 4 << 20,
+		CooldownGroup:      cooldownGroup,
+		RetryCount:         retry,
+		ConnectTimeout:     connMs,
+		ReadTimeout:        readMs,
+		ProxyURL:           cfg.ProxyURL,
+		DoHURL:             cfg.DoHURL,
+		HTTPVersion:        uint32(cfg.HTTPPolicy),
+		SFTPUsername:       cfg.SFTPUsername,
+		SFTPPassword:       cfg.SFTPPassword,
+		SFTPKnownHosts:     cfg.SFTPKnownHosts,
+		SFTPPublicKey:      cfg.SFTPPublicKey,
+		SFTPPrivateKey:     cfg.SFTPPrivateKey,
+	}
+}
+
 func (a *App) enqueueItemLocked(item parser.ResolvedItem) {
+	a.enqueueItemWithSHALocked(item, "")
+}
+
+func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA string) {
 	if strings.TrimSpace(item.URL) == "" && item.Platform != "" && item.ID != "" {
 		// 个人网盘或分享条目尚未换取直链：异步实时换取直链后再提交 TurboDL
 		a.setToastLocked("正在为「" + item.Name + "」获取高速直链…")
-		go func(it parser.ResolvedItem) {
+		go func(it parser.ResolvedItem, sha string) {
 			_, sec, _ := a.store.AccountSecret(it.Platform)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -41,8 +75,8 @@ func (a *App) enqueueItemLocked(item parser.ResolvedItem) {
 			if len(hdrs) > 0 {
 				it.Headers = hdrs
 			}
-			a.enqueueItemLocked(it)
-		}(item)
+			a.enqueueItemWithSHALocked(it, sha)
+		}(item, expectedSHA)
 		return
 	}
 	if strings.TrimSpace(item.URL) == "" {
@@ -79,25 +113,14 @@ func (a *App) enqueueItemLocked(item parser.ResolvedItem) {
 	lowURL := strings.ToLower(strings.TrimSpace(item.URL))
 	switch {
 	case item.Platform == "magnet" || strings.HasPrefix(lowURL, "magnet:?") || strings.HasSuffix(lowURL, ".torrent"):
-		taskID, err = a.engine.SubmitTorrent(context.Background(), item.URL, cfg.DownloadDir, stableKey, 0)
+		btDir := filepath.Join(cfg.DownloadDir, "bt-"+stableKey)
+		_ = os.MkdirAll(btDir, 0o755)
+		dst = btDir
+		taskID, err = a.engine.SubmitTorrent(context.Background(), item.URL, btDir, stableKey, 64)
 	case item.IsHLS || strings.Contains(lowURL, ".m3u8"):
-		taskID, err = a.engine.SubmitMedia(context.Background(), turbodl.TaskOptions{
-			URL:         item.URL,
-			Destination: dst,
-			StableKey:   stableKey,
-			Headers:     item.Headers,
-			Connections: uint32(conns),
-		}, turbodl.MediaHLS, 4)
+		taskID, err = a.engine.SubmitMedia(context.Background(), buildDownloadTaskOptions(cfg, item.URL, dst, stableKey, expectedSHA, cg, item.Headers, conns), turbodl.MediaHLS, 4)
 	default:
-		taskID, err = a.engine.Submit(context.Background(), turbodl.TaskOptions{
-			URL:           item.URL,
-			Destination:   dst,
-			StableKey:     stableKey,
-			Headers:       item.Headers,
-			Connections:   uint32(conns),
-			CooldownGroup: cg,
-			RetryCount:    3,
-		})
+		taskID, err = a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, item.URL, dst, stableKey, expectedSHA, cg, item.Headers, conns))
 	}
 	if err != nil {
 		a.setToastLocked("加入下载失败：" + err.Error())
@@ -182,14 +205,11 @@ func (a *App) refreshAndResumeTaskLocked(idx int) {
 		}
 		cfg := a.store.Settings()
 		conns := policy.EffectiveConnections(task.Platform, dl, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
-		newID, subErr := a.engine.Submit(context.Background(), turbodl.TaskOptions{
-			URL:         dl,
-			Destination: task.SavePath,
-			StableKey:   task.ID,
-			Headers:     hdrs,
-			Connections: uint32(conns),
-			RetryCount:  3,
-		})
+		cg := policy.SourceKey(task.Platform, dl, task.SourceLabel)
+		if task.EngineTaskID > 0 {
+			_ = a.engine.Forget(task.EngineTaskID)
+		}
+		newID, subErr := a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns))
 		if subErr != nil {
 			a.setToastLocked("断点续传提交失败：" + subErr.Error())
 			return
@@ -199,6 +219,7 @@ func (a *App) refreshAndResumeTaskLocked(idx int) {
 				a.tasks[i].EngineTaskID = newID
 				a.tasks[i].URL = dl
 				a.tasks[i].Headers = hdrs
+				a.tasks[i].Connections = conns
 				a.tasks[i].State = turbodl.StateQueued
 				a.tasks[i].ErrorMessage = ""
 				break
@@ -226,23 +247,72 @@ func uniqueFilePath(path string) string {
 
 func (a *App) pauseAllLocked() {
 	for i := range a.tasks {
-		if a.tasks[i].State == turbodl.StateQueued || a.tasks[i].State == turbodl.StateTransferring {
-			_ = a.engine.Control(a.tasks[i].EngineTaskID, turbodl.CmdPause)
+		if a.tasks[i].State == turbodl.StateQueued || a.tasks[i].State == turbodl.StateTransferring || a.tasks[i].State == turbodl.StateProbing {
+			if a.tasks[i].EngineTaskID > 0 {
+				_ = a.engine.Control(a.tasks[i].EngineTaskID, turbodl.CmdPause)
+			} else {
+				a.tasks[i].State = turbodl.StatePaused
+			}
 		}
 	}
 	a.setToastLocked("已暂停全部任务")
 }
 
-func (a *App) resumeAllLocked() {
+// resumeTaskLocked 统一恢复单个任务：先尝试原生 CmdResume，若引擎句柄失效（如重启后）则以原 StableKey 自动重新接续断点。
+func (a *App) resumeTaskLocked(idx int) {
+	if idx < 0 || idx >= len(a.tasks) {
+		return
+	}
 	cfg := a.store.Settings()
+	rec := &a.tasks[idx]
+	conns := policy.EffectiveConnections(
+		rec.Platform, rec.URL, cfg.GlobalThreads, 0,
+		cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
+	)
+	rec.Connections = conns
+	rec.ErrorMessage = ""
+	if rec.EngineTaskID > 0 {
+		if err := a.engine.Control(rec.EngineTaskID, turbodl.CmdResume); err == nil {
+			rec.State = turbodl.StateQueued
+			return
+		}
+		_ = a.engine.Forget(rec.EngineTaskID)
+		rec.EngineTaskID = 0
+	}
+	if len(rec.SourceMeta) > 0 {
+		a.refreshAndResumeTaskLocked(idx)
+		return
+	}
+	lowURL := strings.ToLower(strings.TrimSpace(rec.URL))
+	cg := policy.SourceKey(rec.Platform, rec.URL, rec.SourceLabel)
+	var (
+		newID uint64
+		err   error
+	)
+	switch {
+	case rec.Platform == "magnet" || strings.HasPrefix(lowURL, "magnet:?") || strings.HasSuffix(lowURL, ".torrent"):
+		_ = os.MkdirAll(rec.SavePath, 0o755)
+		newID, err = a.engine.SubmitTorrent(context.Background(), rec.URL, rec.SavePath, rec.ID, 64)
+	case strings.Contains(lowURL, ".m3u8"):
+		newID, err = a.engine.SubmitMedia(context.Background(), buildDownloadTaskOptions(cfg, rec.URL, rec.SavePath, rec.ID, "", cg, rec.Headers, conns), turbodl.MediaHLS, 4)
+	default:
+		newID, err = a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, rec.URL, rec.SavePath, rec.ID, "", cg, rec.Headers, conns))
+	}
+	if err != nil {
+		rec.State = turbodl.StateFailed
+		rec.ErrorMessage = err.Error()
+		a.setToastLocked("恢复失败：" + err.Error())
+		return
+	}
+	rec.EngineTaskID = newID
+	rec.State = turbodl.StateQueued
+	_ = a.store.SaveTasks(a.tasks)
+}
+
+func (a *App) resumeAllLocked() {
 	for i := range a.tasks {
 		if a.tasks[i].State == turbodl.StatePaused || a.tasks[i].State == turbodl.StateFailed {
-			// 恢复时实时读取最新线程配置（解决 8 线程锁死）
-			a.tasks[i].Connections = policy.EffectiveConnections(
-				a.tasks[i].Platform, a.tasks[i].URL, cfg.GlobalThreads, 0,
-				cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
-			)
-			_ = a.engine.Control(a.tasks[i].EngineTaskID, turbodl.CmdResume)
+			a.resumeTaskLocked(i)
 		}
 	}
 	a.setToastLocked("已恢复任务队列")
@@ -406,11 +476,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 						lbl = "重试"
 					}
 					if TonalButton(c.Key("tresume-"+row.ID), p, lbl).Clicked() {
-						a.tasks[idx].Connections = policy.EffectiveConnections(
-							row.Platform, row.URL, cfg.GlobalThreads, 0,
-							cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
-						)
-						_ = a.engine.Control(row.EngineTaskID, turbodl.CmdResume)
+						a.resumeTaskLocked(idx)
 					}
 					if len(row.SourceMeta) > 0 {
 						if OutlinedBtn(c.Key("trefresh-"+row.ID), p, "刷新直链重试").Clicked() {
@@ -503,7 +569,10 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 			mItems = append(mItems, &mygo.MenuItem{
 				Label: "继续 / 重试",
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					_ = a.engine.Control(recCopy.EngineTaskID, turbodl.CmdResume)
+					a.mu.Lock()
+					a.resumeTaskLocked(idxCopy)
+					a.mu.Unlock()
+					a.invalidate()
 				},
 			})
 			if len(recCopy.SourceMeta) > 0 {

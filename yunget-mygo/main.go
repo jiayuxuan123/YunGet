@@ -1,7 +1,7 @@
 package main
 
-import "github.com/jiayuxuan123/yunget-mygo/internal/desktopapi"
+import "github.com/jiayuxuan123/yunget-mygo/internal/uiapp"
 
 func main() {
-	desktopapi.RunDesktop(webDistFS())
+	uiapp.Run()
 }

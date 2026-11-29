@@ -373,7 +373,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 						if PrimaryBtn(c.Key("res-dl-all"), p, "下载全部可下载项").Clicked() {
 							cnt := 0
 							for _, it := range a.resolvedItems {
-								if !it.IsDir && it.URL != "" {
+								if !it.IsDir && (it.URL != "" || (it.Platform != "" && it.ID != "")) {
 									a.enqueueItemLocked(it)
 									cnt++
 								}
@@ -381,9 +381,9 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 							if cnt > 0 {
 								a.currentTab = TabDownload
 								a.dlFilter = DlFilterActive
-								a.setToastLocked(fmt.Sprintf("已加入 %d 个下载任务", cnt))
+								a.setToastLocked(fmt.Sprintf("已提交 %d 个下载任务", cnt))
 							} else {
-								a.setToastLocked("当前结果需要登录对应网盘获取直链后下载")
+								a.setToastLocked("当前结果中没有可下载的文件")
 							}
 						}
 					})
@@ -431,6 +431,10 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 									}
 								}
 								if item.URL != "" {
+									if OutlinedBtn(c.Key(fmt.Sprintf("rcopy-%d", i)), p, "直链").Clicked() {
+										mygo.Clipboard.WriteText(item.URL)
+										a.setToastLocked("已复制直链地址")
+									}
 									if OutlinedBtn(c.Key(fmt.Sprintf("rcurl-%d", i)), p, "curl").Clicked() {
 										mygo.Clipboard.WriteText(export.ToCurlCommand(item.URL, item.Name, item.Headers))
 										a.setToastLocked("已复制 curl 下载命令（含请求头）")
@@ -438,6 +442,30 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 									if OutlinedBtn(c.Key(fmt.Sprintf("raria-%d", i)), p, "aria2").Clicked() {
 										mygo.Clipboard.WriteText(export.ToAria2Command(item.URL, item.Name, item.Headers, 16))
 										a.setToastLocked("已复制 aria2c 下载命令（含请求头）")
+									}
+								} else if item.Platform != "" && item.ID != "" {
+									if OutlinedBtn(c.Key(fmt.Sprintf("rgetlink-%d", i)), p, "复制直链").Clicked() {
+										it := item
+										a.setToastLocked("正在获取「" + it.Name + "」高速直链…")
+										go func() {
+											_, sec, _ := a.store.AccountSecret(it.Platform)
+											ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+											defer cancel()
+											dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+											a.mu.Lock()
+											if err != nil {
+												a.setToastLocked("取链失败：" + err.Error())
+											} else {
+												mygo.Clipboard.WriteText(dl)
+												if len(hdrs) > 0 {
+													a.setToastLocked("已复制直链（部分网盘需携带请求头，建议优先用内置引擎下载）")
+												} else {
+													a.setToastLocked("已复制高速直链到剪贴板")
+												}
+											}
+											a.mu.Unlock()
+											a.invalidate()
+										}()
 									}
 								}
 							}

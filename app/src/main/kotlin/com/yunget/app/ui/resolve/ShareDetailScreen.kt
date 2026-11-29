@@ -281,6 +281,12 @@ fun ShareDetailScreen(
                         )
                     }
                 }
+                com.yunget.app.ui.components.LazyColumnFastScrollbar(
+                    listState = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    topPadding = 12.dp,
+                    bottomPadding = 76.dp
+                )
                 ScrollToTopButton(
                     listState = listState,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)

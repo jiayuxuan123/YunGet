@@ -209,6 +209,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="www.123pan.com" android:pathPrefix="/s/" />
                 <data android:scheme="https" android:host="www.123865.com" android:pathPrefix="/s/" />
+                <data android:scheme="https" android:host="www.123684.com" android:pathPrefix="/s/" />
+                <data android:scheme="https" android:host="www.123912.com" android:pathPrefix="/s/" />
                 <data android:scheme="https" android:host="www.123pan.cn" android:pathPrefix="/s/" />
                 <data android:scheme="https" android:host="share.123pan.cn" android:pathPrefix="/123pan/" />
                 <data android:scheme="https" android:host="*.share.123pan.cn" android:pathPrefix="/123pan/" />
@@ -243,6 +245,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="guangya.com" android:pathPrefix="/s/" />
+                <data android:scheme="https" android:host="guangyapan.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="www.guangyapan.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="*.guangyapan.com" android:pathPrefix="/" />
             </intent-filter>
         </activity-alias>
 
@@ -273,6 +278,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="ilanzou.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="www.ilanzou.com" android:pathPrefix="/" />
+                <data android:scheme="https" android:host="*.ilanzou.com" android:pathPrefix="/" />
             </intent-filter>
         </activity-alias>
 

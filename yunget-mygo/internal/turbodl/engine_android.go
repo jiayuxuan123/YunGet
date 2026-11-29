@@ -607,6 +607,8 @@ func (e *androidNativeEngine) Poll(maxEvents int) ([]Event, error) {
 	return out, nil
 }
 
+func (e *androidNativeEngine) Forget(uint64) error { return nil }
+
 func (e *androidNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()

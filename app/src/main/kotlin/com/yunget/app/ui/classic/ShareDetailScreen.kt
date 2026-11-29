@@ -264,6 +264,13 @@ fun ShareDetailScreen(
             }
         }
 
+        com.yunget.app.ui.components.LazyColumnFastScrollbar(
+            listState = listState,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            topPadding = 12.dp,
+            bottomPadding = if (viewModel.multiSelectMode) 164.dp else 76.dp
+        )
+
         // 返回顶部按钮（上滑离开顶部后显示；多选模式下上移避开底部批量栏）
         ScrollToTopButton(
             listState = listState,

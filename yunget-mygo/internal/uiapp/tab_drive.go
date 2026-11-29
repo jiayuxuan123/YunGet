@@ -265,6 +265,10 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 			kind := FindDriveKind(a.selectedDrive)
 			curAcc, logged := a.store.PrimaryAccount(kind.Key)
 			allAccs := a.store.AccountsOf(kind.Key)
+			if logged && !a.driveAutoInit && len(a.driveFiles) == 0 && !a.driveBusy && a.driveErr == "" {
+				a.driveAutoInit = true
+				a.loadDriveFilesLocked()
+			}
 
 			ui.Column(c).FillWidth().Gap(14).Children(func() {
 				// 头部行：网盘名 + 主账号胶囊 + 多账号切换 + 操作按钮（1:1 对齐 L460-520）

@@ -248,6 +248,9 @@ type App struct {
 	webdavUserIn   string
 	webdavPassIn   string
 	webdavStatus   string
+	webdavBusy     bool
+	autoRefreshed  map[string]int
+	driveAutoInit  bool
 
 	detailTaskID      string
 	removeTaskID      string
@@ -332,7 +335,7 @@ func NewApp() *App {
 	pm := plugin.NewManager()
 	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
-	anCl := analytics.NewClient(cfg.InstallID, "3.0.0", cfg.AnonymousAnalyticsEnabled)
+	anCl := analytics.NewClient(cfg.InstallID, "2.7.50", cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
 	}
@@ -340,6 +343,23 @@ func NewApp() *App {
 	speedText := ""
 	if cfg.SpeedLimitMBPerSec > 0 {
 		speedText = fmt.Sprintf("%.1f", cfg.SpeedLimitMBPerSec)
+	}
+
+	// 启动清理：上一进程残留的活跃态任务重置为已暂停且 EngineTaskID=0，防止旧进程句柄导致按钮僵死无法续传
+	loadedTasks := st.Tasks()
+	tasksSanitized := false
+	for i := range loadedTasks {
+		loadedTasks[i].EngineTaskID = 0
+		loadedTasks[i].SpeedBytesSec = 0
+		loadedTasks[i].ActiveConns = 0
+		switch loadedTasks[i].State {
+		case turbodl.StateQueued, turbodl.StateProbing, turbodl.StateTransferring, turbodl.StatePausing, turbodl.StateVerifying:
+			loadedTasks[i].State = turbodl.StatePaused
+			tasksSanitized = true
+		}
+	}
+	if tasksSanitized {
+		_ = st.SaveTasks(loadedTasks)
 	}
 
 	a := &App{
@@ -354,8 +374,9 @@ func NewApp() *App {
 		selectedDrive:     "quark",
 		driveSelectedIDs:  map[string]bool{},
 		marketIndexes:     map[string]*plugin.MarketIndex{},
-		tasks:             st.Tasks(),
+		tasks:             loadedTasks,
 		speedHistory:      map[string][]uint64{},
+		autoRefreshed:     map[string]int{},
 		speedLimitInput:   speedText,
 		proxyInput:        cfg.ProxyURL,
 		dohInput:          cfg.DoHURL,
@@ -440,39 +461,64 @@ func (a *App) pollLoop() {
 
 		a.mu.Lock()
 		changed := false
+		// 合并同一轮 Poll 中同一 TaskID 的多次进度事件，取最新快照再算速率，避免速度剧烈抖动/归零
+		latestByTask := map[uint64]turbodl.Snapshot{}
+		taskOrder := make([]uint64, 0, len(events))
 		for _, ev := range events {
+			if _, seen := latestByTask[ev.Snapshot.TaskID]; !seen {
+				taskOrder = append(taskOrder, ev.Snapshot.TaskID)
+			}
+			latestByTask[ev.Snapshot.TaskID] = ev.Snapshot
+		}
+		var autoRefreshIdx []int
+		for _, tid := range taskOrder {
+			snap := latestByTask[tid]
 			for i := range a.tasks {
-				if a.tasks[i].EngineTaskID != ev.Snapshot.TaskID {
+				if a.tasks[i].EngineTaskID != tid {
 					continue
 				}
-				prev := lastBytes[ev.Snapshot.TaskID]
+				prev := lastBytes[tid]
 				var spd uint64
-				if ev.Snapshot.DownloadedBytes >= prev && ev.Snapshot.State == turbodl.StateTransferring {
-					spd = uint64(float64(ev.Snapshot.DownloadedBytes-prev) / dt)
+				if snap.DownloadedBytes >= prev && snap.State == turbodl.StateTransferring {
+					spd = uint64(float64(snap.DownloadedBytes-prev) / dt)
 				}
-				lastBytes[ev.Snapshot.TaskID] = ev.Snapshot.DownloadedBytes
+				lastBytes[tid] = snap.DownloadedBytes
 				a.tasks[i].SpeedBytesSec = spd
-				a.tasks[i].Downloaded = ev.Snapshot.DownloadedBytes
-				a.tasks[i].ActiveConns = ev.Snapshot.ActiveRequests
-				if ev.Snapshot.TotalBytes > 0 {
-					a.tasks[i].TotalBytes = ev.Snapshot.TotalBytes
+				a.tasks[i].Downloaded = snap.DownloadedBytes
+				a.tasks[i].ActiveConns = snap.ActiveRequests
+				if snap.TotalBytes > 0 {
+					a.tasks[i].TotalBytes = snap.TotalBytes
 				}
 				prevState := a.tasks[i].State
-				a.tasks[i].State = ev.Snapshot.State
-				if ev.Snapshot.Message != "" {
-					a.tasks[i].ErrorMessage = ev.Snapshot.Message
+				a.tasks[i].State = snap.State
+				if snap.State == turbodl.StateTransferring || snap.State == turbodl.StateCompleted {
+					a.tasks[i].ErrorMessage = ""
+				} else if snap.Message != "" {
+					a.tasks[i].ErrorMessage = snap.Message
 				}
-				if a.analytics != nil && prevState != ev.Snapshot.State {
+				if snap.State == turbodl.StateCompleted {
+					delete(lastBytes, tid)
+					_ = a.engine.Forget(tid)
+				}
+				// 过期直链（HTTP 401/403/410）自动触发一次换链续传
+				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
+					len(a.tasks[i].SourceMeta) > 0 &&
+					policy.IsExpiredSourceFailure(int(snap.HTTPStatus), snap.Message) &&
+					a.autoRefreshed[a.tasks[i].ID] < 2 {
+					a.autoRefreshed[a.tasks[i].ID]++
+					autoRefreshIdx = append(autoRefreshIdx, i)
+				}
+				if a.analytics != nil && prevState != snap.State {
 					engName := "turbodl"
 					if !a.engine.NativeLoaded() {
 						engName = "legacy"
 					}
-					if ev.Snapshot.State == turbodl.StateCompleted {
+					if snap.State == turbodl.StateCompleted {
 						a.analytics.Track("download_completed", map[string]any{"source": a.tasks[i].Platform, "engine": engName})
-					} else if ev.Snapshot.State == turbodl.StateFailed {
+					} else if snap.State == turbodl.StateFailed {
 						props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": "network"}
-						if ev.Snapshot.HTTPStatus >= 400 && ev.Snapshot.HTTPStatus <= 699 {
-							props["http_status"] = int(ev.Snapshot.HTTPStatus)
+						if snap.HTTPStatus >= 400 && snap.HTTPStatus <= 699 {
+							props["http_status"] = int(snap.HTTPStatus)
 						}
 						a.analytics.Track("download_failed", props)
 					}
@@ -484,6 +530,9 @@ func (a *App) pollLoop() {
 				a.speedHistory[a.tasks[i].ID] = hist
 				changed = true
 			}
+		}
+		for _, idx := range autoRefreshIdx {
+			a.refreshAndResumeTaskLocked(idx)
 		}
 
 		active, _, _, totalSpd := a.activeStatsLocked()
@@ -643,7 +692,10 @@ func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 	for i := range a.tasks {
 		if a.tasks[i].ID == id {
 			row := a.tasks[i]
-			_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+			if row.EngineTaskID > 0 {
+				_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+				_ = a.engine.Forget(row.EngineTaskID)
+			}
 			if deleteLocal && row.SavePath != "" {
 				_ = os.Remove(row.SavePath)
 			}
@@ -658,7 +710,10 @@ func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 func (a *App) removeAllTasksLocked(deleteLocal bool) {
 	n := len(a.tasks)
 	for _, row := range a.tasks {
-		_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+		if row.EngineTaskID > 0 {
+			_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+			_ = a.engine.Forget(row.EngineTaskID)
+		}
 		if deleteLocal && row.State == turbodl.StateCompleted && row.SavePath != "" {
 			_ = os.Remove(row.SavePath)
 		}
@@ -1027,7 +1082,7 @@ func Run() {
 			initVib = mygo.VibrancyAcrylic
 		}
 		app.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:    "YunGet",
+			Title:    "云取 YunGet 2.7.50",
 			Width:    cfg.WindowWidth,
 			Height:   cfg.WindowHeight,
 			Vibrancy: initVib,
@@ -1109,7 +1164,7 @@ func Run() {
 			})
 			if tr, err := mygo.NewTray(mygo.TrayOptions{
 				ID:      "yunget-tray",
-				ToolTip: "云取 YunGet",
+				ToolTip: "云取 YunGet 2.7.50",
 				Icon:    iconBytes,
 				Menu:    trayMenu,
 			}); err == nil {

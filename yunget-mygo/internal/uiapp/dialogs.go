@@ -373,11 +373,11 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 					a.showNewDownload = false
 				}
 				if PrimaryBtn(c.Key("ndl-ok"), p, "立即开始下载").Disabled(strings.TrimSpace(a.newDlURL) == "").Clicked() {
-					a.enqueueItemLocked(parser.ResolvedItem{
+					a.enqueueItemWithSHALocked(parser.ResolvedItem{
 						URL:      strings.TrimSpace(a.newDlURL),
 						Name:     strings.TrimSpace(a.newDlName),
 						Platform: "direct",
-					})
+					}, strings.TrimSpace(a.newDlSHA))
 					a.newDlURL = ""
 					a.newDlName = ""
 					a.newDlSHA = ""
@@ -484,23 +484,43 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
 			}
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Clicked() {
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = a.webdavURLIn; s.WebDAVUser = a.webdavUserIn })
-					if err := a.store.RestoreWebDAV(a.webdavURLIn, a.webdavUserIn, a.webdavPassIn); err != nil {
-						a.webdavStatus = err.Error()
-					} else {
-						a.webdavStatus = "WebDAV 恢复成功"
-						a.setToastLocked("已从 WebDAV 恢复配置与账号")
-					}
+				if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Disabled(a.webdavBusy).Clicked() {
+					urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
+					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = urlStr; s.WebDAVUser = usr })
+					a.webdavBusy = true
+					a.webdavStatus = "正在从 WebDAV 拉取并解密恢复…"
+					go func() {
+						err := a.store.RestoreWebDAV(urlStr, usr, pwd)
+						a.mu.Lock()
+						a.webdavBusy = false
+						if err != nil {
+							a.webdavStatus = "恢复失败：" + err.Error()
+						} else {
+							a.webdavStatus = "WebDAV 恢复成功"
+							a.setToastLocked("已从 WebDAV 恢复配置与账号")
+						}
+						a.mu.Unlock()
+						a.invalidate()
+					}()
 				}
-				if PrimaryBtn(c.Key("wd-push"), p, "上传备份").Clicked() {
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = a.webdavURLIn; s.WebDAVUser = a.webdavUserIn })
-					if err := a.store.UploadWebDAV(a.webdavURLIn, a.webdavUserIn, a.webdavPassIn); err != nil {
-						a.webdavStatus = err.Error()
-					} else {
-						a.webdavStatus = "WebDAV 上传成功"
-						a.setToastLocked("WebDAV 备份上传成功")
-					}
+				if PrimaryBtn(c.Key("wd-push"), p, "上传备份").Disabled(a.webdavBusy).Clicked() {
+					urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
+					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = urlStr; s.WebDAVUser = usr })
+					a.webdavBusy = true
+					a.webdavStatus = "正在加密并上传配置到 WebDAV…"
+					go func() {
+						err := a.store.UploadWebDAV(urlStr, usr, pwd)
+						a.mu.Lock()
+						a.webdavBusy = false
+						if err != nil {
+							a.webdavStatus = "上传失败：" + err.Error()
+						} else {
+							a.webdavStatus = "WebDAV 上传成功"
+							a.setToastLocked("WebDAV 备份上传成功")
+						}
+						a.mu.Unlock()
+						a.invalidate()
+					}()
 				}
 			})
 		})
@@ -579,7 +599,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 						a.removeTaskID = ""
 					}
 					if PrimaryBtn(c.Key("rm-ok"), p, "移除").Clicked() {
-						_ = a.engine.Control(tk.EngineTaskID, turbodl.CmdCancel)
+						if tk.EngineTaskID > 0 {
+							_ = a.engine.Control(tk.EngineTaskID, turbodl.CmdCancel)
+							_ = a.engine.Forget(tk.EngineTaskID)
+						}
 						if a.removeDeleteLocal && tk.SavePath != "" {
 							_ = os.Remove(tk.SavePath)
 						}

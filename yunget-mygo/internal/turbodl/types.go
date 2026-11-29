@@ -42,18 +42,29 @@ type EngineOptions struct {
 	MaxTotalConnections   uint32
 	BufferBudgetBytes     uint64
 	GlobalSpeedLimitBytes uint64
+	AllowLoopback         bool // 仅用于本地单元测试，生产环境必须为 false
 }
 
 type TaskOptions struct {
-	URL            string
-	Destination    string
-	StableKey      string
-	Headers        map[string]string
-	Connections    uint32
-	CooldownGroup  string
-	RetryCount     uint32
-	ConnectTimeout uint32
-	ReadTimeout    uint32
+	URL                string
+	Destination        string
+	StableKey          string
+	ExpectedSHA256     string
+	Headers            map[string]string
+	Connections        uint32
+	RequestWindowBytes uint64
+	CooldownGroup      string
+	RetryCount         uint32
+	ConnectTimeout     uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
+	ReadTimeout        uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
+	ProxyURL           string
+	DoHURL             string
+	HTTPVersion        uint32 // 0=自动, 1=HTTP/1.1, 2=HTTP/2, 3=HTTP/3
+	SFTPUsername       string
+	SFTPPassword       string
+	SFTPKnownHosts     string
+	SFTPPublicKey      string
+	SFTPPrivateKey     string
 }
 
 type Snapshot struct {
@@ -89,6 +100,7 @@ type Engine interface {
 	SubmitTorrent(ctx context.Context, torrentOrMagnet, destDir, stableKey string, peerLimit uint32) (uint64, error)
 	ReplaceSource(taskID uint64, newURL string, headers map[string]string) error
 	Control(taskID uint64, command uint32) error
+	Forget(taskID uint64) error
 	Query(taskID uint64) (Snapshot, error)
 	Poll(maxEvents int) ([]Event, error)
 	SetSpeedLimit(bytesPerSec uint64) error

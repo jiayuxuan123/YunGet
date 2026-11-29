@@ -87,7 +87,7 @@ func (e *fallbackEngine) runTask(ctx context.Context, t *fallbackTask) {
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "YunGet/3.0.0")
+		req.Header.Set("User-Agent", "YunGet/2.7.50")
 	}
 
 	resp, err := e.client.Do(req)
@@ -209,6 +209,13 @@ func (e *fallbackEngine) Control(taskID uint64, command uint32) error {
 		t.mu.Unlock()
 		go e.runTask(ctx, t)
 	}
+	return nil
+}
+
+func (e *fallbackEngine) Forget(taskID uint64) error {
+	e.mu.Lock()
+	delete(e.tasks, taskID)
+	e.mu.Unlock()
 	return nil
 }
 

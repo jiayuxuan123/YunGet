@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -518,9 +519,11 @@ internal fun ResolveLandingContent(
         ShareLinkParser.parse(link) == null && looksLikeDirectUrl(link)
     }
 
+    val listState = rememberLazyListState()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val contentInset = ((maxWidth - 680.dp) / 2).coerceAtLeast(ui.space(16.dp))
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = PaddingValues(horizontal = contentInset, vertical = ui.space(12.dp)),
             verticalArrangement = Arrangement.spacedBy(ui.space(12.dp))
@@ -666,6 +669,12 @@ internal fun ResolveLandingContent(
                 shortcutsContent()
             }
         }
+        com.yunget.app.ui.components.LazyColumnFastScrollbar(
+            listState = listState,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            topPadding = 12.dp,
+            bottomPadding = 12.dp
+        )
     }
 }
 
