@@ -108,8 +108,6 @@ object DownloadEngineRegistry {
      */
     private val builtin: List<EngineProvider> = listOf(
         TurboDlEngineProvider,
-        LegacyEngineProvider,
-        Aria2EngineProvider,
     )
 
     /**
@@ -174,9 +172,9 @@ object DownloadEngineRegistry {
  */
 internal object TurboDlEngineProvider : DownloadEngineRegistry.EngineProvider {
     override val id = "turbodl"
-    override val displayName = "TurboDL（默认）"
+    override val displayName = "TurboDL 原生引擎（统一内核）"
     override val description =
-        "多线程 Range 分片、工作窃取、限流退避、插件路由（HLS）、断点续传与现场诊断。"
+        "C++20 原生高速核心：动态分块、慢尾替换、限流自动恢复、HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力、Metalink 与现场诊断。"
     override val capabilities = DownloadEngineCapabilities(
         authenticatedHttp = true,
         rangedRequests = true,
@@ -187,63 +185,4 @@ internal object TurboDlEngineProvider : DownloadEngineRegistry.EngineProvider {
 
     override fun create(context: Context): DownloadManager =
         EngineManagerFactory.createTurboDl(context)
-}
-
-/** 旧版自适应引擎：固定满并发 + 4MB 块 + 工作窃取；功能较少但独立实现。 */
-internal object LegacyEngineProvider : DownloadEngineRegistry.EngineProvider {
-    override val id = "legacy"
-    override val displayName = "内置引擎（兼容模式）"
-    override val description =
-        "项目早期的自适应下载引擎。支持带头请求、HLS、断点续传和镜像轮换，作为无外部内核时的稳定兜底。"
-    override val capabilities = DownloadEngineCapabilities(
-        authenticatedHttp = true,
-        rangedRequests = true,
-        hls = true,
-        sourceFailover = true,
-    )
-
-    override fun create(context: Context): DownloadManager =
-        EngineManagerFactory.createLegacy(context)
-}
-
-/**
- * aria2 原生引擎（实验性，仅 arm64）。
- *
- * 可用性取决于两件事：设备 ABI 是否 arm64，以及原生二进制是否随包落盘
- * （APK 需以 `useLegacyPackaging = true` 打包，否则 so/二进制不落地）。
- * 两者都在 [isAvailable] 里如实反映，而不是等到用户切过去才报错。
- */
-internal object Aria2EngineProvider : DownloadEngineRegistry.EngineProvider {
-    override val id = "aria2"
-    override val displayName = "aria2 原生引擎（实验）"
-    override val description =
-        "可选 aria2-next 内核（仅 arm64）。带头 Range、HLS 和镜像轮换；内核缺失时安全降级到兼容单流。"
-    override val capabilities = DownloadEngineCapabilities(
-        authenticatedHttp = true,
-        rangedRequests = true,
-        hls = true,
-        sourceFailover = true,
-    )
-
-    /**
-     * 可用性取决于 ABI 与"二进制在不在 APK 里"。
-     *
-     * 后者需要 Context，所以这里不直接查，而是读 [Aria2Executor] 在**首次探测时**
-     * 缓存下来的结论（应用启动时 `DownloadManagerViewModel` 会探一次并落盘，
-     * 那次探测同时充当这里的可用性来源）。未探测过时按 ABI 判断——
-     * 至少能挡住"非 arm64 设备"这个最常见的情况，不会给出误导性的"可用"。
-     */
-    override fun isAvailable(): Boolean = Aria2Executor.cachedAvailability() == true
-
-    override fun unavailableReason(): String = when {
-        !Aria2Executor.isSupportedAbi() ->
-            "本机不是 arm64 设备，aria2 二进制只能运行在 arm64 上。"
-        Aria2Executor.cachedAvailability() == null ->
-            "尚未完成 aria2 可用性检测。先下载并安装可选内核，再点一次「检测 aria2 是否可用」。"
-        else ->
-            "aria2 内核未安装、版本不匹配或不可执行；任务仍可安全降级到兼容引擎。"
-    }
-
-    override fun create(context: Context): DownloadManager =
-        EngineManagerFactory.createAria2(context)
 }

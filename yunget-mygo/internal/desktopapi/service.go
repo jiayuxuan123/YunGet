@@ -29,7 +29,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
 
-const AppVersion = "2.7.50"
+const AppVersion = "2.7.51"
 
 var (
 	evtRelayLink      = mygo.NewEvent[relay.IncomingLink]("yunget:relay-link")

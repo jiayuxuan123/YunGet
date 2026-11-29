@@ -2,13 +2,13 @@
     [switch]$SkipWindows,
     [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
-    [string]$Version = "2.7.50",
+    [string]$Version = "2.7.51",
     [string[]]$AndroidAbis = @("arm64-v8a", "armeabi-v7a", "x86_64"),
     [string]$GoExe = "D:\env\go1.27.4\bin\go.exe",
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
     [string]$JavaHome = "D:\env\jdk-21.0.12+8",
-    [string]$WinNativeDir = "D:\CodexResearch\turbodl-rebuild-20261116\05010-release-inputs\shared\windows-x86_64",
-    [string]$AndroidNativeRoot = "D:\CodexResearch\turbodl-rebuild-20261116\05010-release-inputs\shared\android"
+    [string]$WinNativeDir = "D:\CodexResearch\turbodl-rebuild-20261116\05011-release-inputs\shared\windows-x86_64",
+    [string]$AndroidNativeRoot = "D:\CodexResearch\turbodl-rebuild-20261116\05011-android-jniLibs"
 )
 
 $ErrorActionPreference = "Stop"

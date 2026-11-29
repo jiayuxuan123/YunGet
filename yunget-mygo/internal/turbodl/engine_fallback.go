@@ -87,7 +87,7 @@ func (e *fallbackEngine) runTask(ctx context.Context, t *fallbackTask) {
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "YunGet/2.7.50")
+		req.Header.Set("User-Agent", "YunGet/2.7.51")
 	}
 
 	resp, err := e.client.Do(req)

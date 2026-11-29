@@ -1,21 +1,12 @@
 package com.yunget.app.ui.viewmodel
 
 import android.content.Context
-import android.os.Build
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider
 import com.yunget.app.data.db.DownloadTaskDao
-import com.yunget.app.data.download.Aria2Executor
-import com.yunget.app.data.download.DownloadEngine
 import com.yunget.app.data.download.DownloadEngineRegistry
 import com.yunget.app.data.download.DownloadManager
-import com.yunget.app.data.download.TurboDownloadManager
-import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.prefs.SettingsRepository
-import com.yunget.app.util.DiagLog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * 持有下载管理器的 ViewModel —— 让管理器的生命周期与 **Activity 真正结束**对齐。
@@ -61,32 +52,8 @@ class DownloadManagerViewModel(
         get() = managerOrNull ?: synchronized(this) {
             managerOrNull ?: createManager().also {
                 managerOrNull = it
-                // 管理器首次创建时（= App 正常使用下载功能的起点）后台探一次 aria2，
-                // 结果落盘到诊断日志。这样"这台设备能不能跑 aria2"不用用户手动点按钮就能留痕，
-                // 排查时直接看导出日志即可。
-                probeAria2InBackground()
             }
         }
-
-    /**
-     * 后台静默探测 aria2 可用性并落盘（不弹任何 UI、不影响前台）。
-     *
-     * 为什么放在这里而不是设置页按钮里：设置页按钮需要用户主动点，
-     * 而"exec 能不能用"是平台灰色地带、随系统版本可能变化 —— 每次启动留一条记录，
-     * 出问题时才有现场（否则只能靠用户复现）。
-     */
-    private fun probeAria2InBackground() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val r = Aria2Executor.probe(appContext)
-                DiagLog.i(
-                    appContext, "aria2自检",
-                    "abi=${Build.SUPPORTED_ABIS.joinToString(",")} " +
-                        if (r.available) "可用: ${r.detail}" else "不可用: ${r.detail}"
-                )
-            }
-        }
-    }
 
     /**
      * 按当前设置创建对应引擎的管理器。

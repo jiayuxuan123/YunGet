@@ -40,10 +40,25 @@
 -keep class go.** { *; }
 -keep class com.gopeed.** { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# TurboDL C++20 原生引擎 JNI 桥接（jni.cpp 通过 FindClass/GetMethodID 反查 NativeSnapshot 与 NativeBridge）
+-keep class dev.turbodl.nativebridge.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# QuickJS Android JNI 桥接与 TurboDL JS/解析插件扩展点
+-keep class com.dokar.quickjs.** { *; }
+-keep class dev.turbodl.plugin.** { *; }
+-keep class dev.turbodl.core.BackendContext { *; }
+-keep class dev.turbodl.core.BackendResult { *; }
+-keep class dev.turbodl.core.DownloadBackend { *; }
+-keep class dev.turbodl.core.DownloadRequest { *; }
+-keep class dev.turbodl.core.TurboConfig { *; }
+
+# 保留 Room 数据实体与诊断堆栈可读性
+-keep class com.yunget.app.data.db.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable,RuntimeVisibleAnnotations
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

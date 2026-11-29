@@ -23,11 +23,12 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.yunget.app.data.db.AppDatabase
-import com.yunget.app.data.download.ChunkDownloader
-import com.yunget.app.data.download.ChunkResult
 import com.yunget.app.data.download.DownloadPlatform
 import com.yunget.app.data.download.DownloadService
 import com.yunget.app.data.network.HttpClients
+import okhttp3.Call
+import okhttp3.Request
+import java.util.concurrent.CopyOnWriteArrayList
 import com.yunget.app.data.network.QuarkApi
 import com.yunget.app.data.network.QuarkConstants
 import com.yunget.app.data.network.ShareLinkParser
@@ -201,7 +202,7 @@ object KernelProvisioner {
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
     private var job: Job? = null
-    private var downloader: ChunkDownloader? = null
+    private val activeCalls = CopyOnWriteArrayList<Call>()
 
     /**
      * 保活用的应用上下文：只在一次下载期间持有（`applicationContext`，不会拖住 Activity）。
@@ -395,7 +396,8 @@ object KernelProvisioner {
     /** 取消下载（界面那个弹窗上的「取消」）。已下载的分片保留在私有目录，下次重下按断点续传接着走。 */
     fun cancel() {
         val running = job ?: return
-        runCatching { downloader?.cancelCalls(TASK_ID) }
+        activeCalls.forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
         running.cancel()
         job = null
         _phase.value = Phase.Idle
@@ -519,13 +521,8 @@ object KernelProvisioner {
         target: File,
         chunkDir: File
     ): Long = coroutineScope {
-        val engine = ChunkDownloader({ HttpClients.downloadClient() })
-        downloader = engine
         chunkDir.mkdirs()
-        // 借内置下载器的前台服务保活：内核包也是几十 MB 的东西，退到后台/锁屏被系统收掉就等于白下。
-        // 用引用计数版（acquire/release）：用户同时还在跑别的下载时，内核下完不能把别人的保活一起关掉。
         runCatching { DownloadService.acquire(context, NOTIFY_TITLE) }
-        // 不论 startForegroundService 成没成功，计数器都已经加过了 → release 必须还回去
         keepAliveAcquired = true
         lastNotifyAt = 0L
         val urls = buildList {
@@ -536,7 +533,7 @@ object KernelProvisioner {
         for ((index, url) in urls.withIndex()) {
             if (index > 0) Log.w(TAG, "主地址失败，回退备用地址：${LogRedactor.url(url)}")
             try {
-                val written = downloadFrom(engine, context, url, plan, target, chunkDir)
+                val written = downloadFrom(context, url, plan, target, chunkDir)
                 verifyDigest(target, plan.digest)
                 return@coroutineScope written
             } catch (e: CancellationException) {
@@ -544,7 +541,6 @@ object KernelProvisioner {
             } catch (e: Throwable) {
                 lastFailure = e
                 Log.e(TAG, "${plan.label} 下载失败（${index + 1}/${urls.size}）：${e.message}", e)
-                // 换地址重来：分片全清，避免和上一份的半成品拼在一起
                 runCatching { chunkDir.listFiles()?.forEach { it.delete() } }
                 runCatching { target.delete() }
             }
@@ -552,24 +548,126 @@ object KernelProvisioner {
         throw lastFailure ?: IllegalStateException("下载失败")
     }
 
+    private fun buildRequest(url: String, headers: Map<String, String>, range: String? = null): Request =
+        Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+            if (range != null) header("Range", range)
+        }.build()
+
+    private fun probeTotalSize(url: String, headers: Map<String, String>): Long? {
+        val client = HttpClients.downloadClient()
+        val call = client.newCall(buildRequest(url, headers, "bytes=0-0"))
+        activeCalls.add(call)
+        return try {
+            call.execute().use { resp ->
+                val cr = resp.header("Content-Range")
+                val fromRange = cr?.substringAfterLast('/')?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+                fromRange ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 && resp.code == 200 }
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            activeCalls.remove(call)
+        }
+    }
+
+    private fun downloadWholeStream(
+        url: String,
+        target: File,
+        headers: Map<String, String>,
+        onBytes: (Long) -> Unit,
+    ): Boolean {
+        val client = HttpClients.downloadClient()
+        val call = client.newCall(buildRequest(url, headers))
+        activeCalls.add(call)
+        return try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val body = resp.body ?: return false
+                FileOutputStream(target).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    val input = body.byteStream()
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        onBytes(n.toLong())
+                    }
+                }
+                true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        } finally {
+            activeCalls.remove(call)
+        }
+    }
+
+    /** 0 = OK, 1 = RANGE_IGNORED, 2 = FAILED */
+    private fun downloadPartRange(
+        url: String,
+        start: Long,
+        end: Long,
+        part: File,
+        headers: Map<String, String>,
+        onBytes: (Long) -> Unit,
+    ): Int {
+        val expected = end - start + 1
+        var existing = if (part.isFile) part.length().coerceIn(0L, expected) else 0L
+        if (existing == expected) return 0
+        val client = HttpClients.downloadClient()
+        for (attempt in 0 until 3) {
+            val from = start + existing
+            val call = client.newCall(buildRequest(url, headers, "bytes=$from-$end"))
+            activeCalls.add(call)
+            try {
+                call.execute().use { resp ->
+                    if (resp.code == 200) return 1
+                    if (resp.code != 206) {
+                        if (attempt == 2) return 2
+                    } else {
+                        val body = resp.body ?: return 2
+                        FileOutputStream(part, existing > 0L).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            val input = body.byteStream()
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                existing += n
+                                onBytes(n.toLong())
+                            }
+                        }
+                        if (existing >= expected) return 0
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (attempt == 2) return 2
+            } finally {
+                activeCalls.remove(call)
+            }
+        }
+        return if (existing >= expected) 0 else 2
+    }
+
     /** 单地址下载：能探到大小就分片并发，探不到就退回单流整文件 */
     private suspend fun downloadFrom(
-        engine: ChunkDownloader,
         context: Context,
         url: String,
         plan: Plan,
         target: File,
         chunkDir: File
     ): Long {
-        // 分片数：网盘通道**固定 [PAN_CHUNKS] 片**（不看设置里的线程数档，见常量注释）；
-        // GitHub 通道仍按设置页的「下载线程数」（GitHub 档）。
         val threads = if (plan.cleanupCookie.isNotBlank() || plan.repo != null) {
-            PAN_CHUNKS
+            PAN_CHUNKS.coerceAtMost(16)
         } else {
-            SettingsRepository(context).downloadThreadsFor(DownloadPlatform.GITHUB)
-                .coerceAtMost(SettingsRepository.COMPAT_DOWNLOAD_THREADS)
+            SettingsRepository(context).downloadThreadsFor(DownloadPlatform.GITHUB).coerceIn(1, 16)
         }
-        val total = if (plan.size > 0L) plan.size else (engine.getTotalSize(url, plan.headers) ?: -1L)
+        val total = if (plan.size > 0L) plan.size else (withContext(Dispatchers.IO) { probeTotalSize(url, plan.headers) } ?: -1L)
         lastReportAt = 0L
         lastReportBytes = 0L
         lastSpeed = 0L
@@ -578,16 +676,16 @@ object KernelProvisioner {
             Log.d(TAG, "拿不到大小，退回单流整文件：${LogRedactor.url(url)}")
             val counter = AtomicLong(0L)
             _phase.value = Phase.Downloading(0L, -1L, 0L, 1)
-            val ok = engine.downloadFull(TASK_ID, url, target, plan.headers, -1L) { bytes ->
-                reportProgress(counter, bytes, -1L, 1)
+            val ok = withContext(Dispatchers.IO) {
+                downloadWholeStream(url, target, plan.headers) { bytes ->
+                    reportProgress(counter, bytes, -1L, 1)
+                }
             }
             if (!ok) throw IllegalStateException("下载失败（单流）")
             if (target.length() <= 0L) throw IllegalStateException("下载下来的文件是空的")
             return target.length()
         }
 
-        // 实际片数 = min(目标片数, 上限, 总大小/单块下限)
-        // 例：25MB 的包走网盘通道 → min(64, 64, ceil(24885043/262144)=95) = 64 片，每片约 389KB
         val count = minOf(
             threads.coerceAtLeast(1),
             MAX_CHUNKS,
@@ -601,53 +699,60 @@ object KernelProvisioner {
         }
         Log.d(TAG, "分片下载开始：total=$total chunks=${parts.size} threads=$threads")
 
-        // 断点续传：上次取消/中断留下的分片算进初始进度，downloadChunk 自己从 partFile.length() 接着写
         val counter = AtomicLong(0L)
         parts.forEach { (part, start, end) ->
             counter.addAndGet(part.length().coerceIn(0L, end - start + 1))
         }
         _phase.value = Phase.Downloading(counter.get(), total, 0L, parts.size)
 
-        // ★ async 是 CoroutineScope 的扩展：这里必须自己开一个 coroutineScope 当接收者，
-        //   否则在普通 suspend 函数里 async 根本解析不到（downloadToPrivate 那层虽然有
-        //   coroutineScope，但它不是调用点的隐式接收者）。
-        //   本项目 downloadChunk 没有 preempt 参数，故不传抢占标志（内核包不需要慢连接抢占）。
         val results = coroutineScope {
             parts.map { (part, start, end) ->
                 async(Dispatchers.IO) {
-                    engine.downloadChunk(TASK_ID, url, start, end, part, plan.headers) { bytes ->
+                    downloadPartRange(url, start, end, part, plan.headers) { bytes ->
                         reportProgress(counter, bytes, total, parts.size)
                     }
                 }
             }.awaitAll()
         }
 
-        if (results.any { it == ChunkResult.RANGE_IGNORED }) {
-            // 服务器不认 Range：绝不按分片写整文件，清掉重来走单流
+        if (results.any { it == 1 }) {
             Log.w(TAG, "服务器忽略 Range，回退单流整文件")
             runCatching { chunkDir.listFiles()?.forEach { it.delete() } }
             val single = AtomicLong(0L)
             _phase.value = Phase.Downloading(0L, total, 0L, 1)
-            val ok = engine.downloadFull(TASK_ID, url, target, plan.headers, total) { bytes ->
-                reportProgress(single, bytes, total, 1)
+            val ok = withContext(Dispatchers.IO) {
+                downloadWholeStream(url, target, plan.headers) { bytes ->
+                    reportProgress(single, bytes, total, 1)
+                }
             }
             if (!ok) throw IllegalStateException("下载失败（单流）")
             return target.length()
         }
-        if (results.any { it == ChunkResult.FAILED }) {
+        if (results.any { it != 0 }) {
             throw IllegalStateException("分片下载失败（$url）")
         }
 
-        // 合并：边写边删分片，峰值 ≈ 目标文件本身
         _phase.value = Phase.Merging(0)
         notifyStage("正在合并 Gopeed 内核分片", 100)
         val written = withContext(Dispatchers.IO) {
+            var copied = 0L
+            val buf = ByteArray(128 * 1024)
             FileOutputStream(target).use { out ->
-                engine.mergeChunksToStream(parts.map { it.first }, out) { done ->
-                    val percent = ((done * 100) / total).toInt().coerceIn(0, 100)
-                    _phase.value = Phase.Merging(percent)
+                for ((part, _, _) in parts) {
+                    part.inputStream().use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            copied += n
+                            val percent = ((copied * 100) / total).toInt().coerceIn(0, 100)
+                            _phase.value = Phase.Merging(percent)
+                        }
+                    }
+                    part.delete()
                 }
             }
+            copied
         }
         if (written != total) {
             throw IllegalStateException("文件大小校验失败：期望 $total 字节，实际 $written 字节（已拒绝导入损坏的包）")

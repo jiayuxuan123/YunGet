@@ -19,7 +19,6 @@ package com.yunget.app.data.download
 
 import android.content.Context
 import com.yunget.app.data.db.AppDatabase
-import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.prefs.SettingsRepository
 
 /**
@@ -103,79 +102,4 @@ internal object EngineManagerFactory {
             httpVersionPolicyProvider = { settings.engineHttpVersionPolicy },
         )
     }
-
-    /**
-     * 内置兼容引擎（兜底）。
-     *
-     * 它需要 [ChunkDownloader]，其 OkHttpClient 走 [HttpClients.downloadClient]
-     * （带缓存，且忽略 SSL 等开关变化时会 `rebuildAll` 重建）。
-     *
-     * 注意：Legacy 不持久化请求头、也不提供现场诊断 —— 这正是它只作兜底、不作默认的原因。
-     */
-    fun createLegacy(context: Context): DownloadManager {
-        val settings = SettingsRepository(context)
-        val dao = AppDatabase.get(context).downloadTaskDao()
-        return LegacyDownloadManager(
-            context = context,
-            dao = dao,
-            downloader = chunkDownloader(context, settings),
-            threadProvider = { settings.commonThreads().coerceAtMost(SettingsRepository.COMPAT_DOWNLOAD_THREADS) },
-            saveDirProvider = { settings.downloadDirUri },
-            concurrencyProvider = { settings.commonConcurrency() },
-            speedLimitProvider = { settings.commonSpeedLimit() },
-            retryCountProvider = { settings.commonRetry() },
-            keepWhenLockedProvider = { settings.commonKeepWhenLocked() },
-            showSpeedProvider = { settings.commonShowSpeed() },
-        )
-    }
-
-    /**
-     * aria2 原生引擎（实验性）。
-     *
-     * **复用 [LegacyDownloadManager] 的全部上层逻辑**（Room 持久化 / 进度 / 前台服务 /
-     * 合并 / 大小校验 / 保存到 MediaStore），只把"下载字节"这一层换成 [Aria2Runner]。
-     *
-     * 若设备不可用，[Aria2Runner] 会如实报错，`runTask` 随即回退到单流整文件下载 ——
-     * 不会卡死或产出坏文件。
-     */
-    fun createAria2(context: Context): DownloadManager {
-        val settings = SettingsRepository(context)
-        val dao = AppDatabase.get(context).downloadTaskDao()
-        return LegacyDownloadManager(
-            context = context,
-            dao = dao,
-            downloader = chunkDownloader(context, settings),
-            threadProvider = { settings.commonThreads().coerceAtMost(SettingsRepository.COMPAT_DOWNLOAD_THREADS) },
-            saveDirProvider = { settings.downloadDirUri },
-            concurrencyProvider = { settings.commonConcurrency() },
-            speedLimitProvider = { settings.commonSpeedLimit() },
-            retryCountProvider = { settings.commonRetry() },
-            keepWhenLockedProvider = { settings.commonKeepWhenLocked() },
-            showSpeedProvider = { settings.commonShowSpeed() },
-            runner = Aria2Runner(context),
-        )
-    }
-
-    /**
-     * 构造兜底引擎用的 [ChunkDownloader]，缓冲按「线程数 × 并发任务数」摊薄。
-     *
-     * 【为什么必须摊薄】旧行为是每连接固定 256KB。看着不大，乘上连接数就大了：
-     * 线程上限 256 × 256KB = 64MB，多任务并行还要再乘。
-     * 默认引擎（TurboDL）那边同期是 1MB/连接 → 256 × 1MB = 256MB = Android 默认整堆，
-     * 2026-10-10 真机 OOM 就是这么来的。这里用同一套口径把兜底引擎一并管住。
-     *
-     * 两个引擎的构造点共用本函数，避免"改一处漏一处"。
-     */
-    private fun chunkDownloader(
-        context: Context,
-        settings: SettingsRepository,
-    ) = ChunkDownloader(
-        clientProvider = { HttpClients.downloadClient() },
-        bufferSizeProvider = {
-            ioBufferSizeFor(
-                settings.downloadThreads.coerceAtMost(SettingsRepository.COMPAT_DOWNLOAD_THREADS),
-                settings.maxConcurrentDownloads,
-            )
-        },
-    )
 }

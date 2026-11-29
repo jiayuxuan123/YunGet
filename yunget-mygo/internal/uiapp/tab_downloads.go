@@ -25,6 +25,11 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 	}
 	connMs := uint32(cfg.ConnectTimeoutSec) * 1000
 	readMs := uint32(cfg.ReadTimeoutSec) * 1000
+	httpVer := uint32(cfg.HTTPPolicy)
+	// 自动策略下多连接分片默认走 HTTP/1.1，避免 libcurl 默认 HTTP/2 把多线程复用到单条 TCP 上。
+	if httpVer == 0 && conns > 1 {
+		httpVer = 1
+	}
 	return turbodl.TaskOptions{
 		URL:                urlStr,
 		Destination:        dst,
@@ -39,7 +44,7 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 		ReadTimeout:        readMs,
 		ProxyURL:           cfg.ProxyURL,
 		DoHURL:             cfg.DoHURL,
-		HTTPVersion:        uint32(cfg.HTTPPolicy),
+		HTTPVersion:        httpVer,
 		SFTPUsername:       cfg.SFTPUsername,
 		SFTPPassword:       cfg.SFTPPassword,
 		SFTPKnownHosts:     cfg.SFTPKnownHosts,

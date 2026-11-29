@@ -21,7 +21,6 @@ package com.yunget.app.ui.screens
 
 import android.Manifest
 import com.yunget.app.data.db.AppDatabase
-import com.yunget.app.data.download.Aria2KernelProvisioner
 import com.yunget.app.data.download.KernelCleanup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,8 +98,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.yunget.app.data.download.Aria2Executor
-import com.yunget.app.data.download.Aria2ProbeResult
 import com.yunget.app.data.download.DownloadEngineRegistry
 import com.yunget.app.data.download.EngineBuildInfo
 import com.yunget.app.data.download.NativePreviewRouting
@@ -180,37 +177,12 @@ fun DownloadEngineScreen(
         DownloadEngineRegistry.find(settings.downloadEngineId)?.id
             ?: DownloadEngineRegistry.default().id
     ) }
-    var aria2Result by remember { mutableStateOf<Aria2ProbeResult?>(null) }
-    var aria2Checking by remember { mutableStateOf(false) }
-    var aria2Installer by remember { mutableStateOf<java.io.File?>(null) }
-    var aria2DownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var busy by remember { mutableStateOf(false) }
     var soBytes by remember { mutableStateOf(0L) }
     var engineVersion by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
-    var aria2Installed by remember { mutableStateOf(false) }
     var showKernelRemoval by remember { mutableStateOf<String?>(null) }
-    val aria2UninstallLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        scope.launch {
-            val remains = withContext(Dispatchers.IO) {
-                Aria2Executor.refreshInstallation(context)
-                Aria2KernelProvisioner.isInstalled(context)
-            }
-            aria2Installed = remains
-            aria2Result = null
-            if (!remains) {
-                if (builtinImpl == "aria2") {
-                    settings.downloadEngineId = DownloadEngineRegistry.default().id
-                    builtinImpl = settings.downloadEngineId
-                }
-                notice = "aria2 可选内核已卸载，任务与已下载文件保留"
-            } else notice = "aria2 内核仍保留，未完成卸载"
-        }
-    }
-    LaunchedEffect(Unit) {
-        aria2Installed = withContext(Dispatchers.IO) { Aria2KernelProvisioner.isInstalled(context) }
-    }
 
 
     // 「所有文件访问」（Android 11+）与运行时存储权限（Android 10-）：从系统设置返回时要刷新
@@ -222,12 +194,6 @@ fun DownloadEngineScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch {
-                    aria2Installed = withContext(Dispatchers.IO) {
-                        Aria2Executor.refreshInstallation(context)
-                        Aria2KernelProvisioner.isInstalled(context)
-                    }
-                }
                 allFilesReady = PermissionState.allFilesAccessGranted()
                 legacyStorageReady = !PermissionState.engineStoragePermissionPending(context)
                 engineChoice = settings.downloadEngine
@@ -566,87 +532,8 @@ fun DownloadEngineScreen(
                                     }
                                 }
 
-                                Button(
-                                    onClick = {
-                                        busy = true
-                                        aria2DownloadJob = scope.launch {
-                                            try {
-                                                val apk = aria2Installer?.takeIf { it.isFile }
-                                                    ?: com.yunget.app.data.download.Aria2KernelProvisioner.download(
-                                                        context,
-                                                        onStatus = { status -> scope.launch { notice = status } },
-                                                    ) { done, total ->
-                                                        scope.launch { notice = "aria2 内核下载：${done * 100 / total}%" }
-                                                }
-                                                aria2Installer = apk
-                                                val opened = com.yunget.app.data.download.Aria2KernelProvisioner.install(context, apk)
-                                                notice = if (opened) "请完成系统安装，返回后检测 aria2 是否可用"
-                                                    else "请允许安装此来源的应用，返回后点击「安装已下载的 aria2 内核」"
-                                            } catch (error: Exception) {
-                                                if (error is kotlinx.coroutines.CancellationException) throw error
-                                                failure = error.message ?: "内核安装失败"
-                                            } finally { busy = false }
-                                        }
-                                    },
-                                    enabled = !busy && Aria2Executor.isSupportedAbi(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(if (busy) "正在获取内核…" else if (aria2Installer != null) "安装已下载的 aria2 内核" else "下载 / 更新 aria2 可选内核") }
-
-                                if (aria2DownloadJob?.isActive == true) {
-                                    TextButton(onClick = {
-                                        aria2DownloadJob?.cancel()
-                                        notice = "已取消 aria2 内核下载"
-                                    }) { Text("取消内核下载") }
-                                }
-
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(
-                                        onClick = { showKernelRemoval = "aria2" },
-                                        enabled = !busy && !aria2Checking,
-                                    ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (aria2Installed) "卸载 aria2 内核" else "清理 aria2 安装包")
-                                    }
-                                }
-
-                                // aria2 可用性检测：先确认"这台设备能不能跑"再切过去，
-                                // 结果含确切失败原因（ENOENT / EACCES / ENOEXEC 语义完全不同）。
-                                Button(
-                                    onClick = {
-                                        aria2Checking = true
-                                        scope.launch {
-                                            val r = withContext(Dispatchers.IO) { Aria2Executor.probe(context) }
-                                            aria2Result = r
-                                            aria2Checking = false
-                                            // 落盘：让检测结果能随「导出日志」一起回传，
-                                            // 否则又是一次"我测了但你拿不到证据"
-                                            withContext(Dispatchers.IO) {
-                                                DiagLog.i(
-                                                    context, "aria2检测",
-                                                    if (r.available) "可用: ${r.detail}" else "不可用: ${r.detail}"
-                                                )
-                                            }
-                                        }
-                                    },
-                                    enabled = !aria2Checking,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (aria2Checking) "检测中…" else "检测 aria2 是否可用")
-                                }
-                                aria2Result?.let { r ->
-                                    Text(
-                                        text = if (r.available) "✅ 可用：${r.detail}" else "❌ 不可用：${r.detail}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (r.available) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.error
-                                    )
-                                }
-
                                 Text(
-                                    text = "所有内置实现都会携带网盘直链所需的 Cookie / Referer / UA；" +
-                                        "兼容引擎和 aria2 重试时会按主源、备用地址和镜像顺序轮换。" +
-                                        "Gopeed 使用独立原生核心，适合 HTTP、磁力与 BT；缺少内核时会留在 TurboDL 路径。",
+                                    text = "已全面升级为单一 TurboDL C++20 原生内核，完整覆盖 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力与 Metalink，不再携带冗余 Java 兼容引擎与 aria2；如需第三方独立内核，可切换到右侧 Gopeed。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -933,24 +820,23 @@ fun DownloadEngineScreen(
 
     // ③ 进度弹窗：网上取包到导入完成的全过程都在这里，**点空白/返回键都关不掉**
     //（只有「取消」和终态的「关闭」能走），免得用户手滑把 25MB 的下载甩掉
-    showKernelRemoval?.let { kernel ->
-        val gopeed = kernel == "gopeed"
+    showKernelRemoval?.let {
         AlertDialog(
             onDismissRequest = { showKernelRemoval = null },
-            title = { Text(if (gopeed) "移除 Gopeed 内核？" else if (aria2Installed) "卸载 aria2 内核？" else "清理 aria2 安装包？") },
-            text = { Text(if (gopeed) {
-                "删除导入的内核和临时安装包，保留任务、断点与下载文件。使用过的内核需重启应用才能完全释放内存。以后可重新下载内核。"
-            } else if (aria2Installed) {
-                "清理应用中的安装包缓存，然后打开系统卸载确认。任务、断点与下载文件保留，以后可重新安装。"
-            } else "仅清理 aria2 的安装包和未完成的内核下载，不删除下载任务或个人文件。") },
+            title = { Text("移除 Gopeed 内核？") },
+            text = {
+                Text(
+                    "删除导入的内核和临时安装包，保留任务、断点与下载文件。使用过的内核需重启应用才能完全释放内存。以后可重新下载内核。"
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showKernelRemoval = null
                     action {
                         val tasks = AppDatabase.get(context).downloadTaskDao().getAllOnce()
-                        if (((gopeed || aria2Installed) && KernelCleanup.blockedByTasks(tasks, gopeed)) || KernelProvisioner.isRunning()) {
+                        if (KernelCleanup.blockedByTasks(tasks, true) || KernelProvisioner.isRunning()) {
                             notice = "请先暂停相关下载或等待内核安装结束，再移除内核"
-                        } else if (gopeed) {
+                        } else {
                             val bytes = withContext(Dispatchers.IO) {
                                 GopeedEngine.stop()
                                 GopeedEngine.uninstall(context)
@@ -960,14 +846,9 @@ fun DownloadEngineScreen(
                             settings.downloadEngine = SettingsRepository.ENGINE_BUILTIN
                             engineChoice = SettingsRepository.ENGINE_BUILTIN
                             notice = "Gopeed 内核已移除，任务与下载文件保留；清理安装缓存 ${bytes / 1024} KiB"
-                        } else {
-                            val bytes = Aria2KernelProvisioner.clearInstallerCache(context)
-                            aria2Installer = null
-                            notice = "已清理 aria2 安装缓存 ${bytes / 1024} KiB"
-                            if (aria2Installed) aria2UninstallLauncher.launch(Aria2KernelProvisioner.uninstallIntent())
                         }
                     }
-                }) { Text(if (gopeed) "移除内核" else if (aria2Installed) "清理并卸载" else "清理安装包") }
+                }) { Text("移除内核") }
             },
             dismissButton = { TextButton(onClick = { showKernelRemoval = null }) { Text("取消") } },
         )

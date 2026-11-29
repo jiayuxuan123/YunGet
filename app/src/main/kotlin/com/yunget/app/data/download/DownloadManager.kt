@@ -172,36 +172,10 @@ enum class DownloadEngine(
     val displayName: String,
     val description: String,
 ) {
-    /** TurboDL 内核（默认）：多线程 Range 分片 + 动态分段 + 插件路由 + 现场诊断 */
     TURBODL(
         id = "turbodl",
-        displayName = "TurboDL（默认）",
-        description = "多线程 Range 分片、工作窃取、限流退避、插件路由（HLS）、断点续传与现场诊断。",
-    ),
-
-    /** 旧版自适应引擎：固定满并发 + 4MB 块 + 工作窃取；功能较少但独立实现 */
-    LEGACY(
-        id = "legacy",
-        displayName = "内置引擎（兼容模式）",
-        description = "项目早期的自适应下载引擎。保留作为 TurboDL 异常时的兜底；不支持现场诊断。",
-    ),
-
-    /**
-     * aria2 原生引擎（实验性，仅 arm64）。
-     *
-     * 把下载交给 APK 内置的官方 aria2c 可执行文件（1.37.0 aarch64，全静态、仅需 1 个文件）。
-     * 作为**独立实现**的第三方引擎参照，也是 TurboDL 出问题时的另一条路。
-     *
-     * 已知限制（都会在设置页提示）：
-     *  - `-x` 硬上限 16（高连接数设置无法完全映射）；
-     *  - 分片门槛 `-k` 默认 20M → 小于 40MB 的文件不劈分（本项目设 4M 规避）；
-     *  - 产物需从临时目录再拷一次到目标（引擎合并契约所致）；
-     *  - 依赖"执行 APK 内原生二进制"这一平台灰色地带，非 arm64 设备不可用。
-     */
-    ARIA2(
-        id = "aria2",
-        displayName = "aria2 原生引擎（实验）",
-        description = "内置官方 aria2c（仅 arm64）。多协议、成熟稳定；不支持现场诊断，小文件不分片。",
+        displayName = "TurboDL 原生引擎（统一内核）",
+        description = "C++20 原生高速核心：动态分块、慢尾替换、限流自动恢复、HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力与现场诊断。",
     ),
     ;
 

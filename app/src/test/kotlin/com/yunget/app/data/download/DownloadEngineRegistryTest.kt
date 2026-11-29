@@ -45,11 +45,9 @@ class DownloadEngineRegistryTest {
     // ---------------------------------------------- 内置清单
 
     @Test
-    fun `内置三个引擎都已注册`() {
+    fun `内置引擎已统一为单一 TurboDL 原生内核`() {
         val ids = DownloadEngineRegistry.all().map { it.id }
-        assertTrue("TurboDL 必须在注册表里", "turbodl" in ids)
-        assertTrue("兼容模式的旧引擎必须在注册表里", "legacy" in ids)
-        assertTrue("aria2 必须在注册表里", "aria2" in ids)
+        assertEquals("内置应仅保留统一 TurboDL 引擎", listOf("turbodl"), ids)
     }
 
     @Test
@@ -74,11 +72,12 @@ class DownloadEngineRegistryTest {
     @Test
     fun `内置引擎声明真实取链与传输能力`() {
         val byId = DownloadEngineRegistry.all().associateBy { it.id }
-        assertTrue(byId.getValue("turbodl").capabilities.liveDiagnostics)
-        assertTrue(byId.getValue("legacy").capabilities.authenticatedHttp)
-        assertTrue(byId.getValue("legacy").capabilities.sourceFailover)
-        assertTrue(byId.getValue("aria2").capabilities.hls)
-        assertFalse(byId.getValue("aria2").capabilities.liveDiagnostics)
+        val turbo = byId.getValue("turbodl").capabilities
+        assertTrue(turbo.liveDiagnostics)
+        assertTrue(turbo.authenticatedHttp)
+        assertTrue(turbo.rangedRequests)
+        assertTrue(turbo.hls)
+        assertTrue(turbo.sourceFailover)
     }
 
     @Test

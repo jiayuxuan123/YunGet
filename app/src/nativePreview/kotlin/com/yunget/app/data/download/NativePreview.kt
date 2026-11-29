@@ -218,7 +218,7 @@ internal class NativePreview(
                                 maximumSegmentBytes = 64L * 1024 * 1024,
                             ),
                             policy = policy(config, connections, request.url),
-                            network = network(config, request.url),
+                            network = network(config, request.url, 1),
                         )
                     } else {
                         val mirrorSources = if (!request.expectedSha256.isNullOrBlank()) {
@@ -252,7 +252,7 @@ internal class NativePreview(
                             knownSize = request.knownSize.takeIf { it > 0 },
                             mirrors = mirrorSources,
                             policy = policy(config, connections, request.url),
-                            network = network(config, request.url),
+                            network = network(config, request.url, connections),
                         )
                     }
 
@@ -304,7 +304,7 @@ internal class NativePreview(
                             expectedSha256 = request.expectedSha256,
                             knownSize = request.knownSize.takeIf { it > 0 },
                             policy = policy(config, connections, candidate.url),
-                            network = network(config, candidate.url),
+                            network = network(config, candidate.url, connections),
                         )
                         native.setSpeedLimit(cap)
                         snapshot = native.query(task)
@@ -358,7 +358,7 @@ internal class NativePreview(
             stableKey = "$stableKey-torrent-metadata",
             maximumBytes = 8L * 1024 * 1024,
             policy = policy(config, 1, request.url),
-            network = network(config, request.url),
+            network = network(config, request.url, 1),
         )
         try {
             var snapshot = native.query(task)
@@ -409,7 +409,7 @@ internal class NativePreview(
             stableKey = "$stableKey-metalink-metadata",
             maximumBytes = 1_048_576L,
             policy = policy(config, 1, request.url),
-            network = network(config, request.url),
+            network = network(config, request.url, 1),
         )
         try {
             var snapshot = native.query(task)
@@ -457,7 +457,7 @@ internal class NativePreview(
         url: String,
     ): NativeTransferClient.Policy = NativeTransferClient.Policy(
         connections = connections,
-        requestWindowBytes = config.minSegmentSize.coerceIn(8192, 64L * 1024 * 1024),
+        requestWindowBytes = config.blockSize.coerceIn(256L * 1024, 4L * 1024 * 1024),
         retries = config.maxRetries,
         maxConnectionsPerHost = config.maxConnectionsPerHost.takeIf { it > 0 }
             ?: maxOf(SettingsRepository.COMPAT_DOWNLOAD_THREADS, connections),
@@ -483,12 +483,16 @@ internal class NativePreview(
     private fun network(
         config: dev.turbodl.core.TurboConfig,
         url: String,
+        connections: Int = 1,
     ): NativeTransferClient.Network {
+        // AUTO 策略下，多连接分片走 HTTP/1.1 以为每路分配独立 TCP 与拥塞窗口，
+        // 避免 libcurl 默认 HTTP/2 把几十个分片多路复用到单条受限速 TCP 连接上。
         val httpVersion = when {
             httpVersionPreference() == 3 && hasHttp3() && url.startsWith("https://", true) -> 3
             config.effectiveHttpVersionPolicy == dev.turbodl.core.HttpVersionPolicy.FORCE_HTTP1 -> 1
             config.effectiveHttpVersionPolicy == dev.turbodl.core.HttpVersionPolicy.FORCE_HTTP2 &&
                 capabilities.optBoolean("http2_compiled") -> 2
+            connections > 1 -> 1
             else -> 0
         }
         val isSftp = NativePreviewRouting.isSftp(url)
@@ -506,6 +510,7 @@ internal class NativePreview(
             sshPrivateKey = sftp?.privateKey.orEmpty(),
             dohUrl = (config.dns as? DnsMode.DoH)?.dohUrl.orEmpty(),
             httpVersion = httpVersion,
+            insecureTls = config.trustAllCerts,
         )
     }
 

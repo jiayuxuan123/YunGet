@@ -38,6 +38,8 @@ class DownloadEngineTest {
         // 未知 id（例如未来版本删掉的引擎）不能抛异常，也不能返回 null：
         // 用户升级后设置里可能残留旧 id，必须安全回落到默认引擎。
         assertEquals(DownloadEngine.TURBODL, DownloadEngine.fromId("no-such-engine"))
+        assertEquals(DownloadEngine.TURBODL, DownloadEngine.fromId("legacy"))
+        assertEquals(DownloadEngine.TURBODL, DownloadEngine.fromId("aria2"))
         assertEquals(DownloadEngine.TURBODL, DownloadEngine.fromId(null))
         assertEquals(DownloadEngine.TURBODL, DownloadEngine.fromId(""))
     }
@@ -52,16 +54,10 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `both implementations satisfy the DownloadManager interface`() {
-        // 静态前提：两个实现都必须真的实现接口（而不是靠 typealias 冒充）。
-        // 用 isAssignableFrom 检查，无需构造实例。
+    fun `unified native engine satisfies the DownloadManager interface`() {
         assertTrue(
             "TurboDownloadManager 必须实现 DownloadManager 接口",
             DownloadManager::class.java.isAssignableFrom(TurboDownloadManager::class.java),
-        )
-        assertTrue(
-            "LegacyDownloadManager 必须实现 DownloadManager 接口（否则引擎无法切换）",
-            DownloadManager::class.java.isAssignableFrom(LegacyDownloadManager::class.java),
         )
     }
 

@@ -10,14 +10,6 @@ internal object KernelCleanup {
             (if (gopeed) it.engineTaskId.isNotBlank() else it.engineTaskId.isBlank())
     }
 
-    fun aria2Cache(cacheRoot: File): Long {
-        val root = checkedChild(cacheRoot, "kernels")
-        return root.listFiles().orEmpty().filter { file ->
-            file.name == Aria2KernelDownload.NAME ||
-                (file.name.startsWith("aria2-") && file.name.endsWith(".part.apk"))
-        }.sumOf { erase(it, root) }
-    }
-
     fun gopeedPackages(privateFilesRoot: File): Long {
         val root = checkedChild(privateFilesRoot, "gopeed/kernel")
         return root.listFiles().orEmpty().sumOf { erase(it, root) }

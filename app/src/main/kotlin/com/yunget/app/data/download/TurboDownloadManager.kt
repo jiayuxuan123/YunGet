@@ -16,7 +16,6 @@ import dev.turbodl.core.TurboConfig
 import dev.turbodl.core.TurboDiagnostics
 import dev.turbodl.core.TurboEvent
 import dev.turbodl.plugin.bootstrap.TurboBootstrap
-import dev.turbodl.plugin.hls.HlsPlugin
 import dev.turbodl.plugin.parser.PlatformParserPlugin
 import dev.turbodl.plugin.runtime.ext.ExtensionPoints
 import org.json.JSONObject
@@ -242,7 +241,7 @@ class TurboDownloadManager(
      */
     private val bootstrap: TurboBootstrap = TurboBootstrap.create(
         config = buildConfig(),
-        extraPlugins = listOf(HlsPlugin(), PlatformParserPlugin()),
+        extraPlugins = listOf(PlatformParserPlugin()),
     )
     private val client get() = bootstrap.client
 
@@ -984,9 +983,7 @@ class TurboDownloadManager(
         val nativeSftp = nativePreview.supportsSftp() && NativePreviewRouting.isSftp(url)
         val encodedAltSources = DownloadPostProcessor.encodeSources(altSources)
         val useNative = settings.downloadEngine != SettingsRepository.ENGINE_GOPEED &&
-            settings.downloadEngineId == NativePreviewRouting.ENGINE_ID &&
             nativePreview.available &&
-            !ignoreSslProvider() &&
             (nativeTorrent || nativeMetalink || nativeSftp || nativeMediaKind != null ||
                 NativePreviewRouting.isFtp(url) ||
                 NativePreviewRouting.supportsDirectLink(url, safeName))

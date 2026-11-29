@@ -8,6 +8,14 @@
   ],
   "items": [
     {
+      "id": "2026-11-29-release-2751",
+      "title": "云取 2.7.51：TurboDL 0.5.0.11 原生引擎大升级（根治 90%~99% 掉速）+ 单内核瘦身 57%",
+      "body": "# 云取 2.7.51\n\nAndroid（versionCode 101）与 Windows x64 桌面端同步升级内置 **TurboDL 0.5.0.11 C++20 原生引擎**。\n\n## TurboDL 0.5.0.11 原生引擎核心升级\n\n- **根治下载后期线程骤降与 90%~99% 夸克掉至 KB/s**：大文件单块上限收敛至 `4 MiB` 形成多波动态工作队列；修复 429/503 限流上限只降不升的问题并加入 AIMD 自动恢复；速率估算改用平滑 EWMA + 空闲衰减，即时识别限速与卡顿连接。\n- **夸克慢尾连接自动替换**：重写 `assist_tail` 工作窃取（取消 6 次分裂死封顶、支持实时同源 75 分位速率参考）；当单条 TCP 被网盘限速至同源快线程 12% 以下时，自动保留已落盘字节并切全新 TCP 连接接管残余尾段，同时禁止复用被限速套接字。\n- **默认多线程真独立 TCP 并发**：双端 `AUTO` 策略多线程分片显式走 HTTP/1.1，避免 libcurl 默认 HTTP/2 把数十线程复用到单条受限速连接上；原生内核同步支持忽略 SSL 校验（`TD_NET_INSECURE_TLS`）。\n\n## 安卓端单内核统一与极致瘦身\n\n- **单一原生引擎替代旧版双引擎**：彻底移除冗余的旧版 Kotlin 兼容引擎、aria2 适配与 JVM `turbo-plugin-hls`，统一由升级后的 `libturbodl_engine.so` 完整承载 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力与 Metalink。\n- **R8 代码与资源深度裁剪**：arm64 正式包由 **33.00 MB 缩减至 13.98 MB（-57.6%）**，5 个 DEX 合并精简为单个 4.67 MB `classes.dex`。\n\n[下载安装包和查看完整更新说明](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.51)",
+      "date": "2026-11-29",
+      "pinned": true,
+      "important": true
+    },
+    {
       "id": "2026-11-29-release-2750",
       "title": "云取 2.7.50：Windows 原生界面回归与下载核心全量修复 + 安卓光鸭唤起与解析滑块",
       "body": "# 云取 2.7.50\n\nAndroid（versionCode 100，内置 TurboDL 0.5.0.10）与 Windows x64 桌面端同步更新。\n\n## Windows 桌面端重点修复\n\n- **恢复原生 MyGo 桌面界面**：回归广受好评的原版原生 GPU 桌面界面与交互风格，并保持轻量化单包体验。\n- **根治加入下载报错 `td_task_submit failed: rc=1`**：补齐 TurboDL 原生引擎窗口参数、BT 节点上限与独立任务目录，普通/媒体/磁力种子任务全面恢复正常。\n- **全链路下载与网盘稳定性修复**：透传代理/DoH/HTTP 版本/SFTP/SHA-256 校验，修复重启续传、过期直链自动换链、同路径重下、任务槽位释放、速度显示闪跳、批量下载延迟取链网盘、网盘首屏自动加载、WebDAV 异步同步与在线检查更新。\n\n## Android 端社区修复与优化\n\n- **光鸭云盘网页唤起修复**：补齐 `guangyapan.com` / `www.guangyapan.com` / `*.guangyapan.com` 以及蓝奏优享版、123 云盘新域名深链匹配。\n- **解析页竖向可拖动滚动滑块**：新版与经典版分享解析列表及解析首页右侧新增可拖动快速滑块，长列表翻页更顺手。\n\n[下载安装包和查看完整更新说明](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.50)",

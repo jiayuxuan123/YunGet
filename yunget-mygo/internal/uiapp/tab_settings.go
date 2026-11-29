@@ -423,7 +423,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 9. 配置备份、诊断与更新
-				SettingsSection(c, p, "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或检查新版本（当前版本 2.7.50）。", func() {
+				SettingsSection(c, p, "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或检查新版本（当前版本 2.7.51）。", func() {
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 						if TonalButton(c.Key("cfg-exp"), p, "导出配置备份").Clicked() {
 							if raw, err := a.store.ExportConfigJSON(); err == nil {
@@ -469,7 +469,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 10. 引擎能力与数据目录
-				SettingsSection(c, p, "引擎能力与数据目录", "YunGet 2.7.50（原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL C++20 原生高速内核）。", func() {
+				SettingsSection(c, p, "引擎能力与数据目录", "YunGet 2.7.51（原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL 0.5.0.11 C++20 原生高速内核）。", func() {
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 						capItems := []struct {
 							name string
@@ -537,7 +537,7 @@ func (a *App) checkUpdateLocked() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/jiayuxuan123/YunGet/releases/latest", nil)
-		req.Header.Set("User-Agent", "YunGet/2.7.50")
+		req.Header.Set("User-Agent", "YunGet/2.7.51")
 		resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
 		msg := ""
 		if err != nil {
@@ -550,13 +550,13 @@ func (a *App) checkUpdateLocked() {
 			}
 			if resp.StatusCode == 200 && json.Unmarshal(raw, &rel) == nil && strings.TrimSpace(rel.TagName) != "" {
 				latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
-				if latest == "2.7.50" {
-					msg = "当前 v2.7.50 已是最新版本"
+				if latest == "2.7.51" {
+					msg = "当前 v2.7.51 已是最新版本"
 				} else {
-					msg = fmt.Sprintf("发现新版本 v%s（当前 v2.7.50），可前往 https://yunget.yunl.us.ci/download/ 更新", latest)
+					msg = fmt.Sprintf("发现新版本 v%s（当前 v2.7.51），可前往 https://yunget.yunl.us.ci/download/ 更新", latest)
 				}
 			} else {
-				msg = fmt.Sprintf("检查更新返回 HTTP %d（当前 v2.7.50）", resp.StatusCode)
+				msg = fmt.Sprintf("检查更新返回 HTTP %d（当前 v2.7.51）", resp.StatusCode)
 			}
 		}
 		a.mu.Lock()

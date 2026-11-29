@@ -52,7 +52,7 @@ android {
         // Android 7.0 发布于 2016 年，覆盖率早已 >99%。
         minSdk = 24
         targetSdk = 34
-        versionCode = 100
+        versionCode = 101
         // 2.7.10 内容：**原生（L2）插件在手机端暂时禁用**
         //  ① 移除整条 dex 加载链：AndroidNativePluginLoader、YunHostBridge、l2-providers 模块；
         //  ② 移除网盘 CloudProvider 抽象（CloudProvider.kt / Resolver / ShareRepository）
@@ -498,7 +498,8 @@ android {
         release {
             // 有 keystore 配置时使用固定发布签名；否则回退默认（仅本机调试）
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -764,8 +765,8 @@ dependencies {
     implementation("dev.turbodl:turbodl-core:0.5.0.10")
     implementation("dev.turbodl:turbo-plugin-runtime:0.5.0.10")
     implementation("dev.turbodl:turbo-plugin-bootstrap:0.5.0.10")
-    implementation("dev.turbodl:turbo-plugin-hls:0.5.0.10")
-    // 视频平台链接解析（微博/小红书/Pixiv）—— 引擎级原生插件，与 HLS 同一套机制。
+    // HLS/DASH 由 C++20 原生引擎 libturbodl_engine.so 原生承载，移除冗余 JVM turbo-plugin-hls。
+    // 视频平台链接解析（微博/小红书/Pixiv）—— 引擎级原生插件。
     // 它自己往 LINK_PARSER 注册解析器、往 PROTOCOL_HANDLER 每平台声明一条；
     // 宿主只负责把它装进 PluginHost（见 TurboBootstrap.extraPlugins）。
     implementation("dev.turbodl:turbo-plugin-parser:0.5.0.10")

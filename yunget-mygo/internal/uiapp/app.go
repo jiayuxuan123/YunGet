@@ -335,7 +335,7 @@ func NewApp() *App {
 	pm := plugin.NewManager()
 	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
-	anCl := analytics.NewClient(cfg.InstallID, "2.7.50", cfg.AnonymousAnalyticsEnabled)
+	anCl := analytics.NewClient(cfg.InstallID, "2.7.51", cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
 	}
@@ -1082,7 +1082,7 @@ func Run() {
 			initVib = mygo.VibrancyAcrylic
 		}
 		app.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:    "云取 YunGet 2.7.50",
+			Title:    "云取 YunGet 2.7.51",
 			Width:    cfg.WindowWidth,
 			Height:   cfg.WindowHeight,
 			Vibrancy: initVib,
@@ -1164,7 +1164,7 @@ func Run() {
 			})
 			if tr, err := mygo.NewTray(mygo.TrayOptions{
 				ID:      "yunget-tray",
-				ToolTip: "云取 YunGet 2.7.50",
+				ToolTip: "云取 YunGet 2.7.51",
 				Icon:    iconBytes,
 				Menu:    trayMenu,
 			}); err == nil {
