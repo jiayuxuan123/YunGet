@@ -54,7 +54,13 @@
 </div>
 </header>
 <main id="main">
-<div class="page-canvas" data-page="changelog"><section class="page-intro"><div class="wrap intro-grid"><h1>更新日志</h1><div class="intro-copy"><p>版本、日期与附件数量来自 GitHub Release 数据；应用内检查更新读取同一来源。</p><div class="page-actions"><a class="button button-primary" href="../download/index.html">下载当前版本<svg class="icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="button" href="https://github.com/jiayuxuan123/YunGet/releases">GitHub Releases<svg class="icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div></div></div></section><section class="section"><div class="wrap"><header class="section-head"><h2>最近发布</h2><p class="section-lead">完整发布说明保留在 GitHub；这里列出便于扫描的版本路线。</p></header><article class="release-row"><div class="release-id"><strong>v2.7.49</strong><span>2026-11-29</span></div><p>云取 2.7.49
+<div class="page-canvas" data-page="changelog"><section class="page-intro"><div class="wrap intro-grid"><h1>更新日志</h1><div class="intro-copy"><p>版本、日期与附件数量来自 GitHub Release 数据；应用内检查更新读取同一来源。</p><div class="page-actions"><a class="button button-primary" href="../download/index.html">下载当前版本<svg class="icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="button" href="https://github.com/jiayuxuan123/YunGet/releases">GitHub Releases<svg class="icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div></div></div></section><section class="section"><div class="wrap"><header class="section-head"><h2>最近发布</h2><p class="section-lead">完整发布说明保留在 GitHub；这里列出便于扫描的版本路线。</p></header><article class="release-row"><div class="release-id"><strong>v2.7.50</strong><span>2026-11-29</span></div><p>云取 2.7.50
+
+Android 版本号为 100，内置 TurboDL 0.5.0.10。本次同步发布 Android 四架构正式版 APK、Windows x64 桌面端（原生 MyGo 界面 + TurboDL C++20 原生高速引擎） 与浏览器扩展「云取链接助手」。
+Windows 桌面端重点修复
+· 恢复原版原生 MyGo 桌面界面：回归广受好评的原版原生 GPU 桌面界面与轻量化交互体验，同时保留安装版（YunGet-2.7.50-x64-Setup.exe）与绿色便携版 ZIP。
+· 根治加入下载报错 td_task_submit failed: rc=1：补齐 TurboDL 原生引擎默认请求窗口、连接/重试与超时参数，修复普通下载与媒体任务提交被内核拒绝的问题。
+· 修复 BT/磁力提交与多任务冲突…</p><a href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.50">发布页</a></article><article class="release-row"><div class="release-id"><strong>v2.7.49</strong><span>2026-11-29</span></div><p>云取 2.7.49
 Android 版本号为 99，内置 TurboDL 0.5.0.10。本次同步发布 Android 四架构正式版 APK、全新 Windows x64 桌面端（Astryx 设计系统 + MyGo + TurboDL C++20 原生引擎） 与浏览器扩展「云取链接助手」v2.1。
 Windows 桌面端重大升级（MyGo + Astryx）
 · 全新 Astryx 桌面界面：基于 Astryx Design System 重构五大核心工作台（解析工作台、网盘中心、下载队列、插件中心、系统设置），完整支持浅色 / 深色 / 跟随系统主题、任务详情右侧抽屉、文件检视器与 Ctrl+K 全局快捷命令面板。
@@ -164,16 +170,7 @@ Android 正式版，versionCode 91，内置 TurboDL 0.5.0.8。已安装 2.7.40 �
 升级迁移
 · 数据库升级到版本 26。升级时重新整理旧版下载任务表，统一补齐历史上缺失的列和默认值。
 · 保留已有下载任务、下载进度、账号、收藏、插件、社区身份和其他数据，不再要求清除软件数据。
-· 迁移在 Room 事务内完成：复制任务数必须一致，确认…</p><a href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.35">发布页</a></article><article class="release-row"><div class="release-id"><strong>v2.7.34</strong><span>2026-11-12</span></div><p>云取 2.7.34
-版本：2.7.34（versionCode 82），内置 TurboDL 0.5.0.5。本版修复下载失败时诊断信息丢失，并改善社区统计后台对旧事件的显示。
-下载诊断
-· 分片请求一旦开始接收响应，就标记为“传输”阶段；服务器如果在返回首字节前限流，不会再误标成“探测”。
-· TurboDL 会保留最近一次真实 HTTP 错误码。限流失败显示具体的 429 或 503，授权/时效失败显示具体的 401、403 或 410。
-· 应用即使没有完整的请求耗时指标，也会保留可用的 HTTP 状态和失败阶段，不再把整条诊断丢弃。
-· 任务结束时清理状态缓存，避免长期运行时不断累积。
-社区统计后台
-· 新版本失败事件会显示真实 HTTP 状态和传输阶段。
-· 旧版只保存“429/503”或“401/403/410”合并类别时，后台明确显示为“类别”…</p><a href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.34">发布页</a></article></div></section></div></main>
+· 迁移在 Room 事务内完成：复制任务数必须一致，确认…</p><a href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.35">发布页</a></article></div></section></div></main>
 <footer class="site-footer">
 <div class="wrap footer-station">
 <div class="footer-stop"><span class="footer-node" aria-hidden="true"></span>
@@ -193,7 +190,7 @@ Android 正式版，versionCode 91，内置 TurboDL 0.5.0.8。已安装 2.7.40 �
 <nav class="footer-nav" aria-label="页脚导航"><section class="footer-col"><h2>项目</h2><ul><li><a href="https://github.com/jiayuxuan123/YunGet">GitHub</a></li><li><a href="../download/index.html">下载</a></li><li><a href="index.html">更新日志</a></li><li><a href="https://github.com/jiayuxuan123/YunGet/issues">问题反馈</a></li></ul></section><section class="footer-col"><h2>文档</h2><ul><li><a href="../docs/readme/index.html">项目说明</a></li><li><a href="../docs/guide/index.html">使用说明</a></li><li><a href="../docs/faq/index.html">常见问题</a></li><li><a href="../docs/engines/index.html">下载引擎</a></li><li><a href="../docs/build/index.html">从源码构建</a></li></ul></section><section class="footer-col"><h2>插件</h2><ul><li><a href="../plugins/index.html">插件（市场与安装）</a></li><li><a href="../developers/index.html">开发者（怎么写）</a></li><li><a href="../docs/plugin-dev/index.html">写一个插件</a></li><li><a href="../docs/plugin-api/index.html">插件 ABI 参考</a></li><li><a href="../docs/plugin-publish/index.html">打包与发布</a></li><li><a href="../docs/plugin-security/index.html">插件安全模型</a></li></ul></section><section class="footer-col"><h2>协议与说明</h2><ul><li><a href="../legal/license/index.html">AGPL-3.0 原文</a></li><li><a href="../legal/notice/index.html">署名与致谢</a></li><li><a href="../legal/privacy/index.html">隐私说明</a></li><li><a href="../legal/terms/index.html">使用条款</a></li><li><a href="../support/index.html">支持开发</a></li></ul></section><section class="footer-col"><h2>相关</h2><ul><li><a href="https://github.com/CYQawa/YunX">上游 CYQawa/YunX</a></li><li><a href="https://github.com/jiayuxuan123/TurboDL">下载引擎 TurboDL</a></li><li><a href="https://github.com/jiayuxuan123/YunGet-Plugins">插件源 YunGet-Plugins</a></li><li><a href="../community/index.html">社区</a></li></ul></section></nav>
 </div>
 <div class="wrap footer-fine">
-<div class="footer-meta"><p>云取 YunGet v2.7.49 · AGPL-3.0 · 内置 TurboDL 0.5.0.10 · Android 7.0（API 24）</p><p>本项目是 CYQawa/YunX（云析）的二次开发版本，与上游作者无隐性关联。仅供个人学习与技术交流，请勿用于商业用途；下载内容的版权归原作者及相关权利人所有。</p></div>
+<div class="footer-meta"><p>云取 YunGet v2.7.50 · AGPL-3.0 · 内置 TurboDL 0.5.0.10 · Android 7.0（API 24）</p><p>本项目是 CYQawa/YunX（云析）的二次开发版本，与上游作者无隐性关联。仅供个人学习与技术交流，请勿用于商业用途；下载内容的版权归原作者及相关权利人所有。</p></div>
 <div class="footer-bottom">
 <span>云取 YunGet · ANDROID · OPEN SOURCE</span>
 <a href="https://github.com/jiayuxuan123/YunGet">GitHub / Source</a>
