@@ -32,7 +32,8 @@ class DownloadService : Service() {
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
         val speed = intent?.getStringExtra(EXTRA_SPEED) ?: ""
         val showSpeed = intent?.getBooleanExtra(EXTRA_SHOW_SPEED, true) ?: true
-        runCatching { startAsForeground(title, progress, speed, showSpeed) }
+        val lines = intent?.getStringArrayListExtra(EXTRA_LINES).orEmpty()
+        runCatching { startAsForeground(title, progress, speed, showSpeed, lines) }
             .onFailure { android.util.Log.e("YunGet-DL", "startForeground failed: ${it.message}", it) }
 
         if (intent?.action == ACTION_STOP) {
@@ -57,9 +58,9 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun startAsForeground(title: String, progress: Int, speed: String, showSpeed: Boolean) {
+    private fun startAsForeground(title: String, progress: Int, speed: String, showSpeed: Boolean, lines: List<String>) {
         ensureChannel()
-        val notification = buildNotification(title, progress, speed, showSpeed)
+        val notification = buildNotification(title, progress, speed, showSpeed, lines)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -78,7 +79,13 @@ class DownloadService : Service() {
         }
     }
 
-    private fun buildNotification(title: String, progress: Int, speed: String, showSpeed: Boolean): Notification {
+    private fun buildNotification(
+        title: String,
+        progress: Int,
+        speed: String,
+        showSpeed: Boolean,
+        lines: List<String>,
+    ): Notification {
         val contentIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -88,17 +95,27 @@ class DownloadService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val summaryText = when {
+            lines.size >= 2 && showSpeed && speed.isNotBlank() -> "共 ${lines.size} 个任务 · 总速度 $speed"
+            lines.size >= 2 -> "共 ${lines.size} 个任务正在后台下载"
+            showSpeed && speed.isNotBlank() -> "下载速度 $speed"
+            else -> "正在后台下载，完成前请勿关闭应用"
+        }
         builder
             .setSmallIcon(R.drawable.yunget_mark_monochrome)
             .setContentTitle(title)
-            // 完整通知显示下载速度；简化模式仅提示下载中（且不显示进度条）
-            .setContentText(
-                if (showSpeed && speed.isNotBlank()) "下载速度 $speed"
-                else "正在后台下载，完成前请勿关闭应用"
-            )
+            .setContentText(summaryText)
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (lines.size >= 2) {
+            val inbox = Notification.InboxStyle()
+                .setBigContentTitle(title)
+                .setSummaryText(summaryText)
+            lines.take(6).forEach { inbox.addLine(it) }
+            if (lines.size > 6) inbox.addLine("…以及另外 ${lines.size - 6} 个任务")
+            builder.setStyle(inbox)
+        }
         // 仅「完整通知」模式显示进度条；简化模式隐藏进度条
         if (showSpeed && progress in 0..100) {
             builder.setProgress(100, progress, false)
@@ -114,23 +131,39 @@ class DownloadService : Service() {
         private const val EXTRA_PROGRESS = "progress"
         private const val EXTRA_SPEED = "speed"
         private const val EXTRA_SHOW_SPEED = "show_speed"
+        private const val EXTRA_LINES = "lines"
 
         /** 下载任务开始时调用（服务不存在则创建前台服务） */
         fun start(context: Context, title: String, progress: Int = 0) {
-            start(context, title, progress, "", true)
+            start(context, title, progress, "", true, emptyList())
         }
 
-        /** 更新/启动前台通知（标题/进度/速度变化；调用方节流） */
-        fun update(context: Context, title: String, progress: Int, speed: String, showSpeed: Boolean) {
-            start(context, title, progress, speed, showSpeed)
+        /** 更新/启动前台通知（支持多任务多行展开；调用方节流） */
+        fun update(
+            context: Context,
+            title: String,
+            progress: Int,
+            speed: String,
+            showSpeed: Boolean,
+            lines: List<String> = emptyList(),
+        ) {
+            start(context, title, progress, speed, showSpeed, lines)
         }
 
-        private fun start(context: Context, title: String, progress: Int, speed: String, showSpeed: Boolean) {
+        private fun start(
+            context: Context,
+            title: String,
+            progress: Int,
+            speed: String,
+            showSpeed: Boolean,
+            lines: List<String>,
+        ) {
             val intent = Intent(context, DownloadService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_PROGRESS, progress)
                 .putExtra(EXTRA_SPEED, speed)
                 .putExtra(EXTRA_SHOW_SPEED, showSpeed)
+                .putStringArrayListExtra(EXTRA_LINES, ArrayList(lines))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

@@ -21,7 +21,8 @@
     "PUBLIC_ORIGIN": "https://community.yunget.yunl.us.ci",
     "ACCESS_ISSUER": "https://yuolui.cloudflareaccess.com",
     "ACCESS_AUD": "3b47b45b6413d7659b13dc0a34cd6660d1aa4b9cd1dca1ea95dfccab30a95bb5",
-    "CF_ACCOUNT_ID": "aca71328ed309fb9b4eefecdf36a9e22"
+    "CF_ACCOUNT_ID": "aca71328ed309fb9b4eefecdf36a9e22",
+    "ANALYTICS_D1_ROLLUP": "1"
   },
   "d1_databases": [
     {

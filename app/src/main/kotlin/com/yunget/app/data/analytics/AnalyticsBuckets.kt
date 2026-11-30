@@ -62,7 +62,8 @@ internal fun analyticsHttpStatus(raw: String): Int? {
 }
 
 private val analyticsSources = setOf("quark", "uc", "xunlei", "baidu", "pan123", "c139", "pan115",
-    "guangya", "ilanzou", "lanzou", "feijipan", "ctfile", "github", "douyin", "weibo", "xiaohongshu", "bilibili",
+    "guangya", "ilanzou", "lanzou", "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak",
+    "github", "douyin", "weibo", "xiaohongshu", "bilibili",
     "kuaishou", "acfun", "pixiv", "direct", "other", "unknown")
 
 internal fun analyticsSource(platform: String, url: String = ""): String {
@@ -76,6 +77,11 @@ internal fun analyticsSource(platform: String, url: String = ""): String {
         under("uc.cn") || under("ucweb.com") -> "uc"
         under("xunlei.com") || under("sandai.net") -> "xunlei"
         under("baidu.com") || under("baidupcs.com") -> "baidu"
+        under("alipan.com") || under("aliyundrive.com") -> "aliyun"
+        under("189.cn") -> "tianyi"
+        under("weiyun.com") -> "weiyun"
+        under("wo.cn") -> "wopan"
+        under("mypikpak.com") || under("pikpak.com") -> "pikpak"
         under("github.com") || under("githubusercontent.com") -> "github"
         else -> "direct"
     }

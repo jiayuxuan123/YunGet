@@ -65,6 +65,12 @@ var AllDriveKinds = []DriveKind{
 	{Key: "guangya", DisplayName: "光鸭网盘", CredentialLabel: "AccessToken", CredentialHint: "支持账号密码/短信直登或粘贴 AccessToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.guangyapan.com"},
 	{Key: "lanzou", DisplayName: "蓝奏云", CredentialLabel: "Cookie", CredentialHint: "支持网页登录、账号密码或粘贴含 phpdisk_info 的 Cookie", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pc.woozooo.com"},
 	{Key: "feijipan", DisplayName: "小飞机网盘", CredentialLabel: "Token", CredentialHint: "支持账号密码直登或粘贴 Token JSON", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.feijipan.com"},
+	{Key: "aliyun", DisplayName: "阿里云盘", CredentialLabel: "RefreshToken / Token JSON", CredentialHint: "从 alipan.com 复制 localStorage.token 或 refresh_token，原生目录直连高速下载", SupportsPersonalDrive: true, WebLoginURL: "https://www.alipan.com/sign/in"},
+	{Key: "tianyi", DisplayName: "天翼云盘", CredentialLabel: "Cookie", CredentialHint: "从 cloud.189.cn 复制登录后 Cookie，原生目录直连高速下载", SupportsPersonalDrive: true, WebLoginURL: "https://cloud.189.cn/web/login.html"},
+	{Key: "pikpak", DisplayName: "PikPak", CredentialLabel: "AccessToken / Credentials JSON", CredentialHint: "从 mypikpak.com 复制 credentials JSON 或 access_token", SupportsPersonalDrive: true, WebLoginURL: "https://mypikpak.com/drive/all"},
+	{Key: "weiyun", DisplayName: "腾讯微云", CredentialLabel: "Cookie", CredentialHint: "从 weiyun.com 复制含 wyctoken / skey 的 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://www.weiyun.com/disk"},
+	{Key: "wopan", DisplayName: "联通沃盘", CredentialLabel: "AccessToken", CredentialHint: "从 pan.wo.cn 复制 accessToken", SupportsPersonalDrive: true, WebLoginURL: "https://pan.wo.cn/login"},
+	{Key: "ctfile", DisplayName: "城通网盘", CredentialLabel: "Cookie / Session", CredentialHint: "从 ctfile.com 复制登录后 Cookie（含 pubcookie）", SupportsPersonalDrive: true, WebLoginURL: "https://www.ctfile.com/login"},
 	{Key: "bilibili", DisplayName: "哔哩哔哩", CredentialLabel: "Cookie", CredentialHint: "从 bilibili.com 复制含 SESSDATA 的 Cookie 解锁高清视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.bilibili.com"},
 	{Key: "xhs", DisplayName: "小红书", CredentialLabel: "Cookie", CredentialHint: "从 xiaohongshu.com 复制含 web_session 的 Cookie 用于图文/视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.xiaohongshu.com"},
 	{Key: "pixiv", DisplayName: "Pixiv", CredentialLabel: "Cookie", CredentialHint: "从 pixiv.net 复制含 PHPSESSID 的 Cookie 解析全量作品", IsVideoPlatform: true, WebLoginURL: "https://www.pixiv.net"},
@@ -335,7 +341,7 @@ func NewApp() *App {
 	pm := plugin.NewManager()
 	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
-	anCl := analytics.NewClient(cfg.InstallID, "2.7.51", cfg.AnonymousAnalyticsEnabled)
+	anCl := analytics.NewClient(cfg.InstallID, "2.7.52", cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
 	}

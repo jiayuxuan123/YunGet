@@ -98,12 +98,22 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		cfg.ProviderThreadOverrides,
 		policy.MaxDownloadThreads,
 	)
-	_ = os.MkdirAll(cfg.DownloadDir, 0o755)
-	fileName := strings.TrimSpace(item.Name)
-	if fileName == "" {
-		fileName = parser.GuessFileName(item.URL)
+	dlDir := strings.TrimSpace(cfg.DownloadDir)
+	if dlDir == "" {
+		dlDir = filepath.Join(a.store.DataDir(), "downloads")
 	}
-	dst := filepath.Join(cfg.DownloadDir, fileName)
+	_ = os.MkdirAll(dlDir, 0o755)
+	fileName := sanitizeDownloadFileName(item.Name)
+	if fileName == "" {
+		fileName = sanitizeDownloadFileName(parser.GuessFileName(item.URL))
+	}
+	if fileName == "" {
+		fileName = fmt.Sprintf("download_%d.bin", time.Now().Unix())
+	}
+	dst := filepath.Join(dlDir, fileName)
+	if absDst, absErr := filepath.Abs(dst); absErr == nil {
+		dst = absDst
+	}
 	if cfg.ConflictPolicy == store.ConflictAutoRename {
 		dst = uniqueFilePath(dst)
 		fileName = filepath.Base(dst)
@@ -164,8 +174,47 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 	}
 	a.tasks = append([]store.DownloadRecord{rec}, a.tasks...)
 	_ = a.store.SaveTasks(a.tasks)
+	if a.analytics != nil {
+		engName := "turbodl"
+		if !a.engine.NativeLoaded() {
+			engName = "mygo-fallback"
+		}
+		a.analytics.Track("download_started", map[string]any{"source": item.Platform, "engine": engName})
+	}
 	a.store.AddLog("INFO", "download", fmt.Sprintf("新建任务：%s (conns=%d, group=%s)", fileName, conns, cg))
 	a.setToastLocked(fmt.Sprintf("已加入下载队列：%s（%d 线程）", fileName, conns))
+}
+
+func sanitizeDownloadFileName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimRight(strings.TrimSpace(b.String()), ". ")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	upper := strings.ToUpper(strings.TrimSuffix(out, filepath.Ext(out)))
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		out = "_" + out
+	}
+	return out
 }
 
 // refreshAndResumeTaskLocked 针对失效/过期直链重新向网盘换取新直链并调用 TurboDL td_task_replace_source 热替换续传。

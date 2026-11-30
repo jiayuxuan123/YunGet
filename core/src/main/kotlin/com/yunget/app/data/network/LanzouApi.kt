@@ -1124,6 +1124,30 @@ class LanzouApi(
         origin: String,
         cookie: String?
     ): String {
+        return try {
+            formPostOnce(url, fields, referer, origin, cookie)
+        } catch (err: Exception) {
+            val isProxyAuth407 = err is java.net.ProtocolException &&
+                (err.message?.contains("407") == true || err.message?.contains("HTTP_PROXY_AUTH", ignoreCase = true) == true)
+            val altUrl = ajaxFallbackUrl(url)
+            if (altUrl != null && (isProxyAuth407 || err.message?.contains("HTTP 407") == true || err.message?.contains("HTTP 404") == true)) {
+                LanzouLog.note("蓝奏接口 $url 返回 407/404，自动切换至 $altUrl 重试")
+                formPostOnce(altUrl, fields, referer, origin, cookie)
+            } else if (isProxyAuth407) {
+                throw IllegalStateException("蓝奏下载接口返回 407 拒绝访问，请稍后重试或切换网络", err)
+            } else {
+                throw err
+            }
+        }
+    }
+
+    private fun formPostOnce(
+        url: String,
+        fields: List<Pair<String, String>>,
+        referer: String,
+        origin: String,
+        cookie: String?
+    ): String {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", LanzouConstants.WEB_UA)
@@ -1145,6 +1169,13 @@ class LanzouApi(
             }
             return body
         }
+    }
+
+    /** 蓝奏 CDN 对已下线的 ajaxfile.php 会返回 HTTP 407 NotFound，自动回退到同源 ajaxm.php。 */
+    internal fun ajaxFallbackUrl(url: String): String? = when {
+        url.contains("/ajaxfile.php", ignoreCase = true) ->
+            url.replace(Regex("/ajaxfile\\.php", RegexOption.IGNORE_CASE), "/ajaxm.php")
+        else -> null
     }
 
     private fun formBody(fields: List<Pair<String, String>>): FormBody {
@@ -1222,7 +1253,8 @@ class LanzouApi(
             ?: Regex("""https?://[^'"\s]+/(?:ajaxm|ajaxfile)\.php\?file=\d+""").find(html)?.value
             ?: findAjaxPath(html)?.let { absolutize(origin, it) }
         if (!candidate.isNullOrBlank()) return candidate
-        return if (withPwd) "$origin/ajaxfile.php?file=$fileId" else "$origin/ajaxm.php?file=$fileId"
+        // 蓝奏部分节点对 ajaxfile.php 返回 HTTP 407 NotFound，而 ajaxm.php 同时兼容带/不带提取码请求。
+        return "$origin/ajaxm.php?file=$fileId"
     }
 
     /**

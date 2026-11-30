@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -65,6 +67,7 @@ import com.yunget.app.data.account.ExternalAccountStore
 import com.yunget.app.data.download.DownloadManager
 import com.yunget.app.data.download.DownloadSubmissionContext
 import com.yunget.app.data.network.FeijipanApi
+import com.yunget.app.data.network.NativeExternalDriveRegistry
 import com.yunget.app.data.network.OfficialWebDrive
 import com.yunget.app.data.network.video.ClientHints
 import com.yunget.app.data.network.video.alignClientHintsWith
@@ -240,6 +243,8 @@ fun ExternalDriveLoginScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var clearingSession by remember { mutableStateOf(false) }
     var webPageGeneration by remember { mutableIntStateOf(0) }
+    var showManualDialog by remember { mutableStateOf(false) }
+    var manualCredential by remember { mutableStateOf("") }
 
     fun openInBrowser() {
         val target = webViewRef?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: startUrl
@@ -290,25 +295,117 @@ fun ExternalDriveLoginScreen(
         }
     }
 
-    fun saveWebAccount() {
-        if (saving || drive == null || webUrl == null) return
-        CookieManager.getInstance().flush()
-        val cookie = if (platform == "ctfile") {
-            CookieManager.getInstance().getCookie(webUrl).orEmpty()
-        } else ""
-        if (platform == "ctfile" && cookie.isBlank()) {
-            SnackbarController.show("未检测到${drive.title}登录状态")
+    suspend fun readWebLocalStorageToken(webView: WebView?, targetPlatform: String): String {
+        if (webView == null) return ""
+        val js = when (targetPlatform) {
+            "aliyun" -> "(function(){try{return localStorage.getItem('token')||'';}catch(e){return '';}})()"
+            "pikpak" -> """(function(){try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('credentials')===0){var v=localStorage.getItem(k)||'';if(v.indexOf('access_token')>=0)return v;}}return localStorage.getItem('token')||'';}catch(e){return '';}})()"""
+            "wopan" -> """(function(){try{var at=localStorage.getItem('accessToken')||localStorage.getItem('token')||sessionStorage.getItem('accessToken')||'';if(at)return JSON.stringify({accessToken:at});for(var i=0;i<localStorage.length;i++){var v=localStorage.getItem(localStorage.key(i))||'';if(v.indexOf('accessToken')>=0)return v;}return '';}catch(e){return '';}})()"""
+            else -> "''"
+        }
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            webView.post {
+                webView.evaluateJavascript(js) { raw ->
+                    val decoded = runCatching {
+                        if (raw.isNullOrBlank() || raw == "null") ""
+                        else JSONObject("{\"v\":$raw}").optString("v")
+                    }.getOrDefault("")
+                    if (cont.isActive) cont.resumeWith(Result.success(decoded))
+                }
+            }
+        }
+    }
+
+    fun collectDomainCookies(url: String, extras: List<String>): String {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val pairs = linkedMapOf<String, String>()
+        val targets = buildList {
+            add(url)
+            extras.forEach { site -> add(if (site.startsWith("http")) site else "https://$site/") }
+        }
+        for (t in targets) {
+            val raw = cm.getCookie(t).orEmpty()
+            for (part in raw.split(';')) {
+                val p = part.trim()
+                val idx = p.indexOf('=')
+                if (idx > 0) pairs[p.substring(0, idx).trim()] = p.substring(idx + 1).trim()
+            }
+        }
+        return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    fun verifyAndSaveNativeCredential(rawInput: String) {
+        if (saving || drive == null) return
+        val client = NativeExternalDriveRegistry.clientFor(platform)
+        if (client == null) {
+            SnackbarController.show("暂不支持该网盘原生凭证校验")
             return
         }
         saving = true
+        scope.launch {
+            runCatching {
+                val info = client.verifyAndNormalize(rawInput)
+                store.save(platform, info.nickname, info.payloadJson)
+                info
+            }.onSuccess { info ->
+                SnackbarController.show("${drive.title}原生接入成功：${info.nickname}")
+                showManualDialog = false
+                manualCredential = ""
+                onSaved()
+            }.onFailure { err ->
+                SnackbarController.show(err.message ?: "未检测到${drive.title}有效登录态，请先完成登录")
+            }
+            saving = false
+        }
+    }
+
+    fun saveWebAccount() {
+        if (saving || drive == null || webUrl == null) return
+        val nativeClient = NativeExternalDriveRegistry.clientFor(platform)
+        if (nativeClient != null) {
+            saving = true
+            scope.launch {
+                val rawCredential = runCatching {
+                    val cookie = collectDomainCookies(webUrl, drive.additionalSessionSites)
+                    val lsToken = readWebLocalStorageToken(webViewRef, platform)
+                    when (platform) {
+                        "aliyun", "pikpak" -> lsToken
+                        "wopan" -> {
+                            val obj = runCatching { JSONObject(lsToken) }.getOrNull() ?: JSONObject()
+                            if (cookie.isNotBlank()) obj.put("cookie", cookie)
+                            obj.toString()
+                        }
+                        else -> cookie
+                    }
+                }.getOrDefault("")
+                if (rawCredential.isBlank()) {
+                    saving = false
+                    SnackbarController.show("未检测到${drive.title}登录态，请完成登录后再点保存，或点右上角手动粘贴凭证")
+                    return@launch
+                }
+                runCatching {
+                    val info = nativeClient.verifyAndNormalize(rawCredential)
+                    store.save(platform, info.nickname, info.payloadJson)
+                    info
+                }.onSuccess { info ->
+                    SnackbarController.show("${drive.title}登录成功（${info.nickname}），已启用原生高速接入")
+                    onSaved()
+                }.onFailure { err ->
+                    SnackbarController.show(err.message ?: "校验${drive.title}登录态失败，请重试或手动粘贴凭证")
+                }
+                saving = false
+            }
+            return
+        }
+        CookieManager.getInstance().flush()
+        saving = true
         runCatching {
             val nickname = drive.title
-            val payload = JSONObject().put("nickname", nickname).apply {
-                if (platform == "ctfile") put("cookie", cookie)
-            }.toString()
+            val payload = JSONObject().put("nickname", nickname).toString()
             store.save(platform, nickname, payload)
         }.onSuccess {
-            SnackbarController.show("${drive.title}网页入口已保存")
+            SnackbarController.show("${drive.title}已保存")
             onSaved()
         }.onFailure {
             SnackbarController.show(it.message ?: "保存失败")
@@ -335,11 +432,22 @@ fun ExternalDriveLoginScreen(
                     }
                 },
                 actions = {
+                    if (!browseMode && platform != "feijipan" && NativeExternalDriveRegistry.clientFor(platform) != null) {
+                        IconButton(
+                            onClick = { showManualDialog = true },
+                            enabled = !saving && !clearingSession,
+                        ) {
+                            Icon(Icons.Outlined.ContentPaste, contentDescription = "手动输入凭证")
+                        }
+                    }
                     if (!browseMode || platform == "feijipan") {
                         TextButton(
                             onClick = { if (platform == "feijipan") saveFeijipan() else saveWebAccount() },
                             enabled = !saving && !clearingSession && pageError == null,
-                        ) { Text("保存") }
+                        ) {
+                            if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Text("保存")
+                        }
                     }
                     if (webUrl != null) {
                         IconButton(onClick = { menuOpen = true }, enabled = !clearingSession) {
@@ -428,7 +536,7 @@ fun ExternalDriveLoginScreen(
                 } else {
                     if (!browseMode) {
                         Text(
-                            "请在官网完成登录。网页触发的下载会交给云取，登录后点「保存」保留入口；若遇空白可点右上角切换移动/桌面版或刷新。",
+                            "请在下方登录${drive?.title ?: "网盘"}账号，完成后点右上角「保存」即可切换为原生目录浏览与高速下载（也可点粘贴图标手动填入 Token/Cookie）。",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -601,6 +709,19 @@ fun ExternalDriveLoginScreen(
                                             loadProgress = 100
                                             CookieManager.getInstance().flush()
                                             DiagnosticLog.webview("external_page_finished", url, summary = "platform=$platform desktop=$useDesktopMode")
+                                            // 腾讯微云修复：移动版登录回跳 /disk 后 SPA 偶尔渲染为空白页，自动切桌面版重新加载。
+                                            if (platform == "weiyun" && !useDesktopMode && isWeiyunSessionTarget(url.orEmpty()) && view != null) {
+                                                view.postDelayed({
+                                                    if (webViewRef !== view) return@postDelayed
+                                                    view.evaluateJavascript("(document.body&&document.body.innerText?document.body.innerText.trim().length:0)") { lenStr ->
+                                                        val textLen = lenStr?.trim()?.toIntOrNull() ?: 1
+                                                        if (textLen == 0) {
+                                                            useDesktopMode = true
+                                                            webPageGeneration++
+                                                        }
+                                                    }
+                                                }, 1200L)
+                                            }
                                         }
 
                                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -662,5 +783,40 @@ fun ExternalDriveLoginScreen(
                 }
             }
         }
+    }
+
+    if (showManualDialog && drive != null) {
+        val hint = when (platform) {
+            "aliyun" -> "粘贴 refresh_token 或 localStorage 中的 token JSON"
+            "pikpak" -> "粘贴 refresh_token / access_token 或 credentials JSON"
+            "wopan" -> "粘贴 accessToken 或完整 Cookie"
+            else -> "粘贴浏览器中复制的完整 Cookie"
+        }
+        AlertDialog(
+            onDismissRequest = { if (!saving) showManualDialog = false },
+            title = { Text("手动导入${drive.title}凭证") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(hint, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = manualCredential,
+                        onValueChange = { manualCredential = it },
+                        minLines = 3,
+                        maxLines = 6,
+                        placeholder = { Text("在此粘贴凭证内容…") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { verifyAndSaveNativeCredential(manualCredential) },
+                    enabled = !saving && manualCredential.isNotBlank(),
+                ) { Text(if (saving) "校验中…" else "校验并保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualDialog = false }, enabled = !saving) { Text("取消") }
+            },
+        )
     }
 }

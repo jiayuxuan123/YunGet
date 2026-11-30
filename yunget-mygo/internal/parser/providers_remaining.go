@@ -1291,6 +1291,9 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 		}
 		return items, nil
 
+	case "aliyun", "tianyi", "pikpak", "weiyun", "wopan", "ctfile":
+		return r.listExternalDriveDir(ctx, platform, cookie, parentID, kw)
+
 	default:
 		return nil, fmt.Errorf("%s 暂不支持服务端目录列表，请使用分享链接解析", platform)
 	}
@@ -1518,6 +1521,8 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 			return "", nil, fmt.Errorf("迅雷未返回文件直链")
 		}
 		return dl, map[string]string{"User-Agent": uaChromeDesktop}, nil
+	case "aliyun", "tianyi", "pikpak", "weiyun", "wopan", "ctfile":
+		return r.resolveExternalDriveDownload(ctx, cookie, item)
 	}
 	return "", nil, fmt.Errorf("当前项目没有可直接下载的直链")
 }

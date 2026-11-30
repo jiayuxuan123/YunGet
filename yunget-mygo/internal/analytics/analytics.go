@@ -72,6 +72,7 @@ var (
 		"app_open":           true,
 		"resolve_success":    true,
 		"resolve_fail":       true,
+		"download_started":   true,
 		"download_completed": true,
 		"download_failed":    true,
 	}

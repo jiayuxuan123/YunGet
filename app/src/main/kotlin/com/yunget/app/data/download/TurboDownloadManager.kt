@@ -1759,9 +1759,13 @@ class TurboDownloadManager(
         acquireWakeLockIfNeeded()
     }
 
+    private data class ActiveNotifyRow(val name: String, val percent: Int, val speed: Long, val updatedAt: Long)
+    private val activeNotifyRows = java.util.concurrent.ConcurrentHashMap<Long, ActiveNotifyRow>()
+
     private fun onTaskFinished() {
         if (activeTaskCount.decrementAndGet() <= 0) {
             activeTaskCount.set(0)
+            activeNotifyRows.clear()
             DownloadService.release(context)
             releaseWakeLock()
         }
@@ -1769,13 +1773,37 @@ class TurboDownloadManager(
 
     private fun notifyProgress(id: Long, fileName: String, new: Long, total: Long) {
         val now = System.currentTimeMillis()
+        val percent = if (total > 0) ((new * 100 / total).toInt().coerceIn(0, 100)) else -1
+        val speed = _stats.value[id]?.speed ?: 0L
+        activeNotifyRows[id] = ActiveNotifyRow(fileName, percent, speed, now)
+        // 清理超过 6 秒未活跃或已不在 running 中的旧项
+        activeNotifyRows.entries.removeIf { (tid, row) ->
+            tid != id && (now - row.updatedAt > 6_000L || !_stats.value.containsKey(tid))
+        }
         val last = lastNotifyTsByTask[id] ?: 0L
         if (now - last >= notifyThrottleMs) {
             lastNotifyTsByTask[id] = now
-            val percent = if (total > 0) ((new * 100 / total).toInt().coerceIn(0, 100)) else -1
-            val speed = _stats.value[id]?.speed ?: 0L
-            val speedText = if (speed > 0) formatSpeed(speed) else ""
-            DownloadService.update(context, fileName, percent, speedText, showSpeedProvider())
+            val showSpeed = showSpeedProvider()
+            val snapshot = activeNotifyRows.values.toList()
+            if (snapshot.size >= 2) {
+                val totalSpeed = snapshot.sumOf { it.speed.coerceAtLeast(0L) }
+                val avgPercent = snapshot.mapNotNull { it.percent.takeIf { p -> p in 0..100 } }
+                    .takeIf { it.isNotEmpty() }?.average()?.toInt() ?: -1
+                val lines = snapshot.map { row ->
+                    val shortName = if (row.name.length > 26) row.name.take(23) + "…" else row.name
+                    buildString {
+                        append(shortName)
+                        if (row.percent in 0..100) append(" · ${row.percent}%")
+                        if (showSpeed && row.speed > 0L) append(" · ${formatSpeed(row.speed)}")
+                    }
+                }
+                val header = "正在下载 ${snapshot.size} 个任务"
+                val speedText = if (totalSpeed > 0L) formatSpeed(totalSpeed) else ""
+                DownloadService.update(context, header, avgPercent, speedText, showSpeed, lines)
+            } else {
+                val speedText = if (speed > 0) formatSpeed(speed) else ""
+                DownloadService.update(context, fileName, percent, speedText, showSpeed)
+            }
         }
     }
 

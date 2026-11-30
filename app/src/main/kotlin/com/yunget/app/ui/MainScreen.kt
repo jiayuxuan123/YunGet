@@ -1377,13 +1377,30 @@ fun MainScreen(
         exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (externalBrowsePlatform == "feijipan") {
-            com.yunget.app.ui.screens.FeijipanBrowserScreen(
+        val browsePlatform = externalBrowsePlatform
+        if (browsePlatform != null && externalBrowseUrl == null &&
+            com.yunget.app.data.network.NativeExternalDriveRegistry.isNativeSupported(browsePlatform)
+        ) {
+            val webFallbackUrl = com.yunget.app.ui.login.externalDrives[browsePlatform]?.url
+            com.yunget.app.ui.screens.NativeExternalDriveScreen(
+                platform = browsePlatform,
                 downloadManager = downloadManager,
-                onBack = { externalBrowsePlatform = null },
+                onBack = {
+                    externalBrowsePlatform = null
+                    externalBrowseUrl = null
+                },
                 onDownloaded = {
                     externalBrowsePlatform = null
+                    externalBrowseUrl = null
                     openActiveDownloads()
+                },
+                onRelogin = {
+                    externalBrowsePlatform = null
+                    externalBrowseUrl = null
+                    externalLoginPlatform = browsePlatform
+                },
+                onOpenWebFallback = webFallbackUrl?.let { fallbackUrl ->
+                    { externalBrowseUrl = fallbackUrl }
                 },
             )
         } else {
@@ -1432,19 +1449,37 @@ fun MainScreen(
         )
     }
 
+    var communityUseWeb by rememberSaveable { mutableStateOf(false) }
+
     AnimatedVisibility(
         visible = showCommunity,
         enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
         exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
         modifier = Modifier.fillMaxSize()
     ) {
-        CommunityWebScreen(
-            initialUrl = communityUrl,
-            onBack = {
-                showCommunity = false
-                showAnnouncement = communityFromAnnouncement
-            },
-        )
+        val isDeveloperRoute = communityUrl.startsWith(CommunityApi.developerUrl)
+        if (isDeveloperRoute || communityUseWeb) {
+            CommunityWebScreen(
+                initialUrl = communityUrl,
+                onBack = {
+                    if (communityUseWeb && !isDeveloperRoute) {
+                        communityUseWeb = false
+                    } else {
+                        showCommunity = false
+                        showAnnouncement = communityFromAnnouncement
+                    }
+                },
+            )
+        } else {
+            com.yunget.app.ui.screens.NativeCommunityScreen(
+                openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
+                onBack = {
+                    showCommunity = false
+                    showAnnouncement = communityFromAnnouncement
+                },
+                onOpenWebFallback = { communityUseWeb = true },
+            )
+        }
     }
 
     AnimatedVisibility(

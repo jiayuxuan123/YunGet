@@ -8,11 +8,19 @@
   ],
   "items": [
     {
+      "id": "2026-11-30-release-2752",
+      "title": "云取 2.7.52：阿里云盘等 6 大网盘原生 API 接入 + 原生 API 社区 + 蓝奏云 407 与多行通知栏修复",
+      "body": "# 云取 2.7.52\n\nAndroid（versionCode 102）与 Windows x64 桌面端同步升级，带来三大核心体验跃升与多项社区 Bug 修复。\n\n## 阿里云盘等 6 大网盘告别纯网页壳，全面升级原生 API 接入\n\n- **覆盖 6 大网盘**：阿里云盘、天翼云盘、PikPak、腾讯微云、联通沃盘、城通网盘（及小飞机网盘）全面接入原生 API。\n- **夸克同款体验**：支持原生目录浏览、面包屑导航、搜索、竖向快速滑块、多选批量高速下载直连 TurboDL 原生引擎、Token 自动刷新与手动粘贴凭证，并保留网页版兜底入口。\n- Windows 桌面端同步接入上述 6 大网盘的原生目录浏览与高速直链下载。\n\n## 原生 Material 3 API 社区上线\n\n- **直连 Cloudflare Worker API**：告别日常内置 WebView 网页壳，实现秒开动态广场、分类筛选、图片大图灯箱、点赞与投票、楼层评论回复、问题反馈中心、实时聊天室与身份找回码管理，自动兼容继承旧版登录态。\n\n## 社区 Bug 修复与体验优化\n\n- **修复蓝奏云报 `HTTP_PROXY_AUTH (407)`**：排查确认蓝奏 CDN 对已下线的 `ajaxfile.php` 返回 407，现默认优先 `ajaxm.php` 并在 407/404 时自动切换重试。\n- **下载通知栏多任务多行展开**：同时下载多个文件时自动以多行 `InboxStyle` 逐条展示任务进度与速度，并汇总总速度。\n- **修复腾讯微云登录后白屏**与 **Windows 端 `td_task_submit failed: rc=1`**（全面清洗禁用请求头与 Windows 非法文件名字符）。\n- **匿名统计看板正式恢复可用**：Cloudflare 后端启用轻量按日聚合回退表并新增 Android/Windows 平台分布。\n\n[下载安装包和查看完整更新说明](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.52)",
+      "date": "2026-11-30",
+      "pinned": true,
+      "important": true
+    },
+    {
       "id": "2026-11-29-release-2751",
       "title": "云取 2.7.51：TurboDL 0.5.0.11 原生引擎大升级（根治 90%~99% 掉速）+ 单内核瘦身 57%",
       "body": "# 云取 2.7.51\n\nAndroid（versionCode 101）与 Windows x64 桌面端同步升级内置 **TurboDL 0.5.0.11 C++20 原生引擎**。\n\n## TurboDL 0.5.0.11 原生引擎核心升级\n\n- **根治下载后期线程骤降与 90%~99% 夸克掉至 KB/s**：大文件单块上限收敛至 `4 MiB` 形成多波动态工作队列；修复 429/503 限流上限只降不升的问题并加入 AIMD 自动恢复；速率估算改用平滑 EWMA + 空闲衰减，即时识别限速与卡顿连接。\n- **夸克慢尾连接自动替换**：重写 `assist_tail` 工作窃取（取消 6 次分裂死封顶、支持实时同源 75 分位速率参考）；当单条 TCP 被网盘限速至同源快线程 12% 以下时，自动保留已落盘字节并切全新 TCP 连接接管残余尾段，同时禁止复用被限速套接字。\n- **默认多线程真独立 TCP 并发**：双端 `AUTO` 策略多线程分片显式走 HTTP/1.1，避免 libcurl 默认 HTTP/2 把数十线程复用到单条受限速连接上；原生内核同步支持忽略 SSL 校验（`TD_NET_INSECURE_TLS`）。\n\n## 安卓端单内核统一与极致瘦身\n\n- **单一原生引擎替代旧版双引擎**：彻底移除冗余的旧版 Kotlin 兼容引擎、aria2 适配与 JVM `turbo-plugin-hls`，统一由升级后的 `libturbodl_engine.so` 完整承载 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力与 Metalink。\n- **R8 代码与资源深度裁剪**：arm64 正式包由 **33.00 MB 缩减至 13.98 MB（-57.6%）**，5 个 DEX 合并精简为单个 4.67 MB `classes.dex`。\n\n[下载安装包和查看完整更新说明](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.51)",
       "date": "2026-11-29",
-      "pinned": true,
+      "pinned": false,
       "important": true
     },
     {

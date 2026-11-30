@@ -6,9 +6,12 @@ const randomSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(ne
   .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
 function tokenFrom(request) {
-  const token = request.headers.get('Cookie')?.split(';').map(x => x.trim())
+  const cookieToken = request.headers.get('Cookie')?.split(';').map(x => x.trim())
     .find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
-  return /^[a-f0-9]{64}$/.test(token || '') ? token : null;
+  if (/^[a-f0-9]{64}$/.test(cookieToken || '')) return cookieToken;
+  const auth = request.headers.get('Authorization') || '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  return /^[a-f0-9]{64}$/.test(bearer) ? bearer : null;
 }
 function cookie(token, lifetime = sessionLife) {
   return `${cookieName}=${token}; Path=/; Max-Age=${lifetime}; HttpOnly; Secure; SameSite=Lax`;
@@ -52,7 +55,7 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
       .bind(stamp() + sessionLife, owner.session_hash).run();
     return secureResponse(identity(owner), 200, {'Set-Cookie': cookie(tokenFrom(request))});
   }
-  async function register(env, owner, rawNickname) {
+  async function register(env, owner, rawNickname, {includeToken = false} = {}) {
     const nickname = text(rawNickname || '访客', 24);
     if (/(官方|管理员|开发者)/.test(nickname)) fail(422, '请使用个人昵称');
     if (owner) {
@@ -70,10 +73,11 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
       env.DB.prepare('INSERT INTO sessions(id_hash,nickname,expires_at,account_id) VALUES(?,?,?,?)')
         .bind(id, nickname, now + sessionLife, id),
     ]);
-    return secureResponse({uid, nickname, recoveryReady: true, recoveryCode: uid + '.' + secret}, 201,
-      {'Set-Cookie': cookie(token)});
+    const body = {uid, nickname, recoveryReady: true, recoveryCode: uid + '.' + secret};
+    if (includeToken) body.sessionToken = token;
+    return secureResponse(body, 201, {'Set-Cookie': cookie(token)});
   }
-  async function recover(env, body) {
+  async function recover(env, body, {includeToken = false} = {}) {
     const code = text(body.recoveryCode, 100);
     const parts = /^([a-f0-9]{12})\.([A-Za-z0-9_-]{43})$/.exec(code);
     if (!parts) fail(401, '找回码不正确');
@@ -84,8 +88,9 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
     const token = randomHex(32);
     await env.DB.prepare('INSERT INTO sessions(id_hash,nickname,expires_at,account_id) VALUES(?,?,?,?)')
       .bind(await hash(token), account.nickname, stamp() + sessionLife, account.id).run();
-    return secureResponse({uid: account.uid, nickname: account.nickname, recoveryReady: true}, 200,
-      {'Set-Cookie': cookie(token)});
+    const respBody = {uid: account.uid, nickname: account.nickname, recoveryReady: true};
+    if (includeToken) respBody.sessionToken = token;
+    return secureResponse(respBody, 200, {'Set-Cookie': cookie(token)});
   }
   async function newRecovery(env, owner) {
     const secret = randomSecret();

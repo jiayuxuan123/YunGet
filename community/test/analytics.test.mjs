@@ -79,3 +79,24 @@ test('GET /admin/api/analytics degrades gracefully when SQL token is not configu
   assert.match(body.methodology, /CF_AE_TOKEN/);
   assert.equal(setup.touches(), 0);
 });
+
+test('POST /api/analytics accepts http_407 and new cloud drive sources without dropping events', async () => {
+  const setup = analyticsEngineEnv();
+  const handle = createHandler({verifyAdmin: async () => ({developer: true})});
+  const response = await handle(new Request('https://community.example.com/api/analytics', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-YunGet-Analytics': '1'},
+    body: JSON.stringify({
+      install_id: '10000000-0000-4000-8000-000000000002',
+      events: [
+        {event: 'download_failed', app_version: '2.7.52', platform: 'android', properties: {source: 'aliyun', engine: 'turbodl', error: 'http_407', http_status: 407}},
+        {event: 'resolve_success', app_version: '2.7.52', platform: 'windows', properties: {source: 'pikpak', abi: 'amd64'}},
+      ],
+    }),
+  }), setup.env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {accepted: 2, provider: 'cloudflare-analytics-engine'});
+  assert.equal(setup.points().length, 2);
+  assert.equal(setup.points()[0].blobs[3], 'aliyun');
+  assert.equal(setup.points()[0].blobs[5], 'http_407');
+});

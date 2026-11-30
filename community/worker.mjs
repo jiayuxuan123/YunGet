@@ -1,7 +1,7 @@
 import {createAdminVerifier} from './auth.mjs';
 import {html, style, script} from './web.mjs';
 import {analyticsHtml, analyticsScript, analyticsStyle} from './analytics.mjs';
-import {ANALYTICS_MAX_DAYS, queryAnalyticsEngine, writeAnalyticsBatch} from './analytics-data.mjs';
+import {ANALYTICS_MAX_DAYS, queryAnalyticsEngine, readAnalyticsRollup, recordAnalyticsRollup, writeAnalyticsBatch} from './analytics-data.mjs';
 import {consumeVerification, issueVerification, scopeForPath, verificationConfig, VerificationError} from './verification.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createSocial} from './social.mjs';
@@ -99,7 +99,13 @@ async function rate(request, env, action, limit, seconds) {
     .bind(key, now + seconds * 2).first();
   if (row.hits > limit) fail(429, '提交过于频繁，请稍后再试');
 }
+function isNativeApp(request, env) {
+  return request.headers.get('X-YunGet-Native') === '1' &&
+    request.headers.get('Origin') === env.PUBLIC_ORIGIN &&
+    /^YunGet\/\d+\.\d+/.test(request.headers.get('User-Agent') || '');
+}
 async function botCheck(request, env, body) {
+  if (isNativeApp(request, env)) return;
   try { await consumeVerification(request, env, body.challenge, scopeForPath(new URL(request.url).pathname)); }
   catch (error) { if (error instanceof VerificationError) fail(error.status, error.message); throw error; }
 }
@@ -134,7 +140,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       if (request.method === 'GET' && path === '/app.js') return secureResponse(script, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
       if (request.method === 'GET' && path === '/analytics.css') return secureResponse(analyticsStyle, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
       if (request.method === 'GET' && path === '/analytics.js') return secureResponse(analyticsScript, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
-      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.38'});
+      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.52', nativeApi: true});
       if (request.method === 'GET' && path.startsWith('/verification/')) {
         if (!env.ASSETS) fail(503, '验证资源暂不可用');
         const resource = await env.ASSETS.fetch(request);
@@ -157,6 +163,9 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (!installId || installId.length > 128) fail(422, '安装标识无效');
         const installHash = (await hash(`analytics:${env.COMMUNITY_VERIFICATION_SECRET || env.PUBLIC_ORIGIN}:${installId}`)).slice(0, 24);
         const accepted = writeAnalyticsBatch(env.ANALYTICS, installHash, body?.events);
+        if (env.ANALYTICS_D1_ROLLUP === '1') {
+          try { await recordAnalyticsRollup(env.DB, installHash, body?.events, stamp()); } catch {}
+        }
         return secureResponse({accepted, provider: 'cloudflare-analytics-engine'}, 202);
       }
       if (request.method === 'GET' && path === '/admin/api/session') return secureResponse({developer: true});
@@ -165,6 +174,10 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
         const version = url.searchParams.get('version') || undefined;
         if (version && !/^\d+(?:\.\d+){2,3}(?:-[A-Za-z0-9.]+)?$/.test(version)) fail(422, '版本筛选无效');
+        const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
+        if (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1') {
+          return secureResponse(await readAnalyticsRollup(env.DB, {days: rawDays, version}));
+        }
         return secureResponse(await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version}));
       }
       const owner = await session(request, env);
@@ -173,7 +186,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         await rate(request, env, 'session', 10, 600);
         const body = await readJson(request);
         await botCheck(request, env, body, fetchRemote);
-        return await accounts.register(env, owner, body.nickname);
+        return await accounts.register(env, owner, body.nickname, {includeToken: isNativeApp(request, env)});
       }
       if (path.startsWith('/api/account/') && request.method === 'POST') {
         if (path === '/api/account/logout') return await accounts.logout(env, owner);
@@ -181,7 +194,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         await rate(request, env, 'account', 10, 600);
         const body = await readJson(request);
         await botCheck(request, env, body);
-        if (path === '/api/account/recover') return await accounts.recover(env, body);
+        if (path === '/api/account/recover') return await accounts.recover(env, body, {includeToken: isNativeApp(request, env)});
         if (!owner) fail(401, '请先建立社区身份');
         return await accounts.newRecovery(env, owner);
       }
@@ -300,10 +313,21 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
 
 export default {fetch: createHandler(), async scheduled(_controller, env) {
   const now = stamp();
+  const cutoffDay = new Date((now + 8 * 3600 - 90 * 86400) * 1000).toISOString().slice(0, 10);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(now),
     env.DB.prepare('DELETE FROM rate_limits WHERE expires_at<?').bind(now),
     env.DB.prepare('DELETE FROM used_verifications WHERE expires_at<?').bind(now),
     env.DB.prepare('DELETE FROM messages WHERE created_at<?').bind(now - 30 * 86400),
   ]);
+  if (env.ANALYTICS_D1_ROLLUP === '1') {
+    try {
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM analytics_rollup_daily WHERE day<?').bind(cutoffDay),
+        env.DB.prepare('DELETE FROM analytics_rollup_installs WHERE day<?').bind(cutoffDay),
+        env.DB.prepare('DELETE FROM analytics_rollup_errors WHERE day<?').bind(cutoffDay),
+        env.DB.prepare('DELETE FROM analytics_rollup_error_installs WHERE day<?').bind(cutoffDay),
+      ]);
+    } catch {}
+  }
 }};

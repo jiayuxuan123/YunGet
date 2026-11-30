@@ -7,12 +7,12 @@ export const analyticsEvents = new Set([
 
 const words = values => new Set(values.split(' '));
 const properties = {
-  source: words('unknown other direct quark uc xunlei baidu pan123 c139 pan115 guangya ilanzou lanzou feijipan ctfile github douyin weibo xiaohongshu xhs bilibili kuaishou acfun pixiv magnet'),
-  engine: words('turbodl mygo-fallback legacy aria2 gopeed other unknown'),
+  source: words('unknown other direct quark uc xunlei baidu pan123 c139 pan115 guangya ilanzou lanzou feijipan ctfile aliyun tianyi weiyun wopan pikpak github douyin weibo xiaohongshu xhs bilibili kuaishou acfun pixiv magnet'),
+  engine: words('turbodl turbodl-native mygo-fallback legacy aria2 gopeed other unknown'),
   error: words('unknown auth gone rate_limited checksum storage timeout cancelled network other tls range short_read html permission processing http_401 http_403 http_404 http_410'),
   kind: words('unknown share command github direct video magnet other'),
   result: words('success failed cancelled unknown'),
-  abi: new Set(['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64', 'amd64', 'arm64', 'unknown']),
+  abi: new Set(['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64', 'amd64', 'arm64', '386', 'unknown']),
   size_bucket: words('unknown <1MiB 1-10MiB 10-50MiB 50-100MiB 100-512MiB 512MiB-1GiB >=1GiB'),
   duration_bucket: words('unknown <5s 5-30s 30-120s 2-10m 10-60m >=1h'),
   connections_bucket: words('unknown 1 2-4 5-8 9-16 17-32 33-64 65-128 129-256 257-512'),
@@ -38,7 +38,9 @@ export function analyticsProperties(value) {
     else if (key === 'http_status' && Number.isInteger(raw) && raw >= 400 && raw <= 699) clean[key] = raw;
     else if (key === 'occurrences' && Number.isInteger(raw) && raw >= 1 && raw <= 1000) clean[key] = raw;
     else if (key === 'is_guest' && typeof raw === 'boolean') clean[key] = raw;
+    else if (key === 'error' && typeof raw === 'string' && (properties.error.has(raw) || /^http_[45]\d{2}$/.test(raw))) clean[key] = raw;
     else if (Object.hasOwn(properties, key) && typeof raw === 'string' && properties[key].has(raw)) clean[key] = raw;
+    else if (Object.hasOwn(properties, key) && typeof raw === 'string') clean[key] = 'other';
     else throw new Error('统计属性值无效');
   }
   return JSON.stringify(clean);
@@ -113,11 +115,10 @@ export async function readAnalytics(db, {days = 7, version, now = Math.floor(Dat
  * - blob9: install_hash（供 SQL API 统计独立安装数）| blob10: ui_style
  * - double1: occurrences（客户端合并计数权重 1..1000）| double2: http_status（0 或 400..699）
  */
-export function writeAnalyticsBatch(analyticsBinding, installHash, rawEvents) {
-  if (!Array.isArray(rawEvents) || rawEvents.length === 0) return 0;
-  if (!analyticsBinding || typeof analyticsBinding.writeDataPoint !== 'function') return 0;
+export function parseAnalyticsBatch(rawEvents) {
+  if (!Array.isArray(rawEvents) || rawEvents.length === 0) return [];
   const maxBatch = Math.min(rawEvents.length, 50);
-  let accepted = 0;
+  const parsed = [];
   for (let i = 0; i < maxBatch; i++) {
     const item = rawEvents[i];
     if (!item || typeof item !== 'object') continue;
@@ -135,25 +136,182 @@ export function writeAnalyticsBatch(analyticsBinding, installHash, rawEvents) {
     }
     const occurrences = Number.isInteger(cleanProps.occurrences) ? cleanProps.occurrences : 1;
     const httpStatus = Number.isInteger(cleanProps.http_status) ? cleanProps.http_status : 0;
+    parsed.push({
+      event: eventName,
+      appVersion,
+      platform,
+      source: String(cleanProps.source || 'unknown'),
+      engine: String(cleanProps.engine || 'unknown'),
+      error: String(cleanProps.error || ''),
+      stage: String(cleanProps.stage || 'unknown'),
+      abi: String(cleanProps.abi || 'unknown'),
+      uiStyle: String(cleanProps.ui_style || 'modern'),
+      occurrences,
+      httpStatus,
+    });
+  }
+  return parsed;
+}
+
+export function writeAnalyticsBatch(analyticsBinding, installHash, rawEvents) {
+  const items = parseAnalyticsBatch(rawEvents);
+  if (items.length === 0) return 0;
+  if (!analyticsBinding || typeof analyticsBinding.writeDataPoint !== 'function') return 0;
+  for (const item of items) {
     analyticsBinding.writeDataPoint({
       indexes: [String(installHash).slice(0, 32)],
       blobs: [
-        eventName,
-        appVersion,
-        platform,
-        String(cleanProps.source || 'unknown'),
-        String(cleanProps.engine || 'unknown'),
-        String(cleanProps.error || ''),
-        String(cleanProps.stage || 'unknown'),
-        String(cleanProps.abi || 'unknown'),
+        item.event,
+        item.appVersion,
+        item.platform,
+        item.source,
+        item.engine,
+        item.error,
+        item.stage,
+        item.abi,
         String(installHash).slice(0, 32),
-        String(cleanProps.ui_style || 'modern'),
+        item.uiStyle,
       ],
-      doubles: [occurrences, httpStatus],
+      doubles: [item.occurrences, item.httpStatus],
     });
-    accepted += 1;
   }
-  return accepted;
+  return items.length;
+}
+
+function shanghaiDay(nowSec = Math.floor(Date.now() / 1000)) {
+  return new Date((nowSec + 8 * 3600) * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * 轻量按日聚合落盘（不存原始事件行，仅更新每日计数器，供未配置 CF_AE_TOKEN 时在后台直接查看统计）。
+ */
+export async function recordAnalyticsRollup(db, installHash, rawEvents, nowSec = Math.floor(Date.now() / 1000)) {
+  const items = parseAnalyticsBatch(rawEvents);
+  if (items.length === 0 || !db || typeof db.batch !== 'function') return 0;
+  const day = shanghaiDay(nowSec);
+  const hashKey = String(installHash).slice(0, 32);
+  const statements = [];
+  const seenInstalls = new Set();
+  for (const item of items) {
+    const instKey = `${item.appVersion}|${item.platform}`;
+    if (!seenInstalls.has(instKey)) {
+      seenInstalls.add(instKey);
+      statements.push(
+        db.prepare('INSERT OR IGNORE INTO analytics_rollup_installs(day,app_version,platform,install_hash) VALUES(?,?,?,?)')
+          .bind(day, item.appVersion, item.platform, hashKey),
+      );
+    }
+    statements.push(
+      db.prepare(`INSERT INTO analytics_rollup_daily(day,app_version,platform,event,source,engine,count)
+        VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(day,app_version,platform,event,source,engine) DO UPDATE SET count=count+excluded.count`)
+        .bind(day, item.appVersion, item.platform, item.event, item.source, item.engine, item.occurrences),
+    );
+    if (['resolve_fail', 'download_failed', 'save_failed', 'processing_failed'].includes(item.event) && item.error !== 'cancelled') {
+      const errCode = item.error || 'unknown';
+      statements.push(
+        db.prepare(`INSERT INTO analytics_rollup_errors(day,app_version,platform,event,source,engine,error,http_status,stage,count)
+          VALUES(?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(day,app_version,platform,event,source,engine,error,http_status,stage) DO UPDATE SET count=count+excluded.count`)
+          .bind(day, item.appVersion, item.platform, item.event, item.source, item.engine, errCode, item.httpStatus, item.stage, item.occurrences),
+      );
+      statements.push(
+        db.prepare(`INSERT OR IGNORE INTO analytics_rollup_error_installs(day,app_version,event,source,engine,error,http_status,stage,install_hash)
+          VALUES(?,?,?,?,?,?,?,?,?)`)
+          .bind(day, item.appVersion, item.event, item.source, item.engine, errCode, item.httpStatus, item.stage, hashKey),
+      );
+    }
+  }
+  await db.batch(statements);
+  return items.length;
+}
+
+export async function readAnalyticsRollup(db, {days = 7, version, now = Math.floor(Date.now() / 1000)} = {}) {
+  const offset = 8 * 3600;
+  const sinceSec = Math.floor((now + offset) / 86400) * 86400 - offset - (days - 1) * 86400;
+  const sinceDay = new Date((sinceSec + offset) * 1000).toISOString().slice(0, 10);
+  const clause = 'day>=?' + (version ? ' AND app_version=?' : '');
+  const params = version ? [sinceDay, version] : [sinceDay];
+  const all = async sql => (await db.prepare(sql).bind(...params).all()).results || [];
+  const [summaryRow, installRow, dayInstalls, dayCounts, versions, platforms, events, errors, engines, sources] = await Promise.all([
+    db.prepare(`SELECT
+      COALESCE(SUM(count),0) AS events,
+      COALESCE(SUM(CASE WHEN event='app_open' THEN count ELSE 0 END),0) AS app_opens,
+      COALESCE(SUM(CASE WHEN event='resolve_start' THEN count ELSE 0 END),0) AS resolve_starts,
+      COALESCE(SUM(CASE WHEN event='resolve_success' THEN count ELSE 0 END),0) AS resolve_successes,
+      COALESCE(SUM(CASE WHEN event='resolve_fail' THEN count ELSE 0 END),0) AS resolve_failures,
+      COALESCE(SUM(CASE WHEN event='download_started' THEN count ELSE 0 END),0) AS download_starts,
+      COALESCE(SUM(CASE WHEN event='download_resumed' THEN count ELSE 0 END),0) AS download_resumes,
+      COALESCE(SUM(CASE WHEN event='download_completed' THEN count ELSE 0 END),0) AS download_successes,
+      COALESCE(SUM(CASE WHEN event='download_failed' THEN count ELSE 0 END),0) AS download_failures,
+      COALESCE(SUM(CASE WHEN event='download_cancelled' THEN count ELSE 0 END),0) AS cancellations,
+      COALESCE(SUM(CASE WHEN event='save_failed' THEN count ELSE 0 END),0) AS save_failures,
+      COALESCE(SUM(CASE WHEN event='processing_failed' THEN count ELSE 0 END),0) AS processing_failures
+      FROM analytics_rollup_daily WHERE ${clause}`).bind(...params).first(),
+    db.prepare(`SELECT COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause}`).bind(...params).first(),
+    all(`SELECT day, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY day ORDER BY day`),
+    all(`SELECT day, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause} GROUP BY day ORDER BY day`),
+    all(`SELECT app_version, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY app_version ORDER BY installs DESC LIMIT 20`),
+    all(`SELECT platform, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY platform ORDER BY installs DESC LIMIT 10`),
+    all(`SELECT event, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause} GROUP BY event ORDER BY count DESC`),
+    all(`SELECT e.event, e.source, e.engine, e.error, MAX(e.http_status) AS http_status, e.stage, SUM(e.count) AS count,
+      (SELECT COUNT(DISTINCT i.install_hash) FROM analytics_rollup_error_installs i
+       WHERE i.day>=?${version ? ' AND i.app_version=?' : ''} AND i.event=e.event AND i.source=e.source AND i.engine=e.engine AND i.error=e.error AND i.stage=e.stage) AS installs
+      FROM analytics_rollup_errors e WHERE ${clause}
+      GROUP BY e.event, e.source, e.engine, e.error, e.stage ORDER BY count DESC LIMIT 60`).catch(async () =>
+      all(`SELECT event, source, engine, error, MAX(http_status) AS http_status, stage, SUM(count) AS count, 0 AS installs
+        FROM analytics_rollup_errors WHERE ${clause} GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 60`),
+    ),
+    all(`SELECT engine, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause}
+      AND event IN ('download_queued','download_started','download_resumed','download_completed','download_failed') AND engine<>'unknown'
+      GROUP BY engine ORDER BY count DESC LIMIT 12`),
+    all(`SELECT source, event, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause}
+      AND event IN ('download_completed','download_failed','resolve_success','resolve_fail','save_failed','processing_failed')
+      GROUP BY source, event ORDER BY count DESC LIMIT 60`),
+  ]);
+  const num = v => Math.round(Number(v || 0));
+  const summary = {
+    events: num(summaryRow?.events),
+    installs: num(installRow?.installs),
+    app_opens: num(summaryRow?.app_opens),
+    resolve_starts: num(summaryRow?.resolve_starts),
+    resolve_successes: num(summaryRow?.resolve_successes),
+    resolve_failures: num(summaryRow?.resolve_failures),
+    download_starts: num(summaryRow?.download_starts),
+    download_resumes: num(summaryRow?.download_resumes),
+    download_successes: num(summaryRow?.download_successes),
+    download_failures: num(summaryRow?.download_failures),
+    cancellations: num(summaryRow?.cancellations),
+    save_failures: num(summaryRow?.save_failures),
+    processing_failures: num(summaryRow?.processing_failures),
+  };
+  summary.download_outcomes = summary.download_successes + summary.download_failures;
+  summary.download_completion_share = summary.download_outcomes > 0 ? summary.download_successes / summary.download_outcomes : null;
+  const instByDay = new Map(dayInstalls.map(r => [r.day, num(r.installs)]));
+  const cntByDay = new Map(dayCounts.map(r => [r.day, num(r.count)]));
+  const daily = Array.from({length: days}, (_, i) => {
+    const day = new Date((sinceSec + i * 86400 + offset) * 1000).toISOString().slice(0, 10);
+    return {day, installs: instByDay.get(day) || 0, count: cntByDay.get(day) || 0};
+  });
+  return {
+    days,
+    version: version || null,
+    timezone: 'Asia/Shanghai',
+    provider: 'd1-daily-rollup',
+    summary,
+    daily,
+    versions: versions.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.installs)})),
+    platforms: platforms.map(r => ({platform: r.platform, installs: num(r.installs)})),
+    events: events.map(r => ({event: r.event, count: num(r.count)})),
+    errors: errors.map(r => ({
+      event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',
+      http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
+      stage: r.stage, count: num(r.count), installs: num(r.installs),
+    })),
+    engines: engines.map(r => ({engine: r.engine, count: num(r.count), installs: num(r.count)})),
+    sources: sources.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: num(r.count)})),
+    methodology: '按日聚合匿名统计（同步写入 Analytics Engine 与轻量 D1 按日计数表，保留 90 天，不含任何个人隐私或链接信息）。',
+  };
 }
 
 function sqlLiteral(s) {
@@ -181,7 +339,7 @@ function emptyAnalyticsPayload(days, version, methodology) {
       download_failures: 0, cancellations: 0, save_failures: 0,
       processing_failures: 0, download_outcomes: 0, download_completion_share: null,
     },
-    daily, versions: [], events: [], errors: [], engines: [], sources: [],
+    daily, versions: [], platforms: [], events: [], errors: [], engines: [], sources: [],
     methodology,
   };
 }
@@ -213,7 +371,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
   };
   const where = `timestamp >= NOW() - INTERVAL '${days}' DAY` + (version ? ` AND blob2 = ${sqlLiteral(version)}` : '');
   const w = `SUM(_sample_interval * double1)`;
-  const [summaryRows, dayRows, versionRows, eventRows, errorRows, engineRows, sourceRows] = await Promise.all([
+  const [summaryRows, dayRows, versionRows, platformRows, eventRows, errorRows, engineRows, sourceRows] = await Promise.all([
     runSql(`SELECT
       ${w} AS events,
       COUNT(DISTINCT blob9) AS installs,
@@ -233,6 +391,8 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
       FROM ${dataset} WHERE ${where} GROUP BY day ORDER BY day FORMAT JSON`),
     runSql(`SELECT blob2 AS app_version, COUNT(DISTINCT blob9) AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY app_version ORDER BY installs DESC LIMIT 20 FORMAT JSON`),
+    runSql(`SELECT blob3 AS platform, COUNT(DISTINCT blob9) AS installs
+      FROM ${dataset} WHERE ${where} GROUP BY platform ORDER BY installs DESC LIMIT 10 FORMAT JSON`),
     runSql(`SELECT blob1 AS event, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY event ORDER BY count DESC FORMAT JSON`),
     runSql(`SELECT blob1 AS event, blob4 AS source, blob5 AS engine, blob6 AS error, MAX(double2) AS http_status, blob7 AS stage,
@@ -283,6 +443,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     summary,
     daily,
     versions: versionRows.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.count)})),
+    platforms: platformRows.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: eventRows.map(r => ({event: r.event, count: num(r.count)})),
     errors: errorRows.map(r => ({
       event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',

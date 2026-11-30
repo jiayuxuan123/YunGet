@@ -458,22 +458,23 @@ fun DriveScreen(
             { showLanzouSheet = true }, onLanzouLogin
         ),
     ) + externalDrives.map { (id, drive) ->
-        val saved = externalAccountLabels[id] != null
+        val label = externalAccountLabels[id]
+        val saved = label != null
         DriveEntry(
             DriveAccount(
                 id = id,
                 name = drive.title,
                 description = when {
-                    drive.url == null -> "登录后浏览个人文件与下载"
-                    saved -> "网页入口已保存"
-                    else -> "使用官网登录、浏览文件与下载"
+                    saved && label.isNotBlank() && label != drive.title -> label
+                    saved -> "已登录 · 原生 API 接入"
+                    else -> "登录后原生浏览个人文件与高速下载"
                 },
                 avatarText = drive.avatar,
                 isLoggedIn = saved,
             ),
             quota = null,
             onClick = { onOpenExternalDrive(id) },
-            onMoreClick = null,
+            onMoreClick = if (saved) ({ onLoginExternalDrive(id) }) else null,
             onLogin = { onLoginExternalDrive(id) },
         )
     }

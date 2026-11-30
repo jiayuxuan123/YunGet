@@ -200,6 +200,7 @@ func findWindowsDLL() (string, error) {
 		)
 	}
 	candidates = append(candidates,
+		`D:\CodexResearch\turbodl-rebuild-20261116\05011-release-inputs\shared\windows-x86_64\turbodl_engine.dll`,
 		`D:\CodexResearch\turbodl-rebuild-20261116\05010-release-inputs\shared\windows-x86_64\turbodl_engine.dll`,
 	)
 	for _, p := range candidates {
@@ -387,10 +388,42 @@ func normalizeConnections(n, def uint32) uint32 {
 	return n
 }
 
+func sanitizeHeaderEntry(rawKey, rawVal string) (string, string, bool) {
+	k := strings.TrimSpace(rawKey)
+	if k == "" {
+		return "", "", false
+	}
+	for i := 0; i < len(k); i++ {
+		ch := k[i]
+		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'
+		if !ok {
+			return "", "", false
+		}
+	}
+	switch strings.ToLower(k) {
+	case "range", "if-range", "host", "content-length", "accept-encoding":
+		return "", "", false
+	}
+	v := strings.ReplaceAll(strings.ReplaceAll(rawVal, "\r", ""), "\n", "")
+	v = strings.TrimSpace(v)
+	return k, v, true
+}
+
 func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][]byte, []cHeader, *cNetworkOptions, *cTransferPolicy) {
-	urlB := cstr(opts.URL)
-	dstB := cstr(opts.Destination)
-	keyB := cstr(opts.StableKey)
+	cleanURL := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(opts.URL, "\r", ""), "\n", ""))
+	cleanDst := strings.TrimSpace(opts.Destination)
+	if cleanDst != "" {
+		if abs, err := filepath.Abs(cleanDst); err == nil {
+			cleanDst = abs
+		}
+	}
+	cleanKey := strings.TrimSpace(opts.StableKey)
+	if cleanKey == "" {
+		cleanKey = "ygm-default"
+	}
+	urlB := cstr(cleanURL)
+	dstB := cstr(cleanDst)
+	keyB := cstr(cleanKey)
 	keepAlive := [][]byte{urlB, dstB, keyB}
 
 	var shaPtr *byte
@@ -415,11 +448,12 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 		if len(headers) >= 64 {
 			break
 		}
-		if strings.TrimSpace(k) == "" {
+		ck, cv, ok := sanitizeHeaderEntry(k, v)
+		if !ok {
 			continue
 		}
-		kb := cstr(k)
-		vb := cstr(v)
+		kb := cstr(ck)
+		vb := cstr(cv)
 		keepAlive = append(keepAlive, kb, vb)
 		headers = append(headers, cHeader{Name: &kb[0], Value: &vb[0]})
 	}
@@ -520,7 +554,7 @@ func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint6
 	runtime.KeepAlive(pol)
 	runtime.KeepAlive(&cOpts)
 	if int32(rc) != ResultOK {
-		return 0, fmt.Errorf("td_task_submit failed: rc=%d", int32(rc))
+		return 0, fmt.Errorf("td_task_submit failed: rc=%d (conns=%d, hdrs=%d, dst=%q)", int32(rc), cOpts.Connections, cOpts.HeaderCount, filepath.Base(opts.Destination))
 	}
 	return taskID, nil
 }
