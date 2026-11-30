@@ -354,6 +354,25 @@ func (r *Resolver) resolveGitHub(ctx context.Context, rawURL string) ([]Resolved
 	return items, fmt.Sprintf("GitHub %s/%s (%s) 共 %d 个发布附件", owner, repo, rel.TagName, len(items)), nil
 }
 
+func replaceCookieKey(cookie, key, value string) string {
+	parts := make([]string, 0, 8)
+	for _, p := range strings.Split(cookie, ";") {
+		kv := strings.TrimSpace(p)
+		if kv == "" {
+			continue
+		}
+		eq := strings.IndexByte(kv, '=')
+		if eq > 0 && strings.EqualFold(strings.TrimSpace(kv[:eq]), key) {
+			continue
+		}
+		parts = append(parts, kv)
+	}
+	if strings.TrimSpace(value) != "" {
+		parts = append(parts, key+"="+strings.TrimSpace(value))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, cookie string) ([]ResolvedItem, string, error) {
 	sekey := ""
 	if parsed.Password != "" {
@@ -393,13 +412,7 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36")
 	req.Header.Set("Referer", "https://pan.baidu.com/s/1"+parsed.ShareID)
-	authCookie := strings.TrimSpace(cookie)
-	if sekey != "" {
-		if authCookie != "" {
-			authCookie += "; "
-		}
-		authCookie += "BDCLND=" + sekey
-	}
+	authCookie := replaceCookieKey(cookie, "BDCLND", sekey)
 	if authCookie != "" {
 		req.Header.Set("Cookie", authCookie)
 	}
@@ -414,7 +427,7 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 		List  []struct {
 			FsID           json.Number `json:"fs_id"`
 			ServerFilename string      `json:"server_filename"`
-			Size           int64       `json:"size"`
+			Size           json.Number `json:"size"`
 			IsDir          json.Number `json:"isdir"`
 			Path           string      `json:"path"`
 		} `json:"list"`
@@ -431,10 +444,11 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 	}
 	items := make([]ResolvedItem, 0, len(lr.List))
 	for _, f := range lr.List {
+		sz, _ := f.Size.Int64()
 		items = append(items, ResolvedItem{
 			ID:       f.FsID.String(),
 			Name:     f.ServerFilename,
-			Size:     f.Size,
+			Size:     sz,
 			IsDir:    f.IsDir.String() == "1",
 			Path:     f.Path,
 			Platform: "baidu",

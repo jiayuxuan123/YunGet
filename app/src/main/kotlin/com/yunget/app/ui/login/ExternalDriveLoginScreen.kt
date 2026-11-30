@@ -40,6 +40,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -72,6 +73,7 @@ import com.yunget.app.data.network.OfficialWebDrive
 import com.yunget.app.data.network.video.ClientHints
 import com.yunget.app.data.network.video.alignClientHintsWith
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import com.yunget.app.util.DiagnosticLog
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -132,7 +134,8 @@ internal val externalDrives = mapOf(
     }
     val extraSites = when (drive) {
         OfficialWebDrive.ALIYUN -> listOf("aliyundrive.com", "alipan.com")
-        OfficialWebDrive.TIANYI -> listOf("dlife.cn", "cloud.189.cn", "189.cn")
+        OfficialWebDrive.TIANYI -> listOf("dlife.cn", "m.cloud.189.cn", "cloud.189.cn", "189.cn")
+        OfficialWebDrive.PIKPAK -> listOf("mypikpak.com", "user.mypikpak.com", "mypikpak.net")
         OfficialWebDrive.WEIYUN -> listOf("weiyun.com", "www.weiyun.com", "qq.com", "open.weixin.qq.com")
         OfficialWebDrive.WOPAN -> listOf("pan.wo.cn", "mail.wo.cn", "wo.cn")
         OfficialWebDrive.CTFILE -> listOf("www.ctfile.com", "home.ctfile.com", "ctfile.com")
@@ -301,7 +304,7 @@ fun ExternalDriveLoginScreen(
         if (webView == null) return ""
         val js = when (targetPlatform) {
             "aliyun" -> "(function(){try{return localStorage.getItem('token')||'';}catch(e){return '';}})()"
-            "pikpak" -> """(function(){try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('credentials')===0){var v=localStorage.getItem(k)||'';if(v.indexOf('access_token')>=0)return v;}}return localStorage.getItem('token')||'';}catch(e){return '';}})()"""
+            "pikpak" -> """(function(){try{var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var i=0;i<st.length;i++){var k=st.key(i)||'';var v=st.getItem(k)||'';if(k.indexOf('credentials')===0&&(v.indexOf('access_token')>=0||v.indexOf('refresh_token')>=0))return v;}for(var j=0;j<st.length;j++){var v2=st.getItem(st.key(j))||'';if(v2.indexOf('access_token')>=0&&v2.indexOf('refresh_token')>=0)return v2;}var direct=st.getItem('token')||st.getItem('access_token')||'';if(direct&&direct.length>20)return direct;}return '';}catch(e){return '';}})()"""
             "wopan" -> """(function(){try{var keys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var j=0;j<keys.length;j++){var dv=(st.getItem(keys[j])||'').replace(/^Bearer\s+/i,'').trim();if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0)return JSON.stringify({accessToken:dv});}}function findTok(obj,d){if(!obj||d>5)return '';if(typeof obj==='string'){if(obj.length>12&&obj[0]==='{'){try{return findTok(JSON.parse(obj),d+1);}catch(e){}}return '';}if(typeof obj!=='object')return '';for(var k in obj){var v=obj[k];if(typeof v==='string'&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)){var c=v.replace(/^Bearer\s+/i,'').trim();if(c.length>=16&&c.indexOf(' ')<0)return c;}var sub=findTok(v,d+1);if(sub)return sub;}return '';}for(var s2=0;s2<storages.length;s2++){var st2=storages[s2];if(!st2)continue;for(var i=0;i<st2.length;i++){var found=findTok(st2.getItem(st2.key(i))||'',0);if(found)return JSON.stringify({accessToken:found});}}return '';}catch(e){return '';}})()"""
             else -> "''"
         }
@@ -429,7 +432,10 @@ fun ExternalDriveLoginScreen(
         }
     }
 
+    val snackbarHostState = rememberGlobalSnackbarHostState()
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(title) },

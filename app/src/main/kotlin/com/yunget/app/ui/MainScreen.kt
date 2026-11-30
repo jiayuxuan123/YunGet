@@ -1462,17 +1462,22 @@ fun MainScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         val isDeveloperRoute = communityUrl.startsWith(CommunityApi.developerUrl)
-        if (isDeveloperRoute || communityUseWeb) {
+        if (communityUseWeb) {
             CommunityWebScreen(
                 initialUrl = communityUrl,
                 onBack = {
-                    if (communityUseWeb && !isDeveloperRoute) {
-                        communityUseWeb = false
-                    } else {
-                        showCommunity = false
-                        showAnnouncement = communityFromAnnouncement
-                    }
+                    communityUseWeb = false
                 },
+            )
+        } else if (isDeveloperRoute) {
+            com.yunget.app.ui.screens.NativeDeveloperScreen(
+                onBack = {
+                    communityUnreadRefresh++
+                    showCommunity = false
+                    showAnnouncement = communityFromAnnouncement
+                },
+                onOpenWebFallback = { communityUseWeb = true },
+                onUnreadChanged = { communityUnreadRefresh++ },
             )
         } else {
             com.yunget.app.ui.screens.NativeCommunityScreen(

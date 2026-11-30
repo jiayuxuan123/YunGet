@@ -372,20 +372,24 @@ class LanzouApi(
             doupload(cookie, uid, vei, listOf("task" to "6", "file_id" to fileId))
         }
 
-    /** B10：获取文件分享链接。 */
+    /** B10：获取文件分享链接。蓝奏 `onof=0` 表示已关闭提取码，此时 `pwd` 仍可能保留历史默认值，必须忽略。 */
     suspend fun createFileShare(cookie: String, uid: String, vei: String, fileId: String): ShareInfo =
         withContext(Dispatchers.IO) {
             val json = doupload(cookie, uid, vei, listOf("task" to "22", "file_id" to fileId))
             val info = json.optJSONObject("info") ?: throw IllegalStateException("蓝奏未返回分享链接")
-            buildShareInfo(info.optString("f_id"), info.optString("is_newd"), info.optString("pwd"))
+            val pwdEnabled = !info.has("onof") || info.optString("onof").trim().let { it != "0" && !it.equals("false", ignoreCase = true) }
+            val effectivePwd = if (pwdEnabled) info.optString("pwd") else ""
+            buildShareInfo(info.optString("f_id"), info.optString("is_newd"), effectivePwd)
         }
 
-    /** B11：获取文件夹分享链接。 */
+    /** B11：获取文件夹分享链接。同样以 `onof` 判断是否开启提取码。 */
     suspend fun createFolderShare(cookie: String, uid: String, vei: String, folderId: String): ShareInfo =
         withContext(Dispatchers.IO) {
             val json = doupload(cookie, uid, vei, listOf("task" to "18", "file_id" to folderId))
             val info = json.optJSONObject("info") ?: throw IllegalStateException("蓝奏未返回分享链接")
-            buildShareInfo(info.optString("new_url"), info.optString("is_newd"), info.optString("pwd"))
+            val pwdEnabled = !info.has("onof") || info.optString("onof").trim().let { it != "0" && !it.equals("false", ignoreCase = true) }
+            val effectivePwd = if (pwdEnabled) info.optString("pwd") else ""
+            buildShareInfo(info.optString("new_url"), info.optString("is_newd"), effectivePwd)
         }
 
     // ---------- 匿名分享（文档 §3） ----------
@@ -646,6 +650,8 @@ class LanzouApi(
             val ajaxUrl = resolveAjaxUrl(html, origin, fileId.orEmpty(), withPwd)
 
             // ④ 组装表单：优先页面自己写的参数对象；页面没写就回退到旧版的固定变量名
+            // 若已直接进入无密码下载 iframe，则页面本身不需要提交提取码 p（避免个人盘残留历史 pwd 被误拒为密码错误）。
+            val sendPwd = withPwd && iframe == null
             val fields = mutableListOf<Pair<String, String>>()
             val declared = listOf(stripNotes(html), html).firstNotNullOfOrNull { dataObject(it) }
             if (declared != null) {
@@ -655,9 +661,9 @@ class LanzouApi(
                 // 但它的 p 是空占位、kd 是 0（未解锁）。旧写法是“页面里有 p 就不覆盖”，
                 // 于是我们把空值原样提交，服务端如实回答 zt=0 密码错误 ——
                 // 而用户明明填对了码。实测（2026-10-29，i0zxZ3d30m8f / fosv）就是这一支。
-                val overrides = if (withPwd) setOf("p", "kd") else emptySet()
+                val overrides = if (sendPwd) setOf("p", "kd") else emptySet()
                 declared.forEach { (k, v) -> if (k !in overrides) fields += k to v }
-                if (withPwd) {
+                if (sendPwd) {
                     fields += "p" to pwd!!
                     fields += "kd" to "1"
                 }
@@ -666,7 +672,7 @@ class LanzouApi(
                     ?: throw IllegalStateException("蓝奏分享页缺少下载参数，请重新解析")
                 fields += "action" to "downprocess"
                 fields += "sign" to sign
-                if (withPwd) {
+                if (sendPwd) {
                     fields += "p" to pwd!!
                     fields += "kd" to "1"
                 } else {
@@ -681,15 +687,15 @@ class LanzouApi(
                 }
             }
 
-            val ajaxJson = formPost(ajaxUrl, fields, entryUrl, origin, null)
+            val ajaxJson = formPost(ajaxUrl, fields, iframe ?: entryUrl, origin, null)
             LanzouLog.note(
                 "取链响应 zt=${ajaxJson.optInt("zt", -1)} inf=${ajaxJson.optString("inf").take(40)} " +
-                    "字段=${fields.joinToString(",") { it.first }} withPwd=$withPwd"
+                    "字段=${fields.joinToString(",") { it.first }} withPwd=$sendPwd"
             )
             LanzouLog.note(
                 "取链：提交 ${URI(ajaxUrl).path.orEmpty()}（${if (declared != null) "参数取自页面对象 ${declared.size} 项" else "参数取自固定变量名"}）"
             )
-            validateAjax(ajaxJson, sentPwd = withPwd)
+            validateAjax(ajaxJson, sentPwd = sendPwd)
             val dom = ajaxJson.optString("dom")
             val rel = ajaxJson.optString("url")
             if (dom.isBlank() || rel.isBlank() || rel.startsWith("/") || rel.contains("://")) {
@@ -1200,9 +1206,10 @@ class LanzouApi(
         // 丢掉它会让后面的取链走"无密码"分支，服务端回「请输入密码」，
         // 最终显示成「提取码错误」—— 用户根本没机会输入过任何提取码。
         val codeFromUrl = Regex("""[?&]pwd=([A-Za-z0-9]+)""").find(url)?.groupValues?.get(1).orEmpty()
+        val cleanPwd = pwd.trim().takeUnless { it.isEmpty() || it == "0" || it.equals("null", ignoreCase = true) || it.equals("false", ignoreCase = true) }.orEmpty()
         return ShareInfo(
             shareUrl = url,
-            passcode = pwd.ifBlank { codeFromUrl },
+            passcode = cleanPwd.ifBlank { codeFromUrl },
             pwdId = raw,
             title = "蓝奏云分享",
             expiredType = com.yunget.app.data.network.model.ShareExpire.UNKNOWN

@@ -55,6 +55,7 @@ data class CommunityPost(
     val mine: Boolean,
     val developer: Boolean,
     val pinned: Boolean,
+    val hidden: Boolean = false,
     val locked: Boolean,
     val status: String,
     val commentCount: Int,
@@ -93,6 +94,8 @@ data class CommunityFeedbackItem(
     val status: String,
     val createdAt: Long,
     val mine: Boolean,
+    val hidden: Boolean = false,
+    val isPrivate: Boolean = false,
 )
 
 data class CommunityFeedbackReply(
@@ -108,7 +111,52 @@ data class CommunityChatMessage(
     val nickname: String,
     val body: String,
     val createdAt: Long,
+    val hidden: Boolean = false,
 )
+
+data class AdminAnnouncementItem(
+    val id: String,
+    val title: String,
+    val body: String,
+    val date: String,
+    val pinned: Boolean,
+    val important: Boolean,
+    val published: Boolean,
+    val updatedAt: Long,
+)
+
+data class AdminAnalyticsVersionRow(val version: String, val installs: Int)
+data class AdminAnalyticsPlatformRow(val platform: String, val installs: Int)
+data class AdminAnalyticsDayRow(val day: String, val installs: Int, val events: Int)
+data class AdminAnalyticsErrorRow(
+    val event: String,
+    val source: String,
+    val engine: String,
+    val error: String,
+    val httpStatus: Int?,
+    val stage: String,
+    val count: Int,
+    val installs: Int,
+)
+
+data class AdminAnalyticsReport(
+    val days: Int,
+    val versionFilter: String?,
+    val provider: String,
+    val installs: Int,
+    val events: Int,
+    val appOpens: Int,
+    val resolveSuccesses: Int,
+    val resolveFailures: Int,
+    val downloadSuccesses: Int,
+    val downloadFailures: Int,
+    val versions: List<AdminAnalyticsVersionRow>,
+    val platforms: List<AdminAnalyticsPlatformRow>,
+    val daily: List<AdminAnalyticsDayRow>,
+    val errors: List<AdminAnalyticsErrorRow>,
+)
+
+class AdminAuthRequiredException(message: String = "请先完成开发者 Cloudflare Access 登录验证") : IllegalStateException(message)
 
 data class CommunitySession(
     val uid: String?,
@@ -159,7 +207,7 @@ class NativeCommunityClient(
     val appVersion: String by lazy {
         runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
-        }.getOrDefault("2.7.53").ifBlank { "2.7.53" }
+        }.getOrDefault("2.7.54").ifBlank { "2.7.54" }
     }
 
     fun currentToken(): String? {
@@ -536,7 +584,14 @@ class NativeCommunityClient(
         val req = Request.Builder()
             .url(full)
             .header("User-Agent", "YunGet/$appVersion (Android)")
-            .apply { currentToken()?.let { header("Authorization", "Bearer $it") } }
+            .apply {
+                val webCookie = adminWebCookieHeader()
+                if (relativeOrFullUrl.startsWith("/admin/") && webCookie != null) {
+                    header("Cookie", webCookie)
+                } else {
+                    currentToken()?.let { header("Authorization", "Bearer $it") }
+                }
+            }
             .get()
             .build()
         runCatching {
@@ -544,6 +599,367 @@ class NativeCommunityClient(
                 if (resp.isSuccessful) resp.body?.bytes() else null
             }
         }.getOrNull()
+    }
+
+    // =========================================================================
+    // 开发者后台原生 API（/admin/api/*，基于 Cloudflare Access CF_Authorization）
+    // =========================================================================
+
+    fun adminWebCookieHeader(): String? = runCatching {
+        CookieManager.getInstance().getCookie(CommunityApi.BASE_URL)?.takeIf { it.contains("CF_Authorization=") }
+    }.getOrNull()
+
+    suspend fun adminCheckSession(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = requestAdminJson("GET", "/admin/api/session")
+            json.optBoolean("developer", false)
+        }.getOrDefault(false)
+    }
+
+    suspend fun adminFetchPosts(category: String? = null, includeHidden: Boolean = true, limit: Int = 30): List<CommunityPost> =
+        withContext(Dispatchers.IO) {
+            val qs = buildList {
+                add("limit=$limit")
+                if (includeHidden) add("include_hidden=1")
+                if (!category.isNullOrBlank()) add("category=${URLEncoder.encode(category, "UTF-8")}")
+            }.joinToString("&")
+            val json = requestAdminJson("GET", "/admin/api/posts?$qs")
+            val arr = json.optJSONArray("items") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePost(it)) }
+            }
+        }
+
+    suspend fun adminUploadImage(uri: Uri): CommunityImage = withContext(Dispatchers.IO) {
+        val cookie = adminWebCookieHeader() ?: throw AdminAuthRequiredException()
+        val webpBytes = compressImageToWebp(appContext, uri)
+            ?: throw IllegalStateException("图片读取或压缩失败，请选择清晰静态图片")
+        val noRedirectClient = clientProvider().newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val req = Request.Builder()
+            .url(CommunityApi.url("/admin/api/media"))
+            .header("Accept", "application/json")
+            .header("Origin", CommunityApi.BASE_URL)
+            .header("Cookie", cookie)
+            .header("User-Agent", "YunGet/$appVersion (Android)")
+            .header("Idempotency-Key", "yg-adm-img-" + UUID.randomUUID().toString())
+            .post(webpBytes.toRequestBody(WEBP_TYPE))
+            .build()
+        noRedirectClient.newCall(req).execute().use { resp ->
+            if (resp.code in 300..399 || resp.code == 401 || resp.code == 403) throw AdminAuthRequiredException()
+            val raw = resp.body?.string().orEmpty()
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (!resp.isSuccessful || json == null) {
+                throw IllegalStateException(json?.optString("error").orEmpty().ifBlank { "图片上传失败（HTTP ${resp.code}）" })
+            }
+            CommunityImage(json.getString("id"), json.optString("url"), json.optInt("width"), json.optInt("height"))
+        }
+    }
+
+    suspend fun adminCreatePost(
+        body: String,
+        category: String = "discussion",
+        imageIds: List<String> = emptyList(),
+        pollOptions: List<String> = emptyList(),
+        pollDurationHours: Int = 168,
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("body", body.trim())
+            .put("category", category)
+            .put("product", "yunget")
+        if (imageIds.isNotEmpty()) payload.put("images", JSONArray(imageIds.take(4)))
+        val cleanPoll = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        if (cleanPoll.size >= 2) {
+            payload.put("poll", JSONObject().put("options", JSONArray(cleanPoll)).put("durationHours", pollDurationHours))
+        }
+        requestAdminJson("POST", "/admin/api/posts", payload, idempotent = true).optString("id")
+    }
+
+    suspend fun adminFetchComments(postId: String): List<CommunityComment> = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("GET", "/admin/api/posts/$postId/comments?limit=50")
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val authorObj = c.optJSONObject("author") ?: JSONObject()
+                val parentObj = c.optJSONObject("parent")
+                add(
+                    CommunityComment(
+                        id = c.optString("id"),
+                        body = c.optString("body"),
+                        author = CommunityAuthor(
+                            uid = authorObj.optString("uid"),
+                            nickname = authorObj.optString("nickname", "访客"),
+                            developer = authorObj.optBoolean("developer") || c.optBoolean("developer"),
+                        ),
+                        createdAt = c.optLong("createdAt"),
+                        mine = c.optBoolean("mine"),
+                        developer = c.optBoolean("developer"),
+                        parent = parentObj?.let {
+                            CommunityCommentParent(
+                                id = it.optString("id"),
+                                nickname = it.optString("nickname", "访客"),
+                                preview = it.optString("preview").takeIf { s -> s.isNotBlank() && s != "null" },
+                            )
+                        },
+                        images = parseImages(c.optJSONArray("images")),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun adminCreateComment(
+        postId: String,
+        body: String,
+        parentId: String? = null,
+        imageIds: List<String> = emptyList(),
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("body", body.trim())
+        if (!parentId.isNullOrBlank()) payload.put("parentId", parentId)
+        if (imageIds.isNotEmpty()) payload.put("images", JSONArray(imageIds.take(2)))
+        requestAdminJson("POST", "/admin/api/posts/$postId/comments", payload, idempotent = true)
+    }
+
+    suspend fun adminModeratePost(
+        postId: String,
+        pinned: Boolean? = null,
+        hidden: Boolean? = null,
+        locked: Boolean? = null,
+        status: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+        if (pinned != null) payload.put("pinned", pinned)
+        if (hidden != null) payload.put("hidden", hidden)
+        if (locked != null) payload.put("locked", locked)
+        if (status != null) payload.put("status", status)
+        requestAdminJson("PATCH", "/admin/api/posts/$postId/moderate", payload)
+    }
+
+    suspend fun adminDeletePost(postId: String) = withContext(Dispatchers.IO) {
+        requestAdminJson("DELETE", "/admin/api/posts/$postId")
+    }
+
+    suspend fun adminFetchFeedback(status: String? = null, page: Int = 0): List<CommunityFeedbackItem> =
+        withContext(Dispatchers.IO) {
+            val qs = buildList {
+                add("page=$page")
+                if (!status.isNullOrBlank()) add("status=${URLEncoder.encode(status, "UTF-8")}")
+            }.joinToString("&")
+            val json = requestAdminJson("GET", "/admin/api/feedback?$qs")
+            val arr = json.optJSONArray("items") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parseFeedback(it)) }
+            }
+        }
+
+    suspend fun adminFetchFeedbackDetail(id: String): Pair<CommunityFeedbackItem, List<CommunityFeedbackReply>> =
+        withContext(Dispatchers.IO) {
+            val json = requestAdminJson("GET", "/admin/api/feedback/$id")
+            val item = parseFeedback(json.getJSONObject("item"))
+            val arr = json.optJSONArray("replies") ?: JSONArray()
+            val replies = buildList {
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    add(
+                        CommunityFeedbackReply(
+                            id = r.optString("id"),
+                            nickname = r.optString("nickname", "访客"),
+                            developer = r.optBoolean("developer"),
+                            body = r.optString("body"),
+                            createdAt = r.optLong("created_at"),
+                        ),
+                    )
+                }
+            }
+            item to replies
+        }
+
+    suspend fun adminReplyFeedback(id: String, body: String) = withContext(Dispatchers.IO) {
+        requestAdminJson("POST", "/admin/api/feedback/$id/replies", JSONObject().put("body", body.trim()), idempotent = true)
+    }
+
+    suspend fun adminUpdateFeedback(id: String, status: String? = null, hidden: Boolean? = null) =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+            if (status != null) payload.put("status", status)
+            if (hidden != null) payload.put("hidden", hidden)
+            requestAdminJson("PATCH", "/admin/api/feedback/$id", payload)
+        }
+
+    suspend fun adminFetchAnnouncements(): List<AdminAnnouncementItem> = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("GET", "/admin/api/announcements")
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                add(
+                    AdminAnnouncementItem(
+                        id = a.optString("id"),
+                        title = a.optString("title"),
+                        body = a.optString("body"),
+                        date = a.optString("date"),
+                        pinned = a.optInt("pinned", 0) != 0 || a.optBoolean("pinned"),
+                        important = a.optInt("important", 0) != 0 || a.optBoolean("important"),
+                        published = a.optInt("published", 1) != 0 || a.optBoolean("published", true),
+                        updatedAt = a.optLong("updated_at"),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun adminSaveAnnouncement(
+        id: String? = null,
+        title: String,
+        body: String,
+        date: String,
+        pinned: Boolean,
+        important: Boolean,
+        published: Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("title", title.trim())
+            .put("body", body.trim())
+            .put("date", date.trim())
+            .put("pinned", pinned)
+            .put("important", important)
+            .put("published", published)
+        if (!id.isNullOrBlank()) payload.put("id", id)
+        requestAdminJson("POST", "/admin/api/announcements", payload).optString("id")
+    }
+
+    suspend fun adminFetchAnalytics(days: Int = 7, version: String? = null): AdminAnalyticsReport =
+        withContext(Dispatchers.IO) {
+            val qs = buildList {
+                add("days=$days")
+                if (!version.isNullOrBlank()) add("version=${URLEncoder.encode(version, "UTF-8")}")
+            }.joinToString("&")
+            val json = requestAdminJson("GET", "/admin/api/analytics?$qs")
+            val sum = json.optJSONObject("summary") ?: JSONObject()
+            val verArr = json.optJSONArray("versions") ?: JSONArray()
+            val platArr = json.optJSONArray("platforms") ?: JSONArray()
+            val dayArr = json.optJSONArray("daily") ?: JSONArray()
+            val errArr = json.optJSONArray("errors") ?: JSONArray()
+            AdminAnalyticsReport(
+                days = json.optInt("days", days),
+                versionFilter = json.optString("version").takeIf { it.isNotBlank() && it != "null" },
+                provider = json.optString("provider", "d1-daily-rollup"),
+                installs = sum.optInt("installs"),
+                events = sum.optInt("events"),
+                appOpens = sum.optInt("app_opens"),
+                resolveSuccesses = sum.optInt("resolve_successes"),
+                resolveFailures = sum.optInt("resolve_failures"),
+                downloadSuccesses = sum.optInt("download_successes"),
+                downloadFailures = sum.optInt("download_failures"),
+                versions = buildList {
+                    for (i in 0 until verArr.length()) {
+                        val r = verArr.optJSONObject(i) ?: continue
+                        add(AdminAnalyticsVersionRow(r.optString("app_version", "unknown"), r.optInt("installs")))
+                    }
+                },
+                platforms = buildList {
+                    for (i in 0 until platArr.length()) {
+                        val r = platArr.optJSONObject(i) ?: continue
+                        add(AdminAnalyticsPlatformRow(r.optString("platform", "unknown"), r.optInt("installs")))
+                    }
+                },
+                daily = buildList {
+                    for (i in 0 until dayArr.length()) {
+                        val r = dayArr.optJSONObject(i) ?: continue
+                        add(AdminAnalyticsDayRow(r.optString("day"), r.optInt("installs"), r.optInt("count")))
+                    }
+                },
+                errors = buildList {
+                    for (i in 0 until errArr.length()) {
+                        val r = errArr.optJSONObject(i) ?: continue
+                        val status = if (r.isNull("http_status")) null else r.optInt("http_status").takeIf { it > 0 }
+                        add(
+                            AdminAnalyticsErrorRow(
+                                event = r.optString("event"),
+                                source = r.optString("source"),
+                                engine = r.optString("engine"),
+                                error = r.optString("error"),
+                                httpStatus = status,
+                                stage = r.optString("stage"),
+                                count = r.optInt("count"),
+                                installs = r.optInt("installs"),
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+
+    suspend fun adminFetchInbox(): CommunityInbox = withContext(Dispatchers.IO) {
+        parseInbox(requestAdminJson("GET", "/admin/api/notifications"))
+    }
+
+    suspend fun adminMarkInboxRead(inbox: CommunityInbox) = withContext(Dispatchers.IO) {
+        val annArr = JSONArray()
+        inbox.announcements.forEach { a -> annArr.put(JSONObject().put("id", a.id).put("revision", a.revision)) }
+        val payload = JSONObject()
+            .put("throughId", inbox.throughId)
+            .put("ids", JSONArray(inbox.items.filter { !it.read }.map { it.id }))
+            .put("announcements", annArr)
+        requestAdminJson("POST", "/admin/api/notifications/read", payload)
+    }
+
+    suspend fun adminFetchChat(): List<CommunityChatMessage> = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("GET", "/admin/api/chat")
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                add(
+                    CommunityChatMessage(
+                        id = m.optLong("id"),
+                        nickname = m.optString("nickname", "访客"),
+                        body = m.optString("body"),
+                        createdAt = m.optLong("created_at"),
+                        hidden = m.optInt("hidden", 0) != 0 || m.optBoolean("hidden"),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun adminSetChatHidden(id: Long, hidden: Boolean) = withContext(Dispatchers.IO) {
+        requestAdminJson("PATCH", "/admin/api/messages/$id", JSONObject().put("hidden", hidden))
+    }
+
+    private fun requestAdminJson(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        idempotent: Boolean = false,
+    ): JSONObject {
+        val cookie = adminWebCookieHeader() ?: throw AdminAuthRequiredException()
+        val noRedirectClient = clientProvider().newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val builder = Request.Builder()
+            .url(CommunityApi.url(path))
+            .header("Accept", "application/json")
+            .header("Origin", CommunityApi.BASE_URL)
+            .header("Cookie", cookie)
+            .header("User-Agent", "YunGet/$appVersion (Android)")
+        if (idempotent) builder.header("Idempotency-Key", "yg-adm-" + UUID.randomUUID().toString())
+        if (method == "GET") builder.get()
+        else if (method == "DELETE" && body == null) builder.delete()
+        else builder.method(method, (body ?: JSONObject()).toString().toRequestBody(JSON_TYPE))
+        noRedirectClient.newCall(builder.build()).execute().use { resp ->
+            if (resp.code in 300..399 || resp.code == 401 || resp.code == 403) {
+                throw AdminAuthRequiredException("开发者登录已过期，请重新完成 Cloudflare Access 验证")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val trimmed = raw.trimStart()
+            if (trimmed.startsWith("<")) {
+                throw AdminAuthRequiredException("开发者会话未授权，请重新完成 Cloudflare Access 验证")
+            }
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(json?.optString("error").orEmpty().ifBlank { "开发者请求失败（HTTP ${resp.code}）" })
+            }
+            return json ?: JSONObject()
+        }
     }
 
     private fun parseInbox(json: JSONObject): CommunityInbox {
@@ -665,6 +1081,7 @@ class NativeCommunityClient(
             mine = obj.optBoolean("mine"),
             developer = obj.optBoolean("developer"),
             pinned = obj.optBoolean("pinned"),
+            hidden = obj.optBoolean("hidden"),
             locked = obj.optBoolean("locked"),
             status = obj.optString("status", "new"),
             commentCount = obj.optInt("commentCount"),
@@ -700,6 +1117,8 @@ class NativeCommunityClient(
         status = obj.optString("status", "new"),
         createdAt = obj.optLong("created_at"),
         mine = obj.optBoolean("mine"),
+        hidden = obj.optBoolean("hidden") || obj.optInt("hidden", 0) != 0,
+        isPrivate = obj.optBoolean("private") || obj.optInt("private", 0) != 0,
     )
 
     companion object {

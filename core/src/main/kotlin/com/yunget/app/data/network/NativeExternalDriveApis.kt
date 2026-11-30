@@ -386,24 +386,29 @@ class TianyiDriveClient(
             val cookie = parseJsonObjectSafe(rawCredential)?.optString("cookie").orEmpty()
                 .ifBlank { rawCredential.trim() }
             if (cookie.isBlank()) throw IllegalStateException("未检测到天翼云盘 Cookie，请先完成登录")
-            val info = getJson("https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action", cookie)
-            val nick = info.optString("nickname").ifBlank { info.optString("loginName") }
-            if (nick.isBlank() && info.optInt("res_code", -1) != 0 && info.optString("sessionKey").isBlank()) {
-                throw IllegalStateException("天翼云盘登录态无效，请重新登录")
+            val brief = runCatching { getJson("https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action", cookie) }.getOrNull()
+            val quota = runCatching { getJson("https://cloud.189.cn/api/open/user/getUserInfoForPortal.action", cookie) }.getOrNull()
+            val probeList = if (brief == null && quota == null) {
+                runCatching {
+                    getJson("https://cloud.189.cn/api/open/file/listFiles.action?pageSize=1&pageNum=1&mediaType=0&folderId=-11", cookie)
+                }.getOrNull()
+            } else null
+            if (brief == null && quota == null && probeList == null) {
+                throw IllegalStateException("天翼云盘登录态无效或已过期，请确认已在页面进入个人网盘后再点保存")
             }
-            val quota = runCatching {
-                getJson("https://cloud.189.cn/api/open/user/getUserInfoForPortal.action", cookie)
-            }.getOrNull()
+            val nick = brief?.optString("nickname").orEmpty()
+                .ifBlank { brief?.optString("loginName").orEmpty() }
+                .ifBlank { quota?.optString("loginName").orEmpty() }
+                .ifBlank { "天翼云盘用户" }
             val used = quota?.optLong("size", 0L) ?: 0L
             val total = quota?.optLong("capacity", 0L) ?: 0L
-            val display = nick.ifBlank { "天翼云盘用户" }
             val payload = JSONObject()
                 .put("cookie", cookie)
-                .put("nickname", display)
+                .put("nickname", nick)
                 .put("used", used)
                 .put("total", total)
                 .toString()
-            ExternalDriveAccountInfo(display, used, total, payload)
+            ExternalDriveAccountInfo(nick, used, total, payload)
         }
 
     override suspend fun listFiles(payloadJson: String, parentId: String): ExternalDriveListResult =
