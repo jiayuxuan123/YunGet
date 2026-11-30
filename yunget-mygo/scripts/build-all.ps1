@@ -2,7 +2,7 @@
     [switch]$SkipWindows,
     [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
-    [string]$Version = "2.7.52",
+    [string]$Version = "2.7.53",
     [string[]]$AndroidAbis = @("arm64-v8a", "armeabi-v7a", "x86_64"),
     [string]$GoExe = "D:\env\go1.27.4\bin\go.exe",
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
@@ -40,28 +40,50 @@ if (-not $SkipWindows) {
     $winOut = Join-Path $Root "build\windows-x64"
     New-Item -ItemType Directory -Force -Path $winOut | Out-Null
 
-    # 编译 Windows PE 图标、DPI 清单与版本信息到 .syso（自动嵌入 YunGet.exe）
+    # 编译 Windows PE 图标、DPI 清单与动态同步版本号到 .syso（自动嵌入 YunGet.exe）
+    $verParts = ($Version -replace '[^0-9.]', '').Split('.')
+    $vMajor = if ($verParts.Length -ge 1 -and $verParts[0]) { $verParts[0] } else { "2" }
+    $vMinor = if ($verParts.Length -ge 2 -and $verParts[1]) { $verParts[1] } else { "7" }
+    $vPatch = if ($verParts.Length -ge 3 -and $verParts[2]) { $verParts[2] } else { "0" }
+    $verComma = "$vMajor,$vMinor,$vPatch,0"
     $sysoPath = Join-Path $Root "yunget_windows_amd64.syso"
     $windres = Join-Path $NdkBinDir "llvm-windres.exe"
     if (Test-Path $windres) {
+        $rcSrc = Join-Path $Root "resources\yunget.rc"
+        $rcTmp = Join-Path $Root "resources\yunget.build.rc"
+        $rcText = [System.IO.File]::ReadAllText($rcSrc, [System.Text.UTF8Encoding]::new($false))
+        $rcText = $rcText -replace 'FILEVERSION\s+\d+,\d+,\d+,\d+', "FILEVERSION $verComma"
+        $rcText = $rcText -replace 'PRODUCTVERSION\s+\d+,\d+,\d+,\d+', "PRODUCTVERSION $verComma"
+        $rcText = $rcText -replace 'VALUE "FileVersion",\s*"[^"]+"', "VALUE `"FileVersion`", `"$Version`""
+        $rcText = $rcText -replace 'VALUE "ProductVersion",\s*"[^"]+"', "VALUE `"ProductVersion`", `"$Version`""
+        [System.IO.File]::WriteAllText($rcTmp, $rcText, [System.Text.UTF8Encoding]::new($false))
         Push-Location (Join-Path $Root "resources")
         try {
-            & $windres --target=pe-x86-64 -i yunget.rc -o $sysoPath
+            & $windres --target=pe-x86-64 -i yunget.build.rc -o $sysoPath
             if ($LASTEXITCODE -ne 0) { throw "llvm-windres failed" }
         } finally {
             Pop-Location
+            Remove-Item -Force -ErrorAction SilentlyContinue $rcTmp
         }
     }
 
     $env:GOOS = "windows"
     $env:GOARCH = "amd64"
     $env:CGO_ENABLED = "0"
+    $ldFlags = "-s -w -H=windowsgui -X github.com/jiayuxuan123/yunget-mygo/internal/version.Current=$Version"
     try {
-        & $GoExe build -trimpath -ldflags "-s -w -H=windowsgui" -o (Join-Path $winOut "YunGet.exe") .
+        & $GoExe build -trimpath -ldflags $ldFlags -o (Join-Path $winOut "YunGet.exe") .
         if ($LASTEXITCODE -ne 0) { throw "windows go build failed" }
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $sysoPath
     }
+
+    # 防版本号漂移校验：核对 YunGet.exe 内嵌 PE FileVersion 与目标版本完全一致
+    $builtVer = (Get-Item (Join-Path $winOut "YunGet.exe")).VersionInfo.FileVersion
+    if ($builtVer -ne $Version) {
+        throw "Windows binary FileVersion mismatch: got '$builtVer', expected '$Version'"
+    }
+    Write-Host "    Verified YunGet.exe FileVersion=$builtVer"
 
     $resDst = Join-Path $winOut "resources"
     New-Item -ItemType Directory -Force -Path $resDst | Out-Null
@@ -111,6 +133,7 @@ if (-not $SkipWindows) {
 Unicode True
 ManifestDPIAware true
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
 
 Name "云取 YunGet $Version"
 Caption "云取 YunGet $Version 安装向导"
@@ -148,13 +171,36 @@ SetCompressor /SOLID lzma
 
 Section "主程序与高速引擎" SecMain
   SectionIn RO
+  SetOverwrite on
   DetailPrint "正在检查并关闭运行中的 云取 YunGet..."
   nsExec::Exec 'taskkill /IM YunGet.exe'
   Pop `$0
-  Sleep 800
+  Sleep 500
   nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
   Pop `$0
-  Sleep 600
+
+  ; 轮询等待旧版 YunGet.exe 句柄释放（最多 ~4 秒），彻底避免文件占用导致升级覆盖失败
+  Delete "`$INSTDIR\YunGet.exe.old"
+  StrCpy `$1 0
+  `${DoWhile} `$1 < 16
+    `${IfNot} `${FileExists} "`$INSTDIR\YunGet.exe"
+      `${ExitDo}
+    `${EndIf}
+    ClearErrors
+    Delete "`$INSTDIR\YunGet.exe"
+    `${IfNot} `${FileExists} "`$INSTDIR\YunGet.exe"
+      `${ExitDo}
+    `${EndIf}
+    nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
+    Pop `$0
+    Sleep 250
+    IntOp `$1 `$1 + 1
+  `${Loop}
+  `${If} `${FileExists} "`$INSTDIR\YunGet.exe"
+    ; 若仍有外部句柄（如安全软件扫描）短暂锁定，重命名旧文件并安排重启清理，确保新程序立即写入
+    Rename "`$INSTDIR\YunGet.exe" "`$INSTDIR\YunGet.exe.old"
+    Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
+  `${EndIf}
 
   DetailPrint "正在释放主程序与 TurboDL 原生高速引擎..."
   SetOutPath "`$INSTDIR"
@@ -165,11 +211,14 @@ Section "主程序与高速引擎" SecMain
   File "resources\icon.ico"
 
   DetailPrint "正在创建开始菜单与桌面快捷方式..."
+  Delete "`$SMPROGRAMS\YunGet.lnk"
   CreateDirectory "`$SMPROGRAMS\YunGet"
-  CreateShortCut "`$SMPROGRAMS\YunGet\云取 YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
-  CreateShortCut "`$SMPROGRAMS\YunGet\卸载 云取 YunGet.lnk" "`$INSTDIR\uninstall.exe" "" "`$INSTDIR\resources\icon.ico"
-  Delete "`$DESKTOP\YunGet.lnk"
-  CreateShortCut "`$DESKTOP\云取 YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
+  Delete "`$SMPROGRAMS\YunGet\云取 YunGet.lnk"
+  Delete "`$SMPROGRAMS\YunGet\卸载 云取 YunGet.lnk"
+  CreateShortCut "`$SMPROGRAMS\YunGet\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
+  CreateShortCut "`$SMPROGRAMS\YunGet\卸载 YunGet.lnk" "`$INSTDIR\uninstall.exe" "" "`$INSTDIR\resources\icon.ico"
+  Delete "`$DESKTOP\云取 YunGet.lnk"
+  CreateShortCut "`$DESKTOP\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
 
   DetailPrint "正在写入卸载信息..."
   WriteUninstaller "`$INSTDIR\uninstall.exe"
@@ -181,6 +230,7 @@ Section "主程序与高速引擎" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "UninstallString" '"`$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoRepair" 1
+  System::Call 'shell32.dll::SHChangeNotify(l, l, i, i) v (0x08000000, 0, 0, 0)'
 SectionEnd
 
 Section "Uninstall"
@@ -195,7 +245,9 @@ Section "Uninstall"
   DetailPrint "正在清理快捷方式与程序文件..."
   Delete "`$DESKTOP\YunGet.lnk"
   Delete "`$DESKTOP\云取 YunGet.lnk"
+  Delete "`$SMPROGRAMS\YunGet.lnk"
   Delete "`$SMPROGRAMS\YunGet\YunGet.lnk"
+  Delete "`$SMPROGRAMS\YunGet\卸载 YunGet.lnk"
   Delete "`$SMPROGRAMS\YunGet\云取 YunGet.lnk"
   Delete "`$SMPROGRAMS\YunGet\卸载 云取 YunGet.lnk"
   RMDir "`$SMPROGRAMS\YunGet"
@@ -204,9 +256,11 @@ Section "Uninstall"
   RMDir "`$INSTDIR\resources"
   Delete "`$INSTDIR\*.dll"
   Delete "`$INSTDIR\YunGet.exe"
+  Delete "`$INSTDIR\YunGet.exe.old"
   Delete "`$INSTDIR\uninstall.exe"
   RMDir "`$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet"
+  System::Call 'shell32.dll::SHChangeNotify(l, l, i, i) v (0x08000000, 0, 0, 0)'
 SectionEnd
 "@
         [System.IO.File]::WriteAllText($nsiPath, $nsiContent, [System.Text.UTF8Encoding]::new($true))

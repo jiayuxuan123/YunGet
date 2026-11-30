@@ -1,12 +1,15 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var rePixivLoggedInSession = regexp.MustCompile(`^\d{2,}_.{8,}$`)
@@ -67,8 +70,52 @@ func HasPlausibleLoginCookies(platformKey, cookieHeader string) bool {
 	case "pixiv":
 		// Pixiv 游客也会下发无数字前缀的 PHPSESSID；真实登录态格式恒为 "<数字UID>_<token>"
 		return rePixivLoggedInSession.MatchString(m["phpsessid"])
+	case "aliyun":
+		at, rt, _ := parseAliyunSession(cookieHeader)
+		return len(at) >= 24 || len(rt) >= 24
+	case "pikpak":
+		at, _, _ := parseAliyunSession(cookieHeader)
+		return len(at) >= 24
+	case "tianyi":
+		return has("COOKIE_LOGIN_USER", 10) || has("SESSIONID", 10) || has("SKEY", 8) || has("SSON", 10)
+	case "weiyun":
+		return has("wyctoken", 6) ||
+			(has("p_skey", 8) && (has("uin", 4) || has("p_uin", 4))) ||
+			(has("skey", 6) && (has("uin", 4) || has("p_uin", 4)))
+	case "wopan":
+		woToken, woCookie := extractWopanCred(cookieHeader)
+		if len(woToken) >= 12 {
+			return true
+		}
+		if woCookie != "" {
+			wm := ParseCookieMap(woCookie)
+			for _, k := range []string{"accesstoken", "pstoken", "wo_token", "token", "sid", "userid", "jsessionid"} {
+				if len(strings.TrimSpace(wm[k])) >= 12 {
+					return true
+				}
+			}
+		}
+		return false
+	case "ctfile":
+		return has("pubcookie", 12) || has("phpdisk_info", 12) || has("ct_session", 12)
+	case "pan123":
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		return strings.Count(trimmed, ".") == 2 && len(trimmed) > 40
+	case "xunlei":
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		if strings.Contains(trimmed, ";") || strings.Contains(trimmed, "=") && !strings.HasPrefix(trimmed, "{") {
+			return false
+		}
+		if strings.Count(trimmed, ".") == 2 && len(trimmed) > 40 {
+			return true
+		}
+		at, _, _ := parseAliyunSession(trimmed)
+		return len(at) >= 24
+	case "guangya", "ilanzou", "feijipan":
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		return len(trimmed) >= 20 && !strings.Contains(trimmed, ";") && !strings.Contains(trimmed, " ") && !strings.Contains(trimmed, "=")
 	default:
-		// 迅雷 / 123 / 光鸭 / 小飞机 / 蓝奏优享 / GitHub 等非纯 Cookie 登录平台绝不自动靠任意 Cookie 放行
+		// GitHub 等非网页直接放行平台绝不靠任意游客 Cookie 自动放行
 		return false
 	}
 }
@@ -227,6 +274,254 @@ func (r *Resolver) VerifyLoginCookie(ctx context.Context, platformKey, cookieHea
 			nick = "小红书账号"
 		}
 		return nick, true
+
+	case "aliyun":
+		at, _, err := r.ensureAliyunAccess(ctx, cookieHeader)
+		if err != nil || at == "" {
+			return "", false
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://user.alipan.com/v2/user/get", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+at)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return "", false
+		}
+		var out struct {
+			NickName string `json:"nick_name"`
+			UserName string `json:"user_name"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
+		nick := strings.TrimSpace(out.NickName)
+		if nick == "" {
+			nick = strings.TrimSpace(out.UserName)
+		}
+		if nick == "" {
+			nick = "阿里云盘账号"
+		}
+		return nick, true
+
+	case "tianyi":
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://cloud.189.cn/api/open/user/getUserInfoForPortal.action", nil)
+		req.Header.Set("Cookie", cookieHeader)
+		req.Header.Set("Accept", "application/json;charset=UTF-8")
+		req.Header.Set("Referer", "https://cloud.189.cn/")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		var out struct {
+			ResCode   int    `json:"res_code"`
+			LoginName string `json:"loginName"`
+			NickName  string `json:"nickName"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil || out.ResCode != 0 {
+			return "", false
+		}
+		nick := strings.TrimSpace(out.NickName)
+		if nick == "" {
+			nick = strings.TrimSpace(out.LoginName)
+		}
+		if nick == "" {
+			nick = "天翼云盘账号"
+		}
+		return nick, true
+
+	case "pikpak":
+		at, _, _ := parseAliyunSession(cookieHeader)
+		if at == "" {
+			return "", false
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api-drive.mypikpak.com/drive/v1/about", nil)
+		req.Header.Set("Authorization", "Bearer "+at)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", false
+		}
+		return "PikPak 账号", true
+
+	case "weiyun":
+		gtk := weiyunGtk(cookieHeader)
+		envBody := map[string]any{
+			"req_header": map[string]any{"cmd": "DiskUserInfoGet", "main_v": 11, "sub_v": 1, "encrypt": 0, "msg_seq": time.Now().Unix() & 0x7fffffff, "source": 30111},
+			"req_body":   map[string]any{"ReqMsg_body": map[string]any{"ext_req_head": map[string]any{}, ".weiyun.DiskUserInfoGetMsgReq_body": map[string]any{}}},
+		}
+		rawEnv, _ := json.Marshal(envBody)
+		outer, _ := json.Marshal(map[string]string{"data": string(rawEnv)})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.weiyun.com/webapp/json/weiyunQdiskClient/DiskUserInfoGet?g_tk="+url.QueryEscape(gtk), bytes.NewReader(outer))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", cookieHeader)
+		req.Header.Set("Origin", "https://www.weiyun.com")
+		req.Header.Set("Referer", "https://www.weiyun.com/disk")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		rawInfo, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		s := string(rawInfo)
+		if resp.StatusCode != 200 || (!strings.Contains(s, `"main_dir_key"`) && !strings.Contains(s, `"retcode":0`)) {
+			return "", false
+		}
+		nick := "腾讯微云账号"
+		if idx := strings.Index(s, `"user_name":"`); idx > 0 {
+			rest := s[idx+13:]
+			if end := strings.Index(rest, `"`); end > 0 {
+				if v := strings.TrimSpace(rest[:end]); v != "" {
+					nick = v
+				}
+			}
+		}
+		return nick, true
+
+	case "wopan":
+		woToken, woCookie := extractWopanCred(cookieHeader)
+		if woToken == "" && woCookie == "" {
+			return "", false
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"header": map[string]any{"key": "QueryAllFiles", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": woToken},
+			"body":   map[string]any{"parentDirectoryId": "0", "pageNum": 0, "pageSize": 1, "sortRule": 0},
+		})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://panservice.mail.wo.cn/wohome/dispatcher", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		if woToken != "" {
+			req.Header.Set("accessToken", woToken)
+		}
+		if woCookie != "" {
+			req.Header.Set("Cookie", woCookie)
+		}
+		req.Header.Set("Origin", "https://pan.wo.cn")
+		req.Header.Set("Referer", "https://pan.wo.cn/")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var wr struct {
+			STATUS string `json:"STATUS"`
+			RSP    struct {
+				RSPCode string `json:"RSP_CODE"`
+			} `json:"RSP"`
+		}
+		if resp.StatusCode != 200 || json.Unmarshal(rawResp, &wr) != nil {
+			return "", false
+		}
+		if wr.STATUS != "200" && wr.RSP.RSPCode != "0000" && !strings.Contains(string(rawResp), `"files"`) {
+			return "", false
+		}
+		return "联通沃盘账号", true
+
+	case "ctfile":
+		session := strings.TrimSpace(cookieHeader)
+		if v := ParseCookieMap(cookieHeader)["pubcookie"]; v != "" {
+			session = v
+		}
+		payload, _ := json.Marshal(map[string]any{"session": session, "folder_id": "d0", "reload": false})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://rest.ctfile.com/v1/public/file/list", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", cookieHeader)
+		req.Header.Set("Referer", "https://www.ctfile.com/")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", false
+		}
+		return "城通网盘账号", true
+
+	case "pan123":
+		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://yun.123pan.cn/b/api/user/info", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Platform", "web")
+		req.Header.Set("App-Version", "3")
+		req.Header.Set("Origin", "https://yun.123pan.cn")
+		req.Header.Set("Referer", "https://yun.123pan.cn/")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Code int `json:"code"`
+			Data struct {
+				Nickname string `json:"Nickname"`
+			} `json:"data"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil || out.Code != 0 {
+			return "", false
+		}
+		nick := strings.TrimSpace(out.Data.Nickname)
+		if nick == "" {
+			nick = "123 云盘账号"
+		}
+		return nick, true
+
+	case "xunlei":
+		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		if at, _, _ := parseAliyunSession(tok); at != "" {
+			tok = at
+		}
+		devID := "78a70629a2b17d0b4302317ffa94807a"
+		capTok := r.initXunleiCaptcha(ctx, devID, "GET:/drive/v1/files")
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api-pan.xunlei.com/drive/v1/files?limit=1", nil)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("X-Client-Id", "Xp6vsxz_7IYVw2BB")
+		req.Header.Set("X-Device-Id", devID)
+		if capTok != "" {
+			req.Header.Set("X-Captcha-Token", capTok)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", false
+		}
+		return "迅雷云盘账号", true
+
+	case "guangya":
+		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		body, _ := json.Marshal(map[string]any{"parentId": "", "pageSize": 1, "orderBy": 0, "sortType": 0})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.guangyapan.com/userres/v1/file/get_file_list", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", false
+		}
+		return "光鸭网盘账号", true
+
+	case "ilanzou", "feijipan":
+		// 已通过严格非游客 20+ 位 Token 初筛
+		return "", true
 
 	case "c139", "lanzou", "pixiv":
 		// 已通过严格非游客字段校验（c139 authorization / lanzou phpdisk_info / pixiv <uid>_<token>）

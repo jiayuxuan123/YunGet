@@ -678,7 +678,11 @@ fun MainScreen(
     var showCommunity by rememberSaveable { mutableStateOf(false) }
     var communityFromAnnouncement by rememberSaveable { mutableStateOf(false) }
     var communityUrl by rememberSaveable { mutableStateOf(CommunityApi.BASE_URL) }
-    val communityUnread = com.yunget.app.ui.screens.rememberCommunityUnread(active = !showCommunity)
+    var communityUnreadRefresh by remember { mutableStateOf(0) }
+    val communityUnread = com.yunget.app.ui.screens.rememberCommunityUnread(
+        active = !showCommunity,
+        refreshKey = communityUnreadRefresh,
+    )
     var showBatteryGuide by remember { mutableStateOf(false) }
     var batteryGuideShown by remember { mutableStateOf(false) }
     var showAnalyticsDisclosure by rememberSaveable {
@@ -1474,10 +1478,12 @@ fun MainScreen(
             com.yunget.app.ui.screens.NativeCommunityScreen(
                 openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
                 onBack = {
+                    communityUnreadRefresh++
                     showCommunity = false
                     showAnnouncement = communityFromAnnouncement
                 },
                 onOpenWebFallback = { communityUseWeb = true },
+                onUnreadChanged = { communityUnreadRefresh++ },
             )
         }
     }

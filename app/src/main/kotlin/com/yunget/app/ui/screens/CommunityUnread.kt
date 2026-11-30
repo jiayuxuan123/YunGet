@@ -18,13 +18,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun rememberCommunityUnread(active: Boolean): Int {
+internal fun rememberCommunityUnread(active: Boolean, refreshKey: Int = 0): Int {
     if (LocalInspectionMode.current) return 0
     val context = LocalContext.current
     val nativeClient = remember(context) { NativeCommunityClient(context) }
     var unread by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, active) {
+    LaunchedEffect(lifecycle, active, refreshKey) {
         if (!active) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {

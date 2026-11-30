@@ -107,6 +107,47 @@ func (r *Resolver) ensureAliyunAccess(ctx context.Context, secret string) (strin
 	return at, drv, nil
 }
 
+func extractWopanCred(secret string) (token, cookie string) {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return "", ""
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(trimmed), &m) == nil && m != nil {
+		for _, k := range []string{"accessToken", "access_token", "psToken", "wo_token", "token"} {
+			if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+				token = strings.TrimSpace(v)
+				break
+			}
+		}
+		if v, ok := m["cookie"].(string); ok {
+			cookie = strings.TrimSpace(v)
+		}
+		if token == "" && cookie != "" {
+			cm := ParseCookieMap(cookie)
+			for _, k := range []string{"accesstoken", "pstoken", "wo_token", "token"} {
+				if v := strings.TrimSpace(cm[k]); len(v) >= 12 {
+					token = v
+					break
+				}
+			}
+		}
+		return token, cookie
+	}
+	if strings.Contains(trimmed, "=") && (strings.Contains(trimmed, ";") || strings.Contains(strings.ToLower(trimmed), "token=")) {
+		cookie = trimmed
+		cm := ParseCookieMap(trimmed)
+		for _, k := range []string{"accesstoken", "pstoken", "wo_token", "token"} {
+			if v := strings.TrimSpace(cm[k]); len(v) >= 12 {
+				token = v
+				break
+			}
+		}
+		return token, cookie
+	}
+	return trimmed, ""
+}
+
 func weiyunGtk(cookie string) string {
 	for _, part := range strings.Split(cookie, ";") {
 		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
@@ -375,13 +416,19 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 		if dirID == "" {
 			dirID = "0"
 		}
+		woToken, woCookie := extractWopanCred(secret)
 		payload, _ := json.Marshal(map[string]any{
-			"header": map[string]any{"key": "QueryAllFiles", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": strings.TrimSpace(secret)},
+			"header": map[string]any{"key": "QueryAllFiles", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": woToken},
 			"body":   map[string]any{"parentDirectoryId": dirID, "pageNum": 0, "pageSize": 100, "sortRule": 0},
 		})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://panservice.mail.wo.cn/wohome/dispatcher", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("accessToken", strings.TrimSpace(secret))
+		if woToken != "" {
+			req.Header.Set("accessToken", woToken)
+		}
+		if woCookie != "" {
+			req.Header.Set("Cookie", woCookie)
+		}
 		req.Header.Set("User-Agent", uaChromeDesktop)
 		req.Header.Set("Referer", "https://pan.wo.cn/")
 		resp, err := r.Client.Do(req)
@@ -594,13 +641,19 @@ func (r *Resolver) resolveExternalDriveDownload(ctx context.Context, secret stri
 		return dl, hdrs, nil
 
 	case "wopan":
+		woToken, woCookie := extractWopanCred(secret)
 		payload, _ := json.Marshal(map[string]any{
-			"header": map[string]any{"key": "GetDownloadUrlV2", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": strings.TrimSpace(secret)},
+			"header": map[string]any{"key": "GetDownloadUrlV2", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": woToken},
 			"body":   map[string]any{"fidList": []string{item.ID}},
 		})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://panservice.mail.wo.cn/wohome/dispatcher", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("accessToken", strings.TrimSpace(secret))
+		if woToken != "" {
+			req.Header.Set("accessToken", woToken)
+		}
+		if woCookie != "" {
+			req.Header.Set("Cookie", woCookie)
+		}
 		req.Header.Set("User-Agent", uaChromeDesktop)
 		req.Header.Set("Referer", "https://pan.wo.cn/")
 		resp, err := r.Client.Do(req)

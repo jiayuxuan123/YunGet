@@ -186,7 +186,7 @@ func (r *Resolver) MoveDriveItems(ctx context.Context, platform, cookie string, 
 			"RequestSource": nil,
 		})
 		signKey, signVal := Pan123MakeSign("/b/api/file/mod_pid", time.Now().Unix())
-		u := fmt.Sprintf("https://www.123pan.com/b/api/file/mod_pid?%s=%s", signKey, signVal)
+		u := fmt.Sprintf("https://yun.123pan.cn/b/api/file/mod_pid?%s=%s", signKey, signVal)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer "))
@@ -784,7 +784,7 @@ func (r *Resolver) uploadPan123(ctx context.Context, token, parentID, localPath 
 	post123 := func(apiPath string, body map[string]any) (map[string]any, error) {
 		raw, _ := json.Marshal(body)
 		sk, sv := Pan123MakeSign(apiPath, time.Now().Unix())
-		u := fmt.Sprintf("https://www.123pan.com%s?%s=%s", apiPath, sk, sv)
+		u := fmt.Sprintf("https://yun.123pan.cn%s?%s=%s", apiPath, sk, sv)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(token), "Bearer "))
@@ -1189,7 +1189,7 @@ func (r *Resolver) loginPan123Password(ctx context.Context, username, password s
 		"password": password,
 		"remember": true,
 	})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.123pan.com/b/api/user/sign_in", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://yun.123pan.cn/b/api/user/sign_in", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Platform", "web")
 	req.Header.Set("App-Version", "3")

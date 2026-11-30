@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,32 +17,204 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 )
 
-func webLoginDomainFor(platformKey string) string {
+func webLoginDomainsFor(platformKey string) []string {
 	switch platformKey {
 	case "quark":
-		return "quark.cn"
+		return []string{"quark.cn"}
 	case "baidu":
-		return "baidu.com"
+		return []string{"baidu.com"}
 	case "uc":
-		return "uc.cn"
+		return []string{"uc.cn"}
 	case "pan115":
-		return "115.com"
+		return []string{"115.com"}
 	case "c139":
-		return "139.com"
+		return []string{"139.com"}
 	case "lanzou":
-		return "woozooo.com"
+		return []string{"woozooo.com"}
 	case "bilibili":
-		return "bilibili.com"
+		return []string{"bilibili.com"}
 	case "xhs":
-		return "xiaohongshu.com"
+		return []string{"xiaohongshu.com"}
 	case "pixiv":
-		return "pixiv.net"
+		return []string{"pixiv.net"}
 	case "xunlei":
-		return "xunlei.com"
+		return []string{"xunlei.com"}
 	case "pan123":
-		return "123pan.com"
+		return []string{"123pan.com", "123pan.cn"}
+	case "guangya":
+		return []string{"guangyapan.com"}
+	case "ilanzou":
+		return []string{"ilanzou.com"}
+	case "feijipan":
+		return []string{"feijipan.com"}
+	case "aliyun":
+		return []string{"alipan.com", "aliyundrive.com"}
+	case "tianyi":
+		return []string{"189.cn"}
+	case "pikpak":
+		return []string{"mypikpak.com", "pikpak.me"}
+	case "weiyun":
+		return []string{"weiyun.com", "qq.com"}
+	case "wopan":
+		return []string{"wo.cn"}
+	case "ctfile":
+		return []string{"ctfile.com"}
+	default:
+		return nil
+	}
+}
+
+func collectWebLoginCookies(sess *mygo.Session, platformKey string) string {
+	if sess == nil {
+		return ""
+	}
+	domains := webLoginDomainsFor(platformKey)
+	if len(domains) == 0 {
+		return ""
+	}
+	all := make([]mygo.Cookie, 0, 32)
+	for _, dom := range domains {
+		if list, err := sess.Cookies.List(mygo.CookieFilter{Domain: dom}); err == nil && len(list) > 0 {
+			all = append(all, list...)
+		}
+	}
+	return formatMyGoCookies(all)
+}
+
+func evalWebLoginLocalStorage(wv *mygo.WebView, platformKey string) string {
+	if wv == nil || wv.IsDestroyed() {
+		return ""
+	}
+	var js string
+	switch platformKey {
+	case "aliyun":
+		js = `(function(){try{return localStorage.getItem('token')||'';}catch(e){return '';}})()`
+	case "pikpak":
+		js = `(function(){try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('credentials')===0){var v=localStorage.getItem(k)||'';if(v.indexOf('access_token')>=0)return v;}}return localStorage.getItem('token')||'';}catch(e){return '';}})()`
+	case "wopan":
+		js = `(function(){try{
+			var keys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];
+			var storages=[window.localStorage,window.sessionStorage];
+			for(var s=0;s<storages.length;s++){
+				var st=storages[s]; if(!st) continue;
+				for(var j=0;j<keys.length;j++){
+					var dv=(st.getItem(keys[j])||'').replace(/^Bearer\s+/i,'').trim();
+					if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0){return JSON.stringify({accessToken:dv});}
+				}
+			}
+			function findTok(obj,depth){
+				if(!obj||depth>5) return '';
+				if(typeof obj==='string'){
+					if(obj.length>12&&obj[0]==='{'){try{return findTok(JSON.parse(obj),depth+1);}catch(e){}}
+					return '';
+				}
+				if(typeof obj!=='object') return '';
+				for(var k in obj){
+					var v=obj[k];
+					if(typeof v==='string'&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)){
+						var clean=v.replace(/^Bearer\s+/i,'').trim();
+						if(clean.length>=16&&clean.indexOf(' ')<0) return clean;
+					}
+					var sub=findTok(v,depth+1); if(sub) return sub;
+				}
+				return '';
+			}
+			for(var s2=0;s2<storages.length;s2++){
+				var st2=storages[s2]; if(!st2) continue;
+				for(var i=0;i<st2.length;i++){
+					var raw=st2.getItem(st2.key(i))||'';
+					var found=findTok(raw,0);
+					if(found) return JSON.stringify({accessToken:found});
+				}
+			}
+			return '';
+		}catch(e){return '';}})()`
+	case "xunlei":
+		js = `(function(){try{
+			for(var i=0;i<localStorage.length;i++){
+				var k=localStorage.key(i)||'';
+				if(k.indexOf('credentials_')===0){
+					var v=localStorage.getItem(k)||'';
+					try{var o=JSON.parse(v);if(o&&o.access_token&&o.access_token.length>20)return o.access_token;}catch(e){}
+				}
+			}
+			for(var j=0;j<localStorage.length;j++){
+				var raw=localStorage.getItem(localStorage.key(j))||'';
+				if(raw.indexOf('access_token')>=0){
+					try{var o2=JSON.parse(raw);if(o2&&o2.access_token&&o2.access_token.length>20)return o2.access_token;}catch(e){}
+				}
+			}
+			return '';
+		}catch(e){return '';}})()`
+	case "guangya", "ilanzou", "feijipan":
+		js = `(function(){try{
+			var keys=['accessToken','access_token','appToken','token','Authorization'];
+			var storages=[window.localStorage,window.sessionStorage];
+			for(var s=0;s<storages.length;s++){
+				var st=storages[s]; if(!st) continue;
+				for(var j=0;j<keys.length;j++){
+					var dv=(st.getItem(keys[j])||'').replace(/^Bearer\s+/i,'').trim();
+					if(dv&&dv.length>=20&&dv[0]!=='{'&&dv.indexOf(' ')<0) return dv;
+				}
+				for(var i=0;i<st.length;i++){
+					var raw=st.getItem(st.key(i))||'';
+					if(raw.length>20&&raw[0]==='{'){
+						try{
+							var o=JSON.parse(raw);
+							var cand=o.accessToken||o.access_token||o.appToken||o.token||(o.data&&(o.data.accessToken||o.data.appToken||o.data.token))||'';
+							if(typeof cand==='string'&&cand.length>=20&&cand.indexOf(' ')<0) return cand;
+						}catch(e){}
+					}
+				}
+			}
+			return '';
+		}catch(e){return '';}})()`
+	case "pan123":
+		js = `(function(){try{return localStorage.getItem('authorToken')||'';}catch(e){return '';}})()`
 	default:
 		return ""
+	}
+	v, err := wv.Page().Eval(js)
+	if err != nil || v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+func extractWebLoginCredential(wv *mygo.WebView, sess *mygo.Session, platformKey string) string {
+	cookieStr := collectWebLoginCookies(sess, platformKey)
+	switch platformKey {
+	case "aliyun", "pikpak", "pan123", "xunlei", "guangya", "ilanzou", "feijipan":
+		return evalWebLoginLocalStorage(wv, platformKey)
+	case "wopan":
+		lsRaw := evalWebLoginLocalStorage(wv, platformKey)
+		obj := map[string]string{}
+		if lsRaw != "" {
+			var parsed map[string]any
+			if json.Unmarshal([]byte(lsRaw), &parsed) == nil {
+				if at, ok := parsed["accessToken"].(string); ok && strings.TrimSpace(at) != "" {
+					obj["accessToken"] = strings.TrimSpace(at)
+				}
+			} else {
+				obj["accessToken"] = lsRaw
+			}
+		}
+		if cookieStr != "" {
+			obj["cookie"] = cookieStr
+		}
+		if len(obj) == 0 {
+			return ""
+		}
+		if obj["accessToken"] != "" && obj["cookie"] == "" {
+			return obj["accessToken"]
+		}
+		b, _ := json.Marshal(obj)
+		return string(b)
+	default:
+		return cookieStr
 	}
 }
 
@@ -84,7 +257,7 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 	a.webLoginCancel = cancel
 	a.webLoginHint = "请在下方官方页面完成扫码或账号登录（自动忽略游客态，真实登录验活成功后才自动保存）…"
 
-	domain := webLoginDomainFor(kind.Key)
+	domains := webLoginDomainsFor(kind.Key)
 	addNew := a.accAddAsNew
 	rem := a.accRemarkInput
 	go func() {
@@ -96,14 +269,10 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if domain == "" {
+				if len(domains) == 0 {
 					continue
 				}
-				list, err := sess.Cookies.List(mygo.CookieFilter{Domain: domain})
-				if err != nil || len(list) == 0 {
-					continue
-				}
-				ckStr := formatMyGoCookies(list)
+				ckStr := extractWebLoginCredential(wv, sess, kind.Key)
 				if ckStr == "" || ckStr == lastTried {
 					continue
 				}
@@ -169,15 +338,14 @@ func (a *App) renderInAppWebLoginModal(c *ui.Context, p Palette) bool {
 				if OutlinedBtn(c.Key("wl-reload"), p, "刷新").Clicked() {
 					a.webLoginView.Page().Reload()
 				}
-				if PrimaryBtn(c.Key("wl-extract"), p, "验证并保存已登录 Cookie").Clicked() {
+				if PrimaryBtn(c.Key("wl-extract"), p, "验证并保存登录态").Clicked() {
 					sess := a.webLoginSession
-					domain := webLoginDomainFor(kind.Key)
+					wv := a.webLoginView
 					addNew := a.accAddAsNew
 					rem := a.accRemarkInput
 					go func() {
-						list, err := sess.Cookies.List(mygo.CookieFilter{Domain: domain})
-						ckStr := formatMyGoCookies(list)
-						if err != nil || !parser.HasPlausibleLoginCookies(kind.Key, ckStr) {
+						ckStr := extractWebLoginCredential(wv, sess, kind.Key)
+						if !parser.HasPlausibleLoginCookies(kind.Key, ckStr) {
 							a.mu.Lock()
 							a.webLoginHint = "当前页面尚未检测到真实登录凭证（仍是游客态），请先完成登录后再试"
 							a.mu.Unlock()
@@ -198,7 +366,7 @@ func (a *App) renderInAppWebLoginModal(c *ui.Context, p Palette) bool {
 							a.accCredInput = ckStr
 							a.accountDialogKey = ""
 							a.closeInAppWebLoginLocked()
-							a.setToastLocked(kind.DisplayName + " Cookie 已验活并加密保存（" + nick + "）")
+							a.setToastLocked(kind.DisplayName + " 登录态已验活并加密保存（" + nick + "）")
 						}
 						a.mu.Unlock()
 						a.invalidate()

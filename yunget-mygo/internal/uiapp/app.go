@@ -26,6 +26,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 const (
@@ -59,7 +60,7 @@ var AllDriveKinds = []DriveKind{
 	{Key: "uc", DisplayName: "UC 网盘", CredentialLabel: "Cookie", CredentialHint: "从 drive.uc.cn 请求头复制完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://drive.uc.cn"},
 	{Key: "xunlei", DisplayName: "迅雷云盘", CredentialLabel: "网页凭据 JSON / AccessToken", CredentialHint: "支持账号密码登录或粘贴 pan.xunlei.com localStorage 凭据 / access_token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pan.xunlei.com"},
 	{Key: "c139", DisplayName: "移动云盘", CredentialLabel: "Cookie", CredentialHint: "从 yun.139.com 复制登录后的完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://yun.139.com"},
-	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码登录或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.123pan.com"},
+	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码登录或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://yun.123pan.cn/"},
 	{Key: "pan115", DisplayName: "115 网盘", CredentialLabel: "Cookie", CredentialHint: "从 115.com 复制含 UID / CID / SEID 的 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://115.com"},
 	{Key: "ilanzou", DisplayName: "蓝奏优享", CredentialLabel: "appToken", CredentialHint: "支持账号密码登录或粘贴 appToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.ilanzou.com"},
 	{Key: "guangya", DisplayName: "光鸭网盘", CredentialLabel: "AccessToken", CredentialHint: "支持账号密码/短信直登或粘贴 AccessToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.guangyapan.com"},
@@ -341,7 +342,7 @@ func NewApp() *App {
 	pm := plugin.NewManager()
 	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
-	anCl := analytics.NewClient(cfg.InstallID, "2.7.52", cfg.AnonymousAnalyticsEnabled)
+	anCl := analytics.NewClient(cfg.InstallID, version.Current, cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
 	}
@@ -1088,7 +1089,7 @@ func Run() {
 			initVib = mygo.VibrancyAcrylic
 		}
 		app.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:    "云取 YunGet 2.7.51",
+			Title:    "云取 YunGet " + version.Current,
 			Width:    cfg.WindowWidth,
 			Height:   cfg.WindowHeight,
 			Vibrancy: initVib,
@@ -1170,7 +1171,7 @@ func Run() {
 			})
 			if tr, err := mygo.NewTray(mygo.TrayOptions{
 				ID:      "yunget-tray",
-				ToolTip: "云取 YunGet 2.7.51",
+				ToolTip: "云取 YunGet " + version.Current,
 				Icon:    iconBytes,
 				Menu:    trayMenu,
 			}); err == nil {

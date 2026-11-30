@@ -35,7 +35,7 @@ func TestMoveDriveItemsAcrossProviders(t *testing.T) {
 					return jsonResp(200, `{"errno":0}`), nil
 				case strings.Contains(req.URL.Host, "webapi.115.com"):
 					return jsonResp(200, `{"state":true}`), nil
-				case strings.Contains(req.URL.Host, "123pan.com"):
+				case strings.Contains(req.URL.Host, "123pan."):
 					return jsonResp(200, `{"code":0,"message":"ok"}`), nil
 				case strings.Contains(req.URL.Path, "captcha/init"):
 					return jsonResp(200, `{"captcha_token":"ctok"}`), nil

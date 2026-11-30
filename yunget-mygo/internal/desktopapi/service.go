@@ -27,9 +27,10 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
-const AppVersion = "2.7.51"
+var AppVersion = version.Current
 
 var (
 	evtRelayLink      = mygo.NewEvent[relay.IncomingLink]("yunget:relay-link")
@@ -161,7 +162,7 @@ var baseDriveKinds = []DriveKindDTO{
 	{Key: "uc", DisplayName: "UC 网盘", CredentialLabel: "Cookie", CredentialHint: "从 drive.uc.cn 复制完整 Cookie 或使用内置网页登录", SupportsPersonalDrive: true, WebLoginURL: "https://drive.uc.cn"},
 	{Key: "xunlei", DisplayName: "迅雷云盘", CredentialLabel: "AccessToken / 网页凭据", CredentialHint: "支持账号密码登录、网页登录或粘贴凭据 JSON", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pan.xunlei.com"},
 	{Key: "c139", DisplayName: "移动云盘", CredentialLabel: "Cookie", CredentialHint: "从 yun.139.com 网页登录后自动抓取或粘贴 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://yun.139.com"},
-	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码直登或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.123pan.com"},
+	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码直登或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://yun.123pan.cn/"},
 	{Key: "pan115", DisplayName: "115 网盘", CredentialLabel: "Cookie", CredentialHint: "含 UID / CID / SEID 的 115.com 完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://115.com"},
 	{Key: "ilanzou", DisplayName: "蓝奏优享", CredentialLabel: "appToken", CredentialHint: "支持账号密码直登或粘贴 appToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.ilanzou.com"},
 	{Key: "guangya", DisplayName: "光鸭网盘", CredentialLabel: "AccessToken", CredentialHint: "支持账号密码 / 短信验证码直登", SupportsPersonalDrive: true, SupportsPasswordLogin: true, SupportsSmsLogin: true, WebLoginURL: "https://www.guangyapan.com"},

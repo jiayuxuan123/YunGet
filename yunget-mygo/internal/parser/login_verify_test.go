@@ -50,6 +50,32 @@ func TestHasPlausibleLoginCookiesRejectsGuestCookies(t *testing.T) {
 			t.Fatalf("platform %s MUST NOT auto-pass on arbitrary cookies", plat)
 		}
 	}
+
+	// 新接入 6 大原生网盘：游客态必须拦截，真实凭证必须通过初筛
+	if HasPlausibleLoginCookies("weiyun", "pgv_pvid=123456; _ga=xyz") {
+		t.Fatal("weiyun guest cookie MUST be rejected")
+	}
+	if !HasPlausibleLoginCookies("weiyun", "uin=o12345678; p_skey=abcdefghijklmno; wyctoken=tok123456") {
+		t.Fatal("weiyun logged-in cookie should be plausible")
+	}
+	if HasPlausibleLoginCookies("wopan", "foo=bar") {
+		t.Fatal("wopan empty/guest cookie MUST be rejected")
+	}
+	if !HasPlausibleLoginCookies("wopan", `{"accessToken":"wo_real_access_token_123456","cookie":"sid=abcdefghijkl"}`) {
+		t.Fatal("wopan JSON accessToken should be plausible")
+	}
+	if !HasPlausibleLoginCookies("aliyun", `{"access_token":"eyJhbGciOiJIUzI1NiJ9.payload1234567890.sig"}`) {
+		t.Fatal("aliyun localStorage token JSON should be plausible")
+	}
+	if !HasPlausibleLoginCookies("tianyi", "COOKIE_LOGIN_USER=abcdef1234567890") {
+		t.Fatal("tianyi COOKIE_LOGIN_USER should be plausible")
+	}
+	if !HasPlausibleLoginCookies("pikpak", `{"access_token":"pikpak_access_token_abcdef1234567890"}`) {
+		t.Fatal("pikpak localStorage credentials should be plausible")
+	}
+	if !HasPlausibleLoginCookies("ctfile", "pubcookie=ct_session_token_123456") {
+		t.Fatal("ctfile pubcookie should be plausible")
+	}
 }
 
 func TestVerifyLoginCookieRejectsGuestXHSAndAcceptsLoggedIn(t *testing.T) {

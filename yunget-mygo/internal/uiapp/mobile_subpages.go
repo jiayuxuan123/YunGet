@@ -833,13 +833,12 @@ func (a *App) renderMobileInAppWebLoginPage(c *ui.Context, p Palette, dark bool)
 			}
 			if MobileTonalPillBtn(c.Key("mwl-save"), p, "保存登录").Clicked() {
 				sess := a.webLoginSession
-				domain := webLoginDomainFor(kind.Key)
+				wv := a.webLoginView
 				addNew := a.accAddAsNew
 				rem := a.accRemarkInput
 				go func() {
-					list, err := sess.Cookies.List(mygo.CookieFilter{Domain: domain})
-					ckStr := formatMyGoCookies(list)
-					if err != nil || !parser.HasPlausibleLoginCookies(kind.Key, ckStr) {
+					ckStr := extractWebLoginCredential(wv, sess, kind.Key)
+					if !parser.HasPlausibleLoginCookies(kind.Key, ckStr) {
 						a.mu.Lock()
 						a.webLoginHint = "尚未检测到登录凭证（仍是游客态），请先完成登录再点击「保存登录」"
 						a.mu.Unlock()

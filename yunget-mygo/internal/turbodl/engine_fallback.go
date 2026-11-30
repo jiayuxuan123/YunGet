@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 type fallbackTask struct {
@@ -87,7 +89,7 @@ func (e *fallbackEngine) runTask(ctx context.Context, t *fallbackTask) {
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "YunGet/2.7.51")
+		req.Header.Set("User-Agent", "YunGet/"+version.Current)
 	}
 
 	resp, err := e.client.Do(req)
