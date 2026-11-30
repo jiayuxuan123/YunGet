@@ -118,6 +118,14 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 Section "Install"
+  DetailPrint "正在关闭已运行的 YunGet 实例..."
+  nsExec::Exec 'taskkill /IM YunGet.exe'
+  Pop `$0
+  Sleep 800
+  nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
+  Pop `$0
+  Sleep 600
+
   SetOutPath "`$INSTDIR"
   File "YunGet.exe"
   File "*.dll"
@@ -128,9 +136,23 @@ Section "Install"
   CreateShortCut "`$SMPROGRAMS\YunGet\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
   CreateShortCut "`$DESKTOP\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
   WriteUninstaller "`$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayName" "云取 YunGet"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayVersion" "$Version"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "Publisher" "YunGet"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayIcon" "`$INSTDIR\resources\icon.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "UninstallString" '"`$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
+  nsExec::Exec 'taskkill /IM YunGet.exe'
+  Pop `$0
+  Sleep 800
+  nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
+  Pop `$0
+  Sleep 600
+
   Delete "`$DESKTOP\YunGet.lnk"
   Delete "`$SMPROGRAMS\YunGet\YunGet.lnk"
   RMDir "`$SMPROGRAMS\YunGet"
@@ -141,6 +163,7 @@ Section "Uninstall"
   Delete "`$INSTDIR\YunGet.exe"
   Delete "`$INSTDIR\uninstall.exe"
   RMDir "`$INSTDIR"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet"
 SectionEnd
 "@
         [System.IO.File]::WriteAllText($nsiPath, $nsiContent, [System.Text.UTF8Encoding]::new($true))
