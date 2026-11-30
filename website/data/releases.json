@@ -12,7 +12,7 @@
         "name": "app-arm64-v8a-release.apk",
         "size": 14748515,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-arm64-v8a-release.apk",
-        "downloads": 0,
+        "downloads": 6,
         "sha256": "298052784eea00172686e2b4015b46d66c9c991b978b3b1137d17dbb152f8713"
       },
       {
@@ -41,7 +41,7 @@
         "size": 387,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/SHA256SUMS.txt",
         "downloads": 0,
-        "sha256": "cf22d89f8dbe78160a08fc46f4f28ca8b9b192595b0b231946cf04d94e0be9b4"
+        "sha256": "224c1327f274f8a106f06479a7d1f61e0038c2c7e712b671902166599f7230c5"
       },
       {
         "name": "YunGet-2.7.52-windows-x64-portable.zip",
@@ -52,10 +52,10 @@
       },
       {
         "name": "YunGet-2.7.52-x64-Setup.exe",
-        "size": 14788171,
+        "size": 14814968,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/YunGet-2.7.52-x64-Setup.exe",
         "downloads": 0,
-        "sha256": "0dea56b8583c1270733cbcdcba8b5ea546d793e15e7b80f73ceb70a59eb1f24b"
+        "sha256": "5b8b016519d0d20167a85a0d7ed14b8b1ea58610ea64ccefc6d318062ba2ef6c"
       },
       {
         "name": "YunGet-Link-Helper-Extension.zip",
@@ -79,7 +79,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14748515,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-arm64-v8a-release.apk",
-          "downloads": 0,
+          "downloads": 6,
           "sha256": "298052784eea00172686e2b4015b46d66c9c991b978b3b1137d17dbb152f8713"
         },
         {
@@ -108,7 +108,7 @@
           "size": 387,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/SHA256SUMS.txt",
           "downloads": 0,
-          "sha256": "cf22d89f8dbe78160a08fc46f4f28ca8b9b192595b0b231946cf04d94e0be9b4"
+          "sha256": "224c1327f274f8a106f06479a7d1f61e0038c2c7e712b671902166599f7230c5"
         },
         {
           "name": "YunGet-2.7.52-windows-x64-portable.zip",
@@ -119,10 +119,10 @@
         },
         {
           "name": "YunGet-2.7.52-x64-Setup.exe",
-          "size": 14788171,
+          "size": 14814968,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/YunGet-2.7.52-x64-Setup.exe",
           "downloads": 0,
-          "sha256": "0dea56b8583c1270733cbcdcba8b5ea546d793e15e7b80f73ceb70a59eb1f24b"
+          "sha256": "5b8b016519d0d20167a85a0d7ed14b8b1ea58610ea64ccefc6d318062ba2ef6c"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",

@@ -109,16 +109,46 @@ if (-not $SkipWindows) {
         $installerOut = Join-Path $Root "build\YunGet-$Version-x64-Setup.exe"
         $nsiContent = @"
 Unicode True
-Name "YunGet $Version"
-Icon "resources\icon.ico"
-UninstallIcon "resources\icon.ico"
+ManifestDPIAware true
+!include "MUI2.nsh"
+
+Name "云取 YunGet $Version"
+Caption "云取 YunGet $Version 安装向导"
 OutFile "$installerOut"
 InstallDir "`$LOCALAPPDATA\Programs\YunGet"
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-Section "Install"
-  DetailPrint "正在关闭已运行的 YunGet 实例..."
+!define MUI_ABORTWARNING
+!define MUI_ABORTWARNING_TEXT "确定要取消安装 云取 YunGet 吗？"
+!define MUI_ICON "resources\icon.ico"
+!define MUI_UNICON "resources\icon.ico"
+
+!define MUI_WELCOMEPAGE_TITLE "欢迎安装 云取 YunGet $Version"
+!define MUI_WELCOMEPAGE_TEXT "本向导将把 云取 YunGet $Version（内置 TurboDL 原生高速引擎）安装到你的电脑上。`$\r`$\n`$\r`$\n如果你已安装旧版本，安装程序会自动关闭正在运行的旧版并覆盖升级，你的网盘账号、设置与下载记录都会完整保留。`$\r`$\n`$\r`$\n点击「下一步」继续。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择 云取 YunGet 的安装位置，建议保留默认目录。"
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "安装完成"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "云取 YunGet $Version 已成功写入所选目录。"
+!define MUI_FINISHPAGE_TITLE "云取 YunGet $Version 安装完成"
+!define MUI_FINISHPAGE_TEXT "已成功安装 云取 YunGet $Version。`$\r`$\n`$\r`$\n点击「完成」关闭向导。"
+!define MUI_FINISHPAGE_RUN "`$INSTDIR\YunGet.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 云取 YunGet"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Section "主程序与高速引擎" SecMain
+  SectionIn RO
+  DetailPrint "正在检查并关闭运行中的 云取 YunGet..."
   nsExec::Exec 'taskkill /IM YunGet.exe'
   Pop `$0
   Sleep 800
@@ -126,19 +156,27 @@ Section "Install"
   Pop `$0
   Sleep 600
 
+  DetailPrint "正在释放主程序与 TurboDL 原生高速引擎..."
   SetOutPath "`$INSTDIR"
   File "YunGet.exe"
   File "*.dll"
   SetOutPath "`$INSTDIR\resources"
   File "resources\icon.png"
   File "resources\icon.ico"
+
+  DetailPrint "正在创建开始菜单与桌面快捷方式..."
   CreateDirectory "`$SMPROGRAMS\YunGet"
-  CreateShortCut "`$SMPROGRAMS\YunGet\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
-  CreateShortCut "`$DESKTOP\YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
+  CreateShortCut "`$SMPROGRAMS\YunGet\云取 YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
+  CreateShortCut "`$SMPROGRAMS\YunGet\卸载 云取 YunGet.lnk" "`$INSTDIR\uninstall.exe" "" "`$INSTDIR\resources\icon.ico"
+  Delete "`$DESKTOP\YunGet.lnk"
+  CreateShortCut "`$DESKTOP\云取 YunGet.lnk" "`$INSTDIR\YunGet.exe" "" "`$INSTDIR\resources\icon.ico"
+
+  DetailPrint "正在写入卸载信息..."
   WriteUninstaller "`$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayName" "云取 YunGet"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayVersion" "$Version"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "Publisher" "YunGet"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "InstallLocation" "`$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "DisplayIcon" "`$INSTDIR\resources\icon.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "UninstallString" '"`$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoModify" 1
@@ -146,6 +184,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  DetailPrint "正在关闭运行中的 云取 YunGet..."
   nsExec::Exec 'taskkill /IM YunGet.exe'
   Pop `$0
   Sleep 800
@@ -153,8 +192,12 @@ Section "Uninstall"
   Pop `$0
   Sleep 600
 
+  DetailPrint "正在清理快捷方式与程序文件..."
   Delete "`$DESKTOP\YunGet.lnk"
+  Delete "`$DESKTOP\云取 YunGet.lnk"
   Delete "`$SMPROGRAMS\YunGet\YunGet.lnk"
+  Delete "`$SMPROGRAMS\YunGet\云取 YunGet.lnk"
+  Delete "`$SMPROGRAMS\YunGet\卸载 云取 YunGet.lnk"
   RMDir "`$SMPROGRAMS\YunGet"
   Delete "`$INSTDIR\resources\icon.png"
   Delete "`$INSTDIR\resources\icon.ico"
