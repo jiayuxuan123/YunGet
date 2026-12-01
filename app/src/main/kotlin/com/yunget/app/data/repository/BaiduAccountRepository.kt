@@ -72,8 +72,7 @@ class BaiduAccountRepository(
 
         withContext(Dispatchers.IO) {
             runCatching {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
+                WebCookieCleaner.clearDomains(listOf("pan.baidu.com", "yun.baidu.com", "passport.baidu.com", "baidu.com"))
             }
         }
         dao.clear()

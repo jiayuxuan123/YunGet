@@ -8,14 +8,14 @@ enum class OfficialWebDrive(
     val entryUrl: String,
     private val domains: Set<String>,
 ) {
-    CTFILE("ctfile", "城通网盘", "https://www.ctfile.com/login", setOf(
-        "ctfile.com", "ctfile.net", "ctfile.cc", "ctfile.cn", "545c.com",
+    CTFILE("ctfile", "城通网盘", "https://my.ctfile.com/login", setOf(
+        "ctfile.com", "ctfile.net", "ctfile.cc", "ctfile.cn", "545c.com", "400gb.com", "pipipan.com",
     )),
-    ALIYUN("aliyun", "阿里云盘", "https://www.alipan.com/sign/in", setOf("alipan.com", "aliyundrive.com")),
-    TIANYI("tianyi", "天翼云盘", "https://cloud.189.cn/web/login.html", setOf("cloud.189.cn")),
-    WEIYUN("weiyun", "腾讯微云", "https://www.weiyun.com/", setOf("weiyun.com")),
-    WOPAN("wopan", "联通沃盘", "https://pan.wo.cn/login", setOf("pan.wo.cn")),
-    PIKPAK("pikpak", "PikPak", "https://mypikpak.com/drive/all", setOf("mypikpak.com", "pikpak.com"));
+    ALIYUN("aliyun", "阿里云盘", "https://www.alipan.com/drive", setOf("alipan.com", "aliyundrive.com")),
+    TIANYI("tianyi", "天翼云盘", "https://cloud.189.cn/web/login.html", setOf("cloud.189.cn", "189.cn")),
+    WEIYUN("weiyun", "腾讯微云", "https://www.weiyun.com/disk", setOf("weiyun.com")),
+    WOPAN("wopan", "联通沃盘", "https://panservice.mail.wo.cn/h5/wocloud_ai/login", setOf("pan.wo.cn", "panservice.mail.wo.cn", "mail.wo.cn", "wo.cn")),
+    PIKPAK("pikpak", "PikPak", "https://mypikpak.com/drive/all", setOf("mypikpak.com", "mypikpak.net", "pikpak.com"));
 
     fun accepts(url: URI): Boolean {
         val host = url.host?.lowercase() ?: return false

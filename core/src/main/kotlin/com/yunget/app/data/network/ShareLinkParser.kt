@@ -40,106 +40,130 @@ data class ParsedShare(
  */
 object ShareLinkParser {
 
-    private val urlRegex = Regex("""https?://[^\s]+""")
+    private val urlRegex = Regex("""https?://[^\s\u4e00-\u9fff<>"]+""")
+    private val bareUrlRegex = Regex(
+        """(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|yun\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\u4e00-\u9fff<>"]+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val obfuscatedDeleteRegex = Regex("""(?<=[A-Za-z0-9:/._?#&=%-])(?:删|%e5%88%a0)(?=[A-Za-z0-9:/._?#&=%-])""", RegexOption.IGNORE_CASE)
     private val quarkShareIdRegex = Regex("""pan\.quark\.cn/s/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
     private val ucShareIdRegex = Regex("""drive\.uc\.cn/s/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
     private val xunleiShareIdRegex = Regex("""pan\.xunlei\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-    private val baiduShareIdRegex = Regex("""pan\.baidu\.com/s/(1[A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-    private val c139ShareIdRegex = Regex("""yun\.139\.com/shareweb/.*?/w/i/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-    // 123 云盘分享链接（抓包 + alist 实践综合，文档 §4.1）：
-    // - https://www.123pan.com/s/<ShareKey> / https://www.123865.com/s/<ShareKey>
-    // - https://<UID>.share.123pan.cn/123pan/<ShareKey>
-    // - https://www.123pan.cn/api/srr?sk=<ShareKey>&st=s
-    // ShareKey 形态：含一个中划线、两端为字母数字，如 2785Vv-T4Ded
-    private val pan123ShareIdRegex = Regex("""123(?:865|pan)\.(?:com|cn)/s/([A-Za-z0-9]+-[A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-    private val pan123ShareSubRegex = Regex("""share\.123pan\.cn/123pan/([A-Za-z0-9-]+)""", RegexOption.IGNORE_CASE)
-    private val pan123SrrRegex = Regex("""api/srr\?sk=([A-Za-z0-9-]+)""", RegexOption.IGNORE_CASE)
-    // 115 网盘分享链接（文档 §1.1）：
-    // - https://115.com/s/<share_code> / https://115cdn.com/s/<share_code> / https://115rc.com/s/<share_code>
-    // - share_code 为 11 位 sw 开头；提取码在 ?password=xxxx 或文案「访问码：xxxx」
-    // - 口令形式 https://115.com/sws8lxs36jf-n307/（code-提取码）
-    private val pan115ShareIdRegex = Regex("""115(?:cdn|rc)?\.com/s/(sw[A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-    private val pan115CommandRegex = Regex("""115(?:cdn|rc)?\.com/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})""", RegexOption.IGNORE_CASE)
-    private val pwdIn115UrlRegex = Regex("""[?&]password=([A-Za-z0-9]+)""")
-    // 光鸭云盘分享链接（文档 §1.1）：https://www.guangyapan.com/s/{shareId}；shareId 字符集 [A-Za-z0-9_-]+
-    private val guangyaShareIdRegex = Regex("""guangyapan\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-    // 蓝奏云优享版分享链接（参考实现 wenxi：ilanzou hosts=[ilanzou.com]，share 路径 /s/<id>）。
-    // 单独识别为 ILANZOU，避免与蓝奏云混淆；该平台无分享解析接口，解析入口会给出明确提示。
-    private val ilanzouShareIdRegex =
-        Regex("""(?:^|[/.])ilanzou\.(?:com|net|org|cn)/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-    // 蓝奏云分享链接（文档 §1.1）：域名族 lanzou*、lan[zs]o[ux]，后缀 com/net/org/cn；shareId 为路径末段（i... 文件 / b... 文件夹）。
-    // 前置边界 (?:^|[/.]) 参照 wenxi 的 lanzouHostPattern（带 subdomainHostPattern）——
-    // 否则 “www.ilanzou.com”（蓝奏云优享版）里的 “lanzou.com” 会被误判为蓝奏云。
-    private val lanzouShareIdRegex =
-        Regex("""(?:^|[/.])(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-    // 蓝奏云提取码参数：?pwd= / ?pass= / ?passcode= / ?password=
-    private val pwdInLanzouUrlRegex = Regex("""[?&](?:pwd|pass|passcode|password)=([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
-    private val pwdInUrlRegex = Regex("""[?&]pwd=([A-Za-z0-9]+)""")
-    private val pwdInTextRegex = Regex("""(?:提取码|访问码|密码)[：:]\s*([A-Za-z0-9]{4,8})""")
-    private val feijipanShareRegex = Regex("""(?:^|[/.])feiji(?:pan|x)\.com/s/([A-Za-z0-9]{4,64})""", RegexOption.IGNORE_CASE)
-    private val feijipanCodeRegex = Regex("""[?&](?:code|pwd|password|passcode)=([A-Za-z0-9]{4})""", RegexOption.IGNORE_CASE)
-    private val ctfileShareRegex = Regex(
-        """(?:^|[/.])(?:ctfile\.(?:com|net|cc|cn)|545c\.com)/(?:f|file)/([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*)""",
+    private val baiduShareIdRegex = Regex("""pan\.baidu\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val baiduSurlQueryRegex = Regex("""pan\.baidu\.com/[^?\s]*[?&]surl=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val c139ShareIdRegex = Regex(
+        """yun\.139\.com/(?:shareweb/.*?/w/i/|m/i\?|w/|shareweb/#/w/i/)([A-Za-z0-9_-]+)|yun\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE,
     )
-    private val ctfileCodeRegex = Regex("""[?&](?:p|pwd|password|passcode)=([A-Za-z0-9]{4})""", RegexOption.IGNORE_CASE)
+    // 123 云盘分享链接：覆盖全部官方动态数字马甲域名（123pan/123865/123684/123912 等）
+    private val pan123ShareIdRegex = Regex("""(?:^|[/.])123(?:pan|\d+)\.(?:com|cn)/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val pan123ShareSubRegex = Regex("""123(?:pan|\d+)\.(?:com|cn)/123pan/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val pan123SrrRegex = Regex("""123(?:pan|\d+)\.(?:com|cn)/[^?\s]*[?&]sk=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // 115 网盘分享链接
+    private val pan115ShareIdRegex = Regex("""115(?:cdn|rc)?\.com/s/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val pan115CommandRegex = Regex("""115(?:cdn|rc)?\.com/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})""", RegexOption.IGNORE_CASE)
+    private val pwdIn115UrlRegex = Regex("""[?&]password=([A-Za-z0-9]+)""")
+    // 光鸭云盘分享链接
+    private val guangyaShareIdRegex = Regex("""guangyapan\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // 蓝奏云优享版分享链接
+    private val ilanzouShareIdRegex =
+        Regex("""(?:^|[/.])ilanzou\.(?:com|net|org|cn)/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // 蓝奏云分享链接
+    private val lanzouShareIdRegex =
+        Regex("""(?:^|[/.])(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // 蓝奏云提取码参数：?pwd= / ?pass= / ?passcode= / ?password=
+    private val pwdInLanzouUrlRegex = Regex("""[?&](?:pwd|pass|passcode|password)=([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val pwdInUrlRegex = Regex("""[?&#](?:pwd|passcode|password)=([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    private val pwdInTextRegex = Regex("""(?:提取码|访问码|密码)[：:\s]*([A-Za-z0-9]{4,8})""")
+    private val feijipanShareRegex = Regex("""(?:^|[/.])feiji(?:pan|x)\.com/(?:#/)?s/([A-Za-z0-9]{4,64})""", RegexOption.IGNORE_CASE)
+    private val feijipanCodeRegex = Regex("""[?&](?:code|pwd|password|passcode)=([A-Za-z0-9]{4})""", RegexOption.IGNORE_CASE)
+    private val fragment4CodeRegex = Regex("""#([A-Za-z0-9]{4,6})$""")
+    private val ctfileShareRegex = Regex(
+        """(?:^|[/.])(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com)/(?:f|file)/([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val ctfileCodeRegex = Regex("""[?&](?:p|pwd|password|passcode)=([A-Za-z0-9]{4,8})""", RegexOption.IGNORE_CASE)
+
+    /** 清理防和谐“删”字混淆与 Markdown 转义协议。 */
+    private fun sanitizeInput(raw: String): String {
+        var s = raw.trim().replace("https\\://", "https://").replace("http\\://", "http://")
+        repeat(4) {
+            val next = obfuscatedDeleteRegex.replace(s, "")
+            if (next == s) return@repeat
+            s = next
+        }
+        return s
+    }
 
     fun parse(text: String): ParsedShare? {
-        val url = urlRegex.find(text.trim())?.value
-            ?.trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'')
+        val cleaned = sanitizeInput(text)
+        val rawUrl = urlRegex.find(cleaned)?.value
+            ?: bareUrlRegex.find(cleaned)?.value?.let { "https://$it" }
             ?: return null
+        val url = rawUrl
+            .substringBefore("](")
+            .trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'', '`')
+            .ifBlank { return null }
         // 夸克链接
         quarkShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.QUARK)
         }
         // UC 链接
         ucShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.UC)
         }
         // 迅雷链接
         xunleiShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.XUNLEI)
         }
-        // 百度链接：https://pan.baidu.com/s/1xxxxx?pwd=xxxx
+        // 百度链接：https://pan.baidu.com/s/1xxxxx?pwd=xxxx 或 ?surl=xxxxx
         baiduShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
-            // 百度 surl 不包含开头的 "1"（verify/list 接口用 1 后面的部分）
-            val surl = sid.removePrefix("1")
+            val surl = if (sid.startsWith("1") && sid.length > 1) sid.substring(1) else sid
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = surl, pwd = pwd, platform = SharePlatform.BAIDU)
         }
-        // 139（和彩云）链接：https://yun.139.com/shareweb/#/w/i/{linkID} 提取码 xxxx
-        c139ShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
+        baiduSurlQueryRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
+            val surl = if (sid.startsWith("1") && sid.length > 22) sid.substring(1) else sid
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
+            return ParsedShare(shareId = surl, pwd = pwd, platform = SharePlatform.BAIDU)
+        }
+        // 139（和彩云）链接：支持 /shareweb/#/w/i/、/m/i?、?linkID=、/w/
+        c139ShareIdRegex.find(url)?.let { match ->
+            val sid = match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: match.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
+                ?: return@let
+            val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.C139)
         }
-        // 123 云盘链接（3 种形态，按优先级匹配）
+        // 123 云盘链接（全数字马甲域 + 3 种形态）
         pan123ShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.PAN123)
         }
         pan123ShareSubRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.PAN123)
         }
         pan123SrrRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.PAN123)
         }
-        // 115 网盘链接：提取码可能只在文案的「访问码：xxxx」里（链接不带 password 不代表不需要码）
+        // 115 网盘链接
         pan115ShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdIn115UrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.PAN115)
         }
         // 115 口令形式：https://115.com/sws8lxs36jf-n307/
@@ -150,34 +174,36 @@ object ShareLinkParser {
                 platform = SharePlatform.PAN115
             )
         }
-        // 光鸭云盘链接：https://www.guangyapan.com/s/{shareId}（提取码可由 ?pwd= 或文案指定）
+        // 光鸭云盘链接
         guangyaShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.GUANGYA)
         }
-        // 小飞机网盘：匿名分享，提取码参数通常为 code/pwd
+        // 小飞机网盘：支持 /s/ 与 /#/s/ 及 #xxxx 片段提取码
         feijipanShareRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = feijipanCodeRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: fragment4CodeRegex.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.length == 4 }
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.FEIJIPAN)
         }
-        // 城通网盘：当前支持 /f/ 单文件，其他类型交给仓库给出明确提示
+        // 城通网盘：支持 ctfile/545c/400gb/pipipan 及 #passcode
         ctfileShareRegex.find(url)?.groupValues?.getOrNull(1)?.let { id ->
             val pwd = ctfileCodeRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: fragment4CodeRegex.find(url)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = "f/$id", pwd = pwd, platform = SharePlatform.CTFILE)
         }
-        // 蓝奏云优享版链接：https://{ilanzou-host}/s/{shareId}（先于蓝奏云判断，避免混淆）
+        // 蓝奏云优享版链接
         ilanzouShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInLanzouUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.ILANZOU)
         }
-        // 蓝奏云链接：https://{lanzou-host}/{shareId}（提取码参数 pwd/pass/passcode/password，或文案）
+        // 蓝奏云链接
         lanzouShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val pwd = pwdInLanzouUrlRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: pwdInTextRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.LANZOU)
         }
         return null

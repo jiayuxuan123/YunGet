@@ -104,12 +104,19 @@ class LanzouAccountRepository(
         return true
     }
 
-    /** 校验当前 Cookie 是否仍有效（失效自动清库）。 */
+    /** 校验当前 Cookie 是否仍有效（仅在明确失效时清库，避免网络抖动误删账号）。 */
     suspend fun validate(): Boolean {
         val acc = dao.getAccount() ?: return false
-        val ok = runCatching { api.fetchLoginParams(acc.cookie) }.getOrNull() != null
-        if (!ok) dao.clear()
-        return ok
+        return try {
+            val params = api.fetchLoginParams(acc.cookie)
+            val ok = params != null && params.uid.isNotBlank()
+            if (!ok) dao.clear()
+            ok
+        } catch (_: java.io.IOException) {
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** 退出登录：清库（仅账号密码登录，无 WebView 登录态需清理）。 */

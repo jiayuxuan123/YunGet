@@ -27,16 +27,21 @@ object ProviderDownloadPolicy {
     val managedProviders: List<ProviderProfile> = listOf(
         ProviderProfile("xunlei", "迅雷网盘", 8, strictThrottle = true),
         ProviderProfile("baidu", "百度网盘", 4, strictThrottle = true),
+        ProviderProfile("pikpak", "PikPak", 8, strictThrottle = true),
+        ProviderProfile("aliyun", "阿里云盘", 8, strictThrottle = true),
+        ProviderProfile("ctfile", "城通网盘", 8, strictThrottle = true),
         ProviderProfile("uc", "UC 网盘", 16, strictThrottle = true),
         ProviderProfile("pan115", "115 网盘", 16, strictThrottle = true),
-        ProviderProfile("quark", "夸克网盘", 64),
         ProviderProfile("pan123", "123 云盘", 32),
         ProviderProfile("c139", "139 移动云盘", 32),
         ProviderProfile("guangya", "光鸭云盘", 32),
         ProviderProfile("ilanzou", "蓝奏优享", 32),
         ProviderProfile("lanzou", "蓝奏云", 32),
         ProviderProfile("feijipan", "小飞机网盘", 32),
-        ProviderProfile("ctfile", "城通网盘", 32),
+        ProviderProfile("tianyi", "天翼云盘", 64),
+        ProviderProfile("wopan", "联通沃盘", 64),
+        ProviderProfile("weiyun", "腾讯微云", 64),
+        ProviderProfile("quark", "夸克网盘", 128),
     )
 
     private val profileByKey = managedProviders.associateBy { it.key }
@@ -76,9 +81,31 @@ object ProviderDownloadPolicy {
             enforceSafeCap -> safeConnectionCap(source)?.let { minOf(base, it) } ?: base
             else -> base
         }
+        // 115 直链 query 参数 c=<N> 标明 CDN 允许的最大并发连接数（c=0 不限，超限直接 403）
+        val capped = if (source == "pan115") {
+            val urlCap = pan115UrlConnectionLimit(url)
+            if (urlCap != null && urlCap > 0) minOf(resolved, urlCap) else resolved
+        } else {
+            resolved
+        }
         val strict = source != null && profileByKey[source]?.strictThrottle == true
-        if (!strict || failures <= 0) return resolved
-        return (resolved shr failures.coerceIn(0, 3)).coerceAtLeast(1)
+        if (!strict || failures <= 0) return capped
+        return (capped shr failures.coerceIn(0, 3)).coerceAtLeast(1)
+    }
+
+    /** 解析 115 直链 URL 中 `c=<N>` 最大连接数限制（`c <= 0` 或缺失返回 null）。 */
+    fun pan115UrlConnectionLimit(url: String): Int? {
+        val rawQuery = runCatching { URI(url).rawQuery }.getOrNull().orEmpty()
+        if (rawQuery.isBlank()) return null
+        for (pair in rawQuery.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            if (pair.substring(0, eq).equals("c", ignoreCase = true)) {
+                val v = pair.substring(eq + 1).trim().toIntOrNull()
+                if (v != null && v > 0) return v
+            }
+        }
+        return null
     }
 
     fun encodeOverrides(overrides: Map<String, Int>): String {
@@ -141,6 +168,11 @@ object ProviderDownloadPolicy {
                 label.startsWith("蓝奏") -> return "lanzou"
                 label.startsWith("小飞机") -> return "feijipan"
                 label.startsWith("城通") -> return "ctfile"
+                label.startsWith("PikPak", ignoreCase = true) -> return "pikpak"
+                label.startsWith("阿里") -> return "aliyun"
+                label.startsWith("天翼") -> return "tianyi"
+                label.startsWith("联通") || label.startsWith("沃盘") -> return "wopan"
+                label.startsWith("微云") || label.startsWith("腾讯微云") -> return "weiyun"
             }
         }
         val host = runCatching {
@@ -151,10 +183,16 @@ object ProviderDownloadPolicy {
             under("quark.cn") -> "quark"
             under("uc.cn") || under("ucweb.com") -> "uc"
             under("xunlei.com") || under("sandai.net") -> "xunlei"
-            under("baidu.com") || under("baidupcs.com") -> "baidu"
+            under("baidu.com") || under("baidupcs.com") || under("baidubce.com") -> "baidu"
             under("115.com") || under("115cdn.com") -> "pan115"
-            under("123pan.com") || under("123pan.cn") || under("123684.com") || under("123865.com") -> "pan123"
+            Regex("""(?:^|\.)123(?:pan|\d+)\.(?:com|cn)$""").containsMatchIn(host) -> "pan123"
             under("139.com") || under("mcloud.139.com") || under("yun.139.com") -> "c139"
+            under("mypikpak.com") || under("mypikpak.net") || under("pikpakdrive.com") -> "pikpak"
+            under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net") -> "aliyun"
+            under("189.cn") || under("cloud.189.cn") -> "tianyi"
+            under("wo.cn") || under("wocloud.cn") -> "wopan"
+            under("weiyun.com") || under("ftn.qq.com") -> "weiyun"
+            under("ctfile.com") || under("ctfile.net") || under("545c.com") || under("400gb.com") || under("pipipan.com") -> "ctfile"
             else -> null
         }
     }

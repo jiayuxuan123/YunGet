@@ -51,46 +51,82 @@ type ResolvedItem struct {
 }
 
 var (
-	reURL       = regexp.MustCompile(`https?://[^\s]+`)
-	reQuark     = regexp.MustCompile(`(?i)pan\.quark\.cn/s/([A-Za-z0-9]+)`)
-	reUC        = regexp.MustCompile(`(?i)drive\.uc\.cn/s/([A-Za-z0-9]+)`)
-	reXunlei    = regexp.MustCompile(`(?i)pan\.xunlei\.com/s/([A-Za-z0-9_-]+)`)
-	reBaidu     = regexp.MustCompile(`(?i)pan\.baidu\.com/s/(1[A-Za-z0-9_-]+)`)
-	reC139      = regexp.MustCompile(`(?i)yun\.139\.com/shareweb/.*?/w/i/([A-Za-z0-9_-]+)`)
-	rePan123    = regexp.MustCompile(`(?i)123(?:865|pan)\.(?:com|cn)/s/([A-Za-z0-9]+-[A-Za-z0-9]+)`)
-	rePan115    = regexp.MustCompile(`(?i)115(?:cdn|rc)?\.com/s/(sw[A-Za-z0-9]+)`)
-	reGuangYa   = regexp.MustCompile(`(?i)guangyapan\.com/s/([A-Za-z0-9_-]+)`)
-	reILanzou   = regexp.MustCompile(`(?i)(?:^|[/.])ilanzou\.(?:com|net|org|cn)/s/([A-Za-z0-9_-]+)`)
-	reLanzou    = regexp.MustCompile(`(?i)(?:^|[/.])(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9]+)`)
-	reFeijipan  = regexp.MustCompile(`(?i)(?:^|[/.])feiji(?:pan|x)\.com/s/([A-Za-z0-9]{4,64})`)
-	reCTFile    = regexp.MustCompile(`(?i)(?:^|[/.])(?:ctfile\.(?:com|net|cc|cn)|545c\.com)/(?:f|file)/([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*)`)
-	rePwdURL    = regexp.MustCompile(`(?i)[?&](?:pwd|password|pass|passcode|code|p)=([A-Za-z0-9]{4,8})`)
-	rePwdText   = regexp.MustCompile(`(?:提取码|访问码|密码)[：:]\s*([A-Za-z0-9]{4,8})`)
-	reGHRepo    = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)(?:/releases(?:/tag/([^/?#]+))?)?/?$`)
-	reDouyin    = regexp.MustCompile(`(?i)(?:v\.douyin\.com|www\.douyin\.com|iesdouyin\.com)`)
-	reBilibili  = regexp.MustCompile(`(?i)(?:bilibili\.com/video/|b23\.tv/)`)
-	reXHS       = regexp.MustCompile(`(?i)(?:xiaohongshu\.com|xhslink\.com)`)
-	reKuaishou  = regexp.MustCompile(`(?i)(?:kuaishou\.com|v\.kuaishou\.com)`)
-	reWeibo     = regexp.MustCompile(`(?i)(?:weibo\.com|weibo\.cn)`)
-	reAcFun     = regexp.MustCompile(`(?i)acfun\.cn`)
-	rePixiv     = regexp.MustCompile(`(?i)pixiv\.net`)
+	reURL          = regexp.MustCompile(`https?://[^\s\x{4e00}-\x{9fff}<>"]+`)
+	reBareURL      = regexp.MustCompile(`(?i)(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|yun\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\x{4e00}-\x{9fff}<>"]+`)
+	reQuark        = regexp.MustCompile(`(?i)pan\.quark\.cn/s/([A-Za-z0-9]+)`)
+	reUC           = regexp.MustCompile(`(?i)drive\.uc\.cn/s/([A-Za-z0-9]+)`)
+	reXunlei       = regexp.MustCompile(`(?i)pan\.xunlei\.com/s/([A-Za-z0-9_-]+)`)
+	reBaidu        = regexp.MustCompile(`(?i)pan\.baidu\.com/s/([A-Za-z0-9_-]+)`)
+	reBaiduSurl    = regexp.MustCompile(`(?i)pan\.baidu\.com/[^?\s]*[?&]surl=([A-Za-z0-9_-]+)`)
+	reC139         = regexp.MustCompile(`(?i)yun\.139\.com/(?:shareweb/.*?/w/i/|m/i\?|w/)([A-Za-z0-9_-]+)`)
+	reC139LinkID   = regexp.MustCompile(`(?i)yun\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)`)
+	rePan123       = regexp.MustCompile(`(?i)(?:^|[/.])123(?:pan|\d+)\.(?:com|cn)/s/([A-Za-z0-9_-]+)`)
+	rePan123Sub    = regexp.MustCompile(`(?i)123(?:pan|\d+)\.(?:com|cn)/123pan/([A-Za-z0-9_-]+)`)
+	rePan123Srr    = regexp.MustCompile(`(?i)123(?:pan|\d+)\.(?:com|cn)/[^?\s]*[?&]sk=([A-Za-z0-9_-]+)`)
+	rePan115       = regexp.MustCompile(`(?i)115(?:cdn|rc)?\.com/s/([A-Za-z0-9]+)`)
+	rePan115Cmd    = regexp.MustCompile(`(?i)115(?:cdn|rc)?\.com/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})`)
+	reGuangYa      = regexp.MustCompile(`(?i)guangyapan\.com/s/([A-Za-z0-9_-]+)`)
+	reILanzou      = regexp.MustCompile(`(?i)(?:^|[/.])ilanzou\.(?:com|net|org|cn)/s/([A-Za-z0-9_-]+)`)
+	reLanzou       = regexp.MustCompile(`(?i)(?:^|[/.])(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9_-]+)`)
+	reFeijipan     = regexp.MustCompile(`(?i)(?:^|[/.])feiji(?:pan|x)\.com/(?:#/)?s/([A-Za-z0-9]{4,64})`)
+	reCTFile       = regexp.MustCompile(`(?i)(?:^|[/.])(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com)/(?:f|file)/([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*)`)
+	rePwdURL       = regexp.MustCompile(`(?i)[?&#](?:pwd|password|pass|passcode|code|p)=([A-Za-z0-9]{4,8})`)
+	rePwdFragment  = regexp.MustCompile(`#([A-Za-z0-9]{4,6})$`)
+	rePwdText      = regexp.MustCompile(`(?:提取码|访问码|密码)[：:\s]*([A-Za-z0-9]{4,8})`)
+	reGHRepo       = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)(?:/releases(?:/tag/([^/?#]+))?)?/?$`)
+	reDouyin       = regexp.MustCompile(`(?i)(?:v\.douyin\.com|www\.douyin\.com|iesdouyin\.com)`)
+	reBilibili     = regexp.MustCompile(`(?i)(?:bilibili\.com/video/|b23\.tv/)`)
+	reXHS          = regexp.MustCompile(`(?i)(?:xiaohongshu\.com|xhslink\.com)`)
+	reKuaishou     = regexp.MustCompile(`(?i)(?:kuaishou\.com|v\.kuaishou\.com)`)
+	reWeibo        = regexp.MustCompile(`(?i)(?:weibo\.com|weibo\.cn)`)
+	reAcFun        = regexp.MustCompile(`(?i)acfun\.cn`)
+	rePixiv        = regexp.MustCompile(`(?i)pixiv\.net`)
 )
 
+func sanitizeShareInput(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, `https\://`, "https://")
+	s = strings.ReplaceAll(s, `http\://`, "http://")
+	// 去除防和谐插在 ASCII URL 中的孤立“删”字
+	reDel := regexp.MustCompile(`(?i)([A-Za-z0-9:/._?#&=%-])(?:删|%e5%88%a0)([A-Za-z0-9:/._?#&=%-])`)
+	for i := 0; i < 4; i++ {
+		next := reDel.ReplaceAllString(s, "$1$2")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
+}
+
 func Detect(text string) *ParsedLink {
-	trimmed := strings.TrimSpace(text)
+	trimmed := sanitizeShareInput(text)
 	if strings.HasPrefix(strings.ToLower(trimmed), "magnet:?") {
 		return &ParsedLink{Kind: KindMagnet, Platform: "magnet", RawURL: trimmed}
 	}
 	raw := reURL.FindString(trimmed)
 	if raw == "" {
+		if bare := reBareURL.FindString(trimmed); bare != "" {
+			raw = "https://" + bare
+		}
+	}
+	if raw == "" {
 		return nil
 	}
-	raw = strings.TrimRight(raw, "。，,;；)]}\"'")
+	if idx := strings.Index(raw, "]("); idx > 0 {
+		raw = raw[:idx]
+	}
+	raw = strings.TrimRight(raw, "。，,;；)]}\"'`")
 	pwd := ""
 	if m := rePwdURL.FindStringSubmatch(raw); len(m) > 1 {
 		pwd = m[1]
 	} else if m := rePwdText.FindStringSubmatch(trimmed); len(m) > 1 {
 		pwd = m[1]
+	}
+
+	// 115 口令形态 https://115.com/swxxxx-pwd/
+	if m := rePan115Cmd.FindStringSubmatch(raw); len(m) > 2 {
+		return &ParsedLink{Kind: KindShare, Platform: "pan115", ShareID: m[1], Password: m[2], RawURL: raw}
 	}
 
 	checks := []struct {
@@ -102,8 +138,12 @@ func Detect(text string) *ParsedLink {
 		{reUC, "uc", false},
 		{reXunlei, "xunlei", false},
 		{reBaidu, "baidu", true},
+		{reBaiduSurl, "baidu", false},
 		{reC139, "c139", false},
+		{reC139LinkID, "c139", false},
 		{rePan123, "pan123", false},
+		{rePan123Sub, "pan123", false},
+		{rePan123Srr, "pan123", false},
 		{rePan115, "pan115", false},
 		{reGuangYa, "guangya", false},
 		{reFeijipan, "feijipan", false},
@@ -114,10 +154,16 @@ func Detect(text string) *ParsedLink {
 	for _, c := range checks {
 		if m := c.re.FindStringSubmatch(raw); len(m) > 1 {
 			sid := m[1]
-			if c.trim1 {
-				sid = strings.TrimPrefix(sid, "1")
+			if c.trim1 && len(sid) > 1 && strings.HasPrefix(sid, "1") {
+				sid = sid[1:]
 			}
-			return &ParsedLink{Kind: KindShare, Platform: c.platform, ShareID: sid, Password: pwd, RawURL: raw}
+			p := pwd
+			if p == "" && (c.platform == "feijipan" || c.platform == "ctfile") {
+				if fm := rePwdFragment.FindStringSubmatch(raw); len(fm) > 1 {
+					p = fm[1]
+				}
+			}
+			return &ParsedLink{Kind: KindShare, Platform: c.platform, ShareID: sid, Password: p, RawURL: raw}
 		}
 	}
 
@@ -153,8 +199,12 @@ func BaiduErrnoHint(errno int) string {
 		return "提取码错误"
 	case 12:
 		return "批量转存受限或目标位置已存在同名文件"
+	case 8888:
+		return "百度接口触发校验限制，请稍后重试或重新登录"
 	case 9013:
 		return "账号可能触发百度风控限制（建议保持百度并发 ≤ 4，并前往官方客户端验证或更换账号）"
+	case 31023:
+		return "参数校验失败（请更新到最新版）"
 	case 31066:
 		return "文件不存在或分享已失效"
 	default:

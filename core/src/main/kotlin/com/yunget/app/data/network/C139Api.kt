@@ -849,9 +849,10 @@ class C139Api(
         val authorization = C139Constants.extractAuthorization(cookie)
             ?: return@withContext null
         val account = accountFromAuthorization(authorization) ?: return@withContext null
-        runCatching {
+        val udId = C139Constants.extractUdId(cookie)
+        val primary = runCatching {
             val req = JSONObject()
-                .put("userDomainId", "")
+                .put("userDomainId", udId)
                 .put("commonAccountInfo", JSONObject().put("account", account).put("accountType", 1))
             val resp = cloudPost(
                 "https://user-njs.yun.139.com/user/disk/quota/detail",
@@ -861,11 +862,25 @@ class C139Api(
             val data = resp.optJSONObject("data") ?: return@runCatching null
             val total = data.optLong("diskSize") * 1024L * 1024L
             val used = data.optLong("freeDiskSize").let { free ->
-                // quotaList[0] = 个人云（我的文件）已用（MB）
                 data.optJSONArray("quotaList")?.optJSONObject(0)?.optLong("usedSize")?.times(1024L * 1024L)
                     ?: (total - free * 1024L * 1024L)
             }
             QuotaInfo(used = used, total = total)
+        }.getOrNull()
+        if (primary != null) return@withContext primary
+        // 回退：getPersonalDiskInfo（对齐文析助手）
+        runCatching {
+            val req = JSONObject()
+                .put("commonAccountInfo", JSONObject().put("account", account).put("accountType", 1))
+            val resp = cloudPost(
+                "https://user-njs.yun.139.com/user/disk/getPersonalDiskInfo",
+                req.toString(), authorization, cookie, needSkey = true
+            )
+            checkCloud(resp, "获取空间详情失败")
+            val data = resp.optJSONObject("data") ?: return@runCatching null
+            val total = data.optLong("cloudSize", 0L).takeIf { it > 0L } ?: (data.optLong("diskSize") * 1024L * 1024L)
+            val used = data.optLong("usedSize", 0L)
+            if (total > 0L) QuotaInfo(used = used, total = total) else null
         }.getOrNull()
     }
 

@@ -589,10 +589,9 @@ class ILanzouApi(
         val params = listOf(
             "enable" to "1",
             "downloadId" to aesHex("$fileId|$userId"),
-            "auth" to aesHex("$fileId|$ts"),
-            "timestamp" to encTs
+            "auth" to aesHex("$fileId|$ts")
         )
-        // 该接口不带 extra=2，且 timestamp 与 auth 使用同一 ts
+        // 该接口不带 extra=2，timestamp 由 buildUrl 统一写入，避免重复参数
         val url = buildUrl(ILanzouConstants.FILE_REDIRECT, uuid, appToken, extra = false, params = params, timestamp = encTs)
         val noRedirectClient = client.newBuilder().followRedirects(false).build()
         noRedirectClient.newCall(Request.Builder().url(url).headers(commonHeaders(false)).get().build()).execute().use { resp ->
@@ -863,38 +862,80 @@ class ILanzouApi(
         }
     }
 
-    /** 执行请求并校验业务码；409 + text/html 访问验证自动重试一次。 */
+    /** 局部内存 CookieJar：用于吸收 409 访问验证响应下发的 Set-Cookie 后重放 */
+    private fun newChallengeClient(): OkHttpClient {
+        val jar = object : okhttp3.CookieJar {
+            private val store = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                val list = store.computeIfAbsent(url.host) { mutableListOf() }
+                synchronized(list) {
+                    cookies.forEach { c ->
+                        list.removeAll { it.name == c.name }
+                        list.add(c)
+                    }
+                }
+            }
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+                val out = mutableListOf<okhttp3.Cookie>()
+                store.forEach { (host, cookies) ->
+                    if (url.host == host || url.host.endsWith(".$host") || host.endsWith(".${url.host}")) {
+                        synchronized(cookies) { out.addAll(cookies) }
+                    }
+                }
+                return out
+            }
+        }
+        return client.newBuilder().cookieJar(jar).build()
+    }
+
+    /** 执行请求并校验业务码；409 + text/html 访问验证用局部 CookieJar 吸收 Set-Cookie 后重放一次。 */
     private fun exec(request: Request): JSONObject {
+        val sessionClient = newChallengeClient()
         return try {
-            doExec(request)
+            doExecWith(sessionClient, request)
         } catch (e: ILanzouAccessChallenge) {
-            // 访问验证：按文档「设置 Cookie 后最多重放一次」；无 JS 计算 acw_sc__v2，二次仍失败即提示
             try {
-                doExec(request)
+                doExecWith(sessionClient, request)
             } catch (retry: ILanzouAccessChallenge) {
                 throw IllegalStateException("蓝奏优享的访问验证未通过，请稍后重试或使用网页登录")
             }
         }
     }
 
-    /**
-     * 登录专用执行：[exec] 对 code -1/-2 统一报「登录已过期」，但登录失败（如「用户账号不存在」「密码错误」）
-     * 应原样透出服务端 msg，故此处单独处理；仍保留 409 访问验证重试。
-     */
+    private fun doExecWith(httpClient: OkHttpClient, request: Request): JSONObject {
+        httpClient.newCall(request).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty()
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (resp.code == 409 && ct.contains("text/html")) throw ILanzouAccessChallenge()
+                if (resp.code == 401) throw IllegalStateException("蓝奏优享登录已过期，请重新登录")
+                throw IllegalStateException("蓝奏优享请求失败（${resp.code}）")
+            }
+            val json = runCatching { JSONObject(body) }.getOrElse {
+                if (ct.contains("text/html")) throw ILanzouAccessChallenge()
+                throw IllegalStateException("蓝奏优享请求失败（${resp.code}）")
+            }
+            checkCode(json)
+            return json
+        }
+    }
+
+    /** 登录专用执行：409 访问验证用局部 CookieJar 吸收 Set-Cookie 后重放。 */
     private fun execLogin(request: Request): JSONObject {
+        val sessionClient = newChallengeClient()
         return try {
-            doExecLogin(request)
+            doExecLoginWith(sessionClient, request)
         } catch (e: ILanzouAccessChallenge) {
             try {
-                doExecLogin(request)
+                doExecLoginWith(sessionClient, request)
             } catch (retry: ILanzouAccessChallenge) {
                 throw IllegalStateException("蓝奏优享的访问验证未通过，请稍后重试")
             }
         }
     }
 
-    private fun doExecLogin(request: Request): JSONObject {
-        client.newCall(request).execute().use { resp ->
+    private fun doExecLoginWith(httpClient: OkHttpClient, request: Request): JSONObject {
+        httpClient.newCall(request).execute().use { resp ->
             val ct = resp.header("Content-Type").orEmpty()
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
@@ -913,6 +954,8 @@ class ILanzouApi(
             return json
         }
     }
+
+    private fun doExecLogin(request: Request): JSONObject = doExecLoginWith(client, request)
 
     private fun doExec(request: Request): JSONObject {
         client.newCall(request).execute().use { resp ->

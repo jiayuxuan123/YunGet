@@ -238,17 +238,62 @@ object C139Constants {
         }
     }
 
-    /** 提取 authorization（§3.5.5，形如 "Basic cGM6..."）；没有返回 null */
+    /** 提取 authorization（§3.5.5，形如 "Basic cGM6..."）；缺失时尝试用 auth_token + 账号自动合成 */
     fun extractAuthorization(cookie: String?): String? {
         if (cookie.isNullOrBlank()) return null
+        var authToken = ""
         for (kv in cookie.split(";")) {
             val kv2 = kv.trim()
             if (kv2.startsWith("authorization=")) {
+                val raw = kv2.substringAfter('=').trim()
+                if (raw.isNotBlank()) {
+                    return runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                }
+            } else if (kv2.startsWith("auth_token=")) {
+                authToken = kv2.substringAfter('=').trim()
+            }
+        }
+        if (authToken.isNotBlank()) {
+            val account = extractAccountFromCookieOnly(cookie)
+            if (!account.isNullOrBlank()) {
+                val encoded = CoreBase64.encode("pc:$account:$authToken".toByteArray(StandardCharsets.UTF_8))
+                return "Basic $encoded"
+            }
+        }
+        return null
+    }
+
+    private fun extractAccountFromCookieOnly(cookie: String): String? {
+        for (kv in cookie.split(";")) {
+            val kv2 = kv.trim()
+            if (kv2.startsWith("ORCHES-I-ACCOUNT-ENCRYPT=")) {
                 val v = kv2.substringAfter('=')
+                if (v.isNotBlank()) {
+                    val decoded = runCatching { String(CoreBase64.decode(v), StandardCharsets.UTF_8) }.getOrNull()
+                    if (!decoded.isNullOrBlank()) return decoded
+                }
+            }
+        }
+        for (kv in cookie.split(";")) {
+            val kv2 = kv.trim()
+            if (kv2.startsWith("Login_UserNumber=")) {
+                val v = kv2.substringAfter('=').trim()
                 if (v.isNotBlank()) return v
             }
         }
         return null
+    }
+
+    /** 提取 Cookie 中的 ud_id（用于 quota/detail 等个人盘接口） */
+    fun extractUdId(cookie: String?): String {
+        if (cookie.isNullOrBlank()) return ""
+        for (kv in cookie.split(";")) {
+            val kv2 = kv.trim()
+            if (kv2.startsWith("ud_id=")) {
+                return kv2.substringAfter('=').trim()
+            }
+        }
+        return ""
     }
 
     /**

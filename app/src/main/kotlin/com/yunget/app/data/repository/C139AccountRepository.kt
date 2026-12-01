@@ -71,8 +71,7 @@ class C139AccountRepository(
 
         withContext(Dispatchers.IO) {
             runCatching {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
+                WebCookieCleaner.clearDomains(listOf("yun.139.com", "mail.10086.cn", "user-njs.yun.139.com", "personal-kd-njs.yun.139.com", "139.com"))
             }
         }
         dao.clear()

@@ -306,8 +306,12 @@ class FeijipanApi(
 
     private fun checkResponse(response: okhttp3.Response): JSONObject {
         response.use {
-            val data = JSONObject(it.body?.string().orEmpty())
-            if (it.code == 401 || data.optInt("code") == -2) {
+            val raw = it.body?.string().orEmpty()
+            if (it.code == 401) throw IllegalStateException("小飞机登录已过期")
+            val data = runCatching { JSONObject(raw) }.getOrElse { _ ->
+                throw IllegalStateException("小飞机接口响应异常（HTTP ${it.code}）")
+            }
+            if (data.optInt("code") == -2) {
                 throw IllegalStateException("小飞机登录已过期")
             }
             if (!it.isSuccessful || data.optInt("code") != 200) {
@@ -324,16 +328,49 @@ class FeijipanApi(
         body: String? = null,
         followRedirects: Boolean = true,
     ): okhttp3.Response {
-        val builder = Request.Builder().url(url).header("User-Agent", USER_AGENT)
-            .header("Origin", WEB).header("Referer", "$WEB/").header("Accept-Language", "zh-CN")
-        if (method == "POST") builder.post((body ?: "").toRequestBody("application/json".toMediaType()))
-        val client = clientProvider()
-        val callClient = if (followRedirects) {
-            client
-        } else {
-            client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val baseClient = clientProvider()
+        val cookieStore = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
+        val jar = object : okhttp3.CookieJar {
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                val list = cookieStore.computeIfAbsent(url.host) { mutableListOf() }
+                synchronized(list) {
+                    cookies.forEach { c -> list.removeAll { it.name == c.name }; list.add(c) }
+                }
+            }
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+                val out = mutableListOf<okhttp3.Cookie>()
+                cookieStore.forEach { (h, list) ->
+                    if (url.host == h || url.host.endsWith(".$h")) synchronized(list) { out.addAll(list) }
+                }
+                return out
+            }
         }
-        return callClient.newCall(builder.build()).execute()
+        val callClient = baseClient.newBuilder()
+            .cookieJar(jar)
+            .followRedirects(followRedirects)
+            .followSslRedirects(followRedirects)
+            .build()
+        val uas = listOf(USER_AGENT, USER_AGENT_ALT_1, USER_AGENT_ALT_2)
+        var lastResp: okhttp3.Response? = null
+        for (attempt in uas.indices) {
+            val ua = uas[attempt]
+            val builder = Request.Builder().url(url).header("User-Agent", ua)
+                .header("Origin", WEB).header("Referer", "$WEB/").header("Accept-Language", "zh-CN")
+            if (method == "POST") builder.post((body ?: "").toRequestBody("application/json".toMediaType()))
+            val resp = callClient.newCall(builder.build()).execute()
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            if (resp.code == 409 && ct.contains("text/html") && attempt < uas.lastIndex) {
+                resp.close()
+                continue
+            }
+            if (resp.code == 403 && !ct.contains("json") && attempt < uas.lastIndex) {
+                resp.close()
+                continue
+            }
+            lastResp = resp
+            break
+        }
+        return lastResp!!
     }
 
     private fun url(
@@ -384,7 +421,9 @@ class FeijipanApi(
     private companion object {
         const val API = "https://api.feijipan.com"
         const val WEB = "https://www.feijipan.com"
-        const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+        const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        const val USER_AGENT_ALT_1 = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        const val USER_AGENT_ALT_2 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0"
         val AES_KEY = "dingHao-disk-app".toByteArray(StandardCharsets.UTF_8)
     }
 }

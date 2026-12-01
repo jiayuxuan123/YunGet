@@ -377,15 +377,25 @@ class QuarkApi(
     suspend fun pollTask(taskId: String, cookie: String): String? = withContext(Dispatchers.IO) {
         val url = "${QuarkConstants.TASK_URL}&task_id=${URLEncoder.encode(taskId, "UTF-8")}&retry_index=0"
         for (i in 0 until 10) {
+            var failed = false
             val savedFid = runCatching {
                 client.newCall(get(url, cookie)).execute().use { response ->
                     val json = JSONObject(response.body?.string() ?: "{}")
+                    val code = json.optInt("code", 0)
+                    if (code == 32003) {
+                        failed = true
+                        return@use null
+                    }
                     if (json.optInt("status") != 200) return@use null
                     val data = json.optJSONObject("data") ?: return@use null
+                    val st = data.optInt("status", -1)
+                    val tst = data.optInt("task_status", -1)
+                    if (st == 3 || st == 4 || tst == 3 || tst == 4) {
+                        failed = true
+                        return@use null
+                    }
                     // 完成：finished_at > 0 或 status/task_status == 2
-                    val finished = data.optLong("finished_at") > 0 ||
-                        data.optInt("status") == 2 ||
-                        data.optInt("task_status") == 2
+                    val finished = data.optLong("finished_at") > 0 || st == 2 || tst == 2
                     if (!finished) return@use null
                     data.optJSONObject("save_as")
                         ?.optJSONArray("save_as_top_fids")
@@ -394,6 +404,7 @@ class QuarkApi(
                 }
             }.getOrNull()
             if (savedFid != null) return@withContext savedFid
+            if (failed) return@withContext null
             delay(1000)
         }
         null

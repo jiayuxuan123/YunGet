@@ -45,28 +45,49 @@ func Pan123MakeSign(apiPath string, ts int64) (string, string) {
 }
 
 func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cookie string) ([]ResolvedItem, string, error) {
-	bodyMap := map[string]any{
-		"pwd_id":                  parsed.ShareID,
-		"passcode":                parsed.Password,
-		"force":                   0,
-		"page":                    1,
-		"size":                    50,
-		"fetch_banner":            1,
-		"fetch_share":             1,
-		"fetch_total":             1,
-		"sort":                    "file_type:asc,file_name:asc",
-		"banner_platform":         "other",
-		"web_platform":            "windows",
-		"fetch_error_background":  1,
+	// 对齐 UCApi.kt & 文析助手：先 POST share/sharepage/token 拿 stoken，再 GET detail 拿 share_fid_token
+	tokBody, _ := json.Marshal(map[string]any{
+		"pwd_id":             parsed.ShareID,
+		"passcode":           parsed.Password,
+		"share_for_transfer": true,
+	})
+	tokReq, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://pc-api.uc.cn/1/clouddrive/share/sharepage/token?pr=UCBrowser&fr=pc",
+		strings.NewReader(string(tokBody)))
+	tokReq.Header.Set("Content-Type", "application/json;charset=UTF-8")
+	tokReq.Header.Set("User-Agent", uaChromeDesktop)
+	tokReq.Header.Set("Origin", "https://drive.uc.cn")
+	tokReq.Header.Set("Referer", "https://drive.uc.cn/")
+	if cookie != "" {
+		tokReq.Header.Set("Cookie", cookie)
 	}
-	payload, _ := json.Marshal(bodyMap)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://pc-api.uc.cn/1/clouddrive/share/sharepage/v2/detail?pr=UCBrowser&fr=pc&ve=2.5.20",
-		strings.NewReader(string(payload)))
-	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	req.Header.Set("Origin", "https://drive.uc.cn")
-	req.Header.Set("Referer", "https://drive.uc.cn/")
+	tokResp, err := r.Client.Do(tokReq)
+	if err != nil {
+		return nil, "", err
+	}
+	tokRaw, _ := io.ReadAll(io.LimitReader(tokResp.Body, 1<<20))
+	tokResp.Body.Close()
+	var tr struct {
+		Status  int    `json:"status"`
+		Message string `json:"message"`
+		Data    struct {
+			Stoken string `json:"stoken"`
+			Title  string `json:"title"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(tokRaw, &tr); err != nil {
+		return nil, "", err
+	}
+	if (tr.Status != 200 && tr.Status != 0) || tr.Data.Stoken == "" {
+		return nil, "", fmt.Errorf("UC 分享验证失败：%s (status=%d)", tr.Message, tr.Status)
+	}
+
+	detailURL := fmt.Sprintf("https://pc-api.uc.cn/1/clouddrive/transfer_share/detail?pr=UCBrowser&fr=pc&entry=ft&fetch_file_list=1&pwd_id=%s&stoken=%s&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_sort=file_type:asc,file_name:asc",
+		url.QueryEscape(parsed.ShareID), url.QueryEscape(tr.Data.Stoken))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, detailURL, nil)
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("Origin", "https://fast.uc.cn")
+	req.Header.Set("Referer", "https://fast.uc.cn/")
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
@@ -80,14 +101,13 @@ func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cooki
 		Status  int    `json:"status"`
 		Message string `json:"message"`
 		Data    struct {
-			DetailInfo struct {
-				List []struct {
-					Fid      string `json:"fid"`
-					FileName string `json:"file_name"`
-					Size     int64  `json:"size"`
-					Dir      bool   `json:"dir"`
-				} `json:"list"`
-			} `json:"detail_info"`
+			List []struct {
+				Fid           string `json:"fid"`
+				FileName      string `json:"file_name"`
+				Size          int64  `json:"size"`
+				Dir           bool   `json:"dir"`
+				ShareFidToken string `json:"share_fid_token"`
+			} `json:"list"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &ur); err != nil {
@@ -96,14 +116,18 @@ func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cooki
 	if ur.Status != 200 && ur.Status != 0 {
 		return nil, "", fmt.Errorf("UC 分享解析失败：%s (status=%d)", ur.Message, ur.Status)
 	}
-	items := make([]ResolvedItem, 0, len(ur.Data.DetailInfo.List))
-	for _, f := range ur.Data.DetailInfo.List {
+	items := make([]ResolvedItem, 0, len(ur.Data.List))
+	for _, f := range ur.Data.List {
 		items = append(items, ResolvedItem{
-			ID:       f.Fid,
-			Name:     f.FileName,
-			Size:     f.Size,
-			IsDir:    f.Dir,
-			Platform: "uc",
+			ID:         f.Fid,
+			Name:       f.FileName,
+			Size:       f.Size,
+			IsDir:      f.Dir,
+			Platform:   "uc",
+			ShareID:    parsed.ShareID,
+			ShareToken: tr.Data.Stoken,
+			FIDToken:   f.ShareFidToken,
+			ParentID:   "0",
 		})
 	}
 	return items, fmt.Sprintf("UC 网盘分享解析成功，共 %d 项", len(items)), nil
@@ -129,10 +153,12 @@ func (r *Resolver) resolvePan123Share(ctx context.Context, parsed *ParsedLink) (
 		Data    struct {
 			Expired  bool `json:"Expired"`
 			InfoList []struct {
-				FileID   json.Number `json:"FileId"`
-				FileName string      `json:"FileName"`
-				Size     int64       `json:"Size"`
-				Type     int         `json:"Type"`
+				FileID    json.Number `json:"FileId"`
+				FileName  string      `json:"FileName"`
+				Size      int64       `json:"Size"`
+				Type      int         `json:"Type"`
+				S3KeyFlag string      `json:"S3KeyFlag"`
+				Etag      string      `json:"Etag"`
 			} `json:"InfoList"`
 		} `json:"data"`
 	}
@@ -153,6 +179,8 @@ func (r *Resolver) resolvePan123Share(ctx context.Context, parsed *ParsedLink) (
 			Size:     f.Size,
 			IsDir:    f.Type == 1,
 			Platform: "pan123",
+			ShareID:  parsed.ShareID,
+			FIDToken: f.S3KeyFlag + "|" + f.Etag,
 		})
 	}
 	return items, fmt.Sprintf("123 云盘分享解析成功，共 %d 项", len(items)), nil
@@ -209,7 +237,7 @@ func (r *Resolver) resolveCtfileShare(ctx context.Context, parsed *ParsedLink, c
 	}
 
 	dlURL := ""
-	if cr.File.UserID.String() != "" && cr.File.FileChk != "" && cr.File.WaitSeconds <= 5 {
+	if cr.File.UserID.String() != "" && cr.File.FileChk != "" && cr.File.WaitSeconds <= 60 {
 		if cr.File.WaitSeconds > 0 {
 			time.Sleep(time.Duration(cr.File.WaitSeconds) * time.Second)
 		}
@@ -251,14 +279,18 @@ func (r *Resolver) resolveCtfileShare(ctx context.Context, parsed *ParsedLink, c
 	}}, "城通网盘单文件解析成功", nil
 }
 
-func (r *Resolver) searchUCDrive(ctx context.Context, cookie, kw string) ([]ResolvedItem, error) {
-	u := "https://pc-api.uc.cn/1/clouddrive/file/sort?pr=UCBrowser&fr=pc&pdir_fid=0&_page=1&_size=100&_fetch_total=1"
+func (r *Resolver) searchUCDrive(ctx context.Context, cookie, parentID, kw string) ([]ResolvedItem, error) {
+	pdir := parentID
+	if pdir == "" {
+		pdir = "0"
+	}
+	u := "https://pc-api.uc.cn/1/clouddrive/file/sort?pr=UCBrowser&fr=pc&pdir_fid=" + url.QueryEscape(pdir) + "&_page=1&_size=100&_fetch_total=1"
 	if kw != "" {
 		u = "https://pc-api.uc.cn/1/clouddrive/file/search?pr=UCBrowser&fr=pc&q=" + url.QueryEscape(kw) + "&_page=1&_size=100"
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	req.Header.Set("Cookie", cookie)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("User-Agent", uaChromeDesktop)
 	req.Header.Set("Referer", "https://drive.uc.cn/")
 	resp, err := r.Client.Do(req)
 	if err != nil {
@@ -286,12 +318,16 @@ func (r *Resolver) searchUCDrive(ctx context.Context, cookie, kw string) ([]Reso
 	}
 	items := make([]ResolvedItem, 0, len(ur.Data.List))
 	for _, f := range ur.Data.List {
-		items = append(items, ResolvedItem{ID: f.Fid, Name: f.FileName, Size: f.Size, IsDir: f.Dir, Platform: "uc"})
+		items = append(items, ResolvedItem{ID: f.Fid, Name: f.FileName, Size: f.Size, IsDir: f.Dir, Platform: "uc", ParentID: pdir})
 	}
 	return items, nil
 }
 
-func (r *Resolver) searchPan123Drive(ctx context.Context, token, kw string) ([]ResolvedItem, error) {
+func (r *Resolver) searchPan123Drive(ctx context.Context, token, parentID, kw string) ([]ResolvedItem, error) {
+	pdir := parentID
+	if pdir == "" {
+		pdir = "0"
+	}
 	apiPath := "/b/api/file/list/new"
 	q := url.Values{
 		"driveId":        {"0"},
@@ -299,13 +335,12 @@ func (r *Resolver) searchPan123Drive(ctx context.Context, token, kw string) ([]R
 		"next":           {"0"},
 		"orderBy":        {"file_name"},
 		"orderDirection": {"asc"},
-		"parentFileId":   {"0"},
+		"parentFileId":   {pdir},
 		"trashed":        {"false"},
 		"SearchData":     {kw},
 		"Page":           {"1"},
 	}
-	k, v := Pan123MakeSign(apiPath, time.Now().Unix())
-	q.Set(k, v)
+	ak, av := Pan123MakeSign(apiPath, time.Now().Unix())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://yun.123pan.cn"+apiPath+"?"+q.Encode(), nil)
 	if !strings.HasPrefix(strings.ToLower(token), "bearer ") {
 		token = "Bearer " + token
@@ -313,7 +348,11 @@ func (r *Resolver) searchPan123Drive(ctx context.Context, token, kw string) ([]R
 	req.Header.Set("Authorization", token)
 	req.Header.Set("platform", "web")
 	req.Header.Set("app-version", "3")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/127.0.0.0 Safari/537.36")
+	req.Header.Set("auth-key", ak)
+	req.Header.Set("auth-value", av)
+	req.Header.Set("Origin", "https://yun.123pan.cn")
+	req.Header.Set("Referer", "https://yun.123pan.cn/")
+	req.Header.Set("User-Agent", uaChromeDesktop)
 	resp, err := r.Client.Do(req)
 	if err != nil {
 		return nil, err
@@ -325,10 +364,12 @@ func (r *Resolver) searchPan123Drive(ctx context.Context, token, kw string) ([]R
 		Message string `json:"message"`
 		Data    struct {
 			InfoList []struct {
-				FileID   json.Number `json:"FileId"`
-				FileName string      `json:"FileName"`
-				Size     int64       `json:"Size"`
-				Type     int         `json:"Type"`
+				FileID    json.Number `json:"FileId"`
+				FileName  string      `json:"FileName"`
+				Size      int64       `json:"Size"`
+				Type      int         `json:"Type"`
+				S3KeyFlag string      `json:"S3KeyFlag"`
+				Etag      string      `json:"Etag"`
 			} `json:"InfoList"`
 		} `json:"data"`
 	}
@@ -340,7 +381,15 @@ func (r *Resolver) searchPan123Drive(ctx context.Context, token, kw string) ([]R
 	}
 	items := make([]ResolvedItem, 0, len(pr.Data.InfoList))
 	for _, f := range pr.Data.InfoList {
-		items = append(items, ResolvedItem{ID: f.FileID.String(), Name: f.FileName, Size: f.Size, IsDir: f.Type == 1, Platform: "pan123"})
+		items = append(items, ResolvedItem{
+			ID:       f.FileID.String(),
+			Name:     f.FileName,
+			Size:     f.Size,
+			IsDir:    f.Type == 1,
+			Platform: "pan123",
+			ParentID: pdir,
+			FIDToken: f.S3KeyFlag + "|" + f.Etag,
+		})
 	}
 	return items, nil
 }

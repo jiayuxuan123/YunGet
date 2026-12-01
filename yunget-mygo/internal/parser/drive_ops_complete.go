@@ -102,10 +102,7 @@ func (r *Resolver) RenameDriveItem(ctx context.Context, platform, cookie string,
 	case "c139":
 		raw, _ := json.Marshal(map[string]any{"fileId": item.ID, "name": newName})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/file/update", bytes.NewReader(raw))
-		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-		req.Header.Set("Authorization", cookie)
-		req.Header.Set("mcloud-sign", c139SignHeader(string(raw)))
-		req.Header.Set("User-Agent", uaChromeDesktop)
+		applyC139CloudHeaders(req, string(raw), cookie)
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return err
@@ -117,11 +114,16 @@ func (r *Resolver) RenameDriveItem(ctx context.Context, platform, cookie string,
 		return nil
 
 	case "guangya":
-		raw, _ := json.Marshal(map[string]any{"fileId": item.ID, "name": newName})
+		tok := strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer ")
+		raw, _ := json.Marshal(map[string]any{"fileId": item.ID, "newName": newName})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.guangyapan.com/userres/v1/file/rename", bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer "))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Origin", "https://www.guangyapan.com")
+		req.Header.Set("Referer", "https://www.guangyapan.com/")
+		req.Header.Set("dt", "4")
+		req.Header.Set("did", md5Hex("yunget-guangya:"+tok))
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return err
@@ -133,16 +135,15 @@ func (r *Resolver) RenameDriveItem(ctx context.Context, platform, cookie string,
 		return nil
 
 	case "xunlei":
-		devID := "78a70629a2b17d0b4302317ffa94807a"
-		capTok := r.initXunleiCaptcha(ctx, devID, "PATCH:/drive/v1/files/"+item.ID)
+		xc := parseXunleiCred(cookie)
+		capTok := xc.CaptchaToken
+		if capTok == "" {
+			capTok = r.initXunleiCaptchaForCred(ctx, xc, "PATCH:/drive/v1/files/"+item.ID)
+		}
 		raw, _ := json.Marshal(map[string]any{"name": newName})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPatch, "https://api-pan.xunlei.com/drive/v1/files/"+url.PathEscape(item.ID), bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Client-Id", "Xp6vsxz_7IYVw2BB")
-		req.Header.Set("X-Device-Id", devID)
-		if capTok != "" {
-			req.Header.Set("X-Captcha-Token", capTok)
-		}
+		applyXunleiHeaders(req, xc, capTok)
 		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer "))
 		resp, err := r.Client.Do(req)
 		if err != nil {

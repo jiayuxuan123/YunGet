@@ -594,9 +594,8 @@ class Pan115Api(
     }
 
     /**
-     * 分享直链：`GET /share/downurl`（`user_id` 必须是分享者 UID）。
-     * 响应头同样会下发 900 秒 CDN Cookie。
-     * **必须用客户端 UA**：浏览器 UA 会被判「版本过低」直接拒发直链（50029），见 [Pan115Constants.CLIENT_UA]。
+     * 分享直链：优先走电脑端加密通道 `POST proapi.115.com/app/share/downurl?t=`（对齐文析助手，免转存直出大文件，绕过 50029），
+     * 失败时回退旧明文 `GET webapi.115.com/share/downurl`。
      */
     suspend fun getShareDownloadLink(
         shareCode: String,
@@ -605,8 +604,48 @@ class Pan115Api(
         file: ShareFile,
         cookie: String
     ): DownloadLink? = withContext(Dispatchers.IO) {
-        if (userId.isBlank()) throw IllegalStateException("缺少分享者标识，请重新解析分享链接")
         refreshClientVersion()
+        // 优先：电脑端 proapi 加密分享直链（不依赖分享者 user_id，支持大文件）
+        val encrypted = runCatching {
+            val key = Pan115Crypto.newKey()
+            val payload = JSONObject()
+                .put("share_code", shareCode)
+                .put("receive_code", receiveCode)
+                .put("file_id", file.fid)
+                .toString()
+            val encoded = Pan115Crypto.encode(payload, key)
+            val ts = System.currentTimeMillis() / 1000L
+            val url = "https://proapi.115.com/app/share/downurl?t=$ts"
+            val req = baseBuilder(
+                url,
+                cookie,
+                Pan115Constants.shareReferer(shareCode, receiveCode),
+                Pan115Constants.CLIENT_UA
+            ).post(form("data" to encoded).toRequestBody(formMediaType)).build()
+            val (json, cdnCookie) = executeJson(req)
+            checkState(json, "获取分享下载链接失败")
+            val rawData = json.optString("data")
+            if (rawData.isBlank()) return@runCatching null
+            val info = JSONObject(Pan115Crypto.decode(rawData, key))
+            val fileUrl = info.optJSONObject("url")?.optString("url").orEmpty()
+                .ifBlank { info.optString("file_url_302") }
+                .ifBlank { info.optString("file_url") }
+            if (fileUrl.isBlank()) return@runCatching null
+            DownloadLink(
+                fid = file.fid,
+                filename = info.optString("fn").ifBlank { info.optString("file_name") }.ifBlank { file.fname },
+                downloadUrl = fileUrl,
+                size = info.optString("fs").toLongOrNull()
+                    ?: info.optString("file_size").toLongOrNull()
+                    ?: info.optLong("file_size", file.fsize),
+                cleanupDirFid = null,
+                isHls = false,
+                guestCookie = cdnCookie.orEmpty()
+            )
+        }.getOrNull()
+        if (encrypted != null) return@withContext encrypted
+
+        if (userId.isBlank()) throw IllegalStateException("缺少分享者标识，请重新解析分享链接")
         val url = buildString {
             append(Pan115Constants.SHARE_DOWNLOAD_URL)
             append("?dl=1")
@@ -627,7 +666,6 @@ class Pan115Api(
         )
         checkState(json, "获取下载链接失败")
         val data = json.optJSONObject("data") ?: return@withContext null
-        // 网页 JS 取的是 file_url_302 || url.url，这里三种形态都兜住
         val fileUrl = data.optString("file_url_302")
             .ifBlank { data.optString("file_url") }
             .ifBlank { data.optJSONObject("url")?.optString("url").orEmpty() }

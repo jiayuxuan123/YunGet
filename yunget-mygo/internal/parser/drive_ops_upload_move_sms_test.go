@@ -134,7 +134,8 @@ func TestSmsLoginXunleiAndGuangYa(t *testing.T) {
 		t.Fatalf("xunlei SendSmsCode failed: %v", err)
 	}
 	tok1, nick1, err := r.LoginWithSms(ctx, ch1, "123456")
-	if err != nil || tok1 != "xl_at_123" || nick1 != "迅雷用户" {
+	xc := parseXunleiCred(tok1)
+	if err != nil || xc.AccessToken != "xl_at_123" || xc.RefreshToken != "xl_rt" || nick1 != "迅雷用户" {
 		t.Fatalf("xunlei LoginWithSms got (%q,%q,%v)", tok1, nick1, err)
 	}
 

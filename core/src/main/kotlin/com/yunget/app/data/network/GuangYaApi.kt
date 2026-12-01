@@ -224,9 +224,15 @@ class GuangYaApi(
         ensureAccountSuccess(json, "发送验证码失败")
         val verificationId = accountString(json, "verification_id")
         if (verificationId.isBlank()) throw IllegalStateException("验证码请求过于频繁，请稍后重试")
+        val isUser = if (json.has("is_user") && !json.isNull("is_user")) {
+            accountBoolean(json, "is_user")
+        } else {
+            // 新版接口省略 is_user 时默认按老用户走 signin，避免把老用户误导到 signup
+            true
+        }
         return GuangYaSmsChallenge(
             verificationId = verificationId,
-            isUser = accountBoolean(json, "is_user"),
+            isUser = isUser,
             expiresIn = accountInt(json, "expires_in", 600).coerceIn(1, 1800)
         )
     }
@@ -250,19 +256,25 @@ class GuangYaApi(
             token
         }
 
-    /** 老用户短信登录（文档 §2.8）。 */
+    /** 老用户短信登录（文档 §2.8）：补齐 captcha/init 的 X-Captcha-Token。 */
     suspend fun smsSignIn(
         phoneNumber: String,
         code: String,
         verificationToken: String,
         device: GuangYaDevice
     ): GuangYaTokens = withContext(Dispatchers.IO) {
+        val captchaToken = runCatching {
+            initCaptcha(device, JSONObject().put("username", phoneNumber), "POST:/v1/auth/signin").token
+        }.getOrNull().orEmpty()
         val body = JSONObject()
             .put("client_id", GuangYaConstants.CLIENT_ID)
             .put("username", phoneNumber)
             .put("verification_code", code)
             .put("verification_token", verificationToken)
-        val json = executeJson(accountRequest(GuangYaConstants.SIGNIN, body.toString(), device).build())
+        val req = accountRequest(GuangYaConstants.SIGNIN, body.toString(), device)
+            .apply { if (captchaToken.isNotBlank()) header("X-Captcha-Token", captchaToken) }
+            .build()
+        val json = executeJson(req)
         ensureAccountSuccess(json, "短信验证码错误或已过期，请重新获取")
         parseTokens(json)
     }
@@ -1062,6 +1074,9 @@ class GuangYaApi(
             .header("X-Protocol-Version", GuangYaConstants.PROTOCOL_VERSION)
             .header("X-Sdk-Version", GuangYaConstants.SDK_VERSION)
             .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "zh-CN")
+            .header("Origin", GuangYaConstants.WEB_SITE)
+            .header("Referer", GuangYaConstants.DOWNLOAD_REFERER)
             .header("User-Agent", GuangYaConstants.WEB_UA)
         if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
         return if (body == null) {

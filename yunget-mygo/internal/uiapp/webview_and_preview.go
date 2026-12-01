@@ -52,13 +52,13 @@ func webLoginDomainsFor(platformKey string) []string {
 	case "tianyi":
 		return []string{"189.cn"}
 	case "pikpak":
-		return []string{"mypikpak.com", "pikpak.me"}
+		return []string{"mypikpak.com", "mypikpak.net"}
 	case "weiyun":
 		return []string{"weiyun.com", "qq.com"}
 	case "wopan":
-		return []string{"wo.cn"}
+		return []string{"wo.cn", "mail.wo.cn"}
 	case "ctfile":
-		return []string{"ctfile.com"}
+		return []string{"ctfile.com", "my.ctfile.com"}
 	default:
 		return nil
 	}
@@ -90,62 +90,11 @@ func evalWebLoginLocalStorage(wv *mygo.WebView, platformKey string) string {
 	case "aliyun":
 		js = `(function(){try{return localStorage.getItem('token')||'';}catch(e){return '';}})()`
 	case "pikpak":
-		js = `(function(){try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('credentials')===0){var v=localStorage.getItem(k)||'';if(v.indexOf('access_token')>=0)return v;}}return localStorage.getItem('token')||'';}catch(e){return '';}})()`
+		js = `(function(){try{var cid='YUMx5nI8ZU8Ap8pm';var storages=[window.localStorage,window.sessionStorage];function getAny(k){for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;var v=st.getItem(k);if(v)return v;}return '';}var sub=(getAny('current_sub')||'').trim();var device=(getAny('deviceid')||getAny('_deviceid')||'').trim();if(device.length>32)device=device.slice(-32);var cap='';var rawCap=getAny('captcha_'+cid);if(rawCap){try{var co=JSON.parse(rawCap);if(co&&co.captcha_token&&(!co.expires_at||co.expires_at>Date.now()+30000))cap=co.captcha_token;}catch(e){}}var cand=null;if(sub){var r1=getAny('credentials_'+cid+'@'+sub);if(r1){try{cand=JSON.parse(r1);}catch(e){}}}if(!cand){var r2=getAny('credentials_'+cid);if(r2){try{cand=JSON.parse(r2);}catch(e){}}}if(!cand){for(var s=0;s<storages.length&&!cand;s++){var st=storages[s];if(!st)continue;for(var i=0;i<st.length;i++){var k=st.key(i)||'';var v=st.getItem(k)||'';if(k.indexOf('credentials')===0&&(v.indexOf('access_token')>=0||v.indexOf('refresh_token')>=0)){try{cand=JSON.parse(v);break;}catch(e){}}}}}if(cand){if(device&&!cand.device_id)cand.device_id=device;if(cap&&!cand.captcha_token)cand.captcha_token=cap;if(!cand.client_id)cand.client_id=cid;if(sub&&!cand.sub)cand.sub=sub;return JSON.stringify(cand);}return getAny('token')||'';}catch(e){return '';}})()`
 	case "wopan":
-		js = `(function(){try{
-			var keys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];
-			var storages=[window.localStorage,window.sessionStorage];
-			for(var s=0;s<storages.length;s++){
-				var st=storages[s]; if(!st) continue;
-				for(var j=0;j<keys.length;j++){
-					var dv=(st.getItem(keys[j])||'').replace(/^Bearer\s+/i,'').trim();
-					if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0){return JSON.stringify({accessToken:dv});}
-				}
-			}
-			function findTok(obj,depth){
-				if(!obj||depth>5) return '';
-				if(typeof obj==='string'){
-					if(obj.length>12&&obj[0]==='{'){try{return findTok(JSON.parse(obj),depth+1);}catch(e){}}
-					return '';
-				}
-				if(typeof obj!=='object') return '';
-				for(var k in obj){
-					var v=obj[k];
-					if(typeof v==='string'&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)){
-						var clean=v.replace(/^Bearer\s+/i,'').trim();
-						if(clean.length>=16&&clean.indexOf(' ')<0) return clean;
-					}
-					var sub=findTok(v,depth+1); if(sub) return sub;
-				}
-				return '';
-			}
-			for(var s2=0;s2<storages.length;s2++){
-				var st2=storages[s2]; if(!st2) continue;
-				for(var i=0;i<st2.length;i++){
-					var raw=st2.getItem(st2.key(i))||'';
-					var found=findTok(raw,0);
-					if(found) return JSON.stringify({accessToken:found});
-				}
-			}
-			return '';
-		}catch(e){return '';}})()`
+		js = `(function(){try{var out={};var aKeys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];var rKeys=['refreshToken','refresh_token'];var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var j=0;j<aKeys.length&&!out.accessToken;j++){var dv=(st.getItem(aKeys[j])||'').replace(/^Bearer\s+/i,'').trim();if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0)out.accessToken=dv;}for(var r=0;r<rKeys.length&&!out.refreshToken;r++){var rv=(st.getItem(rKeys[r])||'').trim();if(rv&&rv.length>=16&&rv[0]!=='{'&&rv.indexOf(' ')<0)out.refreshToken=rv;}}function scan(obj,d){if(!obj||d>6)return;if(typeof obj==='string'){if(obj.length>12&&obj[0]==='{'){try{scan(JSON.parse(obj),d+1);}catch(e){}}return;}if(typeof obj!=='object')return;for(var k in obj){var v=obj[k];if(typeof v==='string'){var c=v.replace(/^Bearer\s+/i,'').trim();if(!out.accessToken&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)&&c.length>=16&&c.indexOf(' ')<0)out.accessToken=c;if(!out.refreshToken&&/refresh_?token/i.test(k)&&c.length>=16&&c.indexOf(' ')<0)out.refreshToken=c;}else{scan(v,d+1);}}}for(var s2=0;s2<storages.length;s2++){var st2=storages[s2];if(!st2)continue;for(var i=0;i<st2.length;i++){scan(st2.getItem(st2.key(i))||'',0);}}if(out.accessToken||out.refreshToken){out.clientId='1001000035';return JSON.stringify(out);}return '';}catch(e){return '';}})()`
 	case "xunlei":
-		js = `(function(){try{
-			for(var i=0;i<localStorage.length;i++){
-				var k=localStorage.key(i)||'';
-				if(k.indexOf('credentials_')===0){
-					var v=localStorage.getItem(k)||'';
-					try{var o=JSON.parse(v);if(o&&o.access_token&&o.access_token.length>20)return o.access_token;}catch(e){}
-				}
-			}
-			for(var j=0;j<localStorage.length;j++){
-				var raw=localStorage.getItem(localStorage.key(j))||'';
-				if(raw.indexOf('access_token')>=0){
-					try{var o2=JSON.parse(raw);if(o2&&o2.access_token&&o2.access_token.length>20)return o2.access_token;}catch(e){}
-				}
-			}
-			return '';
-		}catch(e){return '';}})()`
+		js = `(function(){try{var cid='Xqp0kJBXWhwaTpB6';var sub=(localStorage.getItem('current_sub')||'').trim();var dev=(localStorage.getItem('deviceid')||'').trim();if(dev.length>32)dev=dev.slice(-32);var cap='';var rc=localStorage.getItem('captcha_'+cid);if(rc){try{var co=JSON.parse(rc);if(co&&co.captcha_token&&(!co.expires_at||co.expires_at>Date.now()+30000))cap=co.captcha_token;}catch(e){}}var cand=null;if(sub){var r1=localStorage.getItem('credentials_'+cid+'@'+sub);if(r1){try{cand=JSON.parse(r1);}catch(e){}}}if(!cand){var r2=localStorage.getItem('credentials_'+cid);if(r2){try{cand=JSON.parse(r2);}catch(e){}}}if(!cand){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('credentials_')===0){try{var o=JSON.parse(localStorage.getItem(k)||'');if(o&&o.access_token&&o.access_token.length>20){cand=o;break;}}catch(e){}}}}if(cand&&cand.access_token&&cand.access_token.length>20){cand.client_id=cand.client_id||cid;if(dev&&!cand.device_id)cand.device_id=dev;if(cap&&!cand.captcha_token)cand.captcha_token=cap;if(sub&&!cand.sub)cand.sub=sub;return JSON.stringify(cand);}return '';}catch(e){return '';}})()`
 	case "guangya", "ilanzou", "feijipan":
 		js = `(function(){try{
 			var keys=['accessToken','access_token','appToken','token','Authorization'];
@@ -187,7 +136,7 @@ func evalWebLoginLocalStorage(wv *mygo.WebView, platformKey string) string {
 func extractWebLoginCredential(wv *mygo.WebView, sess *mygo.Session, platformKey string) string {
 	cookieStr := collectWebLoginCookies(sess, platformKey)
 	switch platformKey {
-	case "aliyun", "pikpak", "pan123", "xunlei", "guangya", "ilanzou", "feijipan":
+	case "aliyun", "pikpak", "pan123", "guangya", "ilanzou", "feijipan":
 		return evalWebLoginLocalStorage(wv, platformKey)
 	case "wopan":
 		lsRaw := evalWebLoginLocalStorage(wv, platformKey)
@@ -195,8 +144,10 @@ func extractWebLoginCredential(wv *mygo.WebView, sess *mygo.Session, platformKey
 		if lsRaw != "" {
 			var parsed map[string]any
 			if json.Unmarshal([]byte(lsRaw), &parsed) == nil {
-				if at, ok := parsed["accessToken"].(string); ok && strings.TrimSpace(at) != "" {
-					obj["accessToken"] = strings.TrimSpace(at)
+				for _, k := range []string{"accessToken", "refreshToken", "clientId"} {
+					if v, ok := parsed[k].(string); ok && strings.TrimSpace(v) != "" {
+						obj[k] = strings.TrimSpace(v)
+					}
 				}
 			} else {
 				obj["accessToken"] = lsRaw
@@ -208,11 +159,30 @@ func extractWebLoginCredential(wv *mygo.WebView, sess *mygo.Session, platformKey
 		if len(obj) == 0 {
 			return ""
 		}
-		if obj["accessToken"] != "" && obj["cookie"] == "" {
-			return obj["accessToken"]
-		}
 		b, _ := json.Marshal(obj)
 		return string(b)
+	case "xunlei":
+		lsRaw := evalWebLoginLocalStorage(wv, platformKey)
+		if lsRaw == "" {
+			return ""
+		}
+		// 若 localStorage 没有 device_id，从 deviceid Cookie 补充
+		if cm := parser.ParseCookieMap(cookieStr); cm["deviceid"] != "" {
+			var parsed map[string]any
+			if json.Unmarshal([]byte(lsRaw), &parsed) == nil {
+				if cur, _ := parsed["device_id"].(string); cur == "" {
+					dev := cm["deviceid"]
+					if len(dev) > 32 {
+						dev = dev[len(dev)-32:]
+					}
+					parsed["device_id"] = dev
+					if b, err := json.Marshal(parsed); err == nil {
+						return string(b)
+					}
+				}
+			}
+		}
+		return lsRaw
 	default:
 		return cookieStr
 	}
@@ -264,6 +234,7 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 		ticker := time.NewTicker(1800 * time.Millisecond)
 		defer ticker.Stop()
 		lastTried := ""
+		var lastTriedAt time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -273,13 +244,17 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 					continue
 				}
 				ckStr := extractWebLoginCredential(wv, sess, kind.Key)
-				if ckStr == "" || ckStr == lastTried {
+				if ckStr == "" {
+					continue
+				}
+				if ckStr == lastTried && time.Since(lastTriedAt) < 10*time.Second {
 					continue
 				}
 				if !parser.HasPlausibleLoginCookies(kind.Key, ckStr) {
 					continue
 				}
 				lastTried = ckStr
+				lastTriedAt = time.Now()
 				vctx, vcancel := context.WithTimeout(ctx, 6*time.Second)
 				nick, ok := a.resolver.VerifyLoginCookie(vctx, kind.Key, ckStr)
 				vcancel()

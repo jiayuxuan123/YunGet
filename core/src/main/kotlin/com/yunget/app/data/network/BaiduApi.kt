@@ -66,9 +66,8 @@ class BaiduApi(
 
     private val formMediaType = "application/x-www-form-urlencoded".toMediaType()
 
-    /** bdstoken 缓存（登录态内长期有效） */
-    @Volatile
-    private var cachedBdstoken: String? = null
+    /** bdstoken 按账号 BDUSS 哈希隔离缓存，避免多账号切换串号 */
+    private val cachedBdstokens = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     // ---------- 账号 ----------
 
@@ -78,12 +77,15 @@ class BaiduApi(
         result.optString("username").takeIf { it.isNotBlank() }
     }
 
-    /** 获取 bdstoken（gettemplatevariable，带缓存） */
+    /** 获取 bdstoken（按当前 Cookie 隔离缓存） */
     suspend fun getBdstoken(cookie: String): String? = withContext(Dispatchers.IO) {
-        cachedBdstoken?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+        val cacheKey = appBdstoken(cookie)
+        if (cacheKey.isNotBlank()) {
+            cachedBdstokens[cacheKey]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+        }
         val result = templateVariable(cookie, """["bdstoken"]""") ?: return@withContext null
         val token = result.optString("bdstoken").takeIf { it.isNotBlank() } ?: return@withContext null
-        cachedBdstoken = token
+        if (cacheKey.isNotBlank()) cachedBdstokens[cacheKey] = token
         token
     }
 
@@ -121,7 +123,7 @@ class BaiduApi(
                 .url("https://pan.baidu.com/share/verify?surl=$surl")
                 .header("Cookie", cookie)
                 .header("User-Agent", BaiduConstants.UA_WEB)
-                .header("Referer", "https://pan.baidu.com/s/$surl")
+                .header("Referer", "https://pan.baidu.com/s/1$surl")
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .post(body.toRequestBody(formMediaType))
                 .build()
@@ -429,56 +431,241 @@ suspend fun listShare(surl: String, sekey: String, dir: String, cookie: String, 
     // ---------- 下载直链 ----------
 
     /**
-     * 获取高速下载直链（官方 locatedownload 接口，对齐 MoePal 抓包）：
-     * POST d.pcs.baidu.com/rest/2.0/pcs/file?method=locatedownload&path=<转存后完整路径>。
-     * 响应 urls[] 按 rank 返回多个候选 CDN 直链（自带 sign/expires，无需计算）：
-     *  - rank1 常为 d2-ant.baidu.com（encrypt=1 加密通道，内容需 AES-CTR 解密，且部分网络 TLS 握手失败）
-     *  - rank2+ 为 appallNN.baidupcs.com（encrypt=0 明文通道，可直接 Range 下载）
-     * 仅需 BDUSS 登录态 + 手机 UA；psign 为写死常量，rand/devuid 复用抓包常量即可。
-     * @return 选中的 appall 明文直链；全部候选不可用时抛异常
+     * 获取下载直链（对齐文析助手 3 级动态链路，彻底移除写死抓包 devuid/rand/psign）：
+     * 1. 查询真实 vip_type（xpan/nas?method=uinfo）；
+     * 2. Tier 1（本地预览动态签名）：SAPI getuinfo 拿 uid → api/report/user 拿 RC4 加密 uinfo →
+     *    RC4(key=uid) 解出 secret → sha1(sha1(BDUSS)+uid+secret+stamp+deviceId) → locatedownload(ver=2.0, clienttype=1, queryfree=2)；
+     * 3. Tier 2（普通 locatedownload）：同设备号与 13.15.4 UA，不带预览签名；
+     * 4. Tier 3（filemetas?dlink=1）：前两级均失败且有数字 fs_id 时兜底。
      */
-    suspend fun locateDownload(path: String, cookie: String): String = withContext(Dispatchers.IO) {
-        val time = System.currentTimeMillis() / 1000
-        // 抓包常量：psign 写死；rand/devuid/cuid/deviceid 有 BDUSS 登录态时可直接复用
-        val url = "https://d.pcs.baidu.com/rest/2.0/pcs/file" +
-            "?method=locatedownload" +
-            "&app_id=${BaiduConstants.APP_ID}" +
-            "&clienttype=17&ver=4.0" +
-            "&ant=1&check_blue=1&es=1&esl=1&apn_id=1_-1" +
-            "&freeisp=0&queryfree=0&use=1&dtype=1&eck=1&ehps=1" +
-            "&err_ver=1.0&network_type=WIFI&channel=0" +
-            "&path=${urlEncode(path)}" +
-            "&time=$time" +
-            "&rand=5ed606e9da222cde0474cdf70eda884b" +
-            "&devuid=0F1E9FC2E084472DA5A61C4CF4C759AF" +
-            "&cuid=0F1E9FC2E084472DA5A61C4CF4C759AF" +
-            "&deviceid=348642637967375013" +
-            "&psign=860a071f77c860e8cea06e4e54c518f3" +
-            "&version=2.2.111.34&version_app=12.24.6&vip=0"
-        val request = Request.Builder()
-            .url(url)
+    suspend fun locateDownload(path: String, cookie: String, fileId: String = ""): String = withContext(Dispatchers.IO) {
+        val bduss = cookieValue(cookie, "BDUSS").orEmpty()
+        if (bduss.isBlank()) throw BaiduApiException("请先登录百度网盘")
+        val deviceId = appDeviceId(cookie)
+        val baseParams = linkedMapOf(
+            "devuid" to deviceId,
+            "cuid" to deviceId,
+            "freeisp" to "0",
+            "queryfree" to "2",
+            "apn_id" to "0_0",
+            "app_id" to BaiduConstants.APP_ID,
+            "clienttype" to "1",
+            "version" to BaiduConstants.APP_VERSION,
+            "channel" to "",
+            "bdstoken" to appBdstoken(cookie),
+        )
+        val vipType = runCatching {
+            val uinfo = executeBaiduAppGet(
+                "https://pan.baidu.com/rest/2.0/xpan/nas",
+                baseParams + ("method" to "uinfo"),
+                cookie,
+            )
+            uinfo.optString("vip_type").takeIf { it in setOf("0", "1", "2") }.orEmpty()
+        }.getOrDefault("")
+
+        var lastError: Throwable? = null
+        // Tier 1: SAPI getuinfo + report/user RC4 + SHA1 动态签名 locatedownload
+        if (path.startsWith("/")) {
+            val previewResult = catching {
+                val extra = buildPreviewLocateParams(bduss, deviceId, baseParams, vipType, cookie)
+                locateDownloadOnce(path, baseParams, extra, cookie)
+            }
+            previewResult.getOrNull()?.let { return@withContext it }
+            lastError = previewResult.exceptionOrNull()
+            if (lastError is BaiduApiException && lastError.message?.contains("登录已失效") == true) {
+                throw lastError
+            }
+
+            // Tier 2: 无预览签名的普通 locatedownload（仍使用 clienttype=1 / queryfree=2 / 13.15.4）
+            val plainExtra = if (vipType.isNotEmpty()) mapOf("vip" to vipType) else emptyMap()
+            val plainResult = catching { locateDownloadOnce(path, baseParams, plainExtra, cookie) }
+            plainResult.getOrNull()?.let { return@withContext it }
+            lastError = plainResult.exceptionOrNull()
+            if (lastError is BaiduApiException && lastError.message?.contains("登录已失效") == true) {
+                throw lastError
+            }
+        }
+
+        // Tier 3: filemetas?dlink=1 兜底
+        if (fileId.matches(Regex("""^\d{1,32}$"""))) {
+            val dlinkResult = catching { fileMetasDlink(fileId, cookie) }
+            dlinkResult.getOrNull()?.let { return@withContext it }
+            lastError = dlinkResult.exceptionOrNull()
+        }
+
+        throw (lastError as? BaiduApiException)
+            ?: BaiduApiException(lastError?.message ?: "获取百度下载链接失败，请稍后重试")
+    }
+
+    private fun buildPreviewLocateParams(
+        bduss: String,
+        deviceId: String,
+        baseParams: Map<String, String>,
+        vipType: String,
+        cookie: String,
+    ): Map<String, String> {
+        val identityForm = linkedMapOf(
+            "bduss" to bduss,
+            "client" to "android",
+            "tpl" to "netdisk",
+            "appid" to "1",
+            "app_version" to BaiduConstants.APP_VERSION,
+            "sdk_version" to "9.0.0.0.3",
+            "sdkversion" to "9.0.0.0.3",
+            "clientid" to deviceId,
+            "cuid" to deviceId,
+        )
+        identityForm["sig"] = md5Hex("${sortedForm(identityForm)}&sign_key=${BaiduConstants.SAPI_SIGN_KEY}")
+        val sapiReq = Request.Builder()
+            .url("https://passport.baidu.com/v2/sapi/center/getuinfo")
             .header("Cookie", cookie)
-            .header("User-Agent", BaiduConstants.UA_NETDISK)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .post("0".toRequestBody(formMediaType))
+            .header("User-Agent", BaiduConstants.SAPI_UA)
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+            .post(sortedForm(identityForm).toRequestBody(formMediaType))
+            .build()
+        val identity = executeJson(sapiReq)
+        val uid = identity.optString("uid").ifBlank { identity.optString("userid") }
+        if (!uid.matches(Regex("""^\d{1,32}$"""))) {
+            throw BaiduApiException("百度预览会话不可用（无有效 uid）")
+        }
+
+        val channel = "android_16_piano_bd-netdisk_1"
+        val reportQuery = LinkedHashMap(baseParams).apply {
+            put("channel", channel)
+            put("action", "ANDROID_ACTIVE_FRONTDESK")
+            put("timestamp", System.currentTimeMillis().toString())
+            if (vipType.isNotEmpty()) put("vip", vipType)
+        }
+        val activation = executeBaiduAppGet("https://pan.baidu.com/api/report/user", reportQuery, cookie)
+        val encodedUinfo = activation.optString("uinfo")
+        if (encodedUinfo.isBlank() || encodedUinfo.length > 4096) {
+            throw BaiduApiException("百度预览会话不可用（缺少 uinfo）")
+        }
+        val decrypted = rc4Process(uid.toByteArray(Charsets.UTF_8), CoreBase64.decode(encodedUinfo))
+        val secret = try {
+            String(decrypted, Charsets.UTF_8)
+        } finally {
+            decrypted.fill(0)
+        }
+        if (secret.isBlank()) throw BaiduApiException("百度预览会话不可用（uinfo 解密为空）")
+
+        val stamp = (System.currentTimeMillis() / 1000L).toString()
+        val bdussSha1 = sha1Hex(bduss)
+        val rand = sha1Hex("$bdussSha1$uid$secret$stamp$deviceId")
+        return buildMap {
+            put("channel", channel)
+            put("time", stamp)
+            put("rand", rand)
+            put("use", "1")
+            if (vipType.isNotEmpty()) put("vip", vipType)
+        }
+    }
+
+    private fun locateDownloadOnce(
+        path: String,
+        baseParams: Map<String, String>,
+        extra: Map<String, String>,
+        cookie: String,
+    ): String {
+        val query = LinkedHashMap(baseParams).apply {
+            put("method", "locatedownload")
+            put("ver", "2.0")
+            put("check_blue", "1")
+            put("esl", "1")
+            put("dtype", "0")
+            put("ehps", "1")
+            put("path", path)
+            putAll(extra)
+        }
+        val json = executeBaiduAppGet(
+            "https://d.pcs.baidu.com/rest/2.0/pcs/file",
+            query,
+            cookie,
+            allowMissingCode = true,
+        )
+        val urls = json.optJSONArray("urls")
+        var fallback: String? = null
+        if (urls != null) {
+            for (i in 0 until urls.length()) {
+                val item = urls.optJSONObject(i) ?: continue
+                if (item.has("encrypt") && item.optInt("encrypt", 0) != 0) continue
+                val url = item.optString("url")
+                if (!isAllowedBaiduDownloadUrl(url)) continue
+                if (url.startsWith("https://", ignoreCase = true)) return url
+                if (fallback == null) fallback = url
+            }
+        }
+        return fallback ?: throw BaiduApiException("未返回可用百度下载链接")
+    }
+
+    private fun executeBaiduAppGet(
+        endpoint: String,
+        query: Map<String, String>,
+        cookie: String,
+        allowMissingCode: Boolean = false,
+    ): JSONObject {
+        val fullUrl = if (query.isEmpty()) endpoint else "$endpoint?${sortedForm(query)}"
+        val request = Request.Builder()
+            .url(fullUrl)
+            .header("Cookie", cookie)
+            .header("User-Agent", BaiduConstants.UA_APP)
+            .get()
             .build()
         val json = executeJson(request)
-        checkErrno(json, "获取高速下载链接失败")
-        // 直链候选选择：优先 encrypt=0（明文，无需解密）的 https 直链（appall01/02）；
-        // rank1 的 d2-ant 为 encrypt=1 加密通道（需 AES-CTR 解密且部分网络 TLS 握手失败），直接排除；
-        // 全部为加密通道时退回第一个 https 候选（仍有尝试价值），最后兜底第一个候选。
-        val urls = json.optJSONArray("urls")
-        val candidates = (0 until (urls?.length() ?: 0))
-            .mapNotNull { urls?.optJSONObject(it) }
-            .filter { it.optString("url").isNotBlank() }
-        val directUrl = candidates
-            .filter { it.optInt("encrypt", 1) == 0 }
-            .sortedBy { !it.optString("url").startsWith("https") }
-            .firstOrNull()?.optString("url")
-            ?: candidates.firstOrNull { it.optString("url").startsWith("https") }?.optString("url")
-            ?: candidates.firstOrNull()?.optString("url")
-            ?: throw BaiduApiException("未返回下载链接")
-        directUrl
+        val rawCode = when {
+            json.has("errno") && !json.isNull("errno") -> json.optInt("errno", Int.MIN_VALUE)
+            json.has("error_code") && !json.isNull("error_code") -> json.optInt("error_code", Int.MIN_VALUE)
+            else -> null
+        }
+        if (rawCode == null && !allowMissingCode) {
+            throw BaiduApiException("百度接口响应缺少状态码")
+        }
+        if (rawCode != null && rawCode != 0) {
+            checkErrno(json, "获取高速下载链接失败")
+        }
+        return json
+    }
+
+    private fun sortedForm(data: Map<String, String>): String =
+        data.keys.sorted().joinToString("&") { key ->
+            val encodedKey = URLEncoder.encode(key, "UTF-8").replace("+", "%20").replace("%7E", "~")
+            val encodedVal = URLEncoder.encode(data[key].orEmpty(), "UTF-8").replace("+", "%20").replace("%7E", "~")
+            "$encodedKey=$encodedVal"
+        }
+
+    private fun sha1Hex(text: String): String =
+        MessageDigest.getInstance("SHA-1").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun rc4Process(key: ByteArray, data: ByteArray): ByteArray {
+        val s = IntArray(256) { it }
+        var j = 0
+        for (i in 0 until 256) {
+            j = (j + s[i] + (key[i % key.size].toInt() and 0xFF)) and 0xFF
+            val tmp = s[i]; s[i] = s[j]; s[j] = tmp
+        }
+        val out = ByteArray(data.size)
+        var i = 0
+        j = 0
+        for (k in data.indices) {
+            i = (i + 1) and 0xFF
+            j = (j + s[i]) and 0xFF
+            val tmp = s[i]; s[i] = s[j]; s[j] = tmp
+            val keystream = s[(s[i] + s[j]) and 0xFF]
+            out[k] = ((data[k].toInt() and 0xFF) xor keystream).toByte()
+        }
+        return out
+    }
+
+    private fun isAllowedBaiduDownloadUrl(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        if (!uri.userInfo.isNullOrEmpty() || !uri.fragment.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "baidu.com" || host.endsWith(".baidu.com") ||
+            host == "baidupcs.com" || host.endsWith(".baidupcs.com") ||
+            host == "baidubce.com" || host.endsWith(".baidubce.com")
     }
 
     /**
@@ -907,7 +1094,9 @@ internal fun baiduErrnoHint(errno: Int): String? = when (errno) {
     -6 -> "登录已失效，请重新登录百度网盘"
     -12 -> "提取码错误"
     12 -> "批量转存受限或目标位置已存在同名文件"
+    8888 -> "百度接口触发校验限制，请稍后重试或重新登录"
     9013 -> "账号可能触发百度风控限制，请前往官方客户端验证或更换账号"
+    31023 -> "参数校验失败（请更新到最新版）"
     31066 -> "文件不存在或分享已失效"
     else -> null
 }

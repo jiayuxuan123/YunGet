@@ -136,16 +136,14 @@ internal val externalDrives = mapOf(
         OfficialWebDrive.ALIYUN -> listOf("aliyundrive.com", "alipan.com")
         OfficialWebDrive.TIANYI -> listOf("dlife.cn", "m.cloud.189.cn", "cloud.189.cn", "189.cn")
         OfficialWebDrive.PIKPAK -> listOf("mypikpak.com", "user.mypikpak.com", "mypikpak.net")
-        OfficialWebDrive.WEIYUN -> listOf("weiyun.com", "www.weiyun.com", "qq.com", "open.weixin.qq.com")
-        OfficialWebDrive.WOPAN -> listOf("pan.wo.cn", "mail.wo.cn", "wo.cn")
-        OfficialWebDrive.CTFILE -> listOf("www.ctfile.com", "home.ctfile.com", "ctfile.com")
+        OfficialWebDrive.WEIYUN -> listOf("www.weiyun.com/webapp/json/weiyunQdiskClient/DiskUserInfoGet", "weiyun.com", "www.weiyun.com", "user.weiyun.com", "qq.com", "open.weixin.qq.com")
+        OfficialWebDrive.WOPAN -> listOf("panservice.mail.wo.cn", "pan.wo.cn", "mail.wo.cn", "wo.cn")
+        OfficialWebDrive.CTFILE -> listOf("api.ctfile.com/v4/user/auth/exchange-token", "my.ctfile.com", "www.ctfile.com", "home.ctfile.com", "ctfile.com")
         else -> emptyList()
     }
     drive.id to ExternalDrive(
         drive.displayName, avatar, drive.entryUrl,
         desktopUserAgent = drive != OfficialWebDrive.CTFILE &&
-            drive != OfficialWebDrive.WOPAN &&
-            drive != OfficialWebDrive.TIANYI &&
             drive != OfficialWebDrive.WEIYUN,
         additionalSessionSites = extraSites,
     )
@@ -304,8 +302,9 @@ fun ExternalDriveLoginScreen(
         if (webView == null) return ""
         val js = when (targetPlatform) {
             "aliyun" -> "(function(){try{return localStorage.getItem('token')||'';}catch(e){return '';}})()"
-            "pikpak" -> """(function(){try{var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var i=0;i<st.length;i++){var k=st.key(i)||'';var v=st.getItem(k)||'';if(k.indexOf('credentials')===0&&(v.indexOf('access_token')>=0||v.indexOf('refresh_token')>=0))return v;}for(var j=0;j<st.length;j++){var v2=st.getItem(st.key(j))||'';if(v2.indexOf('access_token')>=0&&v2.indexOf('refresh_token')>=0)return v2;}var direct=st.getItem('token')||st.getItem('access_token')||'';if(direct&&direct.length>20)return direct;}return '';}catch(e){return '';}})()"""
-            "wopan" -> """(function(){try{var keys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var j=0;j<keys.length;j++){var dv=(st.getItem(keys[j])||'').replace(/^Bearer\s+/i,'').trim();if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0)return JSON.stringify({accessToken:dv});}}function findTok(obj,d){if(!obj||d>5)return '';if(typeof obj==='string'){if(obj.length>12&&obj[0]==='{'){try{return findTok(JSON.parse(obj),d+1);}catch(e){}}return '';}if(typeof obj!=='object')return '';for(var k in obj){var v=obj[k];if(typeof v==='string'&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)){var c=v.replace(/^Bearer\s+/i,'').trim();if(c.length>=16&&c.indexOf(' ')<0)return c;}var sub=findTok(v,d+1);if(sub)return sub;}return '';}for(var s2=0;s2<storages.length;s2++){var st2=storages[s2];if(!st2)continue;for(var i=0;i<st2.length;i++){var found=findTok(st2.getItem(st2.key(i))||'',0);if(found)return JSON.stringify({accessToken:found});}}return '';}catch(e){return '';}})()"""
+            "pikpak" -> """(function(){try{var cid='YUMx5nI8ZU8Ap8pm';var storages=[window.localStorage,window.sessionStorage];function getAny(k){for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;var v=st.getItem(k);if(v)return v;}return '';}var sub=(getAny('current_sub')||'').trim();var device=(getAny('deviceid')||getAny('_deviceid')||'').trim();if(device.length>32)device=device.slice(-32);var cap='';var rawCap=getAny('captcha_'+cid);if(rawCap){try{var co=JSON.parse(rawCap);if(co&&co.captcha_token&&(!co.expires_at||co.expires_at>Date.now()+30000))cap=co.captcha_token;}catch(e){}}var cand=null;if(sub){var r1=getAny('credentials_'+cid+'@'+sub);if(r1){try{cand=JSON.parse(r1);}catch(e){}}}if(!cand){var r2=getAny('credentials_'+cid);if(r2){try{cand=JSON.parse(r2);}catch(e){}}}if(!cand){for(var s=0;s<storages.length&&!cand;s++){var st=storages[s];if(!st)continue;for(var i=0;i<st.length;i++){var k=st.key(i)||'';var v=st.getItem(k)||'';if(k.indexOf('credentials')===0&&(v.indexOf('access_token')>=0||v.indexOf('refresh_token')>=0)){try{cand=JSON.parse(v);break;}catch(e){}}}}}if(!cand){for(var s2=0;s2<storages.length&&!cand;s2++){var st2=storages[s2];if(!st2)continue;for(var j=0;j<st2.length;j++){var v2=st2.getItem(st2.key(j))||'';if(v2.indexOf('access_token')>=0&&v2.indexOf('refresh_token')>=0){try{cand=JSON.parse(v2);break;}catch(e){}}}}}if(cand){if(device&&!cand.device_id)cand.device_id=device;if(cap&&!cand.captcha_token)cand.captcha_token=cap;if(!cand.client_id)cand.client_id=cid;if(sub&&!cand.sub)cand.sub=sub;return JSON.stringify(cand);}var direct=getAny('token')||getAny('access_token')||'';return direct.length>20?direct:'';}catch(e){return '';}})()"""
+            "wopan" -> """(function(){try{var out={};var aKeys=['accessToken','access_token','psToken','ps_token','wo_token','token','Authorization'];var rKeys=['refreshToken','refresh_token'];var storages=[window.localStorage,window.sessionStorage];for(var s=0;s<storages.length;s++){var st=storages[s];if(!st)continue;for(var j=0;j<aKeys.length&&!out.accessToken;j++){var dv=(st.getItem(aKeys[j])||'').replace(/^Bearer\s+/i,'').trim();if(dv&&dv.length>=16&&dv[0]!=='{'&&dv.indexOf(' ')<0)out.accessToken=dv;}for(var r=0;r<rKeys.length&&!out.refreshToken;r++){var rv=(st.getItem(rKeys[r])||'').trim();if(rv&&rv.length>=16&&rv[0]!=='{'&&rv.indexOf(' ')<0)out.refreshToken=rv;}}function scan(obj,d){if(!obj||d>6)return;if(typeof obj==='string'){if(obj.length>12&&obj[0]==='{'){try{scan(JSON.parse(obj),d+1);}catch(e){}}return;}if(typeof obj!=='object')return;for(var k in obj){var v=obj[k];if(typeof v==='string'){var c=v.replace(/^Bearer\s+/i,'').trim();if(!out.accessToken&&/(access_?token|ps_?token|wo_?token|^token$|authorization)/i.test(k)&&c.length>=16&&c.indexOf(' ')<0)out.accessToken=c;if(!out.refreshToken&&/refresh_?token/i.test(k)&&c.length>=16&&c.indexOf(' ')<0)out.refreshToken=c;}else{scan(v,d+1);}}}for(var s2=0;s2<storages.length;s2++){var st2=storages[s2];if(!st2)continue;for(var i=0;i<st2.length;i++){scan(st2.getItem(st2.key(i))||'',0);}}if(out.accessToken||out.refreshToken){out.clientId='1001000035';return JSON.stringify(out);}return '';}catch(e){return '';}})()"""
+            "tianyi" -> """(function(){try{var bid='';var iframe=document.getElementById('udb_login');if(iframe&&iframe.src){var m=iframe.src.match(/[?&]browserId=([^&]+)/i);if(m)bid=decodeURIComponent(m[1]);}if(!bid&&window.__yungetTianyiBrowserId)bid=window.__yungetTianyiBrowserId;return bid?JSON.stringify({browserId:bid}):'';}catch(e){return '';}})()"""
             else -> "''"
         }
         return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
@@ -385,6 +384,11 @@ fun ExternalDriveLoginScreen(
                             val obj = runCatching { JSONObject(lsToken) }.getOrNull() ?: JSONObject()
                             if (cookie.isNotBlank()) obj.put("cookie", cookie)
                             obj.toString()
+                        }
+                        "tianyi" -> {
+                            val obj = runCatching { JSONObject(lsToken) }.getOrNull() ?: JSONObject()
+                            if (cookie.isNotBlank()) obj.put("cookie", cookie)
+                            if (obj.has("browserId")) obj.toString() else cookie
                         }
                         else -> cookie
                     }

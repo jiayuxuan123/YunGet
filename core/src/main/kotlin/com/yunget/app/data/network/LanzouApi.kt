@@ -1239,9 +1239,44 @@ class LanzouApi(
      * 注意调用方是"先看去掉注释的版本、没有参数再回退到原始 HTML"，所以就算某个变体把真值
      * 藏在注释里也不会因此漏掉。
      */
-    internal fun stripNotes(html: String): String = html
-        .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "\n")
-        .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "\n")
+    internal fun stripNotes(html: String): String {
+        val noBlock = html
+            .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "\n")
+            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "\n")
+        // 引号感知剥离 JS 单行 // 注释（保护引号内的 https:// 与 //cdn...）
+        val out = StringBuilder(noBlock.length)
+        var quote: Char = '\u0000'
+        var escaped = false
+        var i = 0
+        while (i < noBlock.length) {
+            val c = noBlock[i]
+            if (quote != '\u0000') {
+                out.append(c)
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == quote || c == '\n') {
+                    quote = '\u0000'
+                }
+                i++
+                continue
+            }
+            if (c == '\'' || c == '"') {
+                quote = c
+                out.append(c)
+                i++
+                continue
+            }
+            if (c == '/' && i + 1 < noBlock.length && noBlock[i + 1] == '/') {
+                while (i < noBlock.length && noBlock[i] != '\n') i++
+                continue
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
+    }
 
     /** 页面若是 acw_sc__v2 校验页则返回应设置的 Cookie 值。 */
     private fun lanzouChallengeCookie(source: String): String? {
@@ -1257,7 +1292,7 @@ class LanzouApi(
     internal fun resolveAjaxUrl(html: String, origin: String, fileId: String, withPwd: Boolean): String {
         val candidate = jsVar(html, "domain1")?.takeIf { it.contains("/ajax") }
             ?: jsVar(html, "domain2")?.takeIf { it.contains("/ajax") }
-            ?: Regex("""https?://[^'"\s]+/(?:ajaxm|ajaxfile)\.php\?file=\d+""").find(html)?.value
+            ?: Regex("""https?://[^'"\s]+/(?:ajaxm|ajaxfiles?)\.php\?file=\d+""").find(html)?.value
             ?: findAjaxPath(html)?.let { absolutize(origin, it) }
         if (!candidate.isNullOrBlank()) return candidate
         // 蓝奏部分节点对 ajaxfile.php 返回 HTTP 407 NotFound，而 ajaxm.php 同时兼容带/不带提取码请求。
@@ -1271,7 +1306,7 @@ class LanzouApi(
      * 参数全在 body 里；只认带 file 的写法会直接跳过这一页，最后落到硬拼的 URL 上。
      */
     internal fun findAjaxPath(html: String): String? =
-        Regex("""(?i)(/ajax(?:m|file)\.php(?:\?file=\d+\b)?)""").find(html)?.groupValues?.get(1)
+        Regex("""(?i)(/ajax(?:m|files?)\.php(?:\?file=\d+\b)?)""").find(html)?.groupValues?.get(1)
 
     /** 页面里的同源 iframe（下载参数通常在这个 iframe 的页面里，而不是分享页本身）。 */
     internal fun iframeSrc(html: String, origin: String): String? =

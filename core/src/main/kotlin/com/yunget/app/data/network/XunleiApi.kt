@@ -518,7 +518,10 @@ class XunleiApi(
             .toString()
         panCall(captchaToken, deviceId, "POST:/drive/v1/files", { t ->
             panRequest(XunleiConstants.FILES_URL, accessToken, deviceId, t, body)
-        }) { data -> data.optString("id").takeIf { it.isNotBlank() } }
+        }) { data ->
+            data.optJSONObject("file")?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: data.optString("id").takeIf { it.isNotBlank() }
+        }
     }
 
     // ---------- 上传 ----------
@@ -741,7 +744,7 @@ class XunleiApi(
                         panRequest(url, accessToken, deviceId, t)
                     }) { data ->
                         val status = data.optString("status").ifBlank { data.optString("phase") }
-                        status == "PHASE_TYPE_COMPLETE" || data.optInt("error_code") == 0
+                        status == "PHASE_TYPE_COMPLETE"
                     }
                 }.getOrDefault(false)
                 if (done) return@withContext true
@@ -912,6 +915,22 @@ class XunleiApi(
      * accessToken 为空 = 游客模式：**不写 Authorization 头** —— 迅雷分享接口允许匿名访问，
      * 但带上失效的 `Bearer ` 反而会被服务端判成 unauthenticated（见 Agent.md §3.19）。
      */
+    private fun extractJwtClaim(accessToken: String, claim: String): String {
+        val parts = accessToken.split('.')
+        if (parts.size < 2) return ""
+        return runCatching {
+            val payload = parts[1].replace('-', '+').replace('_', '/')
+            val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+            JSONObject(String(CoreBase64.decode(padded), Charsets.UTF_8)).optString(claim)
+        }.getOrDefault("")
+    }
+
+    private fun isWebToken(accessToken: String): Boolean {
+        if (accessToken.isBlank()) return true
+        val cid = extractJwtClaim(accessToken, "cid").ifBlank { extractJwtClaim(accessToken, "client_id") }
+        return cid == XunleiWebCredential.CLIENT_ID || cid.isBlank()
+    }
+
     private fun panRequest(
         url: String,
         accessToken: String,
@@ -919,18 +938,20 @@ class XunleiApi(
         captchaToken: String,
         body: String? = null
     ): Request {
+        val web = isWebToken(accessToken)
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", XunleiConstants.WEB_UA)
+            .header("User-Agent", if (web) XunleiWebCredential.DESKTOP_UA else XunleiConstants.APP_UA)
+            .header("X-Client-Id", if (web) XunleiWebCredential.CLIENT_ID else XunleiConstants.APP_CLIENT_ID)
             .header("X-Device-Id", deviceId)
-            .header("X-Client-Version", "8.31.0.9726")
+            .header("X-Client-Version", if (web) XunleiWebCredential.WEB_CLIENT_VERSION_LEGACY else XunleiConstants.APP_CLIENT_VERSION)
             .header("Content-Type", "application/json")
             .header("Origin", "https://pan.xunlei.com")
             .header("Referer", "https://pan.xunlei.com/")
-            if (accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer $accessToken")
-            }
-            if (captchaToken.isNotBlank()) builder.header("X-Captcha-Token", captchaToken)
+        if (accessToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $accessToken")
+        }
+        if (captchaToken.isNotBlank()) builder.header("X-Captcha-Token", captchaToken)
         return if (body != null) builder.post(body.toRequestBody(jsonMediaType)).build()
         else builder.get().build()
     }
@@ -944,18 +965,20 @@ class XunleiApi(
         method: String,
         body: String? = null
     ): Request {
+        val web = isWebToken(accessToken)
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", XunleiConstants.WEB_UA)
+            .header("User-Agent", if (web) XunleiWebCredential.DESKTOP_UA else XunleiConstants.APP_UA)
+            .header("X-Client-Id", if (web) XunleiWebCredential.CLIENT_ID else XunleiConstants.APP_CLIENT_ID)
             .header("X-Device-Id", deviceId)
-            .header("X-Client-Version", "8.31.0.9726")
+            .header("X-Client-Version", if (web) XunleiWebCredential.WEB_CLIENT_VERSION_LEGACY else XunleiConstants.APP_CLIENT_VERSION)
             .header("Content-Type", "application/json")
             .header("Origin", "https://pan.xunlei.com")
             .header("Referer", "https://pan.xunlei.com/")
-            if (accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer $accessToken")
-            }
-            if (captchaToken.isNotBlank()) builder.header("X-Captcha-Token", captchaToken)
+        if (accessToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $accessToken")
+        }
+        if (captchaToken.isNotBlank()) builder.header("X-Captcha-Token", captchaToken)
         val rb = body?.toRequestBody(jsonMediaType) ?: "{}".toRequestBody(jsonMediaType)
         return when (method) {
             "PATCH" -> builder.patch(rb).build()
@@ -1034,16 +1057,16 @@ class XunleiApi(
                         return@repeat
                     }
                 }
-                if (!anonymous && err == "captcha_invalid" && attempt == 0) {
+                if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && attempt == 0) {
                     // client_id 配错：回退网页会话也救不回来（网页会话同样只认网页 client_id），
                     // 只会白等十几秒再失败，所以直接报错。
                     if (isClientIdMismatch(json)) {
                         throw QuarkApiException("验证码与当前登录方式不匹配，请重新登录迅雷网页版")
                     }
-                    // 网页账号：本地 9 盐签名换 token（被拒时由实现内部回退网页会话）；
-                    // 非网页账号返回 null，继续走原来的 App 通道 captcha_sign 重签。
+                    val reqBearer = request.header("Authorization")?.removePrefix("Bearer ").orEmpty()
+                    val reqUid = extractJwtClaim(reqBearer, "sub").ifBlank { currentUserId }
                     val newCaptcha = webCaptchaRefresher(deviceId, action)
-                        ?: initPanCaptcha(deviceId, action, token)
+                        ?: initPanCaptcha(deviceId, action, token, reqUid)
                             ?.let { PanCaptcha(it, Long.MAX_VALUE) }
                     if (newCaptcha != null) {
                         refreshedCaptchas[deviceId] = newCaptcha
@@ -1066,7 +1089,12 @@ class XunleiApi(
 
     /** 用请求对应 action + 正确 captcha_sign 初始化 captcha（pan 专用，alist 算法已验证）。
      * 算法：raw = client_id+client_version+package_name+device_id+timestamp_ms，10 层 md5(raw+salt)，sign="1."+结果 */
-    private suspend fun initPanCaptcha(deviceId: String, action: String, oldToken: String): String? =
+    private suspend fun initPanCaptcha(
+        deviceId: String,
+        action: String,
+        oldToken: String,
+        userId: String = currentUserId,
+    ): String? =
         withContext(Dispatchers.IO) {
             val ts = System.currentTimeMillis().toString()
             val sign = buildCaptchaSign(deviceId, ts)
@@ -1082,7 +1110,7 @@ class XunleiApi(
                         .put("package_name", XunleiConstants.APP_PACKAGE_NAME)
                         .put("timestamp", ts)
                         .put("captcha_sign", sign)
-                        .put("user_id", currentUserId) // 真实 user_id，空会得到降级 token（POST 类接口拒绝）
+                        .put("user_id", userId.ifBlank { currentUserId })
                 )
                 .put("captcha_token", oldToken)
                 .toString()
@@ -1113,62 +1141,67 @@ class XunleiApi(
      */
     suspend fun initWebCaptcha(deviceId: String, action: String): WebCaptchaInit =
         withContext(Dispatchers.IO) {
-            val ts = System.currentTimeMillis()
-            val sign = XunleiWebCredential.computeCaptchaSign(deviceId, ts)
-            val body = JSONObject()
-                .put("client_id", XunleiWebCredential.CLIENT_ID)
-                .put("action", action)
-                .put("device_id", deviceId)
-                .put(
-                    "meta",
-                    JSONObject()
-                        .put("username", "")
-                        .put("phone_number", "")
-                        .put("email", "")
-                        .put("package_name", XunleiWebCredential.WEB_PACKAGE_NAME)
-                        .put("client_version", XunleiWebCredential.WEB_CLIENT_VERSION)
-                        .put("captcha_sign", sign)
-                        .put("timestamp", ts.toString())
-                        .put("user_id", currentUserId)
-                )
-                .toString()
-            val request = Request.Builder()
-                .url(XunleiConstants.CAPTCHA_INIT_URL)
-                .header("Accept", "*/*")
-                .header("Content-Type", "text/plain;charset=UTF-8")
-                .header("Origin", "https://pan.xunlei.com")
-                .header("Referer", "https://pan.xunlei.com/")
-                .header("User-Agent", XunleiConstants.WEB_UA)
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            runCatching {
-                client.newCall(request).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    val json = runCatching { JSONObject(text) }.getOrNull()
-                    if (json == null) return@use WebCaptchaInit.Failed
-                    val token = json.optString("captcha_token")
-                    if (resp.isSuccessful && token.isNotBlank()) {
-                        // 与网页一致：提前 30s 视为过期，避免踩在边界上刚好失效
-                        val ttl = json.optLong("expires_in", 300L).coerceAtLeast(1L)
-                        val expiresAt = System.currentTimeMillis() + ttl * 1000L - 30_000L
-                        WebCaptchaInit.Ok(PanCaptcha(token, expiresAt))
-                    } else {
-                        CoreLog.warn(
-                            CoreLog.NETWORK,
-                            "xunlei_web_captcha_init_failed",
-                            "status=${resp.code} err=${json.optString("error")} " +
-                                "desc=${json.optString("error_description")} " +
-                                "details=${json.optString("error_details")}"
-                        )
-                        val detail = json.toString()
-                        if (detail.contains("client_id not match")) {
-                            WebCaptchaInit.ClientIdMismatch
+            val profiles = listOf(
+                XunleiWebCredential.WEB_CLIENT_VERSION to XunleiWebCredential::computeCaptchaSign,
+                XunleiWebCredential.WEB_CLIENT_VERSION_LEGACY to XunleiWebCredential::computeLegacyCaptchaSign,
+            )
+            for ((version, signer) in profiles) {
+                val ts = System.currentTimeMillis()
+                val sign = signer(deviceId, ts)
+                val body = JSONObject()
+                    .put("client_id", XunleiWebCredential.CLIENT_ID)
+                    .put("action", action)
+                    .put("device_id", deviceId)
+                    .put(
+                        "meta",
+                        JSONObject()
+                            .put("username", "")
+                            .put("phone_number", "")
+                            .put("email", "")
+                            .put("package_name", XunleiWebCredential.WEB_PACKAGE_NAME)
+                            .put("client_version", version)
+                            .put("captcha_sign", sign)
+                            .put("timestamp", ts.toString())
+                            .put("user_id", currentUserId)
+                    )
+                    .toString()
+                val request = Request.Builder()
+                    .url(XunleiConstants.CAPTCHA_INIT_URL)
+                    .header("Accept", "*/*")
+                    .header("Content-Type", "text/plain;charset=UTF-8")
+                    .header("Origin", "https://pan.xunlei.com")
+                    .header("Referer", "https://pan.xunlei.com/")
+                    .header("User-Agent", XunleiWebCredential.DESKTOP_UA)
+                    .post(body.toRequestBody(jsonMediaType))
+                    .build()
+                val result = runCatching {
+                    client.newCall(request).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        val json = runCatching { JSONObject(text) }.getOrNull()
+                            ?: return@use WebCaptchaInit.Failed
+                        val token = json.optString("captcha_token")
+                        if (resp.isSuccessful && token.isNotBlank()) {
+                            val ttl = json.optLong("expires_in", 300L).coerceAtLeast(1L)
+                            val expiresAt = System.currentTimeMillis() + ttl * 1000L - 30_000L
+                            WebCaptchaInit.Ok(PanCaptcha(token, expiresAt))
                         } else {
-                            WebCaptchaInit.Failed
+                            CoreLog.warn(
+                                CoreLog.NETWORK,
+                                "xunlei_web_captcha_init_failed",
+                                "ver=$version status=${resp.code} err=${json.optString("error")} " +
+                                    "desc=${json.optString("error_description")}"
+                            )
+                            if (json.toString().contains("client_id not match")) {
+                                WebCaptchaInit.ClientIdMismatch
+                            } else {
+                                WebCaptchaInit.Failed
+                            }
                         }
                     }
-                }
-            }.getOrElse { WebCaptchaInit.Failed }
+                }.getOrElse { WebCaptchaInit.Failed }
+                if (result !is WebCaptchaInit.Failed) return@withContext result
+            }
+            WebCaptchaInit.Failed
         }
 
     /** captcha_sign：client_id+client_version+package_name+device_id+timestamp_ms → 10 层 md5(raw+salt)，前缀 "1." */

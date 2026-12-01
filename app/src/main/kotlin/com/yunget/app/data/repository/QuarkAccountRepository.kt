@@ -106,8 +106,7 @@ class QuarkAccountRepository(
 
         withContext(Dispatchers.IO) {
             runCatching {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
+                WebCookieCleaner.clearDomains(listOf("pan.quark.cn", "drive-pc.quark.cn", "uop.quark.cn", "quark.cn"))
             }
         }
         dao.clear()

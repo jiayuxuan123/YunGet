@@ -116,10 +116,11 @@ class Pan123AccountRepository(
      */
     suspend fun logout() {
         runCatching {
-            android.webkit.CookieManager.getInstance().removeAllCookies(null)
-            android.webkit.CookieManager.getInstance().flush()
+            WebCookieCleaner.clearDomains(
+                listOf("yun.123pan.cn", "user.123pan.cn", "www.123pan.com", "www.123pan.cn", "www.123865.com", "123pan.cn", "123pan.com"),
+                clearStorage = true,
+            )
         }
-        runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
         dao.clear()
     }
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.accessToken }

@@ -83,11 +83,12 @@ object XunleiWebCredential {
      * （见 `XunleiAccountRepository.refreshWebCaptcha`）。替换时版本与盐必须整组更新，盐顺序敏感。
      */
     const val WEB_CLIENT_VERSION = "1.93.10"
+    const val WEB_CLIENT_VERSION_LEGACY = "1.93.9"
     const val WEB_PACKAGE_NAME = "pan.xunlei.com"
     private const val WEB_SIGN_HOST = "pan.xunlei.com"
     private const val WEB_ALG_VERSION = "1"
 
-    /** 9 条盐，顺序敏感（来自网页版 public-key 链） */
+    /** 9 条盐，顺序敏感（来自网页版 1.93.10 public-key 链） */
     private val WEB_CAPTCHA_SALTS = listOf(
         "DVM8BRQfJWDsIE0JbH5GCUM0z0jU1yGymBTj4Eyloazv1F+w0G7ig",
         "T",
@@ -100,18 +101,42 @@ object XunleiWebCredential {
         "v"
     )
 
+    /** 15 条盐，顺序敏感（来自文析助手验证的网页版 1.93.9 qrImg 签名链，作为主链被拒时的回退） */
+    private val WEB_CAPTCHA_SALTS_LEGACY = listOf(
+        "nSRZ+dnDOmo6D1T2nSKYP2qJ",
+        "IYXEGQcnn9EPsfbBGN7mOTeo",
+        "KsNB42qr58JR7sZw/ZJpH+cy2",
+        "GxVMxHYFNwWCjtPE",
+        "+QoEaqp",
+        "hsCZLjlslE/6v6uziIzGCnw7mL",
+        "1X5EmnTRduq9YHHJrna",
+        "vtWp5chbRbIiVvNn+l",
+        "Zfk0F",
+        "l",
+        "Wj+LeMfybKPoZep3m6T3k",
+        "lybzZGLYzhgBwM3CDO",
+        "7oNGgod8jui69+Z",
+        "pGW",
+        "+gjRQKugSO3PXtWKa31cYZKI+z",
+    )
+
     /** 网页 captcha_token 的保守有效期：服务端 expires_in=300s，页面本身再提前 30s 视为过期 */
     const val WEB_CAPTCHA_TOKEN_TTL_MS = 270_000L
 
     /**
-     * 网页版 captcha_sign（纯函数，便于单测）：
+     * 网页版 captcha_sign（1.93.10 9 盐主链）：
      * `raw = client_id + version + host + device_id + timestamp_ms` → 9 层 `md5(raw + salt)`，前缀 `1.`。
-     *
-     * 与 App 通道的区别：App 是 10 层、raw 里放 package_name；网页是 9 层、raw 里放 host。
      */
     fun computeCaptchaSign(deviceId: String, timestampMs: Long): String {
         var h = CLIENT_ID + WEB_CLIENT_VERSION + WEB_SIGN_HOST + deviceId + timestampMs
         WEB_CAPTCHA_SALTS.forEach { salt -> h = md5Hex(h + salt) }
+        return "$WEB_ALG_VERSION.$h"
+    }
+
+    /** 网页版 captcha_sign 回退链（1.93.9 15 盐链，对齐文析助手 XunleiProtocol.webCaptchaSign）。 */
+    fun computeLegacyCaptchaSign(deviceId: String, timestampMs: Long): String {
+        var h = CLIENT_ID + WEB_CLIENT_VERSION_LEGACY + WEB_SIGN_HOST + deviceId + timestampMs
+        WEB_CAPTCHA_SALTS_LEGACY.forEach { salt -> h = md5Hex(h + salt) }
         return "$WEB_ALG_VERSION.$h"
     }
 

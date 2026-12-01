@@ -42,8 +42,9 @@ class UCAccountRepository(
     private val api: UCApi
 ) {
 
-    /** 上次主动刷新 __puus 的时间戳（进程内；跨进程重启后首次取链会因间隔超时触发刷新） */
-    private var lastRefreshTs = 0L
+    /** 按账号 ID 维护 __puus 刷新时间戳与互斥锁，避免并发取链互刷导致 403/412 */
+    private val lastRefreshTsByAccount = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val refreshLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     /** cookieSink 落库用独立作用域（非 UI 线程，避免阻塞 API 调用链） */
     private val sinkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -97,15 +98,29 @@ class UCAccountRepository(
      */
     suspend fun getFreshCookie(): String? {
         val acc = dao.getAccount() ?: return null
-        val need = System.currentTimeMillis() - lastRefreshTs > UCConstants.PUUS_REFRESH_INTERVAL_MS
-        if (!need) return acc.cookie
-        val refreshed = api.refreshSession(acc.cookie)
-        return if (refreshed != null) {
-            dao.upsert(acc.copy(cookie = refreshed, updatedAt = System.currentTimeMillis()))
-            lastRefreshTs = System.currentTimeMillis()
-            refreshed
-        } else {
-            acc.cookie
+        val lock = refreshLocks.computeIfAbsent(acc.id) { kotlinx.coroutines.sync.Mutex() }
+        return lock.lockAndRun {
+            val latest = dao.getById(acc.id) ?: acc
+            val lastTs = lastRefreshTsByAccount[latest.id] ?: 0L
+            val need = System.currentTimeMillis() - lastTs > UCConstants.PUUS_REFRESH_INTERVAL_MS
+            if (!need) return@lockAndRun latest.cookie
+            val refreshed = api.refreshSession(latest.cookie)
+            if (refreshed != null) {
+                dao.upsert(latest.copy(cookie = refreshed, updatedAt = System.currentTimeMillis()))
+                lastRefreshTsByAccount[latest.id] = System.currentTimeMillis()
+                refreshed
+            } else {
+                latest.cookie
+            }
+        }
+    }
+
+    private suspend inline fun <T> kotlinx.coroutines.sync.Mutex.lockAndRun(block: () -> T): T {
+        lock()
+        return try {
+            block()
+        } finally {
+            unlock()
         }
     }
 
@@ -114,8 +129,7 @@ class UCAccountRepository(
 
         withContext(Dispatchers.IO) {
             runCatching {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
+                WebCookieCleaner.clearDomains(listOf("drive.uc.cn", "fast.uc.cn", "pc-api.uc.cn", "uc.cn"))
             }
         }
         dao.clear()
@@ -132,7 +146,7 @@ class UCAccountRepository(
             )
         )
         // 重置刷新计时：新登录的 __puus 是新鲜的，避免立刻触发一次无谓刷新
-        lastRefreshTs = System.currentTimeMillis()
+        lastRefreshTsByAccount["uc"] = System.currentTimeMillis()
         return true
     }
     suspend fun refreshIfPrimary(credential: String): String =

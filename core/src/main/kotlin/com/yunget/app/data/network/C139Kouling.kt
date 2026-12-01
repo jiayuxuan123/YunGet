@@ -57,16 +57,25 @@ data class C139ResolvedKouling(
  */
 object C139KoulingParser {
 
-    // 只捕获口令本体，前后由复制产生的标题、说明、表情或标点都会被 find 自动跳过。
     private val commandRegex = Regex("""/\*([\p{L}\p{N}_-]{1,64}):/""")
+    private val bareChineseRegex = Regex("""^[\u4e00-\u9fff]{9}$""")
     private val explicitPasswordRegex =
         Regex("""(?:提取码|访问码|密码)\s*[：:]\s*([A-Za-z0-9]{4,8})""", RegexOption.IGNORE_CASE)
 
     fun parse(text: String): C139Kouling? {
-        val code = commandRegex.find(text)?.groupValues?.getOrNull(1) ?: return null
         val password = explicitPasswordRegex.find(text)?.groupValues?.getOrNull(1).orEmpty()
-        val codeType = if (code.all { it in '\u4e00'..'\u9fff' }) 2 else 1
-        return C139Kouling(code = code, codeType = codeType, password = password)
+        val wrapped = commandRegex.find(text)?.groupValues?.getOrNull(1)?.trim()
+        if (!wrapped.isNullOrBlank()) {
+            val codeType = if (wrapped.all { it in '\u4e00'..'\u9fff' }) 2 else 1
+            return C139Kouling(code = wrapped, codeType = codeType, password = password)
+        }
+        val trimmed = text.trim()
+        if (!trimmed.contains("夸克") && !trimmed.contains("迅雷") && !trimmed.contains("UC", ignoreCase = true) &&
+            bareChineseRegex.matches(trimmed)
+        ) {
+            return C139Kouling(code = trimmed, codeType = 2, password = password)
+        }
+        return null
     }
 }
 

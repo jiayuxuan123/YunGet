@@ -28,16 +28,21 @@ type ProviderProfile struct {
 var ManagedProviders = []ProviderProfile{
 	{Key: "xunlei", DisplayName: "迅雷网盘", DefaultSafeCap: 8, StrictThrottle: true},
 	{Key: "baidu", DisplayName: "百度网盘", DefaultSafeCap: 4, StrictThrottle: true},
+	{Key: "pikpak", DisplayName: "PikPak", DefaultSafeCap: 8, StrictThrottle: true},
+	{Key: "aliyun", DisplayName: "阿里云盘", DefaultSafeCap: 8, StrictThrottle: true},
+	{Key: "ctfile", DisplayName: "城通网盘", DefaultSafeCap: 8, StrictThrottle: true},
 	{Key: "uc", DisplayName: "UC 网盘", DefaultSafeCap: 16, StrictThrottle: true},
 	{Key: "pan115", DisplayName: "115 网盘", DefaultSafeCap: 16, StrictThrottle: true},
-	{Key: "quark", DisplayName: "夸克网盘", DefaultSafeCap: 64},
 	{Key: "pan123", DisplayName: "123 云盘", DefaultSafeCap: 32},
 	{Key: "c139", DisplayName: "139 移动云盘", DefaultSafeCap: 32},
 	{Key: "guangya", DisplayName: "光鸭云盘", DefaultSafeCap: 32},
 	{Key: "ilanzou", DisplayName: "蓝奏优享", DefaultSafeCap: 32},
 	{Key: "lanzou", DisplayName: "蓝奏云", DefaultSafeCap: 32},
 	{Key: "feijipan", DisplayName: "小飞机网盘", DefaultSafeCap: 32},
-	{Key: "ctfile", DisplayName: "城通网盘", DefaultSafeCap: 32},
+	{Key: "tianyi", DisplayName: "天翼云盘", DefaultSafeCap: 64},
+	{Key: "wopan", DisplayName: "联通沃盘", DefaultSafeCap: 64},
+	{Key: "weiyun", DisplayName: "腾讯微云", DefaultSafeCap: 64},
+	{Key: "quark", DisplayName: "夸克网盘", DefaultSafeCap: 128},
 }
 
 var profileByKey = func() map[string]ProviderProfile {
@@ -97,6 +102,13 @@ func EffectiveConnections(
 		}
 	}
 
+	// 115 直链 URL 的 c=<N> 参数标明 CDN 允许的最大并发连接数，超出直接 403
+	if source == "pan115" {
+		if urlCap := Pan115URLConnectionLimit(rawURL); urlCap > 0 && urlCap < resolved {
+			resolved = urlCap
+		}
+	}
+
 	if p, ok := profileByKey[source]; ok && p.StrictThrottle && failures > 0 {
 		shift := clamp(failures, 0, 3)
 		resolved = resolved >> shift
@@ -105,6 +117,23 @@ func EffectiveConnections(
 		}
 	}
 	return resolved
+}
+
+// Pan115URLConnectionLimit 解析 115 直链 URL 中 c=<N> 连接上限（c<=0 或缺失返回 0）。
+func Pan115URLConnectionLimit(rawURL string) int {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return 0
+	}
+	raw := strings.TrimSpace(u.Query().Get("c"))
+	if raw == "" {
+		return 0
+	}
+	var n int
+	if _, err := fmt.Sscanf(raw, "%d", &n); err == nil && n > 0 {
+		return n
+	}
+	return 0
 }
 
 func SourceKey(platform, rawURL, sourceLabel string) string {
@@ -139,6 +168,16 @@ func SourceKey(platform, rawURL, sourceLabel string) string {
 			return "feijipan"
 		case strings.HasPrefix(label, "城通"):
 			return "ctfile"
+		case strings.HasPrefix(strings.ToLower(label), "pikpak"):
+			return "pikpak"
+		case strings.HasPrefix(label, "阿里"):
+			return "aliyun"
+		case strings.HasPrefix(label, "天翼"):
+			return "tianyi"
+		case strings.HasPrefix(label, "联通") || strings.HasPrefix(label, "沃盘"):
+			return "wopan"
+		case strings.HasPrefix(label, "微云") || strings.HasPrefix(label, "腾讯微云"):
+			return "weiyun"
 		}
 	}
 	u, err := url.Parse(strings.TrimSpace(rawURL))
@@ -154,10 +193,22 @@ func SourceKey(platform, rawURL, sourceLabel string) string {
 		return "uc"
 	case under("xunlei.com") || under("sandai.net"):
 		return "xunlei"
-	case under("baidu.com") || under("baidupcs.com"):
+	case under("baidu.com") || under("baidupcs.com") || under("baidubce.com"):
 		return "baidu"
 	case under("115.com") || under("115cdn.com"):
 		return "pan115"
+	case under("mypikpak.com") || under("mypikpak.net") || under("pikpakdrive.com"):
+		return "pikpak"
+	case under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net"):
+		return "aliyun"
+	case under("189.cn") || under("cloud.189.cn"):
+		return "tianyi"
+	case under("wo.cn") || under("wocloud.cn"):
+		return "wopan"
+	case under("weiyun.com") || under("ftn.qq.com"):
+		return "weiyun"
+	case under("ctfile.com") || under("ctfile.net") || under("545c.com") || under("400gb.com") || under("pipipan.com"):
+		return "ctfile"
 	case under("123pan.com") || under("123pan.cn") || under("123684.com") || under("123865.com"):
 		return "pan123"
 	case under("139.com") || under("mcloud.139.com") || under("yun.139.com"):

@@ -266,8 +266,12 @@ class Pan123Api(
         val data = json.optJSONObject("data") ?: return@withContext null
         val downloadUrl = data.optString("DownloadURL")
         if (downloadUrl.isBlank()) return@withContext null
-        // download-v2 包装 URL → Base64 解码 params 得真实 CDN 文件 URL（文档 §5.3.1）
-        val decoded = decodeDownloadUrl(downloadUrl) ?: downloadUrl
+        val decoded = decodeDownloadUrl(downloadUrl) ?: run {
+            if (downloadUrl.contains("download-v2", ignoreCase = true)) {
+                throw IllegalStateException("123 云盘下载地址解码失败，请重试")
+            }
+            downloadUrl
+        }
         // 同样循环跟随可能存在的 redirect_url（auto_redirect=0）
         val realUrl = followRedirectUrl(decoded)
         DownloadLink(
@@ -339,7 +343,12 @@ class Pan123Api(
         // ★ 个人盘同样存在 download-v2?params=<base64> 包装（Web 平台头触发，Web 中转页不是可下载直链）：
         //   统一过 decodeDownloadUrl——能解码就给真实 CDN 直链；直链形态 decode 返回 null 回退 raw。
         //   绝不能用 startsWith("http") 短路：中转页 URL 同样以 http 开头，无法区分。
-        val decoded = decodeDownloadUrl(raw) ?: raw
+        val decoded = decodeDownloadUrl(raw) ?: run {
+            if (raw.contains("download-v2", ignoreCase = true)) {
+                throw IllegalStateException("123 云盘下载地址解码失败，请重试")
+            }
+            raw
+        }
         // ★ 解码直链带 auto_redirect=0 时，CDN 返回 JSON（data.redirect_url）而非直接文件：
         //   取链阶段循环跟随 redirect_url，交给下载引擎的必须是最终可下载地址。
         val url = followRedirectUrl(decoded)
@@ -826,7 +835,7 @@ class Pan123Api(
         return url
     }
 
-    /** 探测单跳：响应为小 JSON 且含 data.redirect_url 时返回新地址，否则 null（当前 URL 即最终可下载地址） */
+    /** 探测单跳：响应为小 JSON 且含 data.redirect_url 时返回新地址，否则 null（兼容 chunked 无 Content-Length） */
     private fun probeJsonRedirect(url: String): String? = runCatching {
         val request = Request.Builder()
             .url(url)
@@ -836,15 +845,25 @@ class Pan123Api(
             .build()
         client.newCall(request).execute().use { response ->
             val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
-            if (len >= 0 && len <= 8192) {
-                val body = response.body?.string() ?: return@use null
-                if (body.trimStart().startsWith("{")) {
-                    runCatching {
-                        JSONObject(body).optJSONObject("data")
-                            ?.optString("redirect_url")
-                            ?.takeIf { it.isNotBlank() }
-                    }.getOrNull()
-                } else null
+            val ct = response.header("Content-Type").orEmpty().lowercase()
+            // 明确是大于 8KB 的文件流直接跳过；chunked(len == -1) 仅在可能为 JSON/文本时流式预读最多 8KB
+            if (len > 8192L) return@use null
+            if (len < 0L && ct.isNotBlank() && !ct.contains("json") && !ct.contains("text")) return@use null
+            val source = response.body?.byteStream() ?: return@use null
+            val buf = ByteArray(8192)
+            var total = 0
+            while (total < buf.size) {
+                val n = source.read(buf, total, buf.size - total)
+                if (n <= 0) break
+                total += n
+            }
+            val body = String(buf, 0, total, Charsets.UTF_8)
+            if (body.trimStart().startsWith("{")) {
+                runCatching {
+                    JSONObject(body).optJSONObject("data")
+                        ?.optString("redirect_url")
+                        ?.takeIf { it.isNotBlank() }
+                }.getOrNull()
             } else null
         }
     }.getOrNull()
@@ -853,6 +872,9 @@ class Pan123Api(
     private fun checkOk(json: JSONObject, fallback: String) {
         val code = json.optInt("code", -1)
         if (code == 0) return
+        if (code == 20101 || code == 401) {
+            throw IllegalStateException("123 云盘登录已过期，请重新登录（code=$code）")
+        }
         val msg = json.optString("message").ifBlank { fallback }
         throw IllegalStateException("$msg（code=$code）")
     }

@@ -107,10 +107,8 @@ class Pan115AccountRepository(
      */
     suspend fun logout() {
         runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            WebCookieCleaner.clearDomains(listOf("115.com", "my.115.com", "webapi.115.com", "passportapi.115.com", "115cdn.com"), clearStorage = true)
         }
-        runCatching { WebStorage.getInstance().deleteAllData() }
         dao.clear()
     }
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.cookie }

@@ -17,34 +17,19 @@ object BaiduConstants {
 
 
 
-    /** 百度客户端 UA（filemanager、locatedownload 等老接口使用） */
-
+    /** 百度客户端 UA（与 APP_VERSION 13.15.4 对齐，用于 locatedownload 与下载请求） */
     const val UA_NETDISK =
-        "netdisk;12.24.6;piano;android-android;16;JSbridge4.4.0;jointBridge;1.1.0"
-
-
-
-    /**
-
-     * 个人盘列表「App 通道」的 UA：版本号必须与 [APP_VERSION] 一致。
-
-     *
-
-     * 百度会交叉校验 UA 里的版本与 query 的 version——两边对不上就按「不是同一个客户端」拒绝，
-
-     * 所以这两个值只能成对修改。
-
-     */
-
-    const val UA_APP =
-
         "netdisk;13.15.4;piano;android-android;16;JSbridge4.4.0;jointBridge;1.1.0;"
 
+    /** 个人盘列表「App 通道」的 UA：版本号必须与 [APP_VERSION] 一致。 */
+    const val UA_APP = UA_NETDISK
 
-
-    /** 个人盘列表「App 通道」的协议版本（api/list 的 version 参数） */
-
+    /** 个人盘列表「App 通道」的协议版本（api/list 与 locatedownload 的 version 参数） */
     const val APP_VERSION = "13.15.4"
+
+    const val SAPI_UA = "tpl:netdisk;android_sapi_v9.0.0.0.3"
+    const val SAPI_SIGN_KEY = "0c2d71b9d3aee3947c59a7480df05e85"
+    const val DOWNLOAD_REFERER = "https://pan.baidu.com/"
 
 
 

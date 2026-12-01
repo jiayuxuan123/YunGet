@@ -146,16 +146,21 @@ internal object Pan115Crypto {
         }
     }
 
-    /** RSA 分块「加密」：PKCS#1 v1.5 填充后按公钥指数做 modPow（参考实现的 rsaEncrypt） */
+    /** RSA 分块「加密」：PKCS#1 v1.5 Type 2 随机非零填充后按公钥指数做 modPow */
     private fun rsaEncrypt(input: ByteArray): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         var offset = 0
         while (offset < input.size) {
             val size = minOf(RSA_ENCODE_BLOCK, input.size - offset)
-            val block = ByteArray(RSA_BLOCK) { 0xff.toByte() }
+            val block = ByteArray(RSA_BLOCK)
             block[0] = 0
             block[1] = 2
             val separator = RSA_BLOCK - size - 1
+            for (i in 2 until separator) {
+                var b = 0
+                while (b == 0) b = random.nextInt(256)
+                block[i] = b.toByte()
+            }
             block[separator] = 0
             System.arraycopy(input, offset, block, separator + 1, size)
             out.write(toFixedLength(BigInteger(1, block).modPow(EXPONENT, MODULUS)))
@@ -164,15 +169,17 @@ internal object Pan115Crypto {
         return out.toByteArray()
     }
 
-    /** RSA 分块「解密」：服务端用私钥加密，这里用公钥指数还原（参考实现的 rsaDecrypt） */
+    /** RSA 分块「解密」：服务端用私钥加密，这里用公钥指数还原 */
     private fun rsaDecrypt(input: ByteArray): ByteArray {
+        check(input.isNotEmpty() && input.size % RSA_BLOCK == 0) { "115 下载响应 RSA 块长度无效" }
         val out = java.io.ByteArrayOutputStream()
         var offset = 0
         while (offset < input.size) {
-            val size = minOf(RSA_BLOCK, input.size - offset)
-            val block = input.copyOfRange(offset, offset + size)
+            val block = input.copyOfRange(offset, offset + RSA_BLOCK)
             val plain = toFixedLength(BigInteger(1, block).modPow(EXPONENT, MODULUS))
-            // PKCS#1 v1.5：0x00 0x02 <填充> 0x00 <数据>，从第 2 字节起找第一个 0x00
+            check(plain[0] == 0.toByte() && (plain[1] == 1.toByte() || plain[1] == 2.toByte())) {
+                "115 下载响应 RSA 填充头无效"
+            }
             var start = -1
             for (i in 2 until plain.size) {
                 if (plain[i] == 0.toByte()) {
@@ -180,9 +187,9 @@ internal object Pan115Crypto {
                     break
                 }
             }
-            check(start in 1 until plain.size) { "115 下载响应缺少 RSA 分隔符" }
+            check(start in 11 until plain.size) { "115 下载响应缺少 RSA 分隔符" }
             out.write(plain, start, plain.size - start)
-            offset += size
+            offset += RSA_BLOCK
         }
         return out.toByteArray()
     }

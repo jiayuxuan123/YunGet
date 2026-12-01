@@ -149,26 +149,31 @@ class GuangYaAccountRepository(
         entity
     }
 
-    /** 取有效 access token：临近或已过期时用 refresh_token 续期并落库（参考实现会刷新后重试）。 */
+    private val refreshLock = kotlinx.coroutines.sync.Mutex()
+
+    /** 取有效 access token：加互斥锁防并发重复刷新导致 refresh_token 失效。 */
     suspend fun ensureAccessToken(): String? {
-        val acc = dao.getAccount() ?: return null
-        cachedDeviceId = acc.deviceId
-        val now = System.currentTimeMillis()
-        // 仍在有效期内（留 60s 缓冲）直接用
-        if (acc.accessToken.isNotBlank() && accessExpiresAt > now + 60_000L) return acc.accessToken
-        // 无 refresh_token 时只能退回现有 access（冷启动未记录到期时间时它可能仍有效）
-        if (acc.refreshToken.isBlank()) return acc.accessToken.takeIf { it.isNotBlank() }
-        val refreshed = api.refreshToken(acc.refreshToken, deviceOf(acc))
-            ?: return acc.accessToken.takeIf { it.isNotBlank() }
-        accessExpiresAt = expiryOf(refreshed)
-        dao.upsert(
-            acc.copy(
-                accessToken = refreshed.accessToken,
-                refreshToken = refreshed.refreshToken.ifBlank { acc.refreshToken },
-                updatedAt = now
+        refreshLock.lock()
+        return try {
+            val acc = dao.getAccount() ?: return null
+            cachedDeviceId = acc.deviceId
+            val now = System.currentTimeMillis()
+            if (acc.accessToken.isNotBlank() && accessExpiresAt > now + 60_000L) return acc.accessToken
+            if (acc.refreshToken.isBlank()) return acc.accessToken.takeIf { it.isNotBlank() }
+            val refreshed = api.refreshToken(acc.refreshToken, deviceOf(acc))
+                ?: return acc.accessToken.takeIf { it.isNotBlank() }
+            accessExpiresAt = expiryOf(refreshed)
+            dao.upsert(
+                acc.copy(
+                    accessToken = refreshed.accessToken,
+                    refreshToken = refreshed.refreshToken.ifBlank { acc.refreshToken },
+                    updatedAt = now
+                )
             )
-        )
-        return refreshed.accessToken
+            refreshed.accessToken
+        } finally {
+            refreshLock.unlock()
+        }
     }
 
     suspend fun logout() {

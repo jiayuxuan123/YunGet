@@ -207,7 +207,7 @@ class NativeCommunityClient(
     val appVersion: String by lazy {
         runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
-        }.getOrDefault("2.7.54").ifBlank { "2.7.54" }
+        }.getOrDefault("2.7.55").ifBlank { "2.7.55" }
     }
 
     fun currentToken(): String? {

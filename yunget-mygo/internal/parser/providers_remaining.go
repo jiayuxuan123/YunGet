@@ -191,12 +191,17 @@ func Pan115Encode(payload string, key []byte) (string, error) {
 		}
 		chunk := plain[off:end]
 		block := make([]byte, 128)
-		for i := range block {
-			block[i] = 0xff
-		}
 		block[0] = 0x00
 		block[1] = 0x02
 		sep := 128 - len(chunk) - 1
+		// PKCS#1 v1.5 Type 2 非零随机填充
+		for i := 2; i < sep; i++ {
+			var b [1]byte
+			for b[0] == 0 {
+				_, _ = rand.Read(b[:])
+			}
+			block[i] = b[0]
+		}
 		block[sep] = 0x00
 		copy(block[sep+1:], chunk)
 		enc := new(big.Int).Exp(new(big.Int).SetBytes(block), pan115Exponent, pan115Modulus)
@@ -466,8 +471,12 @@ func (r *Resolver) resolveC139Share(ctx context.Context, parsed *ParsedLink) ([]
 		"https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/getOutLinkInfoV6",
 		strings.NewReader(enc))
 	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("User-Agent", uaMobileAndroid)
 	req.Header.Set("Referer", "https://yun.139.com/")
+	req.Header.Set("hcy-cool-flag", "1")
+	req.Header.Set("x-deviceinfo", "||3|12.27.0|||||chrome 150.0.0.0|360X444|zh-cn|||")
+	req.Header.Set("x-huawei-channelsrc", "10245500")
+	req.Header.Set("x-mm-source", "0002")
 	req.Header.Set("x-yun-svc-type", "1")
 	resp, err := r.Client.Do(req)
 	if err != nil {
@@ -818,6 +827,14 @@ func (r *Resolver) resolveFeijipanShare(ctx context.Context, parsed *ParsedLink)
 			FileName   string      `json:"fileName"`
 			FolderName string      `json:"folderName"`
 			FileSize   json.Number `json:"fileSize"`
+			FileList   []struct {
+				FileType   int         `json:"fileType"`
+				FileID     json.Number `json:"fileId"`
+				FolderID   json.Number `json:"folderId"`
+				FileName   string      `json:"fileName"`
+				FolderName string      `json:"folderName"`
+				FileSize   json.Number `json:"fileSize"`
+			} `json:"fileList"`
 		} `json:"list"`
 	}
 	if err := json.NewDecoder(io.LimitReader(respL.Body, 2<<20)).Decode(&lRes); err != nil {
@@ -830,16 +847,19 @@ func (r *Resolver) resolveFeijipanShare(ctx context.Context, parsed *ParsedLink)
 		return nil, "", fmt.Errorf("小飞机分享解析失败（code=%d）", lRes.Code)
 	}
 	items := make([]ResolvedItem, 0, len(lRes.List))
-	for _, row := range lRes.List {
-		isDir := row.FileType == 2
-		id := "f:" + row.FileID.String()
-		name := row.FileName
+	appendFP := func(fileType int, fidNum, dirNum json.Number, fileName, folderName string, sizeNum json.Number) {
+		isDir := fileType == 2
+		id := "f:" + fidNum.String()
+		name := fileName
 		var sz int64
 		if isDir {
-			id = "d:" + row.FolderID.String()
-			name = row.FolderName
-		} else if kb, err := strconv.ParseFloat(row.FileSize.String(), 64); err == nil {
+			id = "d:" + dirNum.String()
+			name = folderName
+		} else if kb, err := strconv.ParseFloat(sizeNum.String(), 64); err == nil {
 			sz = int64(kb * 1024)
+		}
+		if name == "" {
+			return
 		}
 		items = append(items, ResolvedItem{
 			ID:         id,
@@ -850,6 +870,15 @@ func (r *Resolver) resolveFeijipanShare(ctx context.Context, parsed *ParsedLink)
 			ShareID:    parsed.ShareID,
 			ShareToken: uRes.UUID + "|" + parsed.Password,
 		})
+	}
+	for _, row := range lRes.List {
+		if len(row.FileList) > 0 {
+			for _, sub := range row.FileList {
+				appendFP(sub.FileType, sub.FileID, sub.FolderID, sub.FileName, sub.FolderName, sub.FileSize)
+			}
+		} else {
+			appendFP(row.FileType, row.FileID, row.FolderID, row.FileName, row.FolderName, row.FileSize)
+		}
 	}
 	return items, fmt.Sprintf("小飞机网盘解析成功，共 %d 项", len(items)), nil
 }
@@ -958,23 +987,46 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 		}
 		ifHTML, _, _, _, err := r.httpGetText(ctx, iframeURL, hdrs, true)
 		if err == nil {
-			ajaxPath := ""
-			if am := reLanzouAjax.FindStringSubmatch(ifHTML); len(am) > 1 {
-				ajaxPath = am[1]
+			var ajaxURL string
+			form := url.Values{}
+			// 2026-10 OpenList 改版：/fn? 内页携带 domain1 + wp_sign + ajaxdata
+			reFnDomain := regexp.MustCompile(`var\s+domain[12]\s*=\s*'([^']*(?:ajaxfile|ajaxm)\.php\?file=\d+[^']*)'`)
+			reFnSign := regexp.MustCompile(`var\s+wp_sign\s*=\s*'([^']*)'`)
+			reFnData := regexp.MustCompile(`var\s+ajaxdata\s*=\s*'([^']*)'`)
+			if dm := reFnDomain.FindStringSubmatch(ifHTML); len(dm) > 1 {
+				sm := reFnSign.FindStringSubmatch(ifHTML)
+				am := reFnData.FindStringSubmatch(ifHTML)
+				if len(sm) > 1 && len(am) > 1 {
+					ajaxURL = dm[1]
+					form.Set("action", "downprocess")
+					form.Set("websignkey", am[1])
+					form.Set("signs", am[1])
+					form.Set("sign", sm[1])
+					form.Set("websign", "2")
+					form.Set("kd", "1")
+					form.Set("ves", "1")
+				}
 			}
-			sign := ""
-			if sm := reLanzouSign.FindStringSubmatch(ifHTML); len(sm) > 1 {
-				sign = sm[1]
+			if ajaxURL == "" {
+				ajaxPath := ""
+				if am := reLanzouAjax.FindStringSubmatch(ifHTML); len(am) > 1 {
+					ajaxPath = am[1]
+				}
+				sign := ""
+				if sm := reLanzouSign.FindStringSubmatch(ifHTML); len(sm) > 1 {
+					sign = sm[1]
+				}
+				if ajaxPath != "" && sign != "" {
+					ajaxURL = origin + "/" + strings.TrimPrefix(ajaxPath, "/")
+					form.Set("action", "downprocess")
+					form.Set("signs", "?ctdf")
+					form.Set("sign", sign)
+					form.Set("websign", "")
+					form.Set("websignkey", "")
+					form.Set("ves", "1")
+				}
 			}
-			if ajaxPath != "" && sign != "" {
-				ajaxURL := origin + "/" + strings.TrimPrefix(ajaxPath, "/")
-				form := url.Values{}
-				form.Set("action", "downprocess")
-				form.Set("signs", "?ctdf")
-				form.Set("sign", sign)
-				form.Set("websign", "")
-				form.Set("websignkey", "")
-				form.Set("ves", "1")
+			if ajaxURL != "" {
 				reqP, _ := http.NewRequestWithContext(ctx, http.MethodPost, ajaxURL, strings.NewReader(form.Encode()))
 				reqP.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				reqP.Header.Set("User-Agent", uaChromeDesktop)
@@ -1068,53 +1120,60 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 		if dir == "" {
 			dir = "/"
 		}
-		u := "https://pan.baidu.com/api/list?order=time&desc=1&showempty=0&web=1&page=1&num=100&dir=" + url.QueryEscape(dir)
-		if kw != "" {
-			u = "https://pan.baidu.com/rest/2.0/xpan/file?method=search&recursion=1&key=" + url.QueryEscape(kw) + "&page=1&num=100"
-		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		req.Header.Set("Cookie", cookie)
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		req.Header.Set("Referer", "https://pan.baidu.com/disk/main")
-		resp, err := r.Client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		var br struct {
-			Errno int `json:"errno"`
-			List  []struct {
-				FsID           json.Number `json:"fs_id"`
-				ServerFilename string      `json:"server_filename"`
-				Size           int64       `json:"size"`
-				IsDir          json.Number `json:"isdir"`
-				Path           string      `json:"path"`
-			} `json:"list"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&br); err != nil {
-			return nil, err
-		}
-		if br.Errno != 0 {
-			return nil, fmt.Errorf("百度目录加载失败（errno=%d %s）", br.Errno, BaiduErrnoHint(br.Errno))
-		}
-		items := make([]ResolvedItem, 0, len(br.List))
-		for _, f := range br.List {
-			items = append(items, ResolvedItem{
-				ID:       f.FsID.String(),
-				Name:     f.ServerFilename,
-				Size:     f.Size,
-				IsDir:    f.IsDir.String() == "1",
-				Path:     f.Path,
-				Platform: "baidu",
-				ParentID: dir,
-			})
+		var items []ResolvedItem
+		for page := 1; page <= 20; page++ {
+			u := fmt.Sprintf("https://pan.baidu.com/api/list?channel=chunlei&clienttype=0&app_id=250528&order=time&desc=1&showempty=0&web=1&page=%d&num=100&dir=%s",
+				page, url.QueryEscape(dir))
+			if kw != "" {
+				u = fmt.Sprintf("https://pan.baidu.com/rest/2.0/xpan/file?method=search&recursion=1&key=%s&page=%d&num=100", url.QueryEscape(kw), page)
+			}
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+			req.Header.Set("Cookie", cookie)
+			req.Header.Set("User-Agent", uaChromeDesktop)
+			req.Header.Set("Referer", "https://pan.baidu.com/disk/main")
+			resp, err := r.Client.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			var br struct {
+				Errno int `json:"errno"`
+				List  []struct {
+					FsID           json.Number `json:"fs_id"`
+					ServerFilename string      `json:"server_filename"`
+					Size           int64       `json:"size"`
+					IsDir          json.Number `json:"isdir"`
+					Path           string      `json:"path"`
+				} `json:"list"`
+			}
+			err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&br)
+			resp.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			if br.Errno != 0 {
+				return nil, fmt.Errorf("百度目录加载失败（errno=%d %s）", br.Errno, BaiduErrnoHint(br.Errno))
+			}
+			for _, f := range br.List {
+				items = append(items, ResolvedItem{
+					ID:       f.FsID.String(),
+					Name:     f.ServerFilename,
+					Size:     f.Size,
+					IsDir:    f.IsDir.String() == "1",
+					Path:     f.Path,
+					Platform: "baidu",
+					ParentID: dir,
+				})
+			}
+			if len(br.List) < 100 || kw != "" {
+				break
+			}
 		}
 		return items, nil
 
 	case "uc":
-		return r.searchUCDrive(ctx, cookie, kw)
+		return r.searchUCDrive(ctx, cookie, parentID, kw)
 	case "pan123":
-		return r.searchPan123Drive(ctx, cookie, kw)
+		return r.searchPan123Drive(ctx, cookie, parentID, kw)
 
 	case "pan115":
 		cid := parentID
@@ -1169,20 +1228,13 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 		}
 		bodyMap := map[string]any{
 			"parentFileId": pdir,
-			"pageInfo":     map[string]any{"pageSize": 100, "pageCursor": ""},
+			"pageInfo":     map[string]any{"pageSize": 100, "pageCursor": nil},
 			"orderBy":      "updated_at",
 			"orderDirection": "DESC",
 		}
 		bodyBytes, _ := json.Marshal(bodyMap)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/file/list", bytes.NewReader(bodyBytes))
-		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-		req.Header.Set("Authorization", cookie)
-		req.Header.Set("mcloud-sign", c139SignHeader(string(bodyBytes)))
-		req.Header.Set("mcloud-version", "7.17.9")
-		req.Header.Set("mcloud-client", "10701")
-		req.Header.Set("mcloud-channel", "1000101")
-		req.Header.Set("x-yun-module-type", "100")
-		req.Header.Set("User-Agent", uaChromeDesktop)
+		applyC139CloudHeaders(req, string(bodyBytes), cookie)
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return nil, err
@@ -1216,53 +1268,62 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 		return items, nil
 
 	case "xunlei":
-		devID := "78a70629a2b17d0b4302317ffa94807a"
-		capTok := r.initXunleiCaptcha(ctx, devID, "GET:/drive/v1/files")
-		u := "https://api-pan.xunlei.com/drive/v1/files?limit=100&parent_id=" + url.QueryEscape(parentID)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		req.Header.Set("X-Client-Id", "Xp6vsxz_7IYVw2BB")
-		req.Header.Set("X-Device-Id", devID)
-		if capTok != "" {
-			req.Header.Set("X-Captcha-Token", capTok)
+		xc := parseXunleiCred(cookie)
+		capTok := xc.CaptchaToken
+		if capTok == "" {
+			capTok = r.initXunleiCaptchaForCred(ctx, xc, "GET:/drive/v1/files")
 		}
-		if strings.HasPrefix(strings.ToLower(cookie), "bearer ") {
-			req.Header.Set("Authorization", cookie)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cookie))
-		}
-		resp, err := r.Client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		var xr struct {
-			Files []struct {
-				ID   string      `json:"id"`
-				Name string      `json:"name"`
-				Size json.Number `json:"size"`
-				Kind string      `json:"kind"`
-			} `json:"files"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&xr); err != nil {
-			return nil, err
-		}
-		items := make([]ResolvedItem, 0, len(xr.Files))
-		for _, f := range xr.Files {
-			if kw != "" && !strings.Contains(strings.ToLower(f.Name), strings.ToLower(kw)) {
-				continue
+		var items []ResolvedItem
+		pageTok := ""
+		filters := url.QueryEscape(`{"trashed":{"eq":false}}`)
+		for page := 0; page < 30; page++ {
+			u := "https://api-pan.xunlei.com/drive/v1/files?limit=100&parent_id=" + url.QueryEscape(parentID) +
+				"&filters=" + filters + "&page_token=" + url.QueryEscape(pageTok)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+			applyXunleiHeaders(req, xc, capTok)
+			resp, err := r.Client.Do(req)
+			if err != nil {
+				return nil, err
 			}
-			sz, _ := f.Size.Int64()
-			items = append(items, ResolvedItem{ID: f.ID, Name: f.Name, Size: sz, IsDir: f.Kind == "drive#folder", Platform: "xunlei", ParentID: parentID})
+			var xr struct {
+				NextPageToken string `json:"next_page_token"`
+				Files         []struct {
+					ID   string      `json:"id"`
+					Name string      `json:"name"`
+					Size json.Number `json:"size"`
+					Kind string      `json:"kind"`
+				} `json:"files"`
+			}
+			err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&xr)
+			resp.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range xr.Files {
+				if kw != "" && !strings.Contains(strings.ToLower(f.Name), strings.ToLower(kw)) {
+					continue
+				}
+				sz, _ := f.Size.Int64()
+				items = append(items, ResolvedItem{ID: f.ID, Name: f.Name, Size: sz, IsDir: f.Kind == "drive#folder", Platform: "xunlei", ParentID: parentID})
+			}
+			if xr.NextPageToken == "" || xr.NextPageToken == pageTok {
+				break
+			}
+			pageTok = xr.NextPageToken
 		}
 		return items, nil
 
 	case "guangya":
-		body, _ := json.Marshal(map[string]any{"parentId": parentID, "pageSize": 100, "orderBy": 0, "sortType": 0})
+		tok := strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer ")
+		body, _ := json.Marshal(map[string]any{"parentId": parentID, "page": 0, "pageSize": 100, "orderBy": 0, "sortType": 0})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.guangyapan.com/userres/v1/file/get_file_list", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer "))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Origin", "https://www.guangyapan.com")
+		req.Header.Set("Referer", "https://www.guangyapan.com/")
+		req.Header.Set("dt", "4")
+		req.Header.Set("did", md5Hex("yunget-guangya:"+tok))
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return nil, err
@@ -1271,10 +1332,11 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 		var gr struct {
 			Data struct {
 				List []struct {
-					FileID string      `json:"fileId"`
-					Name   string      `json:"name"`
-					Size   json.Number `json:"size"`
-					Type   string      `json:"type"`
+					FileID  string      `json:"fileId"`
+					Name    string      `json:"name"`
+					Size    json.Number `json:"size"`
+					Type    string      `json:"type"`
+					ResType json.Number `json:"resType"`
 				} `json:"list"`
 			} `json:"data"`
 		}
@@ -1287,7 +1349,7 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 				continue
 			}
 			sz, _ := f.Size.Int64()
-			items = append(items, ResolvedItem{ID: f.FileID, Name: f.Name, Size: sz, IsDir: f.Type == "folder", Platform: "guangya", ParentID: parentID})
+			items = append(items, ResolvedItem{ID: f.FileID, Name: f.Name, Size: sz, IsDir: f.Type == "folder" || f.ResType.String() == "2", Platform: "guangya", ParentID: parentID})
 		}
 		return items, nil
 
@@ -1309,64 +1371,31 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 		return r.resolveQuarkOrUCDownload(ctx, item.Platform, cookie, item)
 
 	case "baidu":
-		if item.Path == "" {
-			return "", nil, fmt.Errorf("百度文件缺少路径，请先转存到个人网盘后再下载")
-		}
-		u := fmt.Sprintf("https://d.pcs.baidu.com/rest/2.0/pcs/file?method=locatedownload&app_id=250528&clienttype=17&ver=4.0&ant=1&check_blue=1&es=1&esl=1&apn_id=1_-1&freeisp=0&queryfree=0&use=1&dtype=1&eck=1&ehps=1&err_ver=1.0&network_type=WIFI&channel=0&path=%s&time=%d&rand=5ed606e9da222cde0474cdf70eda884b&devuid=0F1E9FC2E084472DA5A61C4CF4C759AF&cuid=0F1E9FC2E084472DA5A61C4CF4C759AF&deviceid=348642637967375013&psign=860a071f77c860e8cea06e4e54c518f3&version=2.2.111.34&version_app=12.24.6&vip=0",
-			url.QueryEscape(item.Path), time.Now().Unix())
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader("0"))
-		req.Header.Set("Cookie", cookie)
-		req.Header.Set("User-Agent", "netdisk;P2SP;3.0.10.22")
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := r.Client.Do(req)
-		if err != nil {
-			return "", nil, err
-		}
-		defer resp.Body.Close()
-		var br struct {
-			Errno int `json:"errno"`
-			URLs  []struct {
-				URL     string `json:"url"`
-				Encrypt int    `json:"encrypt"`
-			} `json:"urls"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&br); err != nil {
-			return "", nil, err
-		}
-		if br.Errno != 0 {
-			return "", nil, fmt.Errorf("百度取链失败（errno=%d %s）", br.Errno, BaiduErrnoHint(br.Errno))
-		}
-		var best string
-		for _, c := range br.URLs {
-			if c.Encrypt == 0 && strings.HasPrefix(c.URL, "https://") {
-				best = c.URL
-				break
-			}
-		}
-		if best == "" && len(br.URLs) > 0 {
-			best = br.URLs[0].URL
-		}
-		if best == "" {
-			return "", nil, fmt.Errorf("百度未返回有效直链")
-		}
-		return best, map[string]string{"User-Agent": "netdisk;P2SP;3.0.10.22", "Cookie": cookie}, nil
+		return r.resolveBaiduDynamicDownload(ctx, cookie, item)
+
+	case "pan123":
+		return r.resolvePan123Download(ctx, cookie, item)
 
 	case "pan115":
-		if item.FIDToken == "" {
-			return "", nil, fmt.Errorf("115 文件缺少 pickcode")
+		var dl, cdnCookie string
+		var err error
+		if item.ShareID != "" && item.FIDToken == "" {
+			dl, cdnCookie, err = r.getPan115ShareDownloadURL(ctx, item.ShareID, item.ShareToken, item.ID, cookie)
+		} else if item.FIDToken != "" {
+			dl, cdnCookie, err = r.getPan115AppDownloadURL(ctx, item.FIDToken, cookie)
+		} else {
+			return "", nil, fmt.Errorf("115 文件缺少 pickcode 或分享信息")
 		}
-		dl, cdnCookie, err := r.getPan115AppDownloadURL(ctx, item.FIDToken, cookie)
 		if err != nil {
 			return "", nil, err
 		}
+		// 严禁把账号敏感 UID/CID/SEID Cookie 透传给第三方存储 CDN，仅附带下载响应的 CDN Cookie
 		hdrs := map[string]string{
 			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 115Browser/36.0.1",
 			"Referer":    "https://115.com/",
 		}
 		if cdnCookie != "" {
 			hdrs["Cookie"] = cdnCookie
-		} else if cookie != "" {
-			hdrs["Cookie"] = cookie
 		}
 		return dl, hdrs, nil
 
@@ -1464,10 +1493,7 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 		bodyMap := map[string]any{"fileId": item.ID}
 		raw, _ := json.Marshal(bodyMap)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/file/getDownloadUrl", bytes.NewReader(raw))
-		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-		req.Header.Set("Authorization", cookie)
-		req.Header.Set("mcloud-sign", c139SignHeader(string(raw)))
-		req.Header.Set("User-Agent", uaChromeDesktop)
+		applyC139CloudHeaders(req, string(raw), cookie)
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return "", nil, err
@@ -1484,21 +1510,51 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 		return cr.Data.URL, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://yun.139.com/"}, nil
 
 	case "xunlei":
-		devID := "78a70629a2b17d0b4302317ffa94807a"
-		capTok := r.initXunleiCaptcha(ctx, devID, "GET:/drive/v1/files/"+item.ID)
-		u := fmt.Sprintf("https://api-pan.xunlei.com/drive/v1/files/%s?_magic=2021&usage=PLAY", url.PathEscape(item.ID))
+		xc := parseXunleiCred(cookie)
+		fileID := item.ID
+		// 分享文件先自动转存到个人网盘再取直链
+		if item.ShareID != "" && item.ShareToken != "" {
+			restCap := xc.CaptchaToken
+			if restCap == "" {
+				restCap = r.initXunleiCaptchaForCred(ctx, xc, "POST:/drive/v1/share/restore")
+			}
+			restBody, _ := json.Marshal(map[string]any{
+				"share_id":          item.ShareID,
+				"pass_code_token":   item.ShareToken,
+				"parent_id":         "",
+				"ancestor_ids":      []string{},
+				"file_ids":          []string{item.ID},
+				"specify_parent_id": false,
+			})
+			rReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api-pan.xunlei.com/drive/v1/share/restore", bytes.NewReader(restBody))
+			rReq.Header.Set("Content-Type", "application/json")
+			applyXunleiHeaders(rReq, xc, restCap)
+			if rResp, rerr := r.Client.Do(rReq); rerr == nil {
+				var rr struct {
+					FileID string `json:"file_id"`
+					Params struct {
+						TraceFileIDs string `json:"trace_file_ids"`
+					} `json:"params"`
+				}
+				_ = json.NewDecoder(io.LimitReader(rResp.Body, 1<<20)).Decode(&rr)
+				rResp.Body.Close()
+				if rr.Params.TraceFileIDs != "" {
+					var tm map[string]string
+					if json.Unmarshal([]byte(rr.Params.TraceFileIDs), &tm) == nil && tm[item.ID] != "" {
+						fileID = tm[item.ID]
+					}
+				} else if rr.FileID != "" {
+					fileID = rr.FileID
+				}
+			}
+		}
+		capTok := xc.CaptchaToken
+		if capTok == "" {
+			capTok = r.initXunleiCaptchaForCred(ctx, xc, "GET:/drive/v1/files/"+fileID)
+		}
+		u := fmt.Sprintf("https://api-pan.xunlei.com/drive/v1/files/%s?_magic=2021&usage=PLAY", url.PathEscape(fileID))
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		req.Header.Set("X-Client-Id", "Xp6vsxz_7IYVw2BB")
-		req.Header.Set("X-Device-Id", devID)
-		if capTok != "" {
-			req.Header.Set("X-Captcha-Token", capTok)
-		}
-		if strings.HasPrefix(strings.ToLower(cookie), "bearer ") {
-			req.Header.Set("Authorization", cookie)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cookie))
-		}
+		applyXunleiHeaders(req, xc, capTok)
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return "", nil, err
@@ -1520,7 +1576,7 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 		if dl == "" {
 			return "", nil, fmt.Errorf("迅雷未返回文件直链")
 		}
-		return dl, map[string]string{"User-Agent": uaChromeDesktop}, nil
+		return dl, map[string]string{"User-Agent": xunleiAppUA}, nil
 	case "aliyun", "tianyi", "pikpak", "weiyun", "wopan", "ctfile":
 		return r.resolveExternalDriveDownload(ctx, cookie, item)
 	}

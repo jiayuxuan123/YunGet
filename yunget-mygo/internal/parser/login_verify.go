@@ -56,8 +56,8 @@ func HasPlausibleLoginCookies(platformKey, cookieHeader string) bool {
 		// 1:1 对齐原版 Pan115Constants.isValidCookie：必须同时具备 UID、CID、SEID
 		return has("UID", 4) && has("CID", 8) && has("SEID", 8)
 	case "c139":
-		// 1:1 对齐原版 C139Constants.isValidCookie：authorization 或 (Os_SSo_Sid + RMKEY)
-		return has("authorization", 12) || (has("Os_SSo_Sid", 8) && has("RMKEY", 4))
+		return has("authorization", 12) || (has("Os_SSo_Sid", 8) && has("RMKEY", 4)) ||
+			(has("auth_token", 8) && (has("ORCHES-I-ACCOUNT-ENCRYPT", 6) || has("Login_UserNumber", 6)))
 	case "lanzou":
 		// 蓝奏云登录态要求 phpdisk_info 非空（登录后的密文较长）
 		return has("phpdisk_info", 16)
@@ -74,17 +74,19 @@ func HasPlausibleLoginCookies(platformKey, cookieHeader string) bool {
 		at, rt, _ := parseAliyunSession(cookieHeader)
 		return len(at) >= 24 || len(rt) >= 24
 	case "pikpak":
-		at, _, _ := parseAliyunSession(cookieHeader)
-		return len(at) >= 24
+		at, rt, _ := parseAliyunSession(cookieHeader)
+		return len(at) >= 20 || len(rt) >= 20
 	case "tianyi":
-		return has("COOKIE_LOGIN_USER", 10) || has("SESSIONID", 10) || has("SKEY", 8) || has("SSON", 10)
+		return has("COOKIE_LOGIN_USER", 10) || has("LOGIN_USER", 10) || has("SESSIONID", 10) || has("SKEY", 8) || has("SSON", 10)
 	case "weiyun":
 		return has("wyctoken", 6) ||
+			has("weiyun_qq_openid", 6) || has("weiyun_wx_openid", 6) ||
+			(has("openid", 6) && has("access_token", 8)) ||
 			(has("p_skey", 8) && (has("uin", 4) || has("p_uin", 4))) ||
 			(has("skey", 6) && (has("uin", 4) || has("p_uin", 4)))
 	case "wopan":
-		woToken, woCookie := extractWopanCred(cookieHeader)
-		if len(woToken) >= 12 {
+		woToken, woRefresh, _, woCookie := parseWopanSession(cookieHeader)
+		if len(woToken) >= 12 || len(woRefresh) >= 12 {
 			return true
 		}
 		if woCookie != "" {
@@ -97,7 +99,7 @@ func HasPlausibleLoginCookies(platformKey, cookieHeader string) bool {
 		}
 		return false
 	case "ctfile":
-		return has("pubcookie", 12) || has("phpdisk_info", 12) || has("ct_session", 12)
+		return has("ctfile_session", 12) || has("pubcookie", 12) || has("phpdisk_info", 12) || has("ct_session", 12)
 	case "pan123":
 		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
 		return strings.Count(trimmed, ".") == 2 && len(trimmed) > 40
@@ -113,6 +115,9 @@ func HasPlausibleLoginCookies(platformKey, cookieHeader string) bool {
 		return len(at) >= 24
 	case "guangya", "ilanzou", "feijipan":
 		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") && len(trimmed) >= 20 {
+			return true
+		}
 		return len(trimmed) >= 20 && !strings.Contains(trimmed, ";") && !strings.Contains(trimmed, " ") && !strings.Contains(trimmed, "=")
 	default:
 		// GitHub 等非网页直接放行平台绝不靠任意游客 Cookie 自动放行
@@ -388,46 +393,33 @@ func (r *Resolver) VerifyLoginCookie(ctx context.Context, platformKey, cookieHea
 		return nick, true
 
 	case "wopan":
-		woToken, woCookie := extractWopanCred(cookieHeader)
-		if woToken == "" && woCookie == "" {
-			return "", false
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"header": map[string]any{"key": "QueryAllFiles", "resTime": time.Now().UnixMilli(), "reqSeq": time.Now().Unix() & 0x7fffffff, "channel": "wohome", "clientId": "1001000035", "version": "1.0.0", "token": woToken},
-			"body":   map[string]any{"parentDirectoryId": "0", "pageNum": 0, "pageSize": 1, "sortRule": 0},
-		})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://panservice.mail.wo.cn/wohome/dispatcher", bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		if woToken != "" {
-			req.Header.Set("accessToken", woToken)
-		}
-		if woCookie != "" {
-			req.Header.Set("Cookie", woCookie)
-		}
-		req.Header.Set("Origin", "https://pan.wo.cn")
-		req.Header.Set("Referer", "https://pan.wo.cn/")
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		resp, err := cl.Do(req)
+		decoded, err := r.wopanCall(ctx, "api-user", "AppQueryUser", map[string]any{}, cookieHeader)
 		if err != nil {
 			return "", false
 		}
-		defer resp.Body.Close()
-		rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		var wr struct {
-			STATUS string `json:"STATUS"`
-			RSP    struct {
-				RSPCode string `json:"RSP_CODE"`
-			} `json:"RSP"`
+		nick := "联通沃盘账号"
+		if m, ok := decoded.(map[string]any); ok {
+			if u, _ := m["userName"].(string); strings.TrimSpace(u) != "" {
+				nick = strings.TrimSpace(u)
+			}
 		}
-		if resp.StatusCode != 200 || json.Unmarshal(rawResp, &wr) != nil {
-			return "", false
-		}
-		if wr.STATUS != "200" && wr.RSP.RSPCode != "0000" && !strings.Contains(string(rawResp), `"files"`) {
-			return "", false
-		}
-		return "联通沃盘账号", true
+		return nick, true
 
 	case "ctfile":
+		if isCtfileWebV4(cookieHeader) {
+			prof, err := r.ctfileV4Post(ctx, cookieHeader, "user/profile/info", map[string]any{})
+			if err != nil {
+				return "", false
+			}
+			nick := "城通网盘账号"
+			for _, k := range []string{"nick_name", "display_name", "username"} {
+				if v, _ := prof[k].(string); strings.TrimSpace(v) != "" {
+					nick = strings.TrimSpace(v)
+					break
+				}
+			}
+			return nick, true
+		}
 		session := strings.TrimSpace(cookieHeader)
 		if v := ParseCookieMap(cookieHeader)["pubcookie"]; v != "" {
 			session = v
@@ -443,17 +435,23 @@ func (r *Resolver) VerifyLoginCookie(ctx context.Context, platformKey, cookieHea
 			return "", false
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var cr struct {
+			Code int `json:"code"`
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&cr) != nil || (cr.Code != 200 && cr.Code != 0) {
 			return "", false
 		}
 		return "城通网盘账号", true
 
 	case "pan123":
 		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
+		ak, av := Pan123MakeSign("/b/api/user/info", time.Now().Unix())
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://yun.123pan.cn/b/api/user/info", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Platform", "web")
 		req.Header.Set("App-Version", "3")
+		req.Header.Set("auth-key", ak)
+		req.Header.Set("auth-value", av)
 		req.Header.Set("Origin", "https://yun.123pan.cn")
 		req.Header.Set("Referer", "https://yun.123pan.cn/")
 		req.Header.Set("User-Agent", uaChromeDesktop)
@@ -478,20 +476,16 @@ func (r *Resolver) VerifyLoginCookie(ctx context.Context, platformKey, cookieHea
 		return nick, true
 
 	case "xunlei":
-		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
-		if at, _, _ := parseAliyunSession(tok); at != "" {
-			tok = at
+		xc := parseXunleiCred(cookieHeader)
+		if xc.AccessToken == "" {
+			return "", false
 		}
-		devID := "78a70629a2b17d0b4302317ffa94807a"
-		capTok := r.initXunleiCaptcha(ctx, devID, "GET:/drive/v1/files")
+		capTok := xc.CaptchaToken
+		if capTok == "" {
+			capTok = r.initXunleiCaptchaForCred(ctx, xc, "GET:/drive/v1/files")
+		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api-pan.xunlei.com/drive/v1/files?limit=1", nil)
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		req.Header.Set("X-Client-Id", "Xp6vsxz_7IYVw2BB")
-		req.Header.Set("X-Device-Id", devID)
-		if capTok != "" {
-			req.Header.Set("X-Captcha-Token", capTok)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		applyXunleiHeaders(req, xc, capTok)
 		resp, err := cl.Do(req)
 		if err != nil {
 			return "", false
@@ -504,11 +498,15 @@ func (r *Resolver) VerifyLoginCookie(ctx context.Context, platformKey, cookieHea
 
 	case "guangya":
 		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cookieHeader), "Bearer "))
-		body, _ := json.Marshal(map[string]any{"parentId": "", "pageSize": 1, "orderBy": 0, "sortType": 0})
+		body, _ := json.Marshal(map[string]any{"parentId": "", "page": 0, "pageSize": 1, "orderBy": 0, "sortType": 0})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.guangyapan.com/userres/v1/file/get_file_list", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Origin", "https://www.guangyapan.com")
+		req.Header.Set("Referer", "https://www.guangyapan.com/")
+		req.Header.Set("dt", "4")
+		req.Header.Set("did", md5Hex("yunget-guangya:"+tok))
 		resp, err := cl.Do(req)
 		if err != nil {
 			return "", false

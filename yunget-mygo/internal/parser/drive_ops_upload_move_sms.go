@@ -1189,10 +1189,13 @@ func (r *Resolver) loginPan123Password(ctx context.Context, username, password s
 		"password": password,
 		"remember": true,
 	})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://yun.123pan.cn/b/api/user/sign_in", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://user.123pan.cn/api/user/sign_in", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Platform", "web")
-	req.Header.Set("App-Version", "3")
+	req.Header.Set("platform", "web")
+	req.Header.Set("app-version", "132")
+	req.Header.Set("loginuuid", randomHex32())
+	req.Header.Set("Origin", "https://user.123pan.cn")
+	req.Header.Set("Referer", "https://user.123pan.cn/")
 	req.Header.Set("User-Agent", uaChromeDesktop)
 	resp, err := r.Client.Do(req)
 	if err != nil {
@@ -1231,7 +1234,7 @@ func (r *Resolver) SendSmsCode(ctx context.Context, platform, phone string) (*Sm
 			"deviceModel":    "YunGet",
 			"deviceName":     "YunGet",
 			"OSVersion":      "14",
-			"devicesign":     "div101." + devID,
+			"devicesign":     XunleiDeviceSign(devID),
 			"platformVersion": "10",
 			"providerName":   "NONE",
 			"protocolVersion": "301",
@@ -1243,7 +1246,7 @@ func (r *Resolver) SendSmsCode(ctx context.Context, platform, phone string) (*Sm
 			"mobile":         phone,
 			"register":       "0",
 		})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://xluser-ssl.xunlei.com/v3/sendsms", bytes.NewReader(body))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://xluser-ssl.xunlei.com/xluser.core.login/v3/sendsms", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "android-ok-http-client/xl-acc-sdk/version-5.0.12.512000")
 		resp, err := r.Client.Do(req)
@@ -1275,6 +1278,7 @@ func (r *Resolver) SendSmsCode(ctx context.Context, platform, phone string) (*Sm
 		}, nil
 
 	case "guangya":
+		phone = normalizeGuangYaPhone(phone)
 		devID := md5Hex(phone + "yunget-guangya")
 		// Step 1: init captcha
 		capBody, _ := json.Marshal(map[string]any{
@@ -1361,7 +1365,7 @@ func (r *Resolver) LoginWithSms(ctx context.Context, ch *SmsChallenge, smsCode s
 			"deviceModel":     "YunGet",
 			"deviceName":      "YunGet",
 			"OSVersion":       "14",
-			"devicesign":      "div101." + ch.DeviceID,
+			"devicesign":      XunleiDeviceSign(ch.DeviceID),
 			"platformVersion": "10",
 			"providerName":    "NONE",
 			"protocolVersion": "301",
@@ -1375,7 +1379,7 @@ func (r *Resolver) LoginWithSms(ctx context.Context, ch *SmsChallenge, smsCode s
 			"token":           ch.SmsToken,
 			"register":        "0",
 		})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://xluser-ssl.xunlei.com/v3/smslogin", bytes.NewReader(body))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://xluser-ssl.xunlei.com/xluser.core.login/v3/smslogin", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "android-ok-http-client/xl-acc-sdk/version-5.0.12.512000")
 		resp, err := r.Client.Do(req)
@@ -1393,7 +1397,7 @@ func (r *Resolver) LoginWithSms(ctx context.Context, ch *SmsChallenge, smsCode s
 			return "", "", fmt.Errorf("迅雷短信登录失败：%s", loginOut.ErrorDesc)
 		}
 		// Step 2: exchange sessionID for access_token
-		capTok := r.initXunleiCaptcha(ctx, ch.DeviceID, "POST:/v1/auth/signin/token")
+		capTok := r.initXunleiCaptcha(ctx, ch.DeviceID, "POST:/auth/signin/token")
 		exBody, _ := json.Marshal(map[string]any{
 			"client_id":     "Xp6vsxz_7IYVw2BB",
 			"client_secret": "Xp6vsy4tN9toTVdMSpomVdXpRmES",
@@ -1424,7 +1428,13 @@ func (r *Resolver) LoginWithSms(ctx context.Context, ch *SmsChallenge, smsCode s
 		if nick == "" {
 			nick = ch.Phone
 		}
-		return tokOut.AccessToken, nick, nil
+		credJSON, _ := json.Marshal(map[string]any{
+			"access_token":  tokOut.AccessToken,
+			"refresh_token": tokOut.RefreshToken,
+			"device_id":     ch.DeviceID,
+			"client_id":     xunleiAppClientID,
+		})
+		return string(credJSON), nick, nil
 
 	case "guangya":
 		// Verify code -> verification_token -> signin
