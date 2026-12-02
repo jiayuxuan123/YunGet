@@ -1,65 +1,124 @@
 {
   "repo": "jiayuxuan123/YunGet",
   "latest": {
-    "tag": "v2.7.55",
-    "name": "YunGet v2.7.55",
-    "published": "2026-12-01T08:14:21Z",
+    "tag": "v2.8.0",
+    "name": "YunGet v2.8.0",
+    "published": "2026-12-02T04:48:41Z",
     "prerelease": false,
-    "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.55",
-    "summary": "YunGet v2.7.55（双端 17 大网盘协议与登录系统全面升级）\n本次更新对照上游协议对 **Android 与 Windows 双端全部 17 个网盘** 的登录认证、目录浏览、分享链接解析、直链获取与并发限速策略进行了一轮完整重构与对齐。\n核心改进\n· **阿里云盘**：接入纯原生 secp256k1 签名与 `create_session` 设备会话绑定，补齐官方请求头及 `/v2/file/get` 回退链路，修复登录校验与直链获取失败问题。\n· **百度网盘**：升级三层动态 `locatedownload` 链路（SAPI + RC4 + SHA1 + 兜底 `filemetas`），按账号隔离 `bdstoken` 缓存，修复分享页 `Referer` 与下载解析异常。\n· **迅雷云盘**：新增双版本验证码签名链并补全 `X-Client-Id` 与 JWT `su…",
+    "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.0",
+    "summary": "YunGet v2.8.0 大版本更新日志\n> 这是一次蓄力已久的双端大版本升级：涵盖 **Windows 桌面端 + Android 手机端 + 浏览器扩展 + 社区与开发者后台**，共对 **208 个模块与资源文件**进行了深度重构与修复（累计新增代码 **28,600+ 行**），集中落地 **25+ 项重磅新功能** 与 **150+ 项真实缺陷修复**。\n---\n一、重磅新功能（双端 & 桌面端旗舰体验）\n双端通用新能力\n· **下载文件自动分类归档**：支持按文件类型自动分目录保存（视频 / 音乐 / 压缩包 / 文档 / 安装包 / 图片），在设置页一键开关。\n· **下载队列多选批量操作**：下载列表新增多选模式，支持勾选多个任务一键暂停、继续、重试或删除（可选同步删除本地文件），底部操作栏收拢为紧凑单行不遮挡列表。\n· **文件哈希校验工具**：已完成的下载任务支持一键计算并核对 **MD5 / SHA-1 / SHA-256**，直接粘贴官方校验码即可比对文件是否完整无篡改；现代版与经典版均支持卡片/菜单直达。\n· **重名文件处理完整三态**：统一支持「自动重命名」「跳过并保留已有文件」「直接覆盖」三种策略，不再只能硬覆盖或莫名失败。\n· **最近解析历史与多行批量解析**：解析页自动记录最近解析过的链接方便点击复用与单条/一键清空（现代版与经典版同步补齐）；支持一次粘贴多行链接批量解析。\n· **粘贴 / 扫码后自动解析**：支持在设置中开启「粘贴或扫码后自动开始解析」，少点一步更顺手。\n· **问题反馈自动附带脱敏诊断日志**：\n· **Android 手机端**：提交问题反馈时默认提供「自动附带设备环境与脱敏日志」开关（支持展开预览），自动采集版本号、Android 系统版本、机型、ABI、当前下载引擎与最近错误/崩溃日志尾部，并经双重脱敏自动剥离网盘链接参数、Cookie 与 Token；社区发「报错/提问」帖也支持一键插入。\n· **Windows 桌面端**：社区弹窗顶栏新增「复制脱敏诊断摘要」按钮，一键复制脱敏后的系统、引擎与近期报错摘要，反馈排障不用再手动截一堆图。\nWindows 桌面端专属新能力\n· **全新应用内自动更新系统**：\n· 启动时静默检查新版本，不再需要手动去官网翻找；\n· 优先走官网加速源（`https://yunget.yunl.us.ci/`），自动兼容本机代理与国内镜像，彻底告别 GitHub 连不上导致查不到更新；\n· 新增顶部更新提醒横幅、侧边栏新版本徽标与完整更新日志弹窗（宽窗与窄窗模式均完整支持）；\n· 自动识别「安装版」与「便携版」，支持应用内高速下载、**SHA-256 安全校验**以及一键自动安装 / 中文路径安全自替换重启，还可选接收测试版更新。\n· **Windows 任务栏实时进度条**：下载任务进行中（绿）、暂停（黄）、出错（红）状态直接同步到系统任务栏图标，最小化也能一眼看清进度。\n· **快捷限速档位与定时计划队列**：状态栏新增一键切换「全速 / 低占用 / 自定义限速」与定时开始/暂停下载队列，挂机下大文件不抢游戏和刷视频的网速。\n· **实时速度与连接状态条**：下载界面直观展示当前实时速率、活跃连接数与任务调度状态。\n· **下载完成后自动化动作增强**：除定时关机外，新增支持下载全部完成后自动 **系统睡眠 / 休眠 / 退出软件**，以及 **ZIP 压缩包安全自动解压**（内置防路径穿越保护）；且严格限定仅在任务真实完成时触发，手动暂停、取消或定时队列暂停绝不误触发关机/睡眠。\n· **真正的便携模式（数据随行）**：在程序目录放置 `portable.flag` 或 `data/` 目录即可将配置、账号、日志全部随身存于 U 盘/当前文件夹，不写系统盘。\n· **一键导出脱敏诊断包（ZIP）**：遇到问题时可在后台异步一键打包脱敏后的日志与环境信息并定位文件夹，不卡界面且绝不泄露任何账号密码和 Cookie。\n· **全套桌面快捷键 & 拖拽增强**：支持快捷粘贴解析、空格暂停/继续、Delete 删除、弹窗回车直接确认、Esc 按真实层级逐层关闭弹窗；支持直接拖入网页链接文本、`.txt` 链接清单批量导入，以及拖入/粘贴二维码图片识别。\n· **解析结果复选框多选批量下载 & 命令行导出**：分享文件夹列表支持勾选多文件批量下载，并补全单个/批量导出 `curl` 与 `aria2` 命令。\n---\n二、全新视觉图标与品牌统一\n· **彻底消除关于页「云取」图标黑框与偏小问题**：双端图标全部按纯透明通道像素级重制，去除外圈黑色背景框，图标主体比例扩大至清晰饱满状态。\n· **Windows 全套图标统一**：窗口图标、系统托盘图标、导航栏与关于页品牌图标全部统一为新版无黑框高清图标。\n· **全端版本号与文案大扫除**：彻底清除历史残留的错误版本号（如误显示 `v3.0.0` / `v1.2.4`）、错别字、纯文本裸露 Markdown 符号、百分比显示超 100% 以及与实际策略不符的说明文案。\n---\n三、网盘、视频、口令与 GitHub 解析全面补强\n重点社区问题修复\n· **修复小飞机盘（及蓝奏 / 城通 / 光鸭）安卓端 0 B 直接下载失败**：彻底解决此前因网盘接口返回 KB 估算体积与 CDN 真实字节数不一致，导致原生引擎首包误报「无法校验原生断点与下载来源」的必败问题；同时修复首包到达前进度更新把数据库预存文件大小清零的问题。\nWindows 端解析能力追平手机端\n· **百度网盘分享解析修复**：自动先转存再获取真实高速直链，告别此前直接请求必败的问题。\n· **移动云盘（139）分享解析重构**：修复误调个人盘接口的问题，支持免提取码链接自动补全。\n· **蓝奏云全面补齐**：补齐蓝奏云个人网盘访问，修复分享链接带提取码、多文件文件夹及防爬验证页面无法解析的问题。\n· **四大网盘中文口令解析上线**：桌面端正式支持 **移动云盘（139）/ 迅雷 / 夸克 / UC** 的中文分享口令直接粘贴识别，并严格收紧匹配规则，杜绝把普通中文短句或含 `uc` 的英文单词误认成口令。\n· **夸克网盘游客免登直链**：未登录夸克账号时也可尝试直链解析，并将临时转存清理改为任务完结事件触发，避免下到一半文件被提前删掉。\n· **迅雷个人盘重命名修复**：修复此前重命名文件直接报 401 鉴权失败的问题。\n· **抖音 / 微博 / B 站 / 小红书 / AcFun 视频解析大修**：\n· 修复抖音解析频繁超时失败的问题，补齐页面数据结构兜底；\n· 修复微博链接 ID 编解码反了及视频路由匹配错误；\n· 修复 B 站报错时误把网页 HTML 当成 `.mp4` 下载的问题，补齐 `b23.tv` 短链、`av` 号与高清音视频混流支持，**安卓端同步补齐 B 站多 P 选集**；\n· 修复小红书短链与扩展名识别异常、AcFun 转义字符解析异常；\n· 桌面端视频解析新增单独提取音频（`.m4a`）及完整封面、文案、作者信息展示。\n· **GitHub 解析升级**：支持解析账号主页、`/raw/` 直链，自动读取仓库真实默认分支（不再写死 `main` 导致 `master` 仓库 404），Token 失效时自动清理提示。\n---\n四、账号登录体验与跨端加密同步互通\n· **修复 Windows 腾讯微云内嵌登录必报「登录态校验未通过」**：修正微云验活协议与多域名同名 Cookie 互相覆盖的问题，扫码或 QQ 登录后即可正常通过校验。\n· **修复 Windows 内嵌登录跳转外部浏览器**：拦截 `window.open()` 弹窗并保留登录会话上下文，QQ / 微信 / 社区等第三方授权登录全程留在应用内完成，不再跳走拿不到登录态。\n· **修复蓝奏优享 / 小飞机 / 139 / 蓝奏 / Pixiv 游客态误判已登录**：未登录时的访客本地数据不再触发假成功自动关窗，所有平台改为真实接口验活；同步修复迅雷 / 123 合法 JSON 凭证格式预检及夸克 / UC 空昵称误杀。\n· **清理 Windows 登录方式错配**：按各网盘真实支持能力展示对应登录入口，不再出现点进去无法使用的无效按钮；切换平台时自动清空残留验证码/输入框状态。\n· **双端 WebDAV 加密备份真正打通互通**：\n· Windows 与 Android 统一升级为跨端通用的独立口令加密格式，**手机和电脑可以互相备份、互相恢复全部账号与配置**，换电脑也不再出现账号解密失败；\n· 打通 6 个外置官方盘（阿里云盘 / 天翼云盘 / 腾讯微云 / 联通云盘 / 城通网盘 / PikPak）及小飞机盘在 Windows 与 Android 之间的双向同步，不再单向漏号；\n· 将 2.8.0 新增的自动分类、重名策略、粘贴自动解析设置一并纳入 WebDAV 同步，兼容旧版备份与弱 ETag，修复恢复后外置网盘与设置界面不立即刷新的问题。\n· **安卓端账号安全与多账号体验修复**：\n· 修复单条副账号加密数据异常时误清空整张表的问题，改为仅精准移除损坏单条；\n· 补齐 **百度 / 139 / 光鸭 / 115 / 123 / UC / 迅雷** 7 大网盘的「保存为新增账号」开关与透传（对齐夸克），在账号管理页点「添加账号」不再静默覆盖当前主号，并修复迅雷已有账号时新增第二账号自动闪退退出登录页的问题；\n· 修复夸克及多个网盘删除主号或重新登录后出现无主号/双主号错乱的问题；\n· 批量修复安卓各网盘登录页体验：百度风控页支持返回退出、去除 123/115 遮屏巨型加载圈、保存前强制刷新 Cookie 落盘、返回键先退网页历史、夸克底部按钮不再被导航栏遮挡、迅雷短信登录防连点。\n---\n五、浏览器扩展 & 手机推电脑全面打通\n· **彻底修复桌面端接收服务与浏览器扩展、手机推电脑的协议断连**：统一接口路径、默认端口（`17890`）与参数字段，完整透传自定义请求头、文件名、提取码与下载模式，不再出现 404 或丢参数。\n· **修复「允许局域网推送」开关不生效**：切换后实时重启监听生效，同时收紧跨域安全策略，防止陌生网页私自往本机塞下载任务。\n· **浏览器扩展稳定性优化**：缩短无响应超时时间、出错自动清理状态、单页应用切换时保留已嗅探资源，并扩大内嵌框架媒体嗅探与网盘域名覆盖。\n---\n六、双端下载核心、后台与文件系统深度加固\nAndroid 手机端\n· **修复连续删除活跃任务后全盘下载死锁**：修补并发许可计数泄漏与状态重复扣减，删再多任务也不会把整个下载队列卡死。\n· **修复 Android 12+ 后台自动重连/换链闪退与常驻通知关不掉**：消除后台拉起前台服务触发的系统异常，清理任务结束后的僵尸通知。\n· **修复多文件 BT 任务在默认下载目录保存报错**：无需强制提前授权自定义 SAF 目录也能正常保存多文件种子。\n· **加固「直接覆盖」保存策略安全性**：分区存储无权删除外部旧文件时自动安全降级为唯一重命名，不再报错失败；SAF 自定义目录改为先写临时文件成功后再原子替换，杜绝下载中途取消/失败毁损原文件。\n· **修复暂停/继续/重启队列竞态**：修复暂停后状态不同步、退出清理遗留网络监听、应用重启后云端临时转存文件不清理及下载残留临时文件堆积等问题。\n· **修复崩溃上报子进程重复初始化**：防止异常发生时多进程抢占数据库与引擎锁。\n· **安卓应用内更新增强**：接入官网加速源与下载镜像、支持测试版开关、安装前校验 SHA-256 与架构匹配。\nWindows 桌面端\n· **修复点击右上角 `×` 直接杀进程中断下载**：真正接通「关闭最小化到系统托盘」、托盘图标左键单击还原窗口以及自动记住上次窗口大小与位置。\n· **修复批量入队任务 ID 冲突与删除失败**：解决极速批量添加任务时时间戳碰撞报错，所有移除入口统一走异步安全取消与重试删锁流程，彻底消除引擎槽位泄漏和本地文件占用删不掉的问题。\n· **支持 Windows 超长文件路径**：开启系统长路径支持并对超长文件名自动安全截断，不再因目录层级深而保存失败。\n· **补全 6 组此前未生效的设置项**：忽略 SSL 证书错误、分片并发高级策略（动态分片/慢尾接管/预热/慢启动/自适应）、全局代理与 DoH 同步作用于解析/更新/社区、界面字号与间距、通知栏网速显示、最大并发任务数热生效，以及防系统休眠真正生效。\n· **修复备用下载引擎断点续传**：备用引擎现在支持真正的断点续传，不再每次暂停恢复都从零重下。\n· **安全与底层加固**：替换高危 `cmd /c start` 为系统原生调用（彻底解决含 `&` 网址被截断及命令注入风险）；加固本地 API 目录穿越防护；升级内置浏览器调试通信分帧重组并自动清理子进程树，告别残留后台进程；配置读取损坏时自动备份 `.bak` 不覆写清空；安装包升级时自动处理 DLL 占用锁。\n---\n七、插件系统与插件市场全面修复与升级\n· **修复安卓设置页「插件」「插件市场」及插件页「新建/编辑插件」点不开的问题**：点击后立即正常进入对应页面。\n· **修复安卓插件加密凭据存了读不到的问题**：修正底层存储路径错位，并修复插件热更新不立即生效与市场下载大文件内存溢出风险。\n· **双端 JS 插件接口与插件市场统一**：桌面端插件宿主能力与安卓端规范对齐，补全生命周期钩子、插件本地存储与参数透传，统一官方市场源地址。\n· **桌面端插件沙箱安全升级**：改为先鉴权再执行，支持 `followRedirects: true` 并在每一跳重定向重新校验内网 SSRF 防护与敏感头剥离，同时强制校验插件完整性签名/哈希，告别插件运行卡死主界面。\n---\n八、社区、开发者后台与双端界面细节打磨\n社区与开发者后台（原生 + 桌面 + 服务端）\n· **修复投票/发帖“点了没反应”**：Android 原生社区全部 6 个独立页面补齐全局消息提示条，未设昵称、投票成功/失败、限流或网络报错立刻可见；新增投票防连点并发锁、不可发布原因清晰提示、进入帖子详情实时刷新投票状态与评论计数同步。\n· **修复手机端投票时长栏位被遮挡截断**：投票时长选项改为独立流式换行排布，完整显示 **`1天 / 3天 / 7天 / 14天 / 30天`**，不再只看得到前两项或被裁掉一半；同步修完社区与开发者后台全部 **12 处**窄屏横向溢出与按钮挤压问题。\n· **补齐用户端与开发者后台关键能力**：\n· 用户端支持删除自己发布的动态、评论与反馈；删草稿图或取消发帖自动回收未挂载图片，避免占满 8 张配额报 429；提交中拦截误触返回；修复网页版退出登录后切回原生被旧缓存复活登录态，从网页社区返回时自动刷新会话与列表；\n· 开发者后台发帖补齐投票编辑器与分类流式换行，帖子详情补齐投票渲染、图片大图预览与删帖入口，通知中心卡片支持点击直达对应帖子或工单；\n· 修复 Windows 桌面端拉取社区动态字段错配导致空列表及跳转链接失效的问题；\n· 服务端放宽反馈请求体上限以完整支持 6000 字中文反馈，并修正按日统计汇总字段。\nAndroid 手机端界面（现代版 + 经典版）\n· **解析页交互重排**：输入框内置快捷粘贴/清空，下方「粘贴 | 扫码 | 提取码」收拢为紧凑单行不再折行错位，提取码按钮限宽省略防长码挤压，自动识别并高亮提取码胶囊，空剪贴板给出清晰提示。\n· **下载页顶部切换栏修复**：现代版「下载中 | 已完成」恢复干净单行横向展示，不再被按钮挤成两行；多选入口收纳至概览区右侧与更多菜单。\n· **彻底重构经典版下载卡片**：改为清晰上下两层排布（上层全宽展示标题、状态与大小，下层独立紧凑按钮行），进入多选模式自动隐藏右侧单项操作按钮，彻底根治经典 UI 文字被挤压成竖排单字的问题；同步补齐无总大小时的已下载字节展示。\n· **大面积消除列表闪退风险**：修复 18+ 处分享页、转存页、各网盘列表在接口返回重复项时直接崩溃的问题。\n· **网盘操作细节补齐**：修复夸克多选批量移动失效、123/光鸭选择「无提取码」仍带出随机提取码、蓝奏/光鸭分享文案错写为「夸克网盘」、城通网盘账号管理页无法直达、空目录误显示「已全选」、目录加载中误点确认等一堆小毛病。\n· **预览、扫码与日志优化**：修复社区图片主线程解码卡顿与内存暴涨、删图 404 及切号串号；修复音视频预览页缓冲参数反了、加载圈拉伸、切后台丢进度；修复扫码页顶栏被状态栏遮挡；日志查看器升级流畅列表。\n· **窄屏与大字号适配**：为 20+ 处弹窗补齐滚动与流式换行，补齐经典版界面缺少的账号管理、外链登录、修改电脑地址等功能入口，修复 SFTP 密码明文显示。\nWindows 桌面端界面（宽窗 + 窄窗）\n· **弹窗交互体验重构**：统一加上遮罩拦截防点穿与焦点逃逸，优化 720p 与高缩放屏幕下的弹窗高度适配，修复首启提示/WebDAV 同步期间按 `Esc` 误关底层弹窗以及确认框关闭无效问题。\n· **告别界面卡顿**：WebDAV 同步、插件测试、直链导出、诊断包生成等耗时操作全部移出界面主线程，不再动辄冻住窗口。\n· **窄窗与主题修复**：窄窗补齐更新弹窗、关机确认弹窗与全部新增设置项（覆盖/睡眠/休眠/退出）；修复窄窗模式下跳转下载页卡死、切回宽窗打乱筛选状态、二级页面丢主题色、液态玻璃切窄窗失灵等问题，并补齐桌面自定义主题色入口。",
     "assets": [
       {
         "name": "app-arm64-v8a-release.apk",
-        "size": 14871726,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-arm64-v8a-release.apk",
+        "size": 15102290,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-arm64-v8a-release.apk",
         "downloads": 0,
-        "sha256": "349546b350fbf5e25c4f439bb55eaefe3d5f4b4e510573dceb12907ef6a665c8"
+        "sha256": "3e8d0cb09e922b8c02c1680766364484c2db070f618ae17231b5a14fb832d376"
       },
       {
         "name": "app-armeabi-v7a-release.apk",
-        "size": 14297519,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-armeabi-v7a-release.apk",
+        "size": 14529778,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-armeabi-v7a-release.apk",
         "downloads": 0,
-        "sha256": "1d51194383e7d9934e20ffe580fafea51f147112b940240d5cee1f98ae909185"
+        "sha256": "dec4533adc5d3696bac4fd7e68fda4d776c5c1659ecf9466055abd4a764f7e9d"
       },
       {
         "name": "app-universal-release.apk",
-        "size": 33673712,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-universal-release.apk",
+        "size": 33897267,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-universal-release.apk",
         "downloads": 0,
-        "sha256": "163db96ac28d128a7998d6fb6fe17a84e71bce003d0ddcbd543bd00c1fda59e2"
+        "sha256": "53916c7218d77cc8498e780c83c7655c653486ea53f6409e64340ce40b363ee0"
       },
       {
         "name": "app-x86_64-release.apk",
-        "size": 15067875,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-x86_64-release.apk",
+        "size": 15300417,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-x86_64-release.apk",
         "downloads": 0,
-        "sha256": "b668fbc5245f26e99b85eebe6462329c725d903aaeb38cfa7e3b5cc3de500827"
+        "sha256": "1a626c496754d0a2e7f0330ac84891013e4b014d2e6005a132522dc86f4d6a14"
       },
       {
-        "name": "YunGet-2.7.55-windows-x64-portable.zip",
-        "size": 20090970,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-2.7.55-windows-x64-portable.zip",
+        "name": "YunGet-2.8.0-windows-x64-portable.zip",
+        "size": 19999482,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-2.8.0-windows-x64-portable.zip",
         "downloads": 0,
-        "sha256": "b3ceb164def2b8b3730472ea9a1cd6eda54b14f965cd1ff943a72df8aa96fc2a"
+        "sha256": "e5788447929c241d7a462c283113d14b678e2cb155e3930b2b0542c7e867b3fb"
       },
       {
-        "name": "YunGet-2.7.55-x64-Setup.exe",
-        "size": 14885949,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-2.7.55-x64-Setup.exe",
+        "name": "YunGet-2.8.0-x64-Setup.exe",
+        "size": 14723062,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-2.8.0-x64-Setup.exe",
         "downloads": 0,
-        "sha256": "5ab430960c84d144a76f998eaaeefa0d9b1c1cdddc045263d425c6e1ad57cf99"
+        "sha256": "677544210c01cf68cab842b60809f539d16b45b88f07023a282e4085df4ba703"
       },
       {
         "name": "YunGet-Link-Helper-Extension.zip",
-        "size": 16756,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-Link-Helper-Extension.zip",
+        "size": 17615,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-Link-Helper-Extension.zip",
         "downloads": 0,
-        "sha256": "478a7e207028ed6ec4577e665bc0c84db728b353339f9217ec1eabc191e864da"
+        "sha256": "cec198704608351931924207b35083eec641d6521affd483d43c127a8237a86e"
       }
     ]
   },
   "releases": [
+    {
+      "tag": "v2.8.0",
+      "name": "YunGet v2.8.0",
+      "published": "2026-12-02T04:48:41Z",
+      "prerelease": false,
+      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.0",
+      "summary": "YunGet v2.8.0 大版本更新日志\n> 这是一次蓄力已久的双端大版本升级：涵盖 **Windows 桌面端 + Android 手机端 + 浏览器扩展 + 社区与开发者后台**，共对 **208 个模块与资源文件**进行了深度重构与修复（累计新增代码 **28,600+ 行**），集中落地 **25+ 项重磅新功能** 与 **150+ 项真实缺陷修复**。\n---\n一、重磅新功能（双端 & 桌面端旗舰体验）\n双端通用新能力\n· **下载文件自动分类归档**：支持按文件类型自动分目录保存（视频 / 音乐 / 压缩包 / 文档 / 安装包 / 图片），在设置页一键开关。\n· **下载队列多选批量操作**：下载列表新增多选模式，支持勾选多个任务一键暂停、继续、重试或删除（可选同步删除本地文件），底部操作栏收拢为紧凑单行不遮挡列表。\n· **文件哈希校验工具**：已完成的下载任务支持一键计算并核对 **MD5 / SHA-1 / SHA-256**，直接粘贴官方校验码即可比对文件是否完整无篡改；现代版与经典版均支持卡片/菜单直达。\n· **重名文件处理完整三态**：统一支持「自动重命名」「跳过并保留已有文件」「直接覆盖」三种策略，不再只能硬覆盖或莫名失败。\n· **最近解析历史与多行批量解析**：解析页自动记录最近解析过的链接方便点击复用与单条/一键清空（现代版与经典版同步补齐）；支持一次粘贴多行链接批量解析。\n· **粘贴 / 扫码后自动解析**：支持在设置中开启「粘贴或扫码后自动开始解析」，少点一步更顺手。\n· **问题反馈自动附带脱敏诊断日志**：\n· **Android 手机端**：提交问题反馈时默认提供「自动附带设备环境与脱敏日志」开关（支持展开预览），自动采集版本号、Android 系统版本、机型、ABI、当前下载引擎与最近错误/崩溃日志尾部，并经双重脱敏自动剥离网盘链接参数、Cookie 与 Token；社区发「报错/提问」帖也支持一键插入。\n· **Windows 桌面端**：社区弹窗顶栏新增「复制脱敏诊断摘要」按钮，一键复制脱敏后的系统、引擎与近期报错摘要，反馈排障不用再手动截一堆图。\nWindows 桌面端专属新能力\n· **全新应用内自动更新系统**：\n· 启动时静默检查新版本，不再需要手动去官网翻找；\n· 优先走官网加速源（`https://yunget.yunl.us.ci/`），自动兼容本机代理与国内镜像，彻底告别 GitHub 连不上导致查不到更新；\n· 新增顶部更新提醒横幅、侧边栏新版本徽标与完整更新日志弹窗（宽窗与窄窗模式均完整支持）；\n· 自动识别「安装版」与「便携版」，支持应用内高速下载、**SHA-256 安全校验**以及一键自动安装 / 中文路径安全自替换重启，还可选接收测试版更新。\n· **Windows 任务栏实时进度条**：下载任务进行中（绿）、暂停（黄）、出错（红）状态直接同步到系统任务栏图标，最小化也能一眼看清进度。\n· **快捷限速档位与定时计划队列**：状态栏新增一键切换「全速 / 低占用 / 自定义限速」与定时开始/暂停下载队列，挂机下大文件不抢游戏和刷视频的网速。\n· **实时速度与连接状态条**：下载界面直观展示当前实时速率、活跃连接数与任务调度状态。\n· **下载完成后自动化动作增强**：除定时关机外，新增支持下载全部完成后自动 **系统睡眠 / 休眠 / 退出软件**，以及 **ZIP 压缩包安全自动解压**（内置防路径穿越保护）；且严格限定仅在任务真实完成时触发，手动暂停、取消或定时队列暂停绝不误触发关机/睡眠。\n· **真正的便携模式（数据随行）**：在程序目录放置 `portable.flag` 或 `data/` 目录即可将配置、账号、日志全部随身存于 U 盘/当前文件夹，不写系统盘。\n· **一键导出脱敏诊断包（ZIP）**：遇到问题时可在后台异步一键打包脱敏后的日志与环境信息并定位文件夹，不卡界面且绝不泄露任何账号密码和 Cookie。\n· **全套桌面快捷键 & 拖拽增强**：支持快捷粘贴解析、空格暂停/继续、Delete 删除、弹窗回车直接确认、Esc 按真实层级逐层关闭弹窗；支持直接拖入网页链接文本、`.txt` 链接清单批量导入，以及拖入/粘贴二维码图片识别。\n· **解析结果复选框多选批量下载 & 命令行导出**：分享文件夹列表支持勾选多文件批量下载，并补全单个/批量导出 `curl` 与 `aria2` 命令。\n---\n二、全新视觉图标与品牌统一\n· **彻底消除关于页「云取」图标黑框与偏小问题**：双端图标全部按纯透明通道像素级重制，去除外圈黑色背景框，图标主体比例扩大至清晰饱满状态。\n· **Windows 全套图标统一**：窗口图标、系统托盘图标、导航栏与关于页品牌图标全部统一为新版无黑框高清图标。\n· **全端版本号与文案大扫除**：彻底清除历史残留的错误版本号（如误显示 `v3.0.0` / `v1.2.4`）、错别字、纯文本裸露 Markdown 符号、百分比显示超 100% 以及与实际策略不符的说明文案。\n---\n三、网盘、视频、口令与 GitHub 解析全面补强\n重点社区问题修复\n· **修复小飞机盘（及蓝奏 / 城通 / 光鸭）安卓端 0 B 直接下载失败**：彻底解决此前因网盘接口返回 KB 估算体积与 CDN 真实字节数不一致，导致原生引擎首包误报「无法校验原生断点与下载来源」的必败问题；同时修复首包到达前进度更新把数据库预存文件大小清零的问题。\nWindows 端解析能力追平手机端\n· **百度网盘分享解析修复**：自动先转存再获取真实高速直链，告别此前直接请求必败的问题。\n· **移动云盘（139）分享解析重构**：修复误调个人盘接口的问题，支持免提取码链接自动补全。\n· **蓝奏云全面补齐**：补齐蓝奏云个人网盘访问，修复分享链接带提取码、多文件文件夹及防爬验证页面无法解析的问题。\n· **四大网盘中文口令解析上线**：桌面端正式支持 **移动云盘（139）/ 迅雷 / 夸克 / UC** 的中文分享口令直接粘贴识别，并严格收紧匹配规则，杜绝把普通中文短句或含 `uc` 的英文单词误认成口令。\n· **夸克网盘游客免登直链**：未登录夸克账号时也可尝试直链解析，并将临时转存清理改为任务完结事件触发，避免下到一半文件被提前删掉。\n· **迅雷个人盘重命名修复**：修复此前重命名文件直接报 401 鉴权失败的问题。\n· **抖音 / 微博 / B 站 / 小红书 / AcFun 视频解析大修**：\n· 修复抖音解析频繁超时失败的问题，补齐页面数据结构兜底；\n· 修复微博链接 ID 编解码反了及视频路由匹配错误；\n· 修复 B 站报错时误把网页 HTML 当成 `.mp4` 下载的问题，补齐 `b23.tv` 短链、`av` 号与高清音视频混流支持，**安卓端同步补齐 B 站多 P 选集**；\n· 修复小红书短链与扩展名识别异常、AcFun 转义字符解析异常；\n· 桌面端视频解析新增单独提取音频（`.m4a`）及完整封面、文案、作者信息展示。\n· **GitHub 解析升级**：支持解析账号主页、`/raw/` 直链，自动读取仓库真实默认分支（不再写死 `main` 导致 `master` 仓库 404），Token 失效时自动清理提示。\n---\n四、账号登录体验与跨端加密同步互通\n· **修复 Windows 腾讯微云内嵌登录必报「登录态校验未通过」**：修正微云验活协议与多域名同名 Cookie 互相覆盖的问题，扫码或 QQ 登录后即可正常通过校验。\n· **修复 Windows 内嵌登录跳转外部浏览器**：拦截 `window.open()` 弹窗并保留登录会话上下文，QQ / 微信 / 社区等第三方授权登录全程留在应用内完成，不再跳走拿不到登录态。\n· **修复蓝奏优享 / 小飞机 / 139 / 蓝奏 / Pixiv 游客态误判已登录**：未登录时的访客本地数据不再触发假成功自动关窗，所有平台改为真实接口验活；同步修复迅雷 / 123 合法 JSON 凭证格式预检及夸克 / UC 空昵称误杀。\n· **清理 Windows 登录方式错配**：按各网盘真实支持能力展示对应登录入口，不再出现点进去无法使用的无效按钮；切换平台时自动清空残留验证码/输入框状态。\n· **双端 WebDAV 加密备份真正打通互通**：\n· Windows 与 Android 统一升级为跨端通用的独立口令加密格式，**手机和电脑可以互相备份、互相恢复全部账号与配置**，换电脑也不再出现账号解密失败；\n· 打通 6 个外置官方盘（阿里云盘 / 天翼云盘 / 腾讯微云 / 联通云盘 / 城通网盘 / PikPak）及小飞机盘在 Windows 与 Android 之间的双向同步，不再单向漏号；\n· 将 2.8.0 新增的自动分类、重名策略、粘贴自动解析设置一并纳入 WebDAV 同步，兼容旧版备份与弱 ETag，修复恢复后外置网盘与设置界面不立即刷新的问题。\n· **安卓端账号安全与多账号体验修复**：\n· 修复单条副账号加密数据异常时误清空整张表的问题，改为仅精准移除损坏单条；\n· 补齐 **百度 / 139 / 光鸭 / 115 / 123 / UC / 迅雷** 7 大网盘的「保存为新增账号」开关与透传（对齐夸克），在账号管理页点「添加账号」不再静默覆盖当前主号，并修复迅雷已有账号时新增第二账号自动闪退退出登录页的问题；\n· 修复夸克及多个网盘删除主号或重新登录后出现无主号/双主号错乱的问题；\n· 批量修复安卓各网盘登录页体验：百度风控页支持返回退出、去除 123/115 遮屏巨型加载圈、保存前强制刷新 Cookie 落盘、返回键先退网页历史、夸克底部按钮不再被导航栏遮挡、迅雷短信登录防连点。\n---\n五、浏览器扩展 & 手机推电脑全面打通\n· **彻底修复桌面端接收服务与浏览器扩展、手机推电脑的协议断连**：统一接口路径、默认端口（`17890`）与参数字段，完整透传自定义请求头、文件名、提取码与下载模式，不再出现 404 或丢参数。\n· **修复「允许局域网推送」开关不生效**：切换后实时重启监听生效，同时收紧跨域安全策略，防止陌生网页私自往本机塞下载任务。\n· **浏览器扩展稳定性优化**：缩短无响应超时时间、出错自动清理状态、单页应用切换时保留已嗅探资源，并扩大内嵌框架媒体嗅探与网盘域名覆盖。\n---\n六、双端下载核心、后台与文件系统深度加固\nAndroid 手机端\n· **修复连续删除活跃任务后全盘下载死锁**：修补并发许可计数泄漏与状态重复扣减，删再多任务也不会把整个下载队列卡死。\n· **修复 Android 12+ 后台自动重连/换链闪退与常驻通知关不掉**：消除后台拉起前台服务触发的系统异常，清理任务结束后的僵尸通知。\n· **修复多文件 BT 任务在默认下载目录保存报错**：无需强制提前授权自定义 SAF 目录也能正常保存多文件种子。\n· **加固「直接覆盖」保存策略安全性**：分区存储无权删除外部旧文件时自动安全降级为唯一重命名，不再报错失败；SAF 自定义目录改为先写临时文件成功后再原子替换，杜绝下载中途取消/失败毁损原文件。\n· **修复暂停/继续/重启队列竞态**：修复暂停后状态不同步、退出清理遗留网络监听、应用重启后云端临时转存文件不清理及下载残留临时文件堆积等问题。\n· **修复崩溃上报子进程重复初始化**：防止异常发生时多进程抢占数据库与引擎锁。\n· **安卓应用内更新增强**：接入官网加速源与下载镜像、支持测试版开关、安装前校验 SHA-256 与架构匹配。\nWindows 桌面端\n· **修复点击右上角 `×` 直接杀进程中断下载**：真正接通「关闭最小化到系统托盘」、托盘图标左键单击还原窗口以及自动记住上次窗口大小与位置。\n· **修复批量入队任务 ID 冲突与删除失败**：解决极速批量添加任务时时间戳碰撞报错，所有移除入口统一走异步安全取消与重试删锁流程，彻底消除引擎槽位泄漏和本地文件占用删不掉的问题。\n· **支持 Windows 超长文件路径**：开启系统长路径支持并对超长文件名自动安全截断，不再因目录层级深而保存失败。\n· **补全 6 组此前未生效的设置项**：忽略 SSL 证书错误、分片并发高级策略（动态分片/慢尾接管/预热/慢启动/自适应）、全局代理与 DoH 同步作用于解析/更新/社区、界面字号与间距、通知栏网速显示、最大并发任务数热生效，以及防系统休眠真正生效。\n· **修复备用下载引擎断点续传**：备用引擎现在支持真正的断点续传，不再每次暂停恢复都从零重下。\n· **安全与底层加固**：替换高危 `cmd /c start` 为系统原生调用（彻底解决含 `&` 网址被截断及命令注入风险）；加固本地 API 目录穿越防护；升级内置浏览器调试通信分帧重组并自动清理子进程树，告别残留后台进程；配置读取损坏时自动备份 `.bak` 不覆写清空；安装包升级时自动处理 DLL 占用锁。\n---\n七、插件系统与插件市场全面修复与升级\n· **修复安卓设置页「插件」「插件市场」及插件页「新建/编辑插件」点不开的问题**：点击后立即正常进入对应页面。\n· **修复安卓插件加密凭据存了读不到的问题**：修正底层存储路径错位，并修复插件热更新不立即生效与市场下载大文件内存溢出风险。\n· **双端 JS 插件接口与插件市场统一**：桌面端插件宿主能力与安卓端规范对齐，补全生命周期钩子、插件本地存储与参数透传，统一官方市场源地址。\n· **桌面端插件沙箱安全升级**：改为先鉴权再执行，支持 `followRedirects: true` 并在每一跳重定向重新校验内网 SSRF 防护与敏感头剥离，同时强制校验插件完整性签名/哈希，告别插件运行卡死主界面。\n---\n八、社区、开发者后台与双端界面细节打磨\n社区与开发者后台（原生 + 桌面 + 服务端）\n· **修复投票/发帖“点了没反应”**：Android 原生社区全部 6 个独立页面补齐全局消息提示条，未设昵称、投票成功/失败、限流或网络报错立刻可见；新增投票防连点并发锁、不可发布原因清晰提示、进入帖子详情实时刷新投票状态与评论计数同步。\n· **修复手机端投票时长栏位被遮挡截断**：投票时长选项改为独立流式换行排布，完整显示 **`1天 / 3天 / 7天 / 14天 / 30天`**，不再只看得到前两项或被裁掉一半；同步修完社区与开发者后台全部 **12 处**窄屏横向溢出与按钮挤压问题。\n· **补齐用户端与开发者后台关键能力**：\n· 用户端支持删除自己发布的动态、评论与反馈；删草稿图或取消发帖自动回收未挂载图片，避免占满 8 张配额报 429；提交中拦截误触返回；修复网页版退出登录后切回原生被旧缓存复活登录态，从网页社区返回时自动刷新会话与列表；\n· 开发者后台发帖补齐投票编辑器与分类流式换行，帖子详情补齐投票渲染、图片大图预览与删帖入口，通知中心卡片支持点击直达对应帖子或工单；\n· 修复 Windows 桌面端拉取社区动态字段错配导致空列表及跳转链接失效的问题；\n· 服务端放宽反馈请求体上限以完整支持 6000 字中文反馈，并修正按日统计汇总字段。\nAndroid 手机端界面（现代版 + 经典版）\n· **解析页交互重排**：输入框内置快捷粘贴/清空，下方「粘贴 | 扫码 | 提取码」收拢为紧凑单行不再折行错位，提取码按钮限宽省略防长码挤压，自动识别并高亮提取码胶囊，空剪贴板给出清晰提示。\n· **下载页顶部切换栏修复**：现代版「下载中 | 已完成」恢复干净单行横向展示，不再被按钮挤成两行；多选入口收纳至概览区右侧与更多菜单。\n· **彻底重构经典版下载卡片**：改为清晰上下两层排布（上层全宽展示标题、状态与大小，下层独立紧凑按钮行），进入多选模式自动隐藏右侧单项操作按钮，彻底根治经典 UI 文字被挤压成竖排单字的问题；同步补齐无总大小时的已下载字节展示。\n· **大面积消除列表闪退风险**：修复 18+ 处分享页、转存页、各网盘列表在接口返回重复项时直接崩溃的问题。\n· **网盘操作细节补齐**：修复夸克多选批量移动失效、123/光鸭选择「无提取码」仍带出随机提取码、蓝奏/光鸭分享文案错写为「夸克网盘」、城通网盘账号管理页无法直达、空目录误显示「已全选」、目录加载中误点确认等一堆小毛病。\n· **预览、扫码与日志优化**：修复社区图片主线程解码卡顿与内存暴涨、删图 404 及切号串号；修复音视频预览页缓冲参数反了、加载圈拉伸、切后台丢进度；修复扫码页顶栏被状态栏遮挡；日志查看器升级流畅列表。\n· **窄屏与大字号适配**：为 20+ 处弹窗补齐滚动与流式换行，补齐经典版界面缺少的账号管理、外链登录、修改电脑地址等功能入口，修复 SFTP 密码明文显示。\nWindows 桌面端界面（宽窗 + 窄窗）\n· **弹窗交互体验重构**：统一加上遮罩拦截防点穿与焦点逃逸，优化 720p 与高缩放屏幕下的弹窗高度适配，修复首启提示/WebDAV 同步期间按 `Esc` 误关底层弹窗以及确认框关闭无效问题。\n· **告别界面卡顿**：WebDAV 同步、插件测试、直链导出、诊断包生成等耗时操作全部移出界面主线程，不再动辄冻住窗口。\n· **窄窗与主题修复**：窄窗补齐更新弹窗、关机确认弹窗与全部新增设置项（覆盖/睡眠/休眠/退出）；修复窄窗模式下跳转下载页卡死、切回宽窗打乱筛选状态、二级页面丢主题色、液态玻璃切窄窗失灵等问题，并补齐桌面自定义主题色入口。",
+      "assets": [
+        {
+          "name": "app-arm64-v8a-release.apk",
+          "size": 15102290,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-arm64-v8a-release.apk",
+          "downloads": 0,
+          "sha256": "3e8d0cb09e922b8c02c1680766364484c2db070f618ae17231b5a14fb832d376"
+        },
+        {
+          "name": "app-armeabi-v7a-release.apk",
+          "size": 14529778,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-armeabi-v7a-release.apk",
+          "downloads": 0,
+          "sha256": "dec4533adc5d3696bac4fd7e68fda4d776c5c1659ecf9466055abd4a764f7e9d"
+        },
+        {
+          "name": "app-universal-release.apk",
+          "size": 33897267,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-universal-release.apk",
+          "downloads": 0,
+          "sha256": "53916c7218d77cc8498e780c83c7655c653486ea53f6409e64340ce40b363ee0"
+        },
+        {
+          "name": "app-x86_64-release.apk",
+          "size": 15300417,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-x86_64-release.apk",
+          "downloads": 0,
+          "sha256": "1a626c496754d0a2e7f0330ac84891013e4b014d2e6005a132522dc86f4d6a14"
+        },
+        {
+          "name": "YunGet-2.8.0-windows-x64-portable.zip",
+          "size": 19999482,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-2.8.0-windows-x64-portable.zip",
+          "downloads": 0,
+          "sha256": "e5788447929c241d7a462c283113d14b678e2cb155e3930b2b0542c7e867b3fb"
+        },
+        {
+          "name": "YunGet-2.8.0-x64-Setup.exe",
+          "size": 14723062,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-2.8.0-x64-Setup.exe",
+          "downloads": 0,
+          "sha256": "677544210c01cf68cab842b60809f539d16b45b88f07023a282e4085df4ba703"
+        },
+        {
+          "name": "YunGet-Link-Helper-Extension.zip",
+          "size": 17615,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-Link-Helper-Extension.zip",
+          "downloads": 0,
+          "sha256": "cec198704608351931924207b35083eec641d6521affd483d43c127a8237a86e"
+        }
+      ]
+    },
     {
       "tag": "v2.7.55",
       "name": "YunGet v2.7.55",
@@ -72,49 +131,49 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14871726,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-arm64-v8a-release.apk",
-          "downloads": 0,
+          "downloads": 1523,
           "sha256": "349546b350fbf5e25c4f439bb55eaefe3d5f4b4e510573dceb12907ef6a665c8"
         },
         {
           "name": "app-armeabi-v7a-release.apk",
           "size": 14297519,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-armeabi-v7a-release.apk",
-          "downloads": 0,
+          "downloads": 12,
           "sha256": "1d51194383e7d9934e20ffe580fafea51f147112b940240d5cee1f98ae909185"
         },
         {
           "name": "app-universal-release.apk",
           "size": 33673712,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-universal-release.apk",
-          "downloads": 0,
+          "downloads": 51,
           "sha256": "163db96ac28d128a7998d6fb6fe17a84e71bce003d0ddcbd543bd00c1fda59e2"
         },
         {
           "name": "app-x86_64-release.apk",
           "size": 15067875,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-x86_64-release.apk",
-          "downloads": 0,
+          "downloads": 17,
           "sha256": "b668fbc5245f26e99b85eebe6462329c725d903aaeb38cfa7e3b5cc3de500827"
         },
         {
           "name": "YunGet-2.7.55-windows-x64-portable.zip",
           "size": 20090970,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-2.7.55-windows-x64-portable.zip",
-          "downloads": 0,
+          "downloads": 61,
           "sha256": "b3ceb164def2b8b3730472ea9a1cd6eda54b14f965cd1ff943a72df8aa96fc2a"
         },
         {
           "name": "YunGet-2.7.55-x64-Setup.exe",
           "size": 14885949,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-2.7.55-x64-Setup.exe",
-          "downloads": 0,
+          "downloads": 31,
           "sha256": "5ab430960c84d144a76f998eaaeefa0d9b1c1cdddc045263d425c6e1ad57cf99"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 16756,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/YunGet-Link-Helper-Extension.zip",
-          "downloads": 0,
+          "downloads": 6,
           "sha256": "478a7e207028ed6ec4577e665bc0c84db728b353339f9217ec1eabc191e864da"
         }
       ]
@@ -131,7 +190,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14845281,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/app-arm64-v8a-release.apk",
-          "downloads": 1646,
+          "downloads": 1663,
           "sha256": "37062a88d2dcda5a8fa683a150dfd87450e1423b2a0cc95dab0bd69efb91a09d"
         },
         {
@@ -145,7 +204,7 @@
           "name": "app-universal-release.apk",
           "size": 33647265,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/app-universal-release.apk",
-          "downloads": 49,
+          "downloads": 52,
           "sha256": "9fbc991c57bb7dec7b813657c3e306789af9bb18ec1ad48ccadbba8896e12a48"
         },
         {
@@ -166,14 +225,14 @@
           "name": "YunGet-2.7.54-x64-Setup.exe",
           "size": 14829455,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/YunGet-2.7.54-x64-Setup.exe",
-          "downloads": 29,
+          "downloads": 32,
           "sha256": "d7efb0a91287ead93997f077216e4d1b40306479614f13361f4afc7009a3d2ba"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 16959,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/YunGet-Link-Helper-Extension.zip",
-          "downloads": 4,
+          "downloads": 5,
           "sha256": "f4f5ca43e3b1b22725f4c19a4d765afcb3a26f1fcc90b612b22e218fe7aa36f3"
         }
       ]
@@ -190,7 +249,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14789060,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.53/app-arm64-v8a-release.apk",
-          "downloads": 737,
+          "downloads": 741,
           "sha256": "9d5ed3bbeaf26d2ea94eb010a94f26ba3180071dd5861a7a69a43dd3adc93a07"
         },
         {
@@ -204,7 +263,7 @@
           "name": "app-universal-release.apk",
           "size": 33591047,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.53/app-universal-release.apk",
-          "downloads": 24,
+          "downloads": 25,
           "sha256": "6f897c220f411789d012511b99f85ee37b3c240a65e68aaafe4a8f2f80ded0e6"
         },
         {
@@ -249,56 +308,56 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14748515,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-arm64-v8a-release.apk",
-          "downloads": 439,
+          "downloads": 442,
           "sha256": "298052784eea00172686e2b4015b46d66c9c991b978b3b1137d17dbb152f8713"
         },
         {
           "name": "app-armeabi-v7a-release.apk",
           "size": 14174307,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-armeabi-v7a-release.apk",
-          "downloads": 6,
+          "downloads": 7,
           "sha256": "146579c0797d72a8deb16350527a149e2981f0cb132c3bef133135db78f12032"
         },
         {
           "name": "app-universal-release.apk",
           "size": 33550506,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-universal-release.apk",
-          "downloads": 15,
+          "downloads": 17,
           "sha256": "49b21909a646dc877b58ff844e545effd3b56eab6e65f4f603b2926e5e108d01"
         },
         {
           "name": "app-x86_64-release.apk",
           "size": 14944663,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/app-x86_64-release.apk",
-          "downloads": 10,
+          "downloads": 11,
           "sha256": "7d117698195acbf1ad56ba3af3b99ea72765710ddb3b3b5593593985ef716623"
         },
         {
           "name": "SHA256SUMS.txt",
           "size": 387,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/SHA256SUMS.txt",
-          "downloads": 5,
+          "downloads": 6,
           "sha256": "224c1327f274f8a106f06479a7d1f61e0038c2c7e712b671902166599f7230c5"
         },
         {
           "name": "YunGet-2.7.52-windows-x64-portable.zip",
           "size": 19989135,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/YunGet-2.7.52-windows-x64-portable.zip",
-          "downloads": 16,
+          "downloads": 17,
           "sha256": "f266de8c97a00c15c8fd96b5699ab2237d71ae6f3d4fd2d5ecf5998de0543e96"
         },
         {
           "name": "YunGet-2.7.52-x64-Setup.exe",
           "size": 14814968,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/YunGet-2.7.52-x64-Setup.exe",
-          "downloads": 15,
+          "downloads": 16,
           "sha256": "5b8b016519d0d20167a85a0d7ed14b8b1ea58610ea64ccefc6d318062ba2ef6c"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 16756,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.52/YunGet-Link-Helper-Extension.zip",
-          "downloads": 1,
+          "downloads": 2,
           "sha256": "478a7e207028ed6ec4577e665bc0c84db728b353339f9217ec1eabc191e864da"
         }
       ]
@@ -315,7 +374,7 @@
           "name": "0-YunGet-2.7.51-universal.apk",
           "size": 33464280,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.51/0-YunGet-2.7.51-universal.apk",
-          "downloads": 299,
+          "downloads": 300,
           "sha256": "cc4bf280035d4dae42a625af422bfcf4f5bdbfb39dda65f5fe11d1a0ee457953"
         },
         {
@@ -329,7 +388,7 @@
           "name": "YunGet-2.7.51-arm64-v8a.apk",
           "size": 14662304,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.51/YunGet-2.7.51-arm64-v8a.apk",
-          "downloads": 1915,
+          "downloads": 1923,
           "sha256": "3c55320eb4bff0b4ed12ca67b9448a1bbaf1b52cb325ccce461e627ed976a8fd"
         },
         {
@@ -381,56 +440,56 @@
           "name": "0-YunGet-2.7.50-universal.apk",
           "size": 53397517,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/0-YunGet-2.7.50-universal.apk",
-          "downloads": 39,
+          "downloads": 41,
           "sha256": "b8e55bd5ae58a4b24703908871860f307181c14dd20f371502b64ccdd526b547"
         },
         {
           "name": "SHA256SUMS.txt",
           "size": 682,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/SHA256SUMS.txt",
-          "downloads": 1,
+          "downloads": 2,
           "sha256": "f3217495a81165fc06e67789837439b89881e4d4cd202e9df4676aacb94ad1fd"
         },
         {
           "name": "YunGet-2.7.50-arm64-v8a.apk",
           "size": 34601696,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-arm64-v8a.apk",
-          "downloads": 207,
+          "downloads": 209,
           "sha256": "365cc0b467f29f2cd452668bae49fd2ddbb45612869eec8e669a396797e82392"
         },
         {
           "name": "YunGet-2.7.50-armeabi-v7a.apk",
           "size": 34029183,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-armeabi-v7a.apk",
-          "downloads": 4,
+          "downloads": 5,
           "sha256": "17a0500523caa207eeb243e66b6a8c593c411d81f94d9eb33062675a6b3c929e"
         },
         {
           "name": "YunGet-2.7.50-windows-x64-portable.zip",
           "size": 19947114,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-windows-x64-portable.zip",
-          "downloads": 5,
+          "downloads": 6,
           "sha256": "50be3be8fd708458303750bec9b24695674f772157a2954ad3f4ed2bd89a236a"
         },
         {
           "name": "YunGet-2.7.50-x64-Setup.exe",
           "size": 14750424,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-x64-Setup.exe",
-          "downloads": 7,
+          "downloads": 8,
           "sha256": "a19a4242c8c4cc011efabc6fbc83f54c5487f1e7f094c0bdf71f934912b5946e"
         },
         {
           "name": "YunGet-2.7.50-x86_64.apk",
           "size": 34799706,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-x86_64.apk",
-          "downloads": 2,
+          "downloads": 3,
           "sha256": "f591c17d2a53dcce4ed05a3d0711895ddad2e4f484a0709627c1cba1ae2bbd7a"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 16756,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-Link-Helper-Extension.zip",
-          "downloads": 1,
+          "downloads": 2,
           "sha256": "478a7e207028ed6ec4577e665bc0c84db728b353339f9217ec1eabc191e864da"
         }
       ]
@@ -447,56 +506,56 @@
           "name": "0-YunGet-2.7.49-universal.apk",
           "size": 53390377,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/0-YunGet-2.7.49-universal.apk",
-          "downloads": 39,
+          "downloads": 40,
           "sha256": "6ff2096ba27a1e35319618be486151291f4ad627ccdf49dc495641445df7c82b"
         },
         {
           "name": "SHA256SUMS.txt",
           "size": 675,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/SHA256SUMS.txt",
-          "downloads": 1,
+          "downloads": 2,
           "sha256": "7498f1b958cb638fd7a0979121f373179e6596eecce485a4b6d8af5d6b2014b6"
         },
         {
           "name": "YunGet-2.7.49-arm64-v8a.apk",
           "size": 34594560,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-arm64-v8a.apk",
-          "downloads": 173,
+          "downloads": 174,
           "sha256": "0a39b21add31aade9cad9a90594af686aee78c9bc23c00da9d01d5b143b2df75"
         },
         {
           "name": "YunGet-2.7.49-armeabi-v7a.apk",
           "size": 34022046,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-armeabi-v7a.apk",
-          "downloads": 2,
+          "downloads": 3,
           "sha256": "ac77803a84acd89216339cdcd4583196e64f20059e85c7eee95be7d90f829596"
         },
         {
           "name": "YunGet-2.7.49-windows-x64-portable.zip",
           "size": 18068336,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-windows-x64-portable.zip",
-          "downloads": 4,
+          "downloads": 5,
           "sha256": "ec752ee2f62e185b05d777aa64341ccbe4034ca1c0486fea134ca4d6d54c454c"
         },
         {
           "name": "YunGet-2.7.49-x64-Setup.exe",
           "size": 13174419,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-x64-Setup.exe",
-          "downloads": 5,
+          "downloads": 7,
           "sha256": "967d142ce841fab31d72bdf95e973fcedc2bda02d1857188da736e4edd631849"
         },
         {
           "name": "YunGet-2.7.49-x86_64.apk",
           "size": 34792581,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-x86_64.apk",
-          "downloads": 3,
+          "downloads": 4,
           "sha256": "e2949f0590ad7384c9866050eb388c54816d3156a1b5c3c72e4d1466910cb4a7"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 16756,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-Link-Helper-Extension.zip",
-          "downloads": 2,
+          "downloads": 3,
           "sha256": "478a7e207028ed6ec4577e665bc0c84db728b353339f9217ec1eabc191e864da"
         }
       ]
@@ -527,7 +586,7 @@
           "name": "YunGet-2.7.48-arm64-v8a.apk",
           "size": 34592343,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.48/YunGet-2.7.48-arm64-v8a.apk",
-          "downloads": 7600,
+          "downloads": 7602,
           "sha256": "0380c17c84c819383a9c90083e642a03d6ce781d6ec10790aa2541f81415f7a9"
         },
         {
@@ -586,7 +645,7 @@
           "name": "YunGet-2.7.47-arm64-v8a.apk",
           "size": 34523192,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.47/YunGet-2.7.47-arm64-v8a.apk",
-          "downloads": 2051,
+          "downloads": 2054,
           "sha256": "0299f15a355fccd437cccef574a203dbcd9341782e0d94a0c147f163a4b51aa8"
         },
         {
@@ -756,7 +815,7 @@
           "name": "YunGet-2.7.44-arm64-v8a.apk",
           "size": 34481041,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.44/YunGet-2.7.44-arm64-v8a.apk",
-          "downloads": 5632,
+          "downloads": 5633,
           "sha256": "a067327de884a814f7b9298087ca516dd467e150638e7d92c75b13d0f8a44be4"
         },
         {
@@ -867,7 +926,7 @@
           "name": "0-YunGet-2.7.42-universal.apk",
           "size": 53239881,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.42/0-YunGet-2.7.42-universal.apk",
-          "downloads": 174,
+          "downloads": 176,
           "sha256": "4ee201c361622c3b6809f7bedeb8ac21e1786dc203c898dfb898f36df9c4dec9"
         },
         {
@@ -1030,7 +1089,7 @@
           "name": "0-YunGet-2.7.39-universal.apk",
           "size": 29867715,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.39/0-YunGet-2.7.39-universal.apk",
-          "downloads": 928,
+          "downloads": 929,
           "sha256": "5089f079f54a573d9816f2276ff3e8576956704c656df2fdc3b183ee6f0a42d4"
         },
         {
@@ -1044,7 +1103,7 @@
           "name": "YunGet-2.7.39-arm64-v8a.apk",
           "size": 28553314,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.39/YunGet-2.7.39-arm64-v8a.apk",
-          "downloads": 3198,
+          "downloads": 3204,
           "sha256": "b33dcd5486b5318d0011533e84de809038eb58a0f37d199bbba43c09aa4496c7"
         },
         {
@@ -1691,58 +1750,6 @@
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.27/YunGet-aria2-kernel-arm64-v8a.apk",
           "downloads": 18,
           "sha256": "a2ae9f1adb3299c7bbe3b1b18848022202dcb7951c42afe9291ca0bf4c684871"
-        }
-      ]
-    },
-    {
-      "tag": "v2.7.26",
-      "name": "YunGet 2.7.26：修复内核下载与升级 TurboDL",
-      "published": "2026-11-08T13:28:27Z",
-      "prerelease": false,
-      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.26",
-      "summary": "YunGet 2.7.26\n版本：2.7.26（versionCode 74）\n修复\n· 修复 aria2 可选内核下载仅依赖 GitHub API 与直链、任一路径失败即中止的问题。版本信息增加官网清单、仓库清单与随包保存的已发布版本作为备用来源。\n· 内核文件依次尝试官方加速、设置中的 HTTPS 下载镜像和 GitHub 直连；失败时显示各通道原因。\n· 下载后同时校验 SHA-256、包名、发布签名和 ARM64 二进制，拒绝不完整、内容异常或签名不一致的包。\n· 增加内核下载取消操作，已校验的缓存安装包可直接复用。\n· 首次需要授权安装应用时，提示授权后返回再次点击安装。\n引擎与界面\n· 内置 TurboDL 及其插件升级到 0.5.0.1，Android 继续使用 Kotlin/ART 下载路径。\n· 合入 TurboDL 对 DoH 响应大小的限制，防止异常响应占用过多内存。…",
-      "assets": [
-        {
-          "name": "0-YunGet-2.7.26-universal.apk",
-          "size": 28016629,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/0-YunGet-2.7.26-universal.apk",
-          "downloads": 180,
-          "sha256": "de32af696f306cd65eb7692fcedfa00028173a1c51d7e35ff303ee333bc824c4"
-        },
-        {
-          "name": "SHA256SUMS.txt",
-          "size": 482,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/SHA256SUMS.txt",
-          "downloads": 2,
-          "sha256": "e4b1e17162022a82b70bc0995b623823da2e2a24429cab64c0a11d11b8bfcc85"
-        },
-        {
-          "name": "YunGet-2.7.26-arm64-v8a.apk",
-          "size": 26764909,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/YunGet-2.7.26-arm64-v8a.apk",
-          "downloads": 383,
-          "sha256": "7a895fd905ba7e4b139c49d4073dc86c916ed88e496302b74918f8773c6b667d"
-        },
-        {
-          "name": "YunGet-2.7.26-armeabi-v7a.apk",
-          "size": 26733315,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/YunGet-2.7.26-armeabi-v7a.apk",
-          "downloads": 3,
-          "sha256": "e5d439e7578b75987d2755cd852e413fcf53d783b178694f0d9f057892337aa8"
-        },
-        {
-          "name": "YunGet-2.7.26-x86_64.apk",
-          "size": 26770738,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/YunGet-2.7.26-x86_64.apk",
-          "downloads": 5,
-          "sha256": "08375e77cc5fe1e7179ad2ca7fd0c2af5cd68305f62b0e426231f2c45db41c32"
-        },
-        {
-          "name": "YunGet-aria2-kernel-arm64-v8a.apk",
-          "size": 8136975,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.26/YunGet-aria2-kernel-arm64-v8a.apk",
-          "downloads": 23,
-          "sha256": "f215f03f01eee4158bad9ac5a4096e0402b01fa0e59c95c2b0d81439b26afd72"
         }
       ]
     }

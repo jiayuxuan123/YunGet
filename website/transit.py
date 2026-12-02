@@ -763,7 +763,7 @@ def developers(facts: dict, href) -> str:
 def changelog(facts: dict, href) -> str:
     rows = []
     for release in facts["releases"][:16]:
-        summary = escape((release.get("summary") or "").replace("**", "").replace("`", ""))
+        summary = escape((release.get("summary") or "").replace("**", "").replace("`", "")).replace("\n", "<br>")
         rows.append(
             '<article class="release-row">'
             f'<div class="release-id"><strong>{esc(release["tag"])}</strong>'

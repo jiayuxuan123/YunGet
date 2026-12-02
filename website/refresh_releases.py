@@ -98,7 +98,7 @@ def collect(repo: str, max_releases: int) -> dict:
                 "published": rel.get("published_at") or rel.get("created_at"),
                 "prerelease": bool(rel.get("prerelease")),
                 "url": rel["html_url"],
-                "summary": summarize(rel.get("body") or ""),
+                "summary": summarize(rel.get("body") or "", limit=12000 if len(out) == 0 else 400),
                 "assets": assets,
             }
         )
