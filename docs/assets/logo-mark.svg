@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="云取 YunGet">
-  <rect width="32" height="32" fill="#c83f2e"/>
-  <rect x="3" y="3" width="26" height="26" fill="#f1eadb"/>
-  <path d="M8 8h16v7H8z" fill="none" stroke="#181914" stroke-width="1.8"/>
-  <path d="M8 13h16M12 8v5M20 8v5" fill="none" stroke="#181914" stroke-width="1.5"/>
-  <path d="M10 18h5l1.5 2 1.5-2h4" fill="none" stroke="#c83f2e" stroke-width="1.8" stroke-linecap="square"/>
-  <path d="M16 20v5M12.5 22.5 16 26l3.5-3.5" fill="none" stroke="#181914" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect width="32" height="32" rx="7" fill="#1F6FEB"/>
+  <path d="M10.5 18.5h11a3.7 3.7 0 0 0 .6-7.35 5.1 5.1 0 0 0-9.9-1.1 3.4 3.4 0 0 0-1.7 8.45Z" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16 14v9M12.8 20 16 23.2 19.2 20" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

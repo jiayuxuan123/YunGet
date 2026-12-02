@@ -1,20 +1,53 @@
 #!/usr/bin/env python3
-"""YunGet 官网的 Transit Wayfinding 页面组合。
+"""云取 YunGet 官网页面模板。
 
-产品事实与路由仍由 ``content.py`` 提供；这里只负责表达与交互结构。
-页面默认完整可见，JavaScript 只增强菜单、主题和本地链接识别。
+结合真实品牌 Logo、10 枚实机网盘图标、双端视觉展示与 Bento 技术说明。
 """
 
 from __future__ import annotations
 
 from html import escape
-from urllib.parse import urlsplit
 
 from sitekit import code_block, esc, md_inline, table
 
+DRIVE_ICONS = {
+    "夸克网盘": "drives/quark.png",
+    "UC 网盘": "drives/uc.png",
+    "迅雷网盘": "drives/xunlei.png",
+    "百度网盘": "drives/baidu.png",
+    "123 云盘": "drives/123pan.png",
+    "139 网盘（和彩云）": "drives/c139.png",
+    "115 网盘": "drives/pan115.png",
+    "光鸭云盘": "drives/guangya.png",
+    "蓝奏云": "drives/lanzou.png",
+    "蓝奏云优享版": "drives/ilanzou.png",
+}
+
+ICON_ANDROID = (
+    '<svg class="btn-svg" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">'
+    '<path d="M17.523 15.34a.97.97 0 0 1-.97-.97.97.97 0 0 1 .97-.97.97.97 0 0 1 .97.97.97.97 0 0 1-.97.97m-11.046 0a.97.97 0 0 1-.97-.97.97.97 0 0 1 .97-.97.97.97 0 0 1 .97.97.97.97 0 0 1-.97.97m11.39-5.86 1.94-3.36a.4.4 0 0 0-.15-.55.4.4 0 0 0-.55.15l-1.97 3.41A12.14 12.14 0 0 0 12 8.05c-1.84 0-3.59.4-5.14 1.08L4.89 5.72a.4.4 0 0 0-.55-.15.4.4 0 0 0-.15.55l1.94 3.36C2.63 11.39.32 14.94 0 19.1h24c-.32-4.16-2.63-7.71-6.133-9.62Z"/>'
+    "</svg>"
+)
+
+ICON_WINDOWS = (
+    '<svg class="btn-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">'
+    '<path d="M2 3.5 11.1 2.2v9.2H2V3.5Zm10.2-1.4L22 .7v10.7h-9.8V2.1ZM2 12.6h9.1v9.2L2 20.5v-7.9Zm10.2 0H22v10.7l-9.8-1.4v-9.3Z"/>'
+    "</svg>"
+)
+
+ICON_CHECK = (
+    '<svg class="inline-check" viewBox="0 0 20 20" width="15" height="15" fill="none" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>'
+)
+
 
 def _mb(size: int) -> str:
-    return f"{size / 1048576:.1f}&nbsp;MB"
+    if size >= 1048576:
+        return f"{size / 1048576:.1f}&nbsp;MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f}&nbsp;KB"
+    return f"{size}&nbsp;B"
 
 
 def _edge(facts: dict, url: str) -> str:
@@ -24,69 +57,50 @@ def _edge(facts: dict, url: str) -> str:
     return url
 
 
-def _apk_by_name(facts: dict, needle: str) -> dict | None:
-    for asset in facts["apks"]:
-        if needle in asset["name"].lower():
-            return asset
-    return None
-
-
-def _arrow() -> str:
-    return (
-        '<svg class="icon-arrow" viewBox="0 0 24 24" fill="none" '
-        'stroke="currentColor" stroke-width="1.8" aria-hidden="true">'
-        '<path d="M5 12h14M13 6l6 6-6 6"/></svg>'
-    )
-
-
-def _button(label: str, url: str, primary: bool = False, external: bool = False) -> str:
+def _button(label: str, url: str, primary: bool = False, external: bool = False, icon_html: str = "") -> str:
     cls = "button button-primary" if primary else "button"
     attrs = ' rel="noopener"' if external and url.startswith("http") else ""
-    return f'<a class="{cls}" href="{esc(url)}"{attrs}>{label}{_arrow()}</a>'
+    return f'<a class="{cls}" href="{esc(url)}"{attrs}>{icon_html}<span>{label}</span></a>'
 
 
 def _page_intro(title: str, lead: str, links: list[tuple[str, str]] | None = None) -> str:
     actions = ""
     if links:
         actions = '<div class="page-actions">' + "".join(
-            _button(label, url, i == 0) for i, (label, url) in enumerate(links)
+            _button(label, url, i == 0, url.startswith("http")) for i, (label, url) in enumerate(links)
         ) + "</div>"
     return (
-        '<section class="page-intro"><div class="wrap intro-grid">'
-        f'<h1>{esc(title)}</h1><div class="intro-copy"><p>{lead}</p>{actions}</div>'
+        '<section class="page-intro"><div class="wrap page-intro-inner">'
+        f"<h1>{esc(title)}</h1>"
+        f'<p class="page-lead">{lead}</p>'
+        f"{actions}"
         "</div></section>"
     )
 
 
-def _section(title: str, lead: str, body: str, anchor: str = "") -> str:
+def _section(title: str, lead: str, body: str, anchor: str = "", alt: bool = False) -> str:
     aid = f' id="{anchor}"' if anchor else ""
+    cls = "section section-alt" if alt else "section"
     lead_html = f'<p class="section-lead">{lead}</p>' if lead else ""
     return (
-        f'<section class="section"{aid}><div class="wrap">'
+        f'<section class="{cls}"{aid}><div class="wrap">'
         f'<header class="section-head"><h2>{esc(title)}</h2>{lead_html}</header>'
         f"{body}</div></section>"
     )
 
 
-def _route_stations(items: list[tuple[str, str, str]], rich: bool = False) -> str:
-    """一条连续路线上的站点。编号表示真实顺序，不是装饰章节号。"""
+def _step_list(items: list[tuple[str, str]]) -> str:
     rows = []
-    for i, (title, body, meta) in enumerate(items, 1):
+    for idx, (title, body) in enumerate(items, 1):
         rows.append(
-            '<li class="route-stop">'
-            f'<span class="route-node" aria-hidden="true">{i:02d}</span>'
-            '<div class="route-stop-copy">'
-            f'<div class="route-stop-title"><strong>{esc(title)}</strong>'
-            f'<span>{esc(meta)}</span></div>'
-            f'<p>{body}</p></div></li>'
+            '<li class="step-item">'
+            f'<span class="step-num mono" aria-hidden="true">0{idx}</span>'
+            '<div class="step-copy">'
+            f"<h3>{esc(title)}</h3>"
+            f"<p>{body}</p>"
+            "</div></li>"
         )
-    cls = "route-map route-map-rich" if rich else "route-map"
-    return f'<ol class="{cls}" data-route>' + "".join(rows) + "</ol>"
-
-
-def _timetable(headers: list[str], rows: list[list[str]], extra_class: str = "") -> str:
-    cls = f"table-wrap timetable {extra_class}".strip()
-    return table(headers, rows).replace('class="table-wrap"', f'class="{cls}"', 1)
+    return '<ol class="step-list">' + "".join(rows) + "</ol>"
 
 
 def _status(key: str, label: str) -> str:
@@ -95,30 +109,189 @@ def _status(key: str, label: str) -> str:
 
 def _empty_plugin_state(facts: dict) -> str:
     return (
-        '<div class="notice notice-warning"><strong>插件索引没有载入。</strong>'
-        "构建时没有读到同级目录里的 <code>YunGet-Plugins/plugins.json</code>。"
-        f'页面不填充占位条目，请以 <a href="{esc(facts["plugin_index_url"])}">官方索引</a> 为准。</div>'
+        '<div class="notice notice-warn"><strong>当前未载入官方插件索引。</strong>'
+        "构建时未读取到本地 <code>YunGet-Plugins/plugins.json</code>，"
+        f'请直接查看 <a href="{esc(facts["plugin_index_url"])}" rel="noopener">GitHub 官方索引</a>。</div>'
     )
 
 
-def resolver(facts: dict) -> str:
-    hosts = "、".join(item[0] for item in facts["platforms"])
+def _hero_showcase(facts: dict) -> str:
+    """双端产品主视觉：后层 Windows 桌面端界面窗口 + 前层可切换实机 Android 手机预览。"""
+    gallery = facts["screenshots"]
+    screens = gallery["screens"]
+    chosen = [screens[0], screens[2], screens[3], screens[5]] if len(screens) >= 6 else screens[:4]
+    tabs = []
+    panels = []
+    for idx, screen in enumerate(chosen):
+        light = screen["light"]
+        dark = screen.get("dark")
+        light_url = "{IMG:" + light["file"].rsplit(".", 1)[0] + "}"
+        dark_attr = ""
+        if dark:
+            dark_url = "{IMG:" + dark["file"].rsplit(".", 1)[0] + "}"
+            dark_attr = f' data-dark-src="{dark_url}" data-light-src="{light_url}"'
+        active = idx == 0
+        tab_id = f"preview-tab-{idx}"
+        panel_id = f"preview-panel-{idx}"
+        tabs.append(
+            f'<button type="button" role="tab" id="{tab_id}" aria-controls="{panel_id}" '
+            f'aria-selected="{"true" if active else "false"}" data-preview-tab="{idx}">'
+            f'{esc(screen["title"])}</button>'
+        )
+        hidden = "" if active else " hidden"
+        panels.append(
+            f'<div class="phone-panel" role="tabpanel" id="{panel_id}" aria-labelledby="{tab_id}" data-preview-panel="{idx}"{hidden}>'
+            f'<a href="{light_url}" aria-label="查看 {esc(screen["title"])} 原图">'
+            f'<img src="{light_url}"{dark_attr} width="{light["width"]}" height="{light["height"]}" '
+            f'decoding="async" alt="云取 {esc(gallery["version"])} {esc(screen["title"])} 实机预览">'
+            "</a></div>"
+        )
+
+    desktop_window = (
+        '<div class="desktop-mock" aria-hidden="true">'
+        '<div class="desktop-titlebar">'
+        '<div class="desktop-title-left">'
+        '<img src="{ASSET:yunget-logo.png}" width="18" height="18" alt="">'
+        f'<span>云取桌面端 · v{esc(facts["version"])}</span>'
+        "</div>"
+        '<div class="win-controls"><i></i><i></i><i></i></div>'
+        "</div>"
+        '<div class="desktop-body">'
+        '<div class="desktop-rail">'
+        '<span class="rail-item">解析</span>'
+        '<span class="rail-item">网盘</span>'
+        '<span class="rail-item is-active">下载</span>'
+        '<span class="rail-item">插件</span>'
+        '<span class="rail-item">设置</span>'
+        "</div>"
+        '<div class="desktop-main">'
+        '<div class="desktop-main-head"><strong>下载任务</strong><span class="mono">TurboDL '
+        + esc(facts["turbodl_version"])
+        + "</span></div>"
+        '<div class="mock-task">'
+        '<div class="mock-task-top">'
+        '<img src="{ASSET:drives/quark.png}" width="20" height="20" alt="">'
+        '<span class="mock-task-name">4K 航拍素材归档.zip</span>'
+        '<span class="mock-task-badge">16 线程</span>'
+        "</div>"
+        '<div class="mock-progress"><i style="width:74%"></i></div>'
+        '<div class="mock-task-meta mono"><span>2.96 / 4.00 GB</span><span>74%</span></div>'
+        "</div>"
+        '<div class="mock-task">'
+        '<div class="mock-task-top">'
+        '<img src="{ASSET:drives/123pan.png}" width="20" height="20" alt="">'
+        '<span class="mock-task-name">开源镜像构建包.iso</span>'
+        '<span class="mock-task-badge is-ok">已校验</span>'
+        "</div>"
+        '<div class="mock-progress is-done"><i style="width:100%"></i></div>'
+        '<div class="mock-task-meta mono"><span>1.42 GB · 落盘完成</span><span>100%</span></div>'
+        "</div>"
+        '<div class="mock-task">'
+        '<div class="mock-task-top">'
+        '<img src="{ASSET:drives/xunlei.png}" width="20" height="20" alt="">'
+        '<span class="mock-task-name">设计规范源文件.fig</span>'
+        '<span class="mock-task-badge">下载中</span>'
+        "</div>"
+        '<div class="mock-progress"><i style="width:48%"></i></div>'
+        '<div class="mock-task-meta mono"><span>248 / 512 MB</span><span>48%</span></div>'
+        "</div>"
+        '<div class="desktop-foot-bar"><span>本机直连 · 无中转</span><span class="mono">17 网盘就绪</span></div>'
+        "</div></div></div>"
+    )
+
     return (
-        '<form class="resolver-console" data-resolver novalidate>'
-        '<div class="resolver-label-row">'
-        '<label for="share-input">粘贴分享文案或链接</label>'
-        '<span>仅识别链接结构，不上传输入</span></div>'
-        '<div class="resolver-input-row">'
+        '<div class="hero-showcase" data-preview-root>'
+        '<div class="showcase-canvas">'
+        + desktop_window
+        + '<div class="phone-device">'
+        '<div class="phone-notch" aria-hidden="true"></div>'
+        '<div class="phone-screen">'
+        + "".join(panels)
+        + "</div></div></div>"
+        '<div class="showcase-controls">'
+        '<div class="preview-tabs" role="tablist" aria-label="切换 Android 实机界面预览">'
+        + "".join(tabs)
+        + "</div>"
+        f'<span class="small muted">Windows 示意 + Android {esc(gallery["version"])} 实机预览</span>'
+        "</div></div>"
+    )
+
+
+def _drive_wall_and_resolver(facts: dict) -> str:
+    tiles = []
+    for name, _, _ in facts["platforms"]:
+        icon_path = DRIVE_ICONS.get(name)
+        if icon_path:
+            tiles.append(
+                '<div class="drive-tile">'
+                f'<img src="{{ASSET:{icon_path}}}" width="28" height="28" loading="lazy" alt="{esc(name)}">'
+                f"<span>{esc(name)}</span></div>"
+            )
+        else:
+            short = name[:2]
+            tiles.append(
+                '<div class="drive-tile">'
+                f'<span class="drive-monogram" aria-hidden="true">{esc(short)}</span>'
+                f"<span>{esc(name)}</span></div>"
+            )
+    resolver_html = (
+        '<form class="resolver-panel" data-resolver novalidate>'
+        '<div class="resolver-head">'
+        '<label for="share-input">浏览器本地链接识别</label>'
+        '<span class="small muted">仅在当前网页解析域名与提取码，不发起任何网络请求</span>'
+        "</div>"
+        '<div class="resolver-row">'
         '<input id="share-input" name="share" type="text" autocomplete="off" '
-        'spellcheck="false" placeholder="https://pan.quark.cn/s/… 或带提取码的整段分享文案">'
-        '<button class="button button-primary" type="submit">识别链接</button></div>'
-        '<p class="resolver-note" data-resolver-note>'
-        f'目前支持识别的平台：{esc(hosts)}。识别只发生在当前浏览器页面。'
-        "</p>"
+        'spellcheck="false" placeholder="粘贴任意网盘分享链接或整段口令文案，如 https://pan.quark.cn/s/... 提取码：abcd">'
+        '<button class="button button-primary" type="submit">识别平台</button>'
+        "</div>"
         '<div class="resolver-result" data-resolver-result aria-live="polite">'
-        '<div class="resolver-idle"><span class="route-node">00</span>'
-        "<p>等待输入。这里只判断网盘主机与提取码；真正的目录解析、登录和取直链在 YunGet 应用内完成。</p>"
-        "</div></div></form>"
+        '<p class="resolver-idle">支持检测以上全部 17 个网盘链接；实际目录浏览与高速下载在云取客户端本地完成。</p>'
+        "</div></form>"
+    )
+    return '<div class="drive-wall">' + "".join(tiles) + "</div>" + resolver_html
+
+
+def _bento_features(facts: dict, href) -> str:
+    return (
+        '<div class="bento-grid">'
+        '<article class="bento-card bento-wide">'
+        '<div class="bento-copy">'
+        f'<h3>内置 TurboDL {esc(facts["turbodl_version"])} 多线程直写引擎</h3>'
+        "<p>将目标文件切分为多段 HTTP Range 并发下载并直接按偏移定位写入，省去临时分片合并步骤，消除超大文件停在 99% 卡顿；下载前自动执行双倍峰值空间预检，并实时展示校验与保存进度。</p>"
+        f'<p class="small"><a href="{href("doc-engines")}">了解下载引擎原理 →</a></p>'
+        "</div>"
+        '<div class="segment-visual" aria-hidden="true">'
+        '<div class="seg-lane"><span class="mono">Range 01</span><div class="seg-track"><i style="width:100%"></i></div><span class="mono">0 – 25%</span></div>'
+        '<div class="seg-lane"><span class="mono">Range 02</span><div class="seg-track"><i style="width:88%"></i></div><span class="mono">25 – 50%</span></div>'
+        '<div class="seg-lane"><span class="mono">Range 03</span><div class="seg-track"><i style="width:94%"></i></div><span class="mono">50 – 75%</span></div>'
+        '<div class="seg-lane"><span class="mono">Range 04</span><div class="seg-track"><i style="width:76%"></i></div><span class="mono">75 – 100%</span></div>'
+        '<div class="seg-caption"><span>定位直写目标文件 · 无合并等待</span><span class="mono">SHA-256 校验</span></div>'
+        "</div>"
+        "</article>"
+        '<article class="bento-card bento-side">'
+        "<h3>纯本地直连，凭证系统级加密</h3>"
+        "<p>云取不运营任何网盘文件中转服务器。分享解析、登录态与直链请求全部由你的设备直连网盘；凭证通过 Android Keystore AES-256-GCM 或本机密文保护。</p>"
+        '<div class="direct-diagram" aria-hidden="true">'
+        '<div class="dir-node"><strong>你的设备</strong><span>本地解析与下载</span></div>'
+        '<div class="dir-arrow"><span>直连</span><i></i></div>'
+        '<div class="dir-node"><strong>目标网盘</strong><span>无云取中转</span></div>'
+        "</div>"
+        f'<p class="small"><a href="{href("legal-privacy")}">阅读完整隐私边界 →</a></p>'
+        "</article>"
+        '<article class="bento-card">'
+        "<h3>Android 与 Windows 双端同步</h3>"
+        "<p>两套原生客户端保持一致的解析内核与下载体验；Windows 端附带 Manifest V3 浏览器链接助手，自动接管网页下载并嗅探 HLS/音视频直链。</p>"
+        "</article>"
+        '<article class="bento-card">'
+        "<h3>高频网盘深度容错</h3>"
+        "<p>针对夸克、迅雷、百度、蓝奏、天翼、微云、城通等平台优化并发上限、403 自动换链、分页完整性与限流平滑退避，显著降低断连与失败率。</p>"
+        "</article>"
+        '<article class="bento-card">'
+        "<h3>受限权限 JavaScript 插件</h3>"
+        "<p>通过官方插件源与标准 JS ABI 灵活扩展新站点解析，附带四级来源信任标识；下载引擎与文件系统权限始终由宿主严格隔离。</p>"
+        "</article>"
+        "</div>"
     )
 
 
@@ -129,219 +302,153 @@ def _interface_gallery(facts: dict) -> str:
         image = screen["light"]
         image_url = "{IMG:" + image["file"].rsplit(".", 1)[0] + "}"
         dark_link = ""
+        dark_attr = ""
         if screen.get("dark"):
             dark_url = "{IMG:" + screen["dark"]["file"].rsplit(".", 1)[0] + "}"
-            dark_link = f'<a href="{dark_url}" aria-label="查看{esc(screen["title"])}深色预览">深色版</a>'
+            dark_link = f'<a href="{dark_url}" aria-label="查看 {esc(screen["title"])} 深色版">深色版</a>'
+            dark_attr = f' data-dark-src="{dark_url}" data-light-src="{image_url}"'
         figures.append(
-            '<figure class="app-capture">'
-            f'<a class="app-capture-image" href="{image_url}" aria-label="放大{esc(screen["title"])}界面预览">'
-            f'<img src="{image_url}" width="{image["width"]}" height="{image["height"]}" '
-            f'loading="lazy" decoding="async" alt="云取 {esc(gallery["version"])} {esc(screen["title"])}界面预览">'
+            '<figure class="gallery-card">'
+            f'<a class="gallery-frame" href="{image_url}" aria-label="放大查看 {esc(screen["title"])} 界面">'
+            f'<img src="{image_url}"{dark_attr} width="{image["width"]}" height="{image["height"]}" '
+            f'loading="lazy" decoding="async" alt="云取 {esc(gallery["version"])} {esc(screen["title"])} 界面预览">'
             f'</a><figcaption><span>{esc(screen["title"])}</span>{dark_link}</figcaption></figure>'
         )
     return _section(
-        "先看看用起来的样子",
-        f'云取 {esc(gallery["version"])} 的界面预览，使用示例数据。点击图片可放大，'
-        '浅色和深色均可查看；经典界面可在「主题与外观」中切换。',
-        '<div class="app-captures">' + "".join(figures) + '</div>',
+        "完整界面一览",
+        f'云取 {esc(gallery["version"])} 实际界面脱敏预览，切换网站深浅色模式可同步预览暗黑界面，点击图片可查看原图。',
+        '<div class="gallery-grid">' + "".join(figures) + "</div>",
         "screenshots",
+        alt=True,
     )
 
 
 def home(facts: dict, href) -> str:
-    latest = facts["latest"]
     universal = facts["apk"]
-    size = _mb(universal["size"]) if universal else "以 Release 页为准"
+    win_installer = facts.get("win_installer")
+    apk_size = _mb(universal["size"]) if universal else ""
+    win_size = _mb(win_installer["size"]) if win_installer else ""
     plugin_index = facts["plugin_index"] or {}
     plugins = plugin_index.get("plugins") or []
-    plugin_rows = []
-    for entry in plugins[:4]:
-        version = ((entry.get("versions") or [{}])[0]).get("version") or ""
-        plugin_rows.append(
-            f'<li><span>{esc(entry.get("name") or entry.get("id") or "未命名")}</span>'
-            f'<small>{esc(version)}</small></li>'
-        )
-    plugins_html = (
-        '<ul class="compact-list">' + "".join(plugin_rows) + "</ul>"
-        if plugin_rows
-        else _empty_plugin_state(facts)
-    )
+
     faq_items = [
         (
-            "要登录吗？",
-            "取决于网盘、分享链接和平台当前策略。完整目录浏览与直链提取可能需要登录；"
-            "以平台当时的要求为准，应用会停在对应的登录步骤。",
+            "使用云取必须登录网盘账号吗？",
+            "取决于网盘类型与分享链接策略。部分公开分享支持游客解析；完整目录浏览和稳定直链通常需要按网盘要求在应用内完成登录。",
         ),
         (
-            "解析和下载会经过 YunGet 的中转服务器吗？",
-            "不会。YunGet 不运营网盘文件中转服务。解析、取直链和下载路径都在设备上的应用内执行，"
-            "网络请求发往对应网盘与文件地址。",
+            "解析和下载会经过云取的中转服务器吗？",
+            "不会。云取不运营网盘文件中转服务。分享解析、目录加载、直链换取和多线程下载都由设备直接发往对应网盘和源站。",
         ),
         (
-            "账号凭证放在哪里？",
-            "网盘凭证保存在应用数据库中，使用 Android Keystore 生成、不可导出的密钥加密。"
-            "下载任务的请求头不在同一加密范围内，具体边界见隐私说明。",
+            "网盘账号凭证如何存储？",
+            "Android 端使用 Android Keystore 生成的不可导出密钥执行 AES-256-GCM 加密；Windows 端采用本机密文保护。具体边界与例外见隐私说明。",
         ),
         (
-            "应该下载哪个 APK？",
-            f"不确定时选通用包 <code>{esc(universal['name'] if universal else 'universal APK')}</code>。"
-            "它兼容现有更新器；知道设备架构时，也可以选更小的 ABI 专用包。",
+            "Android 和 Windows 分别应该下载哪个包？",
+            f"Android 手机推荐选择通用包 {universal['name'] if universal else 'universal APK'}（兼容自动更新）；Windows 10/11 64 位电脑可直接下载安装版 Setup.exe 或便携版 ZIP。",
         ),
         (
-            "插件能做什么？",
-            "Android 版目前只运行 JavaScript 插件，原生插件已停用。插件负责分享识别、解析和取直链，"
-            "下载仍由 TurboDL 执行；手动导入的脚本会标为未验证。",
+            "插件系统能扩展什么？",
+            "JavaScript 插件负责识别新站点分享链接、解析目录和获取直链；多线程传输、续传与完整性校验统一交由内置 TurboDL 执行。",
         ),
     ]
     faq = "".join(
-        f'<details class="faq-item"><summary>{esc(q)}</summary><div><p>{esc(a)}</p></div></details>'
+        f'<details class="faq-item"><summary>{esc(q)}</summary><div class="faq-answer"><p>{esc(a)}</p></div></details>'
         for q, a in faq_items
     )
 
-    hero_route = _route_stations(
-        [
-            ("分享链接", "从聊天、浏览器或分享菜单进入。带提取码的整段文案也可以粘贴。", "输入"),
-            ("平台解析", "应用向对应网盘请求目录或文件信息；平台需要时先完成登录。", "设备发起"),
-            ("直链", "按当前权限换取可下载源地址；有效期由网盘决定。", "条件步骤"),
-            ("TurboDL", "支持分片、断点续传和连接数调整；具体速度取决于服务端。", f"引擎 {facts['turbodl_version']}"),
-            ("本地文件", "任务写入设备下载目录，完成后可直接打开或继续管理。", "终点"),
-        ],
-        rich=True,
-    )
+    platform_rows = []
+    for name, login, capability in facts["platforms"]:
+        icon_path = DRIVE_ICONS.get(name)
+        icon_html = (
+            f'<img class="table-drive-icon" src="{{ASSET:{icon_path}}}" width="20" height="20" loading="lazy" alt="">'
+            if icon_path
+            else f'<span class="table-drive-dot" aria-hidden="true">{esc(name[:1])}</span>'
+        )
+        platform_rows.append(
+            [
+                f'<span class="table-drive-cell">{icon_html}<strong>{esc(name)}</strong></span>',
+                esc(login),
+                md_inline(capability),
+                _status("ready", "支持"),
+            ]
+        )
 
-    platform_rows = [
-        [
-            f"<strong>{esc(name)}</strong>",
-            esc(login),
-            md_inline(capability),
-            "已声明",
-        ]
-        for name, login, capability in facts["platforms"]
+    hero_downloads = [
+        _button(
+            f"Android APK · {apk_size}" if apk_size else "下载 Android APK",
+            _edge(facts, universal["url"]) if universal else href("download"),
+            primary=True,
+            icon_html=ICON_ANDROID,
+        )
     ]
+    if win_installer:
+        hero_downloads.append(
+            _button(
+                f"Windows 版 · {win_size}",
+                _edge(facts, win_installer["url"]),
+                primary=False,
+                icon_html=ICON_WINDOWS,
+            )
+        )
 
     return (
         '<section class="home-hero"><div class="wrap hero-grid">'
         '<div class="hero-copy">'
-        "<h1>把分享链接，送上本地文件这一站。</h1>"
-        '<p class="hero-lead">云取 YunGet 是面向 Android 的网盘链接解析与下载工具。'
-        "它在设备上解析分享、浏览文件，再把选中的内容交给内置 TurboDL 下载；"
-        "YunGet 不运营网盘中转服务器。</p>"
+        f'<a class="release-pill" href="{href("changelog")}">'
+        f'<span class="pill-dot" aria-hidden="true"></span>'
+        f'<span>{esc(facts["latest"]["tag"])} 正式版 · Android &amp; Windows 双端同步</span>'
+        "</a>"
+        '<h1>把网盘分享链接，直接变成设备里的<span class="accent-text">本地文件</span></h1>'
+        "<p class=\"hero-lead\">开源跨平台网盘解析与下载客户端。支持 17 个主流网盘，内置 TurboDL 多线程引擎本地直连下载，不经中转服务器。</p>"
         '<div class="hero-actions">'
-        + _button(f"下载 Android APK · {facts['version']}", href("download"), True)
-        + _button("查看工作路线", "#how")
+        + "".join(hero_downloads)
         + "</div>"
-        '<dl class="hero-facts">'
-        "<div><dt>平台</dt><dd>Android 7.0+</dd></div>"
-        "<div><dt>通用包</dt><dd>" + size + "</dd></div>"
-        "<div><dt>登录</dt><dd>视平台与链接而定</dd></div>"
-        "<div><dt>许可</dt><dd>AGPL-3.0</dd></div>"
-        "</dl></div>"
-        '<div class="hero-route-panel"><div class="route-panel-title">'
-        "<strong>一条链接的到站路线</strong><span>LOCAL ROUTE</span></div>"
-        + hero_route
-        + "</div></div></section>"
-        + _interface_gallery(facts)
-        + '<section class="resolver-section" id="recognize"><div class="wrap">'
-        '<header class="section-head inline-head"><h2>先识别手里的链接</h2>'
-        "<p class=\"section-lead\">不伪装成已经解析完成。这个控件只做浏览器本地识别，"
-        "然后告诉你在 YunGet 里下一步会发生什么。</p></header>"
-        + resolver(facts)
+        '<div class="hero-trust small">'
+        f"<span>{ICON_CHECK}零中转直连</span>"
+        f"<span>{ICON_CHECK}Keystore 本地加密</span>"
+        f"<span>{ICON_CHECK}AGPL-3.0 开源</span>"
+        f'<a href="{href("download")}">全部架构与校验 →</a>'
+        "</div>"
+        "</div>"
+        + _hero_showcase(facts)
         + "</div></section>"
         + _section(
-            "一条路线，五个明确站点",
-            "从输入到文件在本地落盘，每一步都有边界。平台需要登录时，应用会停在对应的登录步骤，而不是绕开权限。",
-            _route_stations(
-                [
-                    (
-                        "粘贴或分享进入",
-                        "剪贴板里有可识别链接时，解析页会提示粘贴；也可以手动输入整段分享文案。",
-                        "入口",
-                    ),
-                    (
-                        "完成必要的平台登录",
-                        "在应用内打开对应平台的登录流程。凭证保存在本机，之后请求发往该网盘。",
-                        "按需",
-                    ),
-                    (
-                        "浏览并选择文件",
-                        "分享可能是文件夹。解析成功后可逐层浏览、按文件或多选入队。",
-                        "选择",
-                    ),
-                    (
-                        "交给 TurboDL",
-                        "HTTP、HTTPS 与网盘直链进入同一套下载流程，支持暂停、续传和失败重试。",
-                        "执行",
-                    ),
-                    (
-                        "写入本地目录",
-                        "默认保存到公共 Download 目录；自定义目录受 Android 存储权限约束。",
-                        "到站",
-                    ),
-                ]
-            ),
-            "how",
+            f"覆盖 {len(facts['platforms'])} 个主流网盘，粘贴即识别",
+            "复制网盘分享链接或口令，在客户端内即可完成目录浏览与直链下载；也可以先在下方本地检测链接所属平台。",
+            _drive_wall_and_resolver(facts),
+            "recognize",
         )
         + _section(
-            "当前支持线路",
-            f"应用当前声明 {len(facts['platforms'])} 个平台。线路可用性会受网盘接口变化影响，"
-            "实际结果以应用内解析为准。",
-            _timetable(["平台", "登录方式", "已声明的能力", "状态"], platform_rows),
+            "为高速与稳定重构的本地下载体验",
+            "围绕真实大文件下载与网盘容错场景打磨，不做多余封装。",
+            _bento_features(facts, href),
+            "features",
+            alt=True,
+        )
+        + _interface_gallery(facts)
+        + _section(
+            "网盘平台能力总表",
+            "以下能力与客户端源码声明一致，实际可用性与速度以各网盘当前策略为准。",
+            table(["网盘平台", "登录方式", "支持能力", "状态"], platform_rows, "17 个网盘平台能力列表"),
+            "platforms",
         )
         + _section(
-            "数据边界写清楚",
-            "这里只写代码与隐私说明能核对的范围，不把泛化保证当成验证结果。",
-            '<div class="split-feature">'
-            '<div class="feature-copy">'
-            '<div class="detail-list">'
-            "<div><strong>解析路径</strong><p>分享解析、文件选择和直链获取由设备上的应用发起；没有 YunGet 文件中转服务器。</p></div>"
-            "<div><strong>匿名统计</strong><p>首次使用会询问是否开启；只汇总功能结果、粗粒度大小/耗时和匿名安装摘要，可随时关闭。</p></div>"
-            "<div><strong>凭证加密</strong><p>网盘 Cookie、token 等凭证使用 AES-256-GCM 加密，密钥由 Android Keystore 生成且不可导出。</p></div>"
-            "<div><strong>仍然需要注意</strong><p>下载任务的请求头在应用数据库中以明文保存；导出日志也可能包含带签名的临时直链。</p></div>"
-            "</div>"
-            + _button("阅读完整隐私说明", href("legal-privacy"))
-            + "</div>"
-            '<figure class="device-figure"><img src="{IMG:ui-2.7.31-settings-light}" width="720" height="1558" '
-            'loading="lazy" alt="YunGet 2.7.31 设置界面预览">'
-            "<figcaption>2.7.31 设置界面预览：目录、连接数与引擎选项，使用示例数据。</figcaption></figure>"
-            "</div>",
+            "常见问题",
+            f"若需要插件扩展（官方索引当前收录 {len(plugins)} 项）或反馈具体网盘故障，可前往插件页与云取社区。",
+            f'<div class="faq-list">{faq}</div>',
+            "faq",
+            alt=True,
         )
-        + _section(
-            "TurboDL 在路线里做什么",
-            "引擎负责把已选中的源地址变成可断点恢复的本地任务，不负责绕过网盘权限。",
-            '<div class="engine-sheet">'
-            '<div class="engine-mark"><span>TurboDL</span>'
-            f'<strong>{esc(facts["turbodl_version"])}</strong><small>内置下载引擎</small></div>'
-            '<div class="engine-rows">'
-            "<div><span>传输</span><p>HTTP Range 分片、动态补片与失败重试。</p></div>"
-            "<div><span>恢复</span><p>按磁盘上已经写完的字节继续，不必从零开始。</p></div>"
-            "<div><span>并发</span><p>连接数可以调整；服务端限速和平台风控仍会决定最终速度。</p></div>"
-            "</div></div>"
-            + _button("查看下载引擎说明", href("doc-engines")),
-        )
-        + _section(
-            "插件是更新解析线路的方式",
-            (
-                f"官方索引当前收录 {len(plugins)} 个条目。Android 版只启用 JavaScript 插件，"
-                "下载引擎不交给插件重写。"
-                if plugins
-                else "官方插件索引当前未载入；页面不生成虚假条目。"
-            ),
-            '<div class="plugin-window"><div class="window-head">'
-            f"<strong>官方索引</strong><span>{len(plugins)} 个条目</span></div>"
-            + plugins_html
-            + '<div class="window-actions">'
-            + _button("浏览插件", href("plugins"))
-            + _button("开发文档", href("developers"))
-            + "</div></div>",
-        )
-        + _section("常见问题", "内容默认展开遵循浏览器原生行为；没有 JavaScript 也能阅读。", f'<div class="faq-list">{faq}</div>')
-        + '<section class="end-station"><div class="wrap end-grid">'
-        '<div><span class="end-node" aria-hidden="true"></span>'
-        f"<h2>终点站：拿到 {facts['version']} 安装包</h2>"
-        f"<p>{esc(facts['min_sdk'])} · 通用 APK {size} · AGPL-3.0</p></div>"
-        '<div class="end-actions">'
-        + _button("下载通用 APK", href("download"), True)
-        + _button("查看发布记录", href("changelog"))
+        + '<section class="closing-cta"><div class="wrap closing-card">'
+        '<div class="closing-copy">'
+        f'<h2>立即下载云取 {esc(facts["version"])}</h2>'
+        f'<p>支持 {esc(facts["min_sdk"])} 与 Windows 10/11 64 位，提供 Cloudflare 边缘加速与 GitHub 原始附件及完整 SHA-256 校验。</p>'
+        "</div>"
+        '<div class="closing-actions">'
+        + _button("前往下载页", href("download"), primary=True)
+        + _button("进入云取社区", facts["community"], primary=False, external=True)
         + "</div></div></section>"
     )
 
@@ -349,15 +456,19 @@ def home(facts: dict, href) -> str:
 def download(facts: dict, href) -> str:
     universal = facts["apk"]
     if not universal:
-        return _page_intro("下载", "当前发布数据里没有 APK 附件。", [(("GitHub Release"), facts["latest"]["url"])])
-    version = facts["version"]
+        return _page_intro("下载云取", "当前发布数据中暂未找到 APK 安装包。", [("前往 GitHub Releases", facts["latest"]["url"])])
+
+    win_installer = facts.get("win_installer")
+    win_portable = facts.get("win_portable")
+    ext_asset = facts.get("extension_asset")
     sha = universal.get("sha256") or ""
+
     arch_rows = []
     descriptions = {
-        "universal": ("通用兼容包", "不确定设备架构时选它；也是旧更新器兼容入口。"),
-        "arm64": ("ARM64", "大多数近年的 Android 手机。"),
-        "armeabi": ("ARMv7", "仍在使用 32 位 ARM 的设备。"),
-        "x86_64": ("x86_64", "对应架构的平板、Chromebook 或测试设备。"),
+        "universal": ("Android 通用包", "推荐首选，兼容全部常见架构与应用内自动更新。"),
+        "arm64": ("Android ARM64", "绝大多数近年发布的 64 位 Android 手机。"),
+        "armeabi": ("Android ARMv7", "仍在使用的 32 位 ARM 设备。"),
+        "x86_64": ("Android x86_64", "x86 架构平板、模拟器或 Chromebook。"),
     }
     for asset in facts["apks"]:
         name = asset["name"].lower()
@@ -365,132 +476,157 @@ def download(facts: dict, href) -> str:
         label, why = descriptions[key]
         arch_rows.append(
             [
-                f"<strong>{esc(label)}</strong><br><span class=\"mono small\">{esc(asset['name'])}</span>",
+                f'<strong>{esc(label)}</strong><br><span class="mono small muted">{esc(asset["name"])}</span>',
                 why,
                 _mb(asset["size"]),
                 f'<span class="mono small">{esc((asset.get("sha256") or "")[:16])}…</span>',
-                _button("下载", _edge(facts, asset["url"])),
+                f'<a class="table-link" href="{esc(_edge(facts, asset["url"]))}">高速下载</a> · '
+                f'<a class="table-link" href="{esc(asset["url"])}" rel="noopener">GitHub</a>',
             ]
         )
     for asset in facts.get("win_installers") or []:
         arch_rows.append(
             [
-                f"<strong>Windows x64</strong><br><span class=\"mono small\">{esc(asset['name'])}</span>",
-                "Windows 10/11 64 位安装器（内置 TurboDL 原生引擎与完整桌面端能力）。",
+                f'<strong>Windows x64 安装版</strong><br><span class="mono small muted">{esc(asset["name"])}</span>',
+                "Windows 10/11 64 位标准安装向导，内置 TurboDL 原生引擎。",
                 _mb(asset["size"]),
                 f'<span class="mono small">{esc((asset.get("sha256") or "")[:16])}…</span>',
-                _button("下载", _edge(facts, asset["url"])),
+                f'<a class="table-link" href="{esc(_edge(facts, asset["url"]))}">高速下载</a> · '
+                f'<a class="table-link" href="{esc(asset["url"])}" rel="noopener">GitHub</a>',
             ]
         )
+    for asset in facts.get("win_portables") or []:
+        arch_rows.append(
+            [
+                f'<strong>Windows x64 便携版</strong><br><span class="mono small muted">{esc(asset["name"])}</span>',
+                "免安装绿色压缩包，解压即用。",
+                _mb(asset["size"]),
+                f'<span class="mono small">{esc((asset.get("sha256") or "")[:16])}…</span>',
+                f'<a class="table-link" href="{esc(_edge(facts, asset["url"]))}">高速下载</a> · '
+                f'<a class="table-link" href="{esc(asset["url"])}" rel="noopener">GitHub</a>',
+            ]
+        )
+
     release_rows = [
         [
             f'<span class="mono">{esc(item["tag"])}</span>'
             + (' <span class="status status-planned">预发布</span>' if item.get("prerelease") else ""),
             esc((item.get("published") or "")[:10]),
             f"{len(item.get('assets') or [])}",
-            f'<a href="{esc(item["url"])}">发布页</a>',
+            f'<a class="table-link" href="{esc(item["url"])}" rel="noopener">查看发布页</a>',
         ]
         for item in facts["releases"][:10]
     ]
-    checksum = (
-        code_block(
-            f"# Linux / macOS\nsha256sum {universal['name']}\n"
-            f"# 期望值\n{sha}",
-            "SHA-256",
+
+    checksum_lines = [f"# Android 通用包\n{sha}  {universal['name']}"]
+    if win_installer and win_installer.get("sha256"):
+        checksum_lines.append(f"# Windows 安装版\n{win_installer['sha256']}  {win_installer['name']}")
+    if win_portable and win_portable.get("sha256"):
+        checksum_lines.append(f"# Windows 便携版\n{win_portable['sha256']}  {win_portable['name']}")
+    checksum = code_block("\n\n".join(checksum_lines), "SHA-256")
+
+    win_card = ""
+    if win_installer:
+        portable_link = (
+            f'<a class="text-link" href="{esc(_edge(facts, win_portable["url"]))}">便携版 ZIP（{_mb(win_portable["size"])}）</a>'
+            if win_portable
+            else f'<a class="text-link" href="{esc(win_installer["url"])}" rel="noopener">GitHub 原始附件</a>'
         )
-        if sha
-        else ""
+        win_card = (
+            '<div class="download-box">'
+            '<div class="download-box-top"><span class="platform-badge">Windows 10/11 x64</span>'
+            f'<span class="mono small muted">{_mb(win_installer["size"])}</span></div>'
+            "<h2>Windows 桌面端</h2>"
+            f'<p class="small muted mono">{esc(win_installer["name"])}</p>'
+            "<p>完整桌面端解析与多线程下载体验，内置 TurboDL 原生引擎，可搭配浏览器扩展接管下载。</p>"
+            '<div class="download-box-actions">'
+            + _button("下载 Windows 安装版", _edge(facts, win_installer["url"]), primary=True, icon_html=ICON_WINDOWS)
+            + portable_link
+            + "</div></div>"
+        )
+
+    ext_href = _edge(facts, ext_asset["url"]) if ext_asset else "{ASSET:extensions/yunget-link-relay.zip}"
+    ext_label = f"下载扩展 ZIP（{_mb(ext_asset['size'])}）" if ext_asset else "下载扩展 ZIP"
+    win_platform_note = (
+        f'64 位安装版（{_mb(win_installer["size"])}）'
+        + (f'与便携版（{_mb(win_portable["size"])}）。' if win_portable else "。")
+        if win_installer
+        else "尚无公开安装包。"
     )
-    win_asset = facts.get("win_installer")
-    win_platform_row = (
-        [
-            "Windows",
-            _status("ready", "可下载"),
-            f'已提供 x64 安装包（{_mb(win_asset["size"])}），{_button("下载 MSI", _edge(facts, win_asset["url"]))}',
-        ]
-        if win_asset
-        else ["Windows", _status("planned", "规划中"), "尚无公开安装包。"]
-    )
+
     return (
         _page_intro(
-            "下载 YunGet",
-            f"当前版本 <strong>{esc(facts['latest']['tag'])}</strong>，"
-            f"发布于 {esc((facts['latest'].get('published') or '')[:10])}。"
-            "先选通用包；明确知道设备架构时再选专用包。",
+            f"下载云取 {facts['version']}",
+            f"当前最新正式版 <strong>{esc(facts['latest']['tag'])}</strong>，发布于 {esc((facts['latest'].get('published') or '')[:10])}。"
+            "下载默认走 Cloudflare 边缘分发，同时提供 GitHub 原始附件与完整 SHA-256 校验值。",
         )
-        + '<section class="download-hero"><div class="wrap download-grid">'
-        '<div class="primary-download">'
-        '<div class="download-heading"><span class="status status-ready">Android 可用</span>'
-        f"<h2>{esc(universal['name'])}</h2><p>通用 APK · {_mb(universal['size'])} · {esc(facts['min_sdk'])}</p></div>"
-        '<div class="download-actions">'
-        + _button("从 Cloudflare 下载", _edge(facts, universal["url"]), True)
-        + _button("GitHub 原始附件", universal["url"], external=True)
-        + "</div>"
-        f'<div class="checksum"><span>SHA-256</span><code>{sha}</code></div>'
-        "</div>"
-        '<div class="install-board"><h2>安装只走三步</h2><ol>'
-        "<li><span>1</span><div><strong>下载 APK</strong><p>核对文件名与版本号。</p></div></li>"
-        "<li><span>2</span><div><strong>允许本次安装</strong><p>应用未上架商店，系统会提示未知来源。</p></div></li>"
-        "<li><span>3</span><div><strong>覆盖安装</strong><p>同签名版本可保留登录状态和下载任务。</p></div></li>"
-        "</ol></div></div></section>"
+        + '<section class="section"><div class="wrap">'
+        '<div class="download-boxes">'
+        '<div class="download-box download-box-featured">'
+        f'<div class="download-box-top"><span class="platform-badge is-primary">{esc(facts["min_sdk"])}</span>'
+        f'<span class="mono small muted">{_mb(universal["size"])}</span></div>'
+        "<h2>Android 客户端</h2>"
+        f'<p class="small muted mono">{esc(universal["name"])}</p>'
+        "<p>适合绝大多数 Android 手机与平板。同签名版本可直接覆盖升级，完整保留账号与下载任务。</p>"
+        '<div class="download-box-actions">'
+        + _button("下载 Android 通用 APK", _edge(facts, universal["url"]), primary=True, icon_html=ICON_ANDROID)
+        + f'<a class="text-link" href="{esc(universal["url"])}" rel="noopener">GitHub 原始附件</a>'
+        + "</div></div>"
+        + win_card
+        + "</div></div></section>"
         + _section(
-            "按设备架构选择",
-            "通用包是默认答案。ABI 专用包更小，但必须与设备架构匹配。",
-            _timetable(["安装包", "适用情况", "大小", "SHA-256", ""], arch_rows)
-            + checksum
-            + '<p class="small">校验命令与完整摘要对应本页所列附件。若文件名或摘要不一致，不要安装。</p>',
+            "全部安装包与 SHA-256 校验",
+            "不确定设备架构时选通用包即可；安装前建议核对文件名与摘要。",
+            table(["安装包", "适用说明", "大小", "SHA-256 前缀", "下载入口"], arch_rows, "安装包列表")
+            + checksum,
             "packages",
+            alt=True,
         )
         + _section(
-            "平台状态",
-            "Android 提供正式版 APK；Windows 提供 x64 MSI 安装包。尚无构建的平台不显示下载按钮。",
-            _timetable(
-                ["平台", "状态", "当前说明"],
+            "平台支持状态",
+            "仅对已发布正式构建的平台提供下载入口。",
+            table(
+                ["平台", "状态", "说明"],
                 [
-                    ["Android", _status("ready", "可下载"), f"{esc(facts['min_sdk'])}；targetSdk {esc(facts['target_sdk'])}"],
-                    win_platform_row,
+                    ["Android", _status("ready", "可下载"), f"{esc(facts['min_sdk'])}，targetSdk {esc(facts['target_sdk'])}。"],
+                    ["Windows", _status("ready" if win_installer else "planned", "可下载" if win_installer else "规划中"), win_platform_note],
                     ["macOS", _status("planned", "规划中"), "尚无公开安装包。"],
                     ["Linux", _status("planned", "规划中"), "尚无公开安装包。"],
                 ],
+                "平台支持状态",
             ),
+            "platforms",
         )
         + _section(
-            "浏览器链接助手",
-            "配合云取 Windows 桌面端自动拦截浏览器下载并嗅探网页音视频/直链资源。仅与本机 127.0.0.1 通信，不上传任何数据。",
-            '<div class="extension-offer">'
-            '<div><span class="status status-ready">Manifest V3 · v2.0</span>'
-            "<h3>云取链接助手</h3>"
-            "<p>自动拦截浏览器下载并携带 Cookie/Referer 交给云取 PC 满速下载，支持网页 HLS/DASH/视频/音频/附件资源嗅探与右键直接下载。</p></div>"
+            "浏览器链接助手扩展",
+            "配合云取 Windows 桌面端自动拦截浏览器下载并嗅探网页音视频直链，仅与本机 127.0.0.1 通信。",
+            '<div class="extension-bar">'
+            "<div><h3>云取链接助手（Manifest V3）</h3>"
+            "<p>携带 Cookie/Referer 转发下载任务至桌面端，支持 HLS/DASH/音视频嗅探与右键直接发送。</p></div>"
             '<div class="extension-actions">'
-            '<a class="button button-primary" href="{ASSET:extensions/yunget-link-relay.zip}" download>'
-            "下载扩展 ZIP (v2.0)</a>"
-            '<a class="text-link" href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked">'
-            "查看加载未打包扩展的官方步骤</a>"
+            f'<a class="button button-primary" href="{ext_href}" download><span>{ext_label}</span></a>'
+            '<a class="text-link" href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked" rel="noopener">查看加载步骤 →</a>'
             "</div></div>",
             "extension",
+            alt=True,
         )
         + _section(
-            "历史版本",
-            "历史列表只用于核对；新安装优先使用当前版本。",
-            '<details class="history-drawer"><summary>展开最近 10 次发布</summary>'
-            + _timetable(["版本", "日期", "附件数", "入口"], release_rows)
-            + "</details>",
-            "history",
-        )
-        + _section(
-            "安装前后还可能需要什么",
-            "这些设置不影响 APK 真伪，但会影响下载的保存位置与后台行为。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>Android 11 及以上</strong><p>默认 Download 目录无需额外授权；改到其他公共目录时，系统可能要求“所有文件访问”。</p></div>"
-            "<div><strong>后台下载</strong><p>长任务需要通知、前台服务与保持唤醒；系统省电策略仍可能中断任务。</p></div>"
-            "<div><strong>更新</strong><p>应用检查更新读取 GitHub Release；同签名版本可覆盖安装。</p></div>"
-            "<div><strong>安全边界</strong><p>只从本页列出的 Release 附件下载，并核对 SHA-256。签名摘要不能替代对文件来源的核对。</p></div>"
+            "历史版本与安装说明",
+            "新安装与日常升级建议直接使用当前最新版。",
+            '<details class="history-drawer"><summary>展开最近 10 次发布记录</summary>'
+            + table(["版本", "发布日期", "附件数", "入口"], release_rows, "历史发布列表")
+            + "</details>"
+            '<div class="info-cards">'
+            "<div><h3>存储权限</h3><p>Android 11+ 写入默认 Download 目录无需额外权限；自定义其他公共目录时按系统提示授权。</p></div>"
+            "<div><h3>覆盖升级</h3><p>同签名版本直接覆盖安装，本地账号、配置与历史下载任务均可完整保留。</p></div>"
+            "<div><h3>来源核对</h3><p>请只从官网下载页或官方 GitHub Releases 获取安装包，校验摘要不一致请勿安装。</p></div>"
             "</div>",
+            "history",
         )
     )
 
 
-def _doc_route_rows(facts: dict, keys: list[str], href) -> str:
+def _doc_rows(facts: dict, keys: list[str], href) -> str:
     by_key = {item["key"]: item for item in facts["doc_pages"]}
     rows = []
     for key in keys:
@@ -498,55 +634,36 @@ def _doc_route_rows(facts: dict, keys: list[str], href) -> str:
         if not item:
             continue
         rows.append(
-            '<li class="doc-stop"><a href="' + href(key) + '">'
-            f'<span class="doc-stop-title">{esc(item["title"])}</span>'
-            f'<span class="doc-stop-copy">{esc(item["blurb"])}</span>'
-            f'<span class="doc-stop-file">{esc(item.get("src") or "代码生成")}</span>'
-            + _arrow()
-            + "</a></li>"
+            '<li class="doc-row"><a href="' + href(key) + '">'
+            f'<div class="doc-row-main"><span class="doc-row-title">{esc(item["title"])}</span>'
+            f'<span class="doc-row-copy">{esc(item["blurb"])}</span></div>'
+            f'<span class="doc-row-file mono small">{esc(item.get("src") or "自动生成")}</span>'
+            "</a></li>"
         )
-    return '<ul class="doc-route">' + "".join(rows) + "</ul>"
+    return '<ul class="doc-list">' + "".join(rows) + "</ul>"
 
 
 def docs(facts: dict, href) -> str:
     return (
         _page_intro(
-            "文档",
-            "每一页都镜像仓库里的同一份源文件。官网和 GitHub 不维护两套说法；"
-            "首次使用可以先走下面这条阅读路线。",
-            [("先看使用说明", href("doc-guide")), ("查看全部发布", href("changelog"))],
+            "文档中心",
+            "每篇文档均由仓库源文件直接渲染，官网与 GitHub 保持完全一致。",
+            [("阅读使用说明", href("doc-guide"))],
         )
-        + _section(
-            "从这里开始",
-            "第一次安装，按“项目说明 → 使用说明 → 常见问题”的顺序最快。",
-            _doc_route_rows(facts, ["doc-readme", "doc-guide", "doc-faq"], href),
-            "start",
-        )
-        + _section(
-            "理解下载实现",
-            "想从源码运行或排查下载问题，再看构建与引擎文档。",
-            _doc_route_rows(facts, ["doc-build", "doc-engines"], href),
-            "implementation",
-        )
+        + _section("快速上手", "", _doc_rows(facts, ["doc-readme", "doc-guide", "doc-faq"], href), "start")
+        + _section("构建与下载引擎", "", _doc_rows(facts, ["doc-build", "doc-engines"], href), "implementation", alt=True)
         + _section(
             "插件开发",
-            "Android 版只启用 JavaScript 插件。先读边界，再看 ABI 与发布流程。",
-            _doc_route_rows(
-                facts,
-                ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"],
-                href,
-            ),
+            "",
+            _doc_rows(facts, ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"], href),
             "plugins",
         )
         + _section(
-            "协议与说明",
-            "下载与使用前需要知道的版权、隐私和责任边界都保留在这里。",
-            _doc_route_rows(
-                facts,
-                ["legal-license", "legal-notice", "legal-privacy", "legal-terms"],
-                href,
-            ),
+            "协议与法律说明",
+            "",
+            _doc_rows(facts, ["legal-license", "legal-notice", "legal-privacy", "legal-terms"], href),
             "legal",
+            alt=True,
         )
     )
 
@@ -565,13 +682,15 @@ CATEGORY_LABELS = {
 def _plugin_entry(entry: dict) -> str:
     versions = entry.get("versions") or []
     latest = versions[0] if versions else {}
-    chips = [
-        f'<span class="tag">{esc(CATEGORY_LABELS.get(entry.get("category"), entry.get("category") or "未分类"))}</span>',
-        f'<span class="tag">{esc(entry.get("level") or "js")}</span>',
-        f'<span class="tag">v{esc(latest.get("version") or "—")}</span>',
+    meta_parts = [
+        CATEGORY_LABELS.get(entry.get("category"), entry.get("category") or "未分类"),
+        entry.get("level") or "js",
+        f'v{latest.get("version") or "-"}',
     ]
     for protocol in entry.get("protocols") or []:
-        chips.append(f'<span class="tag">{esc(protocol)}://</span>')
+        meta_parts.append(f"{protocol}://")
+    meta_text = " · ".join(meta_parts)
+
     links = []
     for label, url in (
         ("源码", entry.get("sourceUrl") or entry.get("homepage")),
@@ -579,14 +698,14 @@ def _plugin_entry(entry: dict) -> str:
         ("脚本", latest.get("downloadUrl")),
     ):
         if url:
-            links.append(f'<a href="{esc(url)}">{label}</a>')
-    link_html = '<span class="plugin-links">' + " · ".join(links) + "</span>" if links else ""
+            links.append(f'<a href="{esc(url)}" rel="noopener">{label}</a>')
+    link_html = '<div class="plugin-links">' + " · ".join(links) + "</div>" if links else ""
     return (
         '<li class="plugin-row"><div class="plugin-main">'
         f'<h3>{esc(entry.get("name") or entry.get("id") or "未命名")}</h3>'
         f'<p>{esc(entry.get("summary") or "")}</p>'
-        f'<div class="tag-row">{"".join(chips)}</div></div>'
-        f'<div class="plugin-side">{link_html}</div></li>'
+        f'<p class="plugin-meta mono small muted">{esc(meta_text)}</p></div>'
+        f"{link_html}</li>"
     )
 
 
@@ -596,7 +715,7 @@ def _plugin_groups(facts: dict) -> str:
         return _empty_plugin_state(facts)
     entries = index.get("plugins") or []
     if not entries:
-        return '<div class="notice">索引已加载，但当前没有插件条目。</div>'
+        return '<div class="notice">官方索引已加载，当前暂无插件条目。</div>'
     groups: dict[str, list[dict]] = {}
     for entry in entries:
         category = entry.get("category") or ""
@@ -605,9 +724,9 @@ def _plugin_groups(facts: dict) -> str:
     for category, members in sorted(groups.items(), key=lambda item: CATEGORY_LABELS.get(item[0], item[0])):
         label = CATEGORY_LABELS.get(category, category or "未分类")
         sections.append(
-            f'<section class="plugin-group"><h3>{esc(label)}</h3><ul>'
+            f'<div class="plugin-group"><h3>{esc(label)}</h3><ul class="plugin-list">'
             + "".join(_plugin_entry(entry) for entry in members)
-            + "</ul></section>"
+            + "</ul></div>"
         )
     return "".join(sections)
 
@@ -619,14 +738,14 @@ def plugins(facts: dict, href) -> str:
     source = index.get("source") or {}
     count_line = (
         f"官方索引当前收录 {len(entries)} 个条目"
-        + (f"，生成于 {generated}" if generated else "")
-        + "。页面数量与条目直接来自同一份 <code>plugins.json</code>。"
+        + (f"（更新于 {generated}）" if generated else "")
+        + "，同步自官方仓库 <code>plugins.json</code>。"
     )
     trust_rows = [
-        ["<strong>官方</strong>", "来源是官方源，且签名密钥与该源匹配。", "显示官方标记", "仍需查看权限与脚本行为"],
-        ["<strong>已验证</strong>", "用户添加的源，但清单签名与来源密钥可以核对。", "显示已验证标记", "仍需自行判断来源"],
-        ["<strong>社区</strong>", "用户添加、仍带签名信息的源。", "显示社区标记", "不等同官方审核"],
-        ["<strong>未验证</strong>", "没有可核对的签名或密钥，例如手动导入的脚本。", "明确警示", "执行前应审阅代码"],
+        [_status("ready", "官方"), "来自官方源，且签名密钥与该源匹配。", "显示官方标记", "安装前仍建议查看权限声明"],
+        [_status("info", "已验证"), "用户自添源，清单签名与来源密钥校验通过。", "显示已验证标记", "需自行评估源站可信度"],
+        [_status("planned", "社区"), "用户自添且附带签名信息的社区源。", "显示社区标记", "不等同官方安全审计"],
+        [_status("warn", "未验证"), "缺少可核对签名链（如手动导入本地脚本）。", "明确警示", "运行前应先审阅源码"],
     ]
     source_rows = []
     if index:
@@ -635,76 +754,62 @@ def plugins(facts: dict, href) -> str:
             [
                 esc(source.get("name") or "官方插件源"),
                 esc(source.get("trustLevel") or "official"),
-                esc(verification.get("algorithm") or "—"),
-                esc(verification.get("payload") or "—"),
-                f'<a href="{esc(facts["plugin_index_url"])}">plugins.json</a>',
+                esc(verification.get("algorithm") or "-"),
+                esc(verification.get("payload") or "-"),
+                f'<a class="table-link" href="{esc(facts["plugin_index_url"])}" rel="noopener">plugins.json</a>',
             ]
         )
     return (
         _page_intro(
-            "插件",
-            "插件把“识别分享、解析目录、获取直链”做成可更新的 JavaScript 线路；"
-            "下载仍由应用内置的 TurboDL 执行。原生插件在 Android 版已停用。",
-            [("阅读插件安全模型", href("doc-plugin-security")), ("写一个插件", href("developers"))],
+            "插件与信任模型",
+            "云取使用受限权限的 JavaScript 插件扩展解析能力；底层下载始终由内置 TurboDL 执行。",
+            [("开发者指南", href("developers"))],
         )
         + _section(
-            "官方索引",
+            "官方插件索引",
             count_line,
             _plugin_groups(facts)
             + (
-                _timetable(["来源", "信任等级", "签名算法", "签名对象", "索引"], source_rows)
+                table(["来源", "信任等级", "签名算法", "签名对象", "索引"], source_rows, "官方插件源信息")
                 if source_rows
                 else ""
             ),
             "index",
         )
         + _section(
-            "安装插件的两条路",
-            "优先从应用内插件市场安装；手动导入的文件不会被包装成“已验证”。",
-            '<div class="install-methods">'
-            '<div class="method"><div><h3>应用内插件市场</h3>'
-            f'<p>打开“插件 → 插件市场”，添加来源 <code>{esc(facts["plugin_index_raw"])}</code>，'
-            "查看权限和信任等级后安装。已安装插件可以检查更新与卸载。</p></div></div>"
-            '<div class="method method-warning"><div><h3>手动导入 <span class="status status-unverified">未验证</span></h3>'
-            "<p>从本地选择 <code>.js</code> 文件或粘贴脚本。手动导入没有来源签名链，"
-            "必须视为未验证代码；安装前应自己阅读脚本与权限声明。</p></div></div></div>",
+            "安装方式",
+            "",
+            '<div class="two-col-cards">'
+            '<div class="surface-card"><h3>应用内插件市场</h3>'
+            f'<p>打开「插件 → 插件市场」，添加索引地址 <code>{esc(facts["plugin_index_raw"])}</code>，确认权限和来源后安装与更新。</p></div>'
+            '<div class="surface-card"><h3>手动导入脚本（未验证）</h3>'
+            "<p>支持导入本地 <code>.js</code> 文件或粘贴代码。无签名链的脚本会明确标为未验证，请自行审阅后再启用。</p></div>"
+            "</div>",
             "install",
+            alt=True,
         )
         + _section(
-            "信任等级阅读方式",
-            "等级描述来源与签名，不描述脚本行为是否安全，也不代替代码审阅。",
-            _timetable(["等级", "成立条件", "界面表现", "仍需判断"], trust_rows),
+            "四级信任说明",
+            "信任等级反映发布来源与签名一致性，不替代人工审阅。",
+            table(["等级", "判定条件", "界面表现", "建议"], trust_rows, "插件信任等级表"),
             "trust",
         )
         + _section(
-            "能力边界",
-            "插件是解析器，不是第二个下载引擎，也不是远端代理。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>可以</strong><p>识别分享、拼接请求、读取网盘页面或 API 响应、返回结构化下载信息。</p></div>"
-            "<div><strong>不可以</strong><p>接管 TurboDL 的分片下载，或把应用伪装成网盘文件中转服务。</p></div>"
-            "<div><strong>签名验证</strong><p>可以证明脚本字节与某个密钥发布者一致；它不能证明作者可信或代码没有恶意。</p></div>"
-            "<div><strong>网络权限</strong><p>脚本的 <code>http</code> 权限意味着它可以把请求发往声明允许的目标；安装前要读权限。</p></div>"
-            "</div>",
-        )
-        + _section(
             "继续阅读",
-            "需要写、签、发插件时，从开发者页进入完整文档链。",
-            _doc_route_rows(
-                facts,
-                ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"],
-                href,
-            ),
+            "",
+            _doc_rows(facts, ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"], href),
+            alt=True,
         )
     )
 
 
 def developers(facts: dict, href) -> str:
     sample = (
-        "plugin.protocols = [\"demo://\"];\n\n"
+        'plugin.protocols = ["demo://"];\n\n'
         "plugin.onResolve(async (ctx) => {\n"
         "  const url = await host.http.request({\n"
-        "    method: \"GET\",\n"
-        "    url: \"https://example.com/file\",\n"
+        '    method: "GET",\n'
+        '    url: "https://example.com/file",\n'
         "  });\n"
         "  return {\n"
         "    name: host.path.basename(url),\n"
@@ -714,48 +819,28 @@ def developers(facts: dict, href) -> str:
     )
     return (
         _page_intro(
-            "写一个解析插件",
-            "插件是一段受宿主能力约束的 JavaScript。它把分享信息变成结构化下载源，"
-            "不接管分片下载，也不直接运行原生扩展。",
-            [("开始阅读", href("doc-plugin-dev")), ("ABI 参考", href("doc-plugin-api"))],
+            "插件开发者指南",
+            "编写受宿主能力约束的 JavaScript 解析插件，将分享链接转换为结构化下载源。",
+            [("阅读开发教程", href("doc-plugin-dev"))],
         )
         + _section(
-            "先看边界，再写代码",
-            "宿主只暴露在清单中声明并经用户确认的能力。",
-            _route_stations(
+            "运行流程",
+            "",
+            _step_list(
                 [
-                    ("声明协议", "插件说明自己识别哪些协议或链接形态，应用按协议建立索引。", "manifest"),
-                    ("申请权限", "网络、小存储、日志等能力需要写入清单；安装前展示给用户。", "capability"),
-                    ("解析与取链", "脚本读取页面或 API 响应，返回文件名、地址和必要请求头。", "runtime"),
-                    ("交给 TurboDL", "分片、并发、续传和本地写入仍由 Kotlin 下载引擎执行。", "engine"),
+                    ("声明协议", "在清单中声明识别的协议或域名规则，供客户端建立索引。"),
+                    ("申请权限", "将所需网络、轻量存储或日志权限写入清单，安装前向用户展示。"),
+                    ("解析取链", "读取页面或接口响应，返回文件名、直链与必要请求头。"),
+                    ("交由引擎", "由内置 TurboDL 完成多线程分片、续传与落盘校验。"),
                 ]
             ),
         )
+        + _section("最小脚本示例", "", code_block(sample, "parser.demo.js"), "example", alt=True)
         + _section(
-            "最小脚本形状",
-            "示例只展示入口结构。真实实现请以仓库中的文档与示例插件为准。",
-            code_block(sample, "parser.demo.js"),
-            "example",
-        )
-        + _section(
-            "开发路径",
-            "从最小解析器开始，随后补 ABI、签名与发布。",
-            _doc_route_rows(
-                facts,
-                ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"],
-                href,
-            ),
+            "开发文档",
+            "",
+            _doc_rows(facts, ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"], href),
             "path",
-        )
-        + _section(
-            "发布前检查",
-            "同一版本不得改写字节；改动脚本就要升版本并重新签名。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>清单</strong><p>插件 id、名称、版本、分类、协议与入口必须完整。</p></div>"
-            "<div><strong>签名</strong><p>对脚本原始字节计算 SHA-256，并使用声明密钥签名。</p></div>"
-            "<div><strong>索引</strong><p>提交到官方源，或部署一个可通过 HTTPS 访问的静态源。</p></div>"
-            "<div><strong>验证</strong><p>验证签名只证明发布链一致，不证明代码安全。</p></div>"
-            "</div>",
         )
     )
 
@@ -763,68 +848,64 @@ def developers(facts: dict, href) -> str:
 def changelog(facts: dict, href) -> str:
     rows = []
     for release in facts["releases"][:16]:
-        summary = escape((release.get("summary") or "").replace("**", "").replace("`", "")).replace("\n", "<br>")
+        raw_summary = (release.get("summary") or "").replace("**", "").replace("`", "")
+        summary = escape(raw_summary).replace("\n", "<br>")
         rows.append(
-            '<article class="release-row">'
-            f'<div class="release-id"><strong>{esc(release["tag"])}</strong>'
-            f'<span>{esc((release.get("published") or "")[:10])}</span></div>'
-            f'<p>{summary}</p>'
-            f'<a href="{esc(release["url"])}">发布页</a></article>'
+            '<article class="release-item">'
+            '<div class="release-head">'
+            f'<h3><span class="mono">{esc(release["tag"])}</span></h3>'
+            f'<time class="small muted mono">{esc((release.get("published") or "")[:10])}</time>'
+            "</div>"
+            f'<div class="release-body">{summary}</div>'
+            f'<div class="release-foot"><a class="text-link" href="{esc(release["url"])}" rel="noopener">GitHub 发布页 →</a></div>'
+            "</article>"
         )
     return (
         _page_intro(
             "更新日志",
-            "版本、日期与附件数量来自 GitHub Release 数据；应用内检查更新读取同一来源。",
-            [("下载当前版本", href("download")), ("GitHub Releases", f"{facts['repo']}/releases")],
+            "版本号、发布日期与更新说明均同步自 GitHub Releases。",
+            [("下载最新版", href("download"))],
         )
-        + _section("最近发布", "完整发布说明保留在 GitHub；这里列出便于扫描的版本路线。", "".join(rows))
+        + _section("最近发布", "", '<div class="release-list">' + "".join(rows) + "</div>", "releases")
     )
 
 
 def community(facts: dict, href) -> str:
     return (
         _page_intro(
-            "社区与反馈",
-            "公告、问题反馈和开发者回复集中在云取社区。日常闲聊是次入口；需要持续跟进的问题会带上处理状态。",
-            [("进入云取社区", facts["community"]), ("阅读使用说明", href("doc-guide"))],
+            "云取社区与反馈",
+            "公告、问题反馈与开发者回复统一集中在云取社区，反馈时附带脱敏日志可显著加快排查。",
+            [("进入云取社区", facts["community"])],
         )
         + _section(
-            "反馈会怎样处理",
-            "公开反馈和私密反馈放在同一个队列里，开发者可以标记计划、处理中、已解决或关闭。",
-            _route_stations(
+            "反馈流程",
+            "",
+            _step_list(
                 [
-                    ("设置昵称", "无需账号密码；通过人机验证后即可提交。", "入口"),
-                    ("选择公开或私密", "涉及账号、文件名或签名链接时，选择“仅我和管理员可见”。", "边界"),
-                    ("开发者回复", "可继续在反馈下补充信息，开发者回复会单独标记。", "跟进"),
-                    ("状态归档", "解决后保留处理记录，方便其他用户查找同类问题。", "完成"),
-                ],
+                    ("设置昵称进入", "无需复杂注册，通过基础验证即可发帖。"),
+                    ("选择公开或私密", "涉及账号、链接或敏感文件名时选择仅自己与管理员可见。"),
+                    ("开发者跟进", "维护者会在帖下直接回复并更新处理状态。"),
+                    ("归档备查", "解决后保留记录，方便后续检索同类问题。"),
+                ]
             ),
         )
         + _section(
-            "一份有效的报告",
-            "先给出环境与复现步骤，再附上脱敏信息。不要在公开反馈中发送 Cookie、JWT 或仍有效的签名直链。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>版本与设备</strong><p>应用版本、Android 版本、手机型号和安装包架构。</p></div>"
-            "<div><strong>复现步骤</strong><p>从哪条链接开始、点了什么，期望与实际分别是什么。</p></div>"
-            "<div><strong>失败现象</strong><p>错误提示、发生时间、是否能稳定复现，以及相同链接是否曾成功。</p></div>"
-            "<div><strong>脱敏日志</strong><p>导出后先移除完整直链、文件名、账号和其他不想公开的信息。</p></div>"
+            "有效反馈建议",
+            "请勿在公开帖中粘贴 Cookie、Token 或仍有效的签名直链。",
+            '<div class="info-cards">'
+            "<div><h3>版本与设备</h3><p>注明客户端版本号、Android/Windows 系统版本和安装包架构。</p></div>"
+            "<div><h3>复现步骤</h3><p>写明网盘类型、操作顺序以及实际报错文字。</p></div>"
+            "<div><h3>脱敏日志</h3><p>优先使用客户端导出或反馈自带的脱敏诊断日志。</p></div>"
             "</div>",
+            "report-guide",
+            alt=True,
         )
         + _section(
-            "与上游项目的关系",
-            "YunGet 是 CYQawa/YunX 的二次开发版本；两个项目各自维护。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>代码与许可</strong><p>本仓库遵循 AGPL-3.0，并保留上游版权与协议声明。</p></div>"
-            "<div><strong>问题归属</strong><p>本版本的问题提交到 YunGet Issues，上游不负责本版本改动。</p></div>"
-            "<div><strong>赞赏</strong><p>应用内赞赏入口只面向本二次开发版本，与上游捐赠渠道无关。</p></div>"
-            "<div><strong>上游</strong><p><a href=\"https://github.com/CYQawa/YunX\">CYQawa/YunX</a></p></div>"
-            "</div>",
-        )
-        + _section(
-            "开发者后台",
-            "开发者从社区底部进入后台，由 Cloudflare Access 验证身份；普通访客看不到管理操作。",
-            '<div class="notice"><strong>管理入口</strong> '
-            f'<a href="{facts["community"]}/admin">打开开发者后台</a>。后台可发布公告、回复反馈、标记处理状态和隐藏违规内容。</div>',
+            "项目关系与管理入口",
+            "云取是 CYQawa/YunX 的二次开发版本，遵循 GNU AGPL-3.0 协议，两者独立维护。",
+            '<div class="notice">开发者后台入口：'
+            f'<a href="{esc(facts["community"])}/admin" rel="noopener">{esc(facts["community"])}/admin</a>（仅授权维护者通过 Cloudflare Access 访问）。</div>',
+            "admin",
         )
     )
 
@@ -833,24 +914,16 @@ def support(facts: dict, href) -> str:
     return (
         _page_intro(
             "支持开发",
-            "项目免费开源，所有功能都不依赖赞赏。若愿意支持持续维护，可以使用应用内说明的赞赏入口。",
-            [("查看 Issues", f"{facts['repo']}/issues"), ("阅读许可", href("legal-license"))],
+            "云取完全免费开源，所有核心功能均不设付费门槛。",
+            [("GitHub Issues", f"{facts['repo']}/issues")],
         )
         + _section(
             "赞赏说明",
-            "赞赏面向本二次开发版本的维护，与上游作者无隐性关联。",
+            "赞赏仅用于支持云取二次开发版本的维护开销，与上游 CYQawa/YunX 无关联。",
+            '<div class="support-layout">'
             '<figure class="support-figure"><img src="{IMG:weixin}" width="1190" height="1190" '
-            'loading="lazy" alt="云取 YunGet 的微信赞赏码"><figcaption>微信赞赏码。保存后可用微信扫一扫。</figcaption></figure>'
-            '<div class="notice notice-warning">若想支持上游原项目，请前往 CYQawa/YunX 项目的捐赠渠道。'
-            "两者互不相关。</div>",
-        )
-        + _section(
-            "不用赞赏也能帮上忙",
-            "可复现的问题和清楚的失败案例，比一句“挺好用”更能推动项目。",
-            '<div class="detail-list">'
-            "<div><strong>报一个能复现的问题</strong><p>附版本、机型、网盘和脱敏日志。</p></div>"
-            "<div><strong>反馈平台变化</strong><p>说明哪条线路何时失效，以及界面给出的具体错误。</p></div>"
-            "<div><strong>把边界讲清楚</strong><p>推荐给需要本地解析与下载的人，不用“万能下载器”误导。</p></div>"
+            'loading="lazy" decoding="async" alt="云取 YunGet 微信赞赏码">'
+            "<figcaption>微信赞赏码</figcaption></figure>"
             "</div>",
         )
     )
@@ -859,28 +932,13 @@ def support(facts: dict, href) -> str:
 def legal(facts: dict, href) -> str:
     return (
         _page_intro(
-            "协议与说明",
-            "这里保留下载、使用、隐私与开源分发所需的真实文件。",
-            [("隐私说明", href("legal-privacy")), ("AGPL-3.0 原文", href("legal-license"))],
+            "协议与隐私说明",
+            "全部正文直接取自源码仓库原始文档。",
+            [("隐私说明", href("legal-privacy"))],
         )
         + _section(
-            "四份文件",
-            "文档正文由仓库源文件直接生成，不在官网另写一套摘要。",
-            _doc_route_rows(
-                facts,
-                ["legal-license", "legal-notice", "legal-privacy", "legal-terms"],
-                href,
-            ),
-        )
-        + _section(
-            "数据边界摘要",
-            "完整范围和例外以隐私说明原文为准。",
-            '<div class="detail-list detail-columns">'
-            "<div><strong>匿名统计可关闭</strong><p>首次使用会询问；只汇总功能结果和匿名安装摘要，不发送链接、文件名、账号、Cookie 或 IP。</p></div>"
-            "<div><strong>没有广告</strong><p>官网不加载分析脚本，应用没有广告 SDK。</p></div>"
-            "<div><strong>没有自动日志上报</strong><p>诊断与崩溃信息保存在本地，导出需要手动操作。</p></div>"
-            "<div><strong>凭证加密</strong><p>网盘凭证由 Android Keystore 保护的密钥加密。</p></div>"
-            "<div><strong>请求头例外</strong><p>下载任务请求头在应用数据库中明文保存，详见隐私说明。</p></div>"
-            "</div>",
+            "正式文件",
+            "",
+            _doc_rows(facts, ["legal-license", "legal-notice", "legal-privacy", "legal-terms"], href),
         )
     )

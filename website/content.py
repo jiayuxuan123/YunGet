@@ -101,6 +101,9 @@ APKS = [a for a in LATEST["assets"] if a["name"].lower().endswith(".apk") and "k
 APK = next((a for a in APKS if "universal" in a["name"].lower()), None) or next(iter(APKS), None)
 WIN_INSTALLERS = [a for a in LATEST["assets"] if a["name"].lower().endswith((".msi", ".exe"))]
 WIN_INSTALLER = next(iter(WIN_INSTALLERS), None)
+WIN_PORTABLES = [a for a in LATEST["assets"] if "windows" in a["name"].lower() and a["name"].lower().endswith(".zip")]
+WIN_PORTABLE = next(iter(WIN_PORTABLES), None)
+EXTENSION_ASSET = next((a for a in LATEST["assets"] if "extension" in a["name"].lower() and a["name"].lower().endswith(".zip")), None)
 
 #: 文档里的占位符 → 实际值。文档里写 `{{引擎版本}}` 而不是手写版本号：
 #: 手写的必然滞后（0.2.0.6 那版在站上挂了很久没人发现），改用占位符后
@@ -116,7 +119,7 @@ PLUGINS_REPO = "https://github.com/jiayuxuan123/YunGet-Plugins"
 PLUGIN_INDEX_URL = f"{PLUGINS_REPO}/blob/main/plugins.json"
 PLUGIN_INDEX_RAW = f"https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins.json"
 #: 引擎（TurboDL）官网 —— 插件 ABI 与 schema 的出处。
-TURBODL_SITE = "https://jiayuxuan123.github.io/TurboDL/"
+TURBODL_SITE = "https://turbodl.yunl.us.ci/"
 
 #: 官方源索引在本机的路径（`YunGet/` 与 `YunGet-Plugins/` 是同级目录）。
 PLUGIN_INDEX_PATH = Path(__file__).resolve().parent.parent.parent / "YunGet-Plugins" / "plugins.json"
@@ -144,13 +147,20 @@ PLUGIN_INDEX = _load_plugin_index()
 PLATFORMS = [
     ("夸克网盘", "网页登录", "解析、浏览目录、取直链、下载"),
     ("UC 网盘", "网页登录", "解析、浏览目录、取直链、下载"),
-    ("迅雷网盘", "账号密码 / 短信", "解析、取直链；取链后清理临时转存"),
+    ("迅雷网盘", "账号密码 / 短信", "解析、取直链、任务完成后自动清理临时转存"),
     ("百度网盘", "网页登录", "解析、取直链；**不推荐**，可能触发风控"),
-    ("123 云盘", "网页登录", "解析、下载"),
-    ("139 网盘（和彩云）", "网页登录", "解析、下载"),
-    ("115 网盘", "应用内登录页", "解析、下载"),
+    ("阿里云盘", "网页登录", "解析、浏览目录、取直链、下载"),
+    ("123 云盘", "网页登录", "解析、浏览目录、下载"),
+    ("139 网盘（和彩云）", "网页登录", "解析、浏览目录、下载"),
+    ("115 网盘", "应用内登录页", "解析、浏览目录、下载"),
+    ("天翼云盘", "网页登录", "解析、分页浏览目录、下载"),
+    ("腾讯微云", "网页登录", "解析、分页浏览目录、下载"),
+    ("联通沃盘", "网页登录", "解析、下载"),
+    ("PikPak", "网页 / 账号登录", "解析、下载"),
+    ("小飞机盘", "网页登录 / 公开分享", "解析、下载"),
+    ("城通网盘", "公开分享 / 账号登录", "解析、分页浏览目录、下载"),
     ("光鸭云盘", "应用内登录页", "解析、下载"),
-    ("蓝奏云", "网页登录", "解析、下载"),
+    ("蓝奏云", "公开分享 / 网页登录", "解析、下载"),
     ("蓝奏云优享版", "账号密码", "解析、下载"),
 ]
 
@@ -331,11 +341,13 @@ def _page_doc(doc: dict, lang: str, href) -> str:
     )
     aside = f'<aside class="doc-aside">{toc}{_doc_nav(doc, href)}</aside>'
     return (
-        f'<section class="doc-head"><h1>{esc(doc["title"])}</h1>'
-        f'<p class="lead">{esc(doc["blurb"])}</p></section>'
+        '<section class="doc-head"><div class="wrap">'
+        f'<h1>{esc(doc["title"])}</h1>'
+        f'<p class="doc-lead">{esc(doc["blurb"])}</p>'
         + meta
-        + f'<div class="doc-grid">{aside}<article class="doc-body">{body}</article></div>'
-        + f'<p class="small"><a href="{href("docs")}">← 全部文档</a></p>'
+        + "</div></section>"
+        + f'<section class="doc-section"><div class="wrap doc-grid">{aside}<article class="doc-body">{body}'
+        + f'<p class="doc-back"><a href="{href("docs")}">← 返回全部文档</a></p></article></div></section>'
     )
 
 
@@ -370,6 +382,9 @@ FACTS = {
     "apk": APK,
     "win_installers": WIN_INSTALLERS,
     "win_installer": WIN_INSTALLER,
+    "win_portables": WIN_PORTABLES,
+    "win_portable": WIN_PORTABLE,
+    "extension_asset": EXTENSION_ASSET,
     "min_sdk": MIN_SDK,
     "min_sdk_short": MIN_SDK_SHORT,
     "target_sdk": TARGET_SDK,
@@ -432,8 +447,8 @@ def _page_legal(lang: str, href) -> str:
 
 def _pages() -> list:
     group = [
-        ("home", "index.html", "云取 YunGet —— 网盘分享链接解析与本地下载", "把支持的网盘分享链接解析为可下载文件，并交给设备上的 TurboDL 下载。", _page_home),
-        ("download", "download/index.html", "下载", f"下载云取 YunGet {VERSION} 的 Android APK，含校验值与安装说明。", _page_download),
+        ("home", "index.html", "云取 YunGet - 网盘分享链接解析与本地下载", "在 Android 与 Windows 上直接解析分享链接、浏览目录，并交由内置 TurboDL 多线程下载。", _page_home),
+        ("download", "download/index.html", "下载", f"下载云取 YunGet {VERSION} Android APK 与 Windows 桌面端，含 SHA-256 校验值与安装说明。", _page_download),
         ("plugins", "plugins/index.html", "插件", "云取的 JS 插件：官方插件源、安装方式、信任四级，以及插件能做什么、不经手什么。", _page_plugins),
         ("docs", "docs/index.html", "文档", "使用说明、常见问题、下载引擎、从源码构建、项目说明，以及四篇插件文档。", _page_docs),
         ("developers", "developers/index.html", "开发者", "写一个云取插件：能力边界、ABI 参考、最小示例，以及签名与发布的最短路径。", _page_developers),
@@ -480,7 +495,7 @@ def _pages() -> list:
 SITE = {
     "name": "云取 YunGet",
     "tagline": "网盘分享链接解析与本地下载",
-    "base_url": "https://jiayuxuan123.github.io/YunGet",
+    "base_url": "https://yunget.yunl.us.ci",
     "out_dir": "docs",
     "assets_dir": "website/assets",
     "default_lang": "zh",
@@ -497,11 +512,12 @@ SITE = {
     # 更新日志/社区/支持开发/协议），一眼看过去是一排按钮墙，而且把"下载"这个
     # 主行动淹掉了。其余入口在页脚按栏目分组列全（见下面 footer），一条也没少。
     "nav": [
-        ("home", {"zh": "概览"}),
+        ("home", {"zh": "首页"}),
         ("download", {"zh": "下载"}),
         ("plugins", {"zh": "插件"}),
         ("docs", {"zh": "文档"}),
-        ("developers", {"zh": "开发者"}),
+        ("changelog", {"zh": "更新日志"}),
+        ("community", {"zh": "社区"}),
     ],
     "ui": {
         "zh": {
@@ -513,7 +529,7 @@ SITE = {
             # 重构新增：页脚图片来源的署名标题与收尾瓦片的召唤语。
             # 署名必须上页面（技能要求每张外来的真实图片都在页面上署名）。
             "credits": "图片来源",
-            "foot_cta": "下载通用 APK",
+            "foot_cta": "立即下载",
         }
     },
     "footer": {

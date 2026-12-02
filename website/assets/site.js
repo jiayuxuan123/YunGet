@@ -1,9 +1,4 @@
-/* ==========================================================================
-   YunGet site interactions
-   Content stays visible without JavaScript. This file adds theme selection,
-   an accessible mobile route menu, local-only link recognition and small
-   reading conveniences. No network request is made by the page itself.
-   ========================================================================== */
+/* 云取 YunGet 官网交互脚本（零依赖） */
 (function () {
   "use strict";
 
@@ -11,11 +6,8 @@
   var head = document.querySelector("[data-site-head]");
   var navToggle = document.querySelector(".nav-toggle");
   var mainNav = document.getElementById("site-nav");
-  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
   var themeButtons = Array.prototype.slice.call(document.querySelectorAll("[data-theme-toggle]"));
-
-  /* ---------------------------------------------------------------- theme */
 
   function effectiveDark() {
     var chosen = root.getAttribute("data-theme");
@@ -24,19 +16,32 @@
     return systemDark.matches;
   }
 
+  function syncThemeMedia(dark) {
+    Array.prototype.forEach.call(
+      document.querySelectorAll("img[data-dark-src][data-light-src]"),
+      function (img) {
+        var nextSrc = dark ? img.getAttribute("data-dark-src") : img.getAttribute("data-light-src");
+        if (nextSrc && img.getAttribute("src") !== nextSrc) {
+          img.setAttribute("src", nextSrc);
+        }
+      }
+    );
+  }
+
   function syncTheme() {
     var dark = effectiveDark();
     themeButtons.forEach(function (button) {
       button.setAttribute("aria-pressed", dark ? "true" : "false");
       button.setAttribute("aria-label", dark ? "切换到浅色主题" : "切换到深色主题");
     });
-    var value = dark ? "#131C18" : "#F4F0E6";
+    var value = dark ? "#0B1120" : "#F5F9FF";
     Array.prototype.forEach.call(
       document.querySelectorAll('meta[name="theme-color"]'),
       function (meta) {
         meta.setAttribute("content", value);
       }
     );
+    syncThemeMedia(dark);
   }
 
   themeButtons.forEach(function (button) {
@@ -45,9 +50,7 @@
       root.setAttribute("data-theme", next);
       try {
         localStorage.setItem("theme", next);
-      } catch (error) {
-        /* A blocked storage API must not block the control. */
-      }
+      } catch (_) {}
       syncTheme();
     });
   });
@@ -59,6 +62,32 @@
     });
   }
   syncTheme();
+
+  if (head) {
+    var syncScroll = function () {
+      head.toggleAttribute("data-scrolled", window.scrollY > 10);
+    };
+    window.addEventListener("scroll", syncScroll, { passive: true });
+    syncScroll();
+  }
+
+  /* --------------------------------------------------- hero preview tabs */
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-preview-root]"), function (box) {
+    var tabs = Array.prototype.slice.call(box.querySelectorAll("[data-preview-tab]"));
+    var panels = Array.prototype.slice.call(box.querySelectorAll("[data-preview-panel]"));
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var idx = tab.getAttribute("data-preview-tab");
+        tabs.forEach(function (t) {
+          t.setAttribute("aria-selected", t.getAttribute("data-preview-tab") === idx ? "true" : "false");
+        });
+        panels.forEach(function (p) {
+          p.hidden = p.getAttribute("data-preview-panel") !== idx;
+        });
+      });
+    });
+  });
 
   /* ----------------------------------------------------------- mobile nav */
 
@@ -79,55 +108,42 @@
     navToggle.addEventListener("click", function () {
       setNav(!head.hasAttribute("data-nav-open"), false);
     });
-
     head.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && head.hasAttribute("data-nav-open")) {
-        setNav(false, true);
-      }
+      if (event.key === "Escape" && head.hasAttribute("data-nav-open")) setNav(false, true);
     });
-
     document.addEventListener("click", function (event) {
-      if (head.hasAttribute("data-nav-open") && !head.contains(event.target)) {
-        setNav(false, false);
-      }
+      if (head.hasAttribute("data-nav-open") && !head.contains(event.target)) setNav(false, false);
     });
-
     mainNav.addEventListener("click", function (event) {
       if (event.target.closest("a")) setNav(false, false);
     });
-
-    function settleNav() {
-      if (window.innerWidth > 860 && head.hasAttribute("data-nav-open")) {
-        setNav(false, false);
-      }
-    }
-
-    window.addEventListener("resize", settleNav);
-    settleNav();
-  }
-
-  /* -------------------------------------------------------- route drawing */
-
-  if (!reduceMotion.matches) {
-    window.requestAnimationFrame(function () {
-      root.classList.add("route-live");
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 900 && head.hasAttribute("data-nav-open")) setNav(false, false);
     });
   }
 
-  /* ------------------------------------------------------- local recognizer */
+  /* ----------------------------------------------------- local recognizer */
 
   var platforms = [
     { name: "夸克网盘", hosts: ["pan.quark.cn"] },
     { name: "UC 网盘", hosts: ["drive.uc.cn"] },
     { name: "迅雷网盘", hosts: ["pan.xunlei.com"] },
-    { name: "百度网盘", hosts: ["pan.baidu.com"] },
-    { name: "139 网盘", hosts: ["caiyun.139.com"] },
-    { name: "123 云盘", hosts: ["123pan.com", "123684.com"] },
-    { name: "115 网盘", hosts: ["115.com", "115cdn.com"] },
+    { name: "百度网盘", hosts: ["pan.baidu.com", "yun.baidu.com"] },
+    { name: "阿里云盘", hosts: ["alipan.com", "aliyundrive.com"] },
+    { name: "123 云盘", hosts: ["123pan.com", "123pan.cn", "123684.com", "123865.com", "123912.com"] },
+    { name: "139 网盘（和彩云）", hosts: ["caiyun.139.com", "yun.139.com"] },
+    { name: "115 网盘", hosts: ["115.com", "115cdn.com", "anxia.com"] },
+    { name: "天翼云盘", hosts: ["cloud.189.cn"] },
+    { name: "腾讯微云", hosts: ["share.weiyun.com", "weiyun.com"] },
+    { name: "联通沃盘", hosts: ["pan.wo.cn"] },
+    { name: "PikPak", hosts: ["mypikpak.com", "pikpak.me"] },
+    { name: "小飞机盘", hosts: ["feijix.com", "share.feijipan.com", "feijipan.com"] },
+    { name: "城通网盘", hosts: ["ctfile.com", "ctdisk.com", "474b.com", "545c.com", "72k.us"] },
     { name: "光鸭云盘", hosts: ["guangya.com"] },
-    { name: "蓝奏云", hosts: ["lanzou.com", "lanzoui.com", "lanzoux.com", "lanzouv.com"] },
+    { name: "蓝奏云", hosts: ["lanzou.com", "lanzoui.com", "lanzoux.com", "lanzouv.com", "lanzouw.com", "lanzouy.com", "lanzouj.com", "lanzouq.com", "lanzoum.com"] },
     { name: "蓝奏云优享版", hosts: ["ilanzou.com"] }
   ];
+
   var form = document.querySelector("[data-resolver]");
   var input = document.getElementById("share-input");
   var result = document.querySelector("[data-resolver-result]");
@@ -147,116 +163,55 @@
 
   function extractLink(text) {
     var match = String(text || "").match(/https?:\/\/[^\s，,、<>"']+/i);
-    if (!match) return null;
-    return match[0].replace(/[)）\]】]+$/, "");
+    return match ? match[0].replace(/[)）\]】]+$/, "") : null;
   }
 
   function extractCode(text) {
-    var match = String(text || "").match(/(?:提取码|密码|code|pwd)\s*[:：=]?\s*([a-zA-Z0-9]{4})/i);
+    var match = String(text || "").match(/(?:提取码|密码|访问码|code|pwd)\s*[:：=]?\s*([a-zA-Z0-9]{4,8})/i);
     if (match) return match[1];
     match = String(text || "").match(/[（(]\s*([a-zA-Z0-9]{4})\s*[)）]/);
     return match ? match[1] : "";
   }
 
-  function showError(message) {
+  function setStatus(cls, text) {
     if (!result) return;
     result.replaceChildren();
-    var box = document.createElement("div");
-    box.className = "resolver-idle";
-    var node = document.createElement("span");
-    node.className = "route-node";
-    node.textContent = "!";
-    var copy = document.createElement("p");
-    copy.className = "resolver-error";
-    copy.textContent = message;
-    box.appendChild(node);
-    box.appendChild(copy);
-    result.appendChild(box);
-  }
-
-  function showMatch(info) {
-    if (!result) return;
-    result.replaceChildren();
-    var box = document.createElement("div");
-    box.className = "resolver-hit";
-
-    var node = document.createElement("span");
-    node.className = "route-node";
-    node.textContent = "01";
-
-    var body = document.createElement("div");
-    var summary = document.createElement("p");
-    summary.appendChild(document.createTextNode("已识别为 "));
-    var strong = document.createElement("strong");
-    strong.textContent = info.platform.name;
-    summary.appendChild(strong);
-    summary.appendChild(document.createTextNode("；主机 " + info.host + "。"));
-    body.appendChild(summary);
-
-    var route = document.createElement("div");
-    route.className = "resolver-route";
-    [
-      ["当前页面", "只识别链接结构"],
-      ["提取码", info.code ? "已识别：" + info.code : "未发现"],
-      ["下一步", "在 YunGet 中解析"]
-    ].forEach(function (row) {
-      var cell = document.createElement("div");
-      var label = document.createElement("span");
-      label.textContent = row[0];
-      var value = document.createElement("strong");
-      value.textContent = row[1];
-      cell.appendChild(label);
-      cell.appendChild(value);
-      route.appendChild(cell);
-    });
-    body.appendChild(route);
-    box.appendChild(node);
-    box.appendChild(body);
-    result.appendChild(box);
-  }
-
-  function recognize() {
-    if (!input) return;
-    var text = input.value.trim();
-    var link = extractLink(text);
-    if (!link) {
-      showError("没有找到 http 或 https 分享链接。请粘贴完整分享文案或链接。");
-      return;
-    }
-    var host = "";
-    try {
-      host = new URL(link).hostname.toLowerCase();
-    } catch (error) {
-      showError("链接格式无法解析。请检查是否粘贴完整。");
-      return;
-    }
-    var platform = platformFor(host);
-    if (!platform) {
-      showError("这个主机不在当前页面的识别表中。仍可在 YunGet 中尝试打开，实际支持情况以应用为准。");
-      return;
-    }
-    showMatch({ platform: platform, host: host, code: extractCode(text) });
+    var p = document.createElement("p");
+    p.className = cls;
+    p.textContent = text;
+    result.appendChild(p);
   }
 
   if (form && input) {
     form.addEventListener("submit", function (event) {
       event.preventDefault();
-      recognize();
+      var text = input.value.trim();
+      var link = extractLink(text);
+      if (!link) {
+        setStatus("resolver-warn", "未检测到 http/https 链接，请粘贴完整分享链接或文案。");
+        return;
+      }
+      var host = "";
+      try {
+        host = new URL(link).hostname.toLowerCase();
+      } catch (_) {
+        setStatus("resolver-warn", "链接格式无法解析，请检查是否粘贴完整。");
+        return;
+      }
+      var platform = platformFor(host);
+      if (!platform) {
+        setStatus("resolver-warn", "域名 " + host + " 暂不在快捷识别表中，仍可粘贴到云取客户端或通过插件尝试解析。");
+        return;
+      }
+      var code = extractCode(text);
+      setStatus(
+        "resolver-ok",
+        "已识别：" + platform.name + "（" + host + "）" + (code ? " · 提取码 " + code : "") + " · 复制到云取客户端即可直接解析下载。"
+      );
     });
     input.addEventListener("input", function () {
-      if (!input.value.trim() && result) {
-        result.replaceChildren();
-        var idle = document.createElement("div");
-        idle.className = "resolver-idle";
-        var node = document.createElement("span");
-        node.className = "route-node";
-        node.textContent = "00";
-        var copy = document.createElement("p");
-        copy.textContent =
-          "等待输入。这里只判断网盘主机与提取码；真正的目录解析、登录和取直链在 YunGet 应用内完成。";
-        idle.appendChild(node);
-        idle.appendChild(copy);
-        result.appendChild(idle);
+      if (!input.value.trim()) {
+        setStatus("resolver-idle", "支持检测以上全部 17 个网盘链接；实际目录浏览与高速下载在云取客户端本地完成。");
       }
     });
   }
@@ -264,17 +219,13 @@
   /* ------------------------------------------------------------ docs TOC */
 
   var docDetails = Array.prototype.slice.call(document.querySelectorAll(".doc-aside details"));
-  var docsWide = window.matchMedia("(min-width: 861px)");
-
-  function syncDocDetails() {
-    docDetails.forEach(function (details) {
-      details.open = docsWide.matches;
-    });
-  }
-
+  var docsWide = window.matchMedia("(min-width: 901px)");
   if (docDetails.length) {
-    syncDocDetails();
-    if (docsWide.addEventListener) docsWide.addEventListener("change", syncDocDetails);
+    var syncDocs = function () {
+      docDetails.forEach(function (d) { d.open = docsWide.matches; });
+    };
+    syncDocs();
+    if (docsWide.addEventListener) docsWide.addEventListener("change", syncDocs);
   }
 
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
@@ -283,29 +234,21 @@
     var id = decodeURIComponent(link.getAttribute("href").slice(1));
     if (document.getElementById(id)) tocMap[id] = link;
   });
-
-  var tocFrame = 0;
-
-  function updateToc() {
-    tocFrame = 0;
-    if (!tocLinks.length) return;
-    var active = "";
-    Object.keys(tocMap).forEach(function (id) {
-      var heading = document.getElementById(id);
-      if (heading && heading.getBoundingClientRect().top <= 170) active = id;
-    });
-    tocLinks.forEach(function (link) {
-      link.removeAttribute("aria-current");
-    });
-    if (active && tocMap[active]) tocMap[active].setAttribute("aria-current", "location");
-  }
-
-  function queueToc() {
-    if (tocFrame) return;
-    tocFrame = window.requestAnimationFrame(updateToc);
-  }
-
   if (tocLinks.length) {
+    var tocFrame = 0;
+    var updateToc = function () {
+      tocFrame = 0;
+      var active = "";
+      Object.keys(tocMap).forEach(function (id) {
+        var h = document.getElementById(id);
+        if (h && h.getBoundingClientRect().top <= 120) active = id;
+      });
+      tocLinks.forEach(function (l) { l.removeAttribute("aria-current"); });
+      if (active && tocMap[active]) tocMap[active].setAttribute("aria-current", "location");
+    };
+    var queueToc = function () {
+      if (!tocFrame) tocFrame = window.requestAnimationFrame(updateToc);
+    };
     window.addEventListener("scroll", queueToc, { passive: true });
     window.addEventListener("resize", queueToc);
     updateToc();
@@ -319,41 +262,17 @@
     button.className = "copy";
     button.textContent = "复制";
     button.setAttribute("aria-label", "复制代码");
-
-    function done(message) {
-      button.textContent = message;
-      window.setTimeout(function () {
-        button.textContent = "复制";
-      }, 1600);
-    }
-
     button.addEventListener("click", function () {
       var code = pre.querySelector("code");
       var text = code ? code.textContent : pre.textContent;
+      var done = function (msg) {
+        button.textContent = msg;
+        window.setTimeout(function () { button.textContent = "复制"; }, 1400);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () {
-          done("已复制");
-        }).catch(function () {
-          done("复制失败");
-        });
-        return;
+        navigator.clipboard.writeText(text).then(function () { done("已复制"); }, function () { done("失败"); });
       }
-      var area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      try {
-        document.execCommand("copy");
-        done("已复制");
-      } catch (error) {
-        done("复制失败");
-      }
-      area.remove();
     });
-
     pre.appendChild(button);
   });
 })();
