@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -17,10 +18,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
-	"github.com/jiayuxuan123/yunget-mygo/internal/export"
+	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 // =========================================================================
@@ -28,7 +30,7 @@ import (
 // =========================================================================
 
 func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
-	s := ResolveMobileScheme(a.store.Settings(), c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(a.store.Settings(), c.Theme().Dark, a.dynamicColorsCache)
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "关于云取", nil, nil)
 		ui.Scroll(c).Grow(1).FillWidth().Padding(8, 16, 28, 16).Children(func() {
@@ -40,7 +42,7 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 						ui.Column(c).Grow(1).Gap(4).Children(func() {
 							ui.Text(c, "云取").FontSize(22).Bold().TextColor(s.OnPrimaryContainer)
 							ui.Text(c, "YunGet").FontSize(16).TextColor(s.OnPrimaryContainer)
-							ui.Text(c, "v3.0.0 (30000)").FontSize(13).TextColor(s.OnPrimaryContainer)
+							ui.Text(c, "v"+version.Current).FontSize(13).TextColor(s.OnPrimaryContainer)
 						})
 					})
 					ui.Text(c, "网盘链接解析与高速下载").FontSize(15).TextColor(s.OnPrimaryContainer)
@@ -102,7 +104,7 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 					ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源。所有网盘凭证仅采用 AES-256-GCM 加密保存于用户本地设备，绝不上传至任何第三方服务器。").FontSize(12).TextColor(s.OnSurfaceVariant)
 				})
 
-				ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源\n云取 v3.0.0 · TurboDL 3.0.0").FontSize(12).TextColor(s.OnSurfaceVariant).Padding(4, 6)
+				ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源\n云取 v"+version.Current+" · TurboDL").FontSize(12).TextColor(s.OnSurfaceVariant).Padding(4, 6)
 			})
 		})
 	})
@@ -113,7 +115,7 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 // =========================================================================
 
 func (a *App) renderMobileSupportPage(c *ui.Context, p Palette, dark bool) {
-	s := ResolveMobileScheme(a.store.Settings(), c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(a.store.Settings(), c.Theme().Dark, a.dynamicColorsCache)
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "支持开发", nil, nil)
 		ui.Scroll(c).Grow(1).FillWidth().Padding(8, 20, 28, 20).Children(func() {
@@ -183,9 +185,9 @@ func (a *App) renderMobileOnboardingPage(c *ui.Context, p Palette, dark bool) {
 					ui.Box(c).Width(72).Height(72).Radius(20).Background(p.Primary).Center().Children(func() {
 						ui.Text(c, "云取").FontSize(26).Bold().TextColor(p.OnPrimary)
 					})
-					ui.Text(c, "云取 YunGet v3.0.0").FontSize(24).Bold().TextColor(p.OnSurface)
+					ui.Text(c, "云取 YunGet v"+version.Current).FontSize(24).Bold().TextColor(p.OnSurface)
 					ui.Text(c, "网盘分享链接解析与多协议高速下载工具").FontSize(15).TextColor(p.Primary)
-					ui.Text(c, "• 全面覆盖 11 大个人网盘 + 6 大官方网页网盘 + 视频/图站/GitHub\n• TurboDL C++20 原生多线程分片引擎，自动动态分片与断点续传\n• 本地 AES-256-GCM 凭证加密、WebDAV 跨端同步与 moejs 插件扩展").FontSize(13).TextColor(p.OnSurfaceVariant)
+					ui.Text(c, "• 全面覆盖 17 大个人网盘 + 6 大官方网页网盘 + 视频/图站/GitHub\n• TurboDL C++20 原生多线程分片引擎，自动动态分片与断点续传\n• 本地 AES-256-GCM 凭证加密、WebDAV 跨端同步与 moejs 插件扩展").FontSize(13).TextColor(p.OnSurfaceVariant)
 					if MobileSubtlePillBtn(c.Key("monb-gh"), p, dark, "访问 GitHub 开源仓库").Clicked() {
 						_ = platform.OpenURL("https://github.com/jiayuxuan123/YunGet")
 					}
@@ -241,7 +243,7 @@ func (a *App) renderMobileOnboardingPage(c *ui.Context, p Palette, dark bool) {
 				if MobileFullPillCTA(c.Key("monb-done"), p, "开始使用云取").Grow(2).Clicked() {
 					_ = a.store.UpdateSettings(func(s *store.Settings) { s.OnboardingDone = true })
 					a.popMobilePage()
-					a.setToastLocked("欢迎使用云取 v3.0.0")
+					a.setToastLocked("欢迎使用云取 v" + version.Current)
 				}
 			}
 		})
@@ -301,16 +303,37 @@ func (a *App) renderMobileEngineAdvancedPage(c *ui.Context, p Palette, cfg store
 						a.pushMobilePage("provider_concurrency")
 					}
 					ui.Text(c, "同名文件冲突策略").FontSize(14).Bold().TextColor(p.OnSurface)
-					ui.Row(c).FillWidth().Gap(6).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
 						for _, cf := range []struct {
 							k store.ConflictPolicy
 							l string
 						}{
-							{store.ConflictAutoRename, "自动重命名"}, {store.ConflictKeepExisting, "保留已有"},
+							{store.ConflictAutoRename, "自动重命名"},
+							{store.ConflictKeepExisting, "保留已有"},
+							{store.ConflictOverwrite, "直接覆盖"},
 						} {
 							if FilterChip(c.Key("madv-cf-"+string(cf.k)), p, cf.l, cfg.ConflictPolicy == cf.k).Clicked() {
 								v := cf.k
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = v })
+							}
+						}
+					})
+					ui.Text(c, "全部任务完成后动作").FontSize(14).Bold().TextColor(p.OnSurface)
+					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+						for _, pa := range []struct {
+							act   store.PostDownloadAction
+							label string
+						}{
+							{store.PostActionNone, "无操作"},
+							{store.PostActionOpenFolder, "打开下载目录"},
+							{store.PostActionSleep, "系统睡眠"},
+							{store.PostActionHibernate, "休眠"},
+							{store.PostActionShutdownPC, "60秒关机"},
+							{store.PostActionQuit, "退出应用"},
+						} {
+							item := pa
+							if FilterChip(c.Key("madv-pa-"+string(item.act)), p, item.label, cfg.PostDownloadAction == item.act).Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.PostDownloadAction = item.act })
 							}
 						}
 					})
@@ -325,6 +348,7 @@ func (a *App) renderMobileEngineAdvancedPage(c *ui.Context, p Palette, cfg store
 							if FilterChip(c.Key("madv-sp-"+sp.l), p, sp.l, cfg.SpeedLimitMBPerSec == sp.b).Clicked() {
 								v := sp.b
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.SpeedLimitMBPerSec = v })
+								_ = a.engine.SetSpeedLimit(uint64(v * 1024 * 1024))
 							}
 						}
 					})
@@ -427,16 +451,15 @@ func (a *App) renderMobilePluginEditorPage(c *ui.Context, p Palette, dark bool) 
 				MobileTonalCard(c, p, dark, 22, 16, func() {
 					ui.Text(c, "沙盒试跑测试").FontSize(14).Bold().TextColor(p.OnSurface)
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.TextInput(c.Key("mpe-tin"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1)
-						if MobileTonalPillBtn(c.Key("mpe-run"), p, "试跑").Clicked() {
-							items, name, err := a.plugins.Parse(context.Background(), a.pluginTestInput)
-							if err != nil {
-								a.pluginTestOutput = "执行错误：" + err.Error()
-							} else if len(items) == 0 {
-								a.pluginTestOutput = "未命中已载入插件的 match() 规则"
-							} else {
-								a.pluginTestOutput = fmt.Sprintf("命中插件 [%s] -> 文件名：%s · 链接：%s", name, items[0].FileName, items[0].URL)
-							}
+						if ui.TextInput(c.Key("mpe-tin"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1).Submitted() {
+							a.runPluginTestAsyncLocked(false)
+						}
+						runLbl := "试跑"
+						if pluginTestBusyMap[a] {
+							runLbl = "测试中…"
+						}
+						if MobileTonalPillBtn(c.Key("mpe-run"), p, runLbl).Disabled(pluginTestBusyMap[a]).Clicked() {
+							a.runPluginTestAsyncLocked(false)
 						}
 					})
 					if a.pluginTestOutput != "" {
@@ -499,7 +522,7 @@ func orderedDriveKinds(order []string) []DriveKind {
 }
 
 func (a *App) renderMobileDriveOrderPage(c *ui.Context, p Palette, cfg store.Settings, dark bool) {
-	s := ResolveMobileScheme(cfg, c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(cfg, c.Theme().Dark, a.dynamicColorsCache)
 	ordered := orderedDriveKinds(cfg.DriveOrder)
 	ids := make([]string, len(ordered))
 	for i, dk := range ordered {
@@ -524,7 +547,7 @@ func (a *App) renderMobileDriveOrderPage(c *ui.Context, p Palette, cfg store.Set
 					ui.Row(c.Key("mdo-"+kind.Key)).FillWidth().Padding(8, 8).Gap(12).AlignItems(ui.Center).Children(func() {
 						RenderPlatformLogo(c, s, kind.Key, badge, 32)
 						ui.Text(c, kind.DisplayName).FontSize(15).TextColor(s.OnSurface).Grow(1)
-						upBtn := ui.ButtonBase(c.Key("mdo-up-"+kind.Key)).Width(38).Height(38).Radius(19).Center().Disabled(idx == 0).Children(func() {
+						upBtn := ui.ButtonBase(c.Key("mdo-up-" + kind.Key)).Width(38).Height(38).Radius(19).Center().Disabled(idx == 0).Children(func() {
 							ui.Icon(c, MatArrowUp).Size(20, 20).TextColor(s.OnSurfaceVariant)
 						})
 						if upBtn.Clicked() {
@@ -532,7 +555,7 @@ func (a *App) renderMobileDriveOrderPage(c *ui.Context, p Palette, cfg store.Set
 							next[idx-1], next[idx] = next[idx], next[idx-1]
 							_ = a.store.UpdateSettings(func(st *store.Settings) { st.DriveOrder = next })
 						}
-						dnBtn := ui.ButtonBase(c.Key("mdo-dn-"+kind.Key)).Width(38).Height(38).Radius(19).Center().Disabled(idx == len(ids)-1).Children(func() {
+						dnBtn := ui.ButtonBase(c.Key("mdo-dn-" + kind.Key)).Width(38).Height(38).Radius(19).Center().Disabled(idx == len(ids)-1).Children(func() {
 							ui.Icon(c, MatArrowDown).Size(20, 20).TextColor(s.OnSurfaceVariant)
 						})
 						if dnBtn.Clicked() {
@@ -578,25 +601,32 @@ func (a *App) renderMobileLinkExportPage(c *ui.Context, p Palette, cfg store.Set
 						})
 					}
 					if MobileFullPillCTA(c.Key("mexp-dl"), p, "在本机高速下载").Clicked() {
-						a.enqueueItemLocked(it)
-						a.exportLinkItem = nil
-						a.mobileStack = nil
-						a.currentTab = TabDownload
-						a.dlFilter = DlFilterActive
+						a.resolveAndEnqueueLocked(it, true, func() {
+							a.exportLinkItem = nil
+							a.pushMobilePage("")
+						})
 					}
-					if it.URL != "" {
+					if it.URL != "" || (it.Platform != "" && it.ID != "") {
+						urlLbl := "复制直链"
+						curlLbl := "复制 cURL"
+						ariaLbl := "复制 aria2c"
+						if it.URL == "" {
+							urlLbl = "获取并复制直链"
+							curlLbl = "获取并复制 cURL"
+							ariaLbl = "获取并复制 aria2c"
+						}
+						onResolved := func(updated parser.ResolvedItem) {
+							a.exportLinkItem = &updated
+						}
 						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-							if MobileTonalPillBtn(c.Key("mexp-url"), p, "复制直链").Clicked() {
-								mygo.Clipboard.WriteText(it.URL)
-								a.setToastLocked("下载直链已复制")
+							if MobileTonalPillBtn(c.Key("mexp-url"), p, urlLbl).Clicked() {
+								a.copyResolvedItemExportLocked(it, exportFormatURL, cfg.GlobalThreads, onResolved)
 							}
-							if MobileSubtlePillBtn(c.Key("mexp-curl"), p, dark, "复制 cURL").Clicked() {
-								mygo.Clipboard.WriteText(export.ToCurlCommand(it.URL, it.Name, it.Headers))
-								a.setToastLocked("已复制含请求头的 cURL 命令")
+							if MobileSubtlePillBtn(c.Key("mexp-curl"), p, dark, curlLbl).Clicked() {
+								a.copyResolvedItemExportLocked(it, exportFormatCurl, cfg.GlobalThreads, onResolved)
 							}
-							if MobileSubtlePillBtn(c.Key("mexp-aria2"), p, dark, "复制 aria2c").Clicked() {
-								mygo.Clipboard.WriteText(export.ToAria2Command(it.URL, it.Name, it.Headers, cfg.GlobalThreads))
-								a.setToastLocked("已复制含请求头的 aria2c 命令")
+							if MobileSubtlePillBtn(c.Key("mexp-aria2"), p, dark, ariaLbl).Clicked() {
+								a.copyResolvedItemExportLocked(it, exportFormatAria2, cfg.GlobalThreads, onResolved)
 							}
 						})
 					}
@@ -608,7 +638,8 @@ func (a *App) renderMobileLinkExportPage(c *ui.Context, p Palette, cfg store.Set
 					ui.Text(c, "在电脑端云取「设置 → 浏览器扩展与局域网推送」开启局域网接收，填入地址与配对令牌即可一键推送。").FontSize(12).TextColor(p.OnSurfaceVariant)
 					ui.TextInput(c.Key("mexp-pcep"), &a.pcPushEndpointIn).Placeholder("电脑端地址，如 http://192.168.1.10:17890").FillWidth()
 					ui.TextInput(c.Key("mexp-pctk"), &a.pcPushTokenIn).Placeholder("配对令牌").FillWidth()
-					if MobileTonalPillBtn(c.Key("mexp-push"), p, "保存到配置并立即推送").Disabled(a.pcPushBusy || strings.TrimSpace(a.pcPushEndpointIn) == "" || it.URL == "").Clicked() {
+					canPush := strings.TrimSpace(a.pcPushEndpointIn) != "" && (it.URL != "" || (it.Platform != "" && it.ID != ""))
+					if MobileTonalPillBtn(c.Key("mexp-push"), p, "保存到配置并立即推送").Disabled(a.pcPushBusy || !canPush).Clicked() {
 						ep := strings.TrimRight(strings.TrimSpace(a.pcPushEndpointIn), "/")
 						tk := strings.TrimSpace(a.pcPushTokenIn)
 						_ = a.store.UpdateSettings(func(s *store.Settings) {
@@ -616,15 +647,38 @@ func (a *App) renderMobileLinkExportPage(c *ui.Context, p Palette, cfg store.Set
 							s.PCPushToken = tk
 						})
 						a.pcPushBusy = true
-						payload := map[string]any{
-							"url":      it.URL,
-							"fileName": it.Name,
-							"headers":  it.Headers,
-							"mode":     "download",
-						}
+						itCopy := it
 						go func() {
+							pushItem := itCopy
+							if strings.TrimSpace(pushItem.URL) == "" && pushItem.Platform != "" && pushItem.ID != "" {
+								_, sec, _ := a.store.AccountSecret(pushItem.Platform)
+								rctx, rcancel := context.WithTimeout(context.Background(), 20*time.Second)
+								dl, hdrs, rerr := a.resolver.ResolveDownloadLink(rctx, sec, pushItem)
+								rcancel()
+								if rerr != nil {
+									a.mu.Lock()
+									a.pcPushBusy = false
+									a.setToastLocked("取链失败，无法推送：" + rerr.Error())
+									a.mu.Unlock()
+									a.invalidate()
+									return
+								}
+								pushItem.URL = dl
+								if len(hdrs) > 0 {
+									pushItem.Headers = hdrs
+								}
+								a.mu.Lock()
+								a.exportLinkItem = &pushItem
+								a.mu.Unlock()
+							}
+							payload := map[string]any{
+								"url":      pushItem.URL,
+								"fileName": pushItem.Name,
+								"headers":  pushItem.Headers,
+								"mode":     "download",
+							}
 							body, _ := json.Marshal(payload)
-							req, err := http.NewRequest(http.MethodPost, ep+"/api/push", bytes.NewReader(body))
+							req, err := http.NewRequest(http.MethodPost, ep+"/enqueue", bytes.NewReader(body))
 							var msg string
 							if err != nil {
 								msg = "推送地址无效：" + err.Error()
@@ -739,7 +793,7 @@ func (a *App) renderMobileUpdatePage(c *ui.Context, p Palette, dark bool) {
 		ui.Scroll(c).Grow(1).FillWidth().Padding(4, 16, 28, 16).Children(func() {
 			ui.Column(c).FillWidth().Gap(14).Children(func() {
 				MobileTonalCard(c, p, dark, 22, 16, func() {
-					ui.Text(c, "当前版本：YunGet v3.0.0").FontSize(16).Bold().TextColor(p.OnSurface)
+					ui.Text(c, "当前版本：YunGet v"+version.Current).FontSize(16).Bold().TextColor(p.OnSurface)
 					ui.Text(c, "发布通道：GitHub Releases & 官方加速站点").FontSize(12).TextColor(p.OnSurfaceVariant)
 					if a.checkingUpdate {
 						ui.Progress(c, -1).Label("正在从 GitHub 检查最新版本…")
@@ -749,8 +803,48 @@ func (a *App) renderMobileUpdatePage(c *ui.Context, p Palette, dark bool) {
 							ui.Text(c, a.updateStatus).FontSize(13).TextColor(p.Primary)
 						})
 					}
-					if MobileFullPillCTA(c.Key("mupd-chk"), p, "立即检查新版本").Disabled(a.checkingUpdate).Clicked() {
+					if a.updateResult != nil && a.updateResult.HasUpdate && a.updateResult.Latest != nil {
+						rel := a.updateResult.Latest
+						ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(14).Background(mobileWhitePillColor(p, dark)).Children(func() {
+							ui.Textf(c, "发现新版本：v%s", rel.Version).FontSize(14).Bold().TextColor(p.Primary)
+							if a.updateResult.SelectedAsset != nil {
+								as := a.updateResult.SelectedAsset
+								ui.Textf(c, "安装包：%s（%s）", as.Name, FormatBytes(as.Size)).FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
+							if strings.TrimSpace(rel.Summary) != "" {
+								ui.Text(c, rel.Summary).FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
+						})
+						if a.updateDownloading {
+							pr := a.updateProgress
+							stage := pr.Stage
+							if stage == "" {
+								stage = "正在下载更新包…"
+							}
+							ui.Text(c, stage).FontSize(12).Bold().TextColor(p.Primary)
+							if pr.Total > 0 {
+								ui.Progress(c, float64(pr.Downloaded)/float64(pr.Total)).Label(fmt.Sprintf("%s / %s", FormatBytes(pr.Downloaded), FormatBytes(pr.Total)))
+							} else {
+								ui.Progress(c, -1).Label(FormatBytes(pr.Downloaded))
+							}
+						}
+						if a.updateDownloadErr != "" {
+							ui.Text(c, a.updateDownloadErr).FontSize(12).TextColor(p.Error)
+						}
+					}
+					if MobileFullPillCTA(c.Key("mupd-chk"), p, "立即检查新版本").Disabled(a.checkingUpdate || a.updateDownloading).Clicked() {
 						a.checkUpdateLocked()
+					}
+					if runtime.GOOS == "windows" && a.updateResult != nil && a.updateResult.HasUpdate && a.updateResult.SelectedAsset != nil {
+						if a.updateDownloading {
+							if MobileSubtlePillBtn(c.Key("mupd-cancel"), p, dark, "取消下载更新").FillWidth().Clicked() {
+								a.cancelInAppUpdateLocked()
+							}
+						} else {
+							if MobileFullPillCTA(c.Key("mupd-apply"), p, "一键下载并应用更新").Clicked() {
+								a.startInAppUpdateLocked()
+							}
+						}
 					}
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
 						if MobileTonalPillBtn(c.Key("mupd-web"), p, "打开官网下载").Grow(1).Clicked() {

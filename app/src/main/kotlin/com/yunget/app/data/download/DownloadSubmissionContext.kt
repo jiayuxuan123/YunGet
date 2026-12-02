@@ -9,4 +9,5 @@ data class DownloadSubmissionContext(
     val sourceAccountId: String = "",
     val refreshReferenceJson: String = "{}",
     val transferPolicyJson: String = "{}",
+    val expectedSha256: String? = null,
 )

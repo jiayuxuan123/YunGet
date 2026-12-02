@@ -31,6 +31,21 @@ typedef struct td_header {
     const char* value;
 } td_header;
 
+typedef struct td_network_options {
+    uint32_t struct_size;
+    uint32_t abi_version;
+    const char* username;
+    const char* password;
+    const char* proxy;
+    const char* ca_bundle;
+    const char* ssh_known_hosts;
+    const char* ssh_public_key;
+    const char* ssh_private_key;
+    const char* doh_url;
+    uint32_t http_version;
+    uint32_t reserved;
+} td_network_options;
+
 typedef struct td_transfer_policy {
     uint32_t struct_size;
     uint32_t abi_version;
@@ -62,7 +77,7 @@ typedef struct td_task_options {
     uint64_t request_window_bytes;
     uint32_t connect_timeout_ms;
     uint32_t read_timeout_ms;
-    const void* network;
+    const td_network_options* network;
     const td_transfer_policy* policy;
     const void* slice;
     uint64_t maximum_response_bytes;
@@ -138,6 +153,7 @@ typedef int32_t (*fn_td_engine_destroy)(td_engine*);
 typedef int32_t (*fn_td_engine_set_speed_limit)(td_engine*, uint64_t);
 typedef int32_t (*fn_td_task_submit)(td_engine*, const td_task_options*, td_task_id*);
 typedef int32_t (*fn_td_task_control)(td_engine*, td_task_id, uint32_t);
+typedef int32_t (*fn_td_task_forget)(td_engine*, td_task_id);
 typedef int32_t (*fn_td_task_replace_source)(td_engine*, td_task_id, const td_source_options*);
 typedef int32_t (*fn_td_torrent_submit)(td_engine*, const td_torrent_options*, td_task_id*);
 typedef int32_t (*fn_td_media_submit)(td_engine*, const td_media_options*, td_task_id*);
@@ -154,6 +170,7 @@ typedef struct td_android_bridge {
     fn_td_engine_set_speed_limit set_speed_limit;
     fn_td_task_submit task_submit;
     fn_td_task_control task_control;
+    fn_td_task_forget task_forget;
     fn_td_task_replace_source task_replace_source;
     fn_td_torrent_submit torrent_submit;
     fn_td_media_submit media_submit;
@@ -183,6 +200,7 @@ static td_android_bridge* td_bridge_open(
     b->set_speed_limit = (fn_td_engine_set_speed_limit)dlsym(lib, "td_engine_set_speed_limit");
     b->task_submit = (fn_td_task_submit)dlsym(lib, "td_task_submit");
     b->task_control = (fn_td_task_control)dlsym(lib, "td_task_control");
+    b->task_forget = (fn_td_task_forget)dlsym(lib, "td_task_forget");
     b->task_replace_source = (fn_td_task_replace_source)dlsym(lib, "td_task_replace_source");
     b->torrent_submit = (fn_td_torrent_submit)dlsym(lib, "td_torrent_submit");
     b->media_submit = (fn_td_media_submit)dlsym(lib, "td_media_submit");
@@ -225,9 +243,12 @@ static int32_t td_bridge_submit(
     const char* url,
     const char* dest,
     const char* stable_key,
+    const char* expected_sha256,
     const td_header* headers,
     uint32_t header_count,
     uint32_t connections,
+    uint64_t request_window_bytes,
+    const td_network_options* network,
     const char* cooldown_group,
     uint32_t retry_count,
     uint32_t connect_ms,
@@ -249,12 +270,15 @@ static int32_t td_bridge_submit(
     topts.url = url;
     topts.destination = dest;
     topts.stable_key = stable_key;
+    topts.expected_sha256 = (expected_sha256 && expected_sha256[0]) ? expected_sha256 : NULL;
     topts.headers = headers;
     topts.header_count = header_count;
     topts.connections = connections ? connections : 16;
+    topts.request_window_bytes = request_window_bytes;
     topts.connect_timeout_ms = connect_ms;
     topts.read_timeout_ms = read_ms;
-    topts.policy = &pol;
+    topts.network = network;
+    topts.policy = (cooldown_group && cooldown_group[0]) || retry_count > 0 ? &pol : NULL;
     return b->task_submit(b->eng, &topts, out_id);
 }
 
@@ -263,14 +287,29 @@ static int32_t td_bridge_media_submit(
     const char* url,
     const char* dest,
     const char* stable_key,
+    const char* expected_sha256,
     const td_header* headers,
     uint32_t header_count,
     uint32_t connections,
+    uint64_t request_window_bytes,
+    const td_network_options* network,
+    const char* cooldown_group,
+    uint32_t retry_count,
+    uint32_t connect_ms,
+    uint32_t read_ms,
     uint32_t protocol,
     uint32_t parallel_segments,
     td_task_id* out_id
 ) {
     if (!b->media_submit) return 5;
+    td_transfer_policy pol;
+    memset(&pol, 0, sizeof(pol));
+    pol.struct_size = sizeof(td_transfer_policy);
+    pol.abi_version = TD_ABI_VERSION;
+    pol.retry_count = retry_count ? retry_count : 3;
+    pol.max_connections_per_host = connections ? connections : 8;
+    pol.cooldown_group = (cooldown_group && cooldown_group[0]) ? cooldown_group : NULL;
+
     td_task_options topts;
     memset(&topts, 0, sizeof(topts));
     topts.struct_size = sizeof(td_task_options);
@@ -278,9 +317,15 @@ static int32_t td_bridge_media_submit(
     topts.url = url;
     topts.destination = dest;
     topts.stable_key = stable_key;
+    topts.expected_sha256 = (expected_sha256 && expected_sha256[0]) ? expected_sha256 : NULL;
     topts.headers = headers;
     topts.header_count = header_count;
     topts.connections = connections ? connections : 8;
+    topts.request_window_bytes = request_window_bytes;
+    topts.connect_timeout_ms = connect_ms;
+    topts.read_timeout_ms = read_ms;
+    topts.network = network;
+    topts.policy = (cooldown_group && cooldown_group[0]) || retry_count > 0 ? &pol : NULL;
 
     td_media_options mopts;
     memset(&mopts, 0, sizeof(mopts));
@@ -334,6 +379,11 @@ static int32_t td_bridge_control(td_android_bridge* b, td_task_id id, uint32_t c
     return b->task_control(b->eng, id, cmd);
 }
 
+static int32_t td_bridge_forget(td_android_bridge* b, td_task_id id) {
+    if (!b || !b->eng || !b->task_forget || id == 0) return 0;
+    return b->task_forget(b->eng, id);
+}
+
 static int32_t td_bridge_query(td_android_bridge* b, td_task_id id, td_snapshot* out) {
     memset(out, 0, sizeof(td_snapshot));
     out->struct_size = sizeof(td_snapshot);
@@ -370,6 +420,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -421,17 +472,29 @@ func buildCHeaders(hdrs map[string]string) (*C.td_header, C.uint32_t, func()) {
 	if len(hdrs) == 0 {
 		return nil, 0, func() {}
 	}
-	n := len(hdrs)
+	filtered := make([][2]string, 0, min(len(hdrs), 64))
+	for k, v := range hdrs {
+		if len(filtered) >= 64 {
+			break
+		}
+		ck, cv, ok := sanitizeHeaderEntry(k, v)
+		if !ok {
+			continue
+		}
+		filtered = append(filtered, [2]string{ck, cv})
+	}
+	if len(filtered) == 0 {
+		return nil, 0, func() {}
+	}
+	n := len(filtered)
 	arr := (*C.td_header)(C.calloc(C.size_t(n), C.size_t(unsafe.Sizeof(C.td_header{}))))
 	slice := unsafe.Slice(arr, n)
 	cstrs := make([]unsafe.Pointer, 0, n*2)
-	i := 0
-	for k, v := range hdrs {
-		ck := C.CString(k)
-		cv := C.CString(v)
+	for i, kv := range filtered {
+		ck := C.CString(kv[0])
+		cv := C.CString(kv[1])
 		cstrs = append(cstrs, unsafe.Pointer(ck), unsafe.Pointer(cv))
 		slice[i] = C.td_header{name: ck, value: cv}
-		i++
 	}
 	cleanup := func() {
 		for _, p := range cstrs {
@@ -442,28 +505,126 @@ func buildCHeaders(hdrs map[string]string) (*C.td_header, C.uint32_t, func()) {
 	return arr, C.uint32_t(n), cleanup
 }
 
+func buildCNetworkOptions(opts TaskOptions) (*C.td_network_options, func()) {
+	if opts.ProxyURL == "" && opts.DoHURL == "" && opts.HTTPVersion == 0 &&
+		opts.SFTPUsername == "" && opts.SFTPPassword == "" &&
+		opts.SFTPKnownHosts == "" && opts.SFTPPublicKey == "" && opts.SFTPPrivateKey == "" {
+		return nil, func() {}
+	}
+	netOpts := (*C.td_network_options)(C.calloc(1, C.size_t(unsafe.Sizeof(C.td_network_options{}))))
+	netOpts.struct_size = C.uint32_t(unsafe.Sizeof(C.td_network_options{}))
+	netOpts.abi_version = C.TD_ABI_VERSION
+	var cstrs []unsafe.Pointer
+	optCStr := func(s string) *C.char {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			return nil
+		}
+		p := C.CString(t)
+		cstrs = append(cstrs, unsafe.Pointer(p))
+		return p
+	}
+	netOpts.username = optCStr(opts.SFTPUsername)
+	netOpts.password = optCStr(opts.SFTPPassword)
+	netOpts.proxy = optCStr(opts.ProxyURL)
+	netOpts.ssh_known_hosts = optCStr(opts.SFTPKnownHosts)
+	netOpts.ssh_public_key = optCStr(opts.SFTPPublicKey)
+	netOpts.ssh_private_key = optCStr(opts.SFTPPrivateKey)
+	netOpts.doh_url = optCStr(opts.DoHURL)
+	httpVer := opts.HTTPVersion
+	if httpVer > 3 {
+		httpVer = 0
+	}
+	netOpts.http_version = C.uint32_t(httpVer)
+	cleanup := func() {
+		for _, p := range cstrs {
+			C.free(p)
+		}
+		C.free(unsafe.Pointer(netOpts))
+	}
+	return netOpts, cleanup
+}
+
+type androidCTaskArgs struct {
+	cURL     *C.char
+	cDst     *C.char
+	cKey     *C.char
+	cSHA     *C.char
+	cCG      *C.char
+	hPtr     *C.td_header
+	hCnt     C.uint32_t
+	netPtr   *C.td_network_options
+	conns    C.uint32_t
+	winBytes C.uint64_t
+	retry    C.uint32_t
+	connMs   C.uint32_t
+	readMs   C.uint32_t
+	cleanup  func()
+}
+
+func prepareAndroidCTaskArgs(opts TaskOptions, defaultConns uint32) androidCTaskArgs {
+	cleanURL := sanitizeCleanURL(opts.URL)
+	cleanDst := strings.TrimSpace(opts.Destination)
+	cleanKey := strings.TrimSpace(opts.StableKey)
+	if cleanKey == "" {
+		cleanKey = "ygm-default"
+	}
+	cURL := C.CString(cleanURL)
+	cDst := C.CString(cleanDst)
+	cKey := C.CString(cleanKey)
+	var cSHA *C.char
+	if sha := sanitizeExpectedSHA256(opts.ExpectedSHA256); sha != "" {
+		cSHA = C.CString(sha)
+	}
+	cCG := C.CString(strings.TrimSpace(opts.CooldownGroup))
+	hPtr, hCnt, freeHdrs := buildCHeaders(opts.Headers)
+	netPtr, freeNet := buildCNetworkOptions(opts)
+	retry := opts.RetryCount
+	if retry > 50 {
+		retry = 50
+	}
+	return androidCTaskArgs{
+		cURL:     cURL,
+		cDst:     cDst,
+		cKey:     cKey,
+		cSHA:     cSHA,
+		cCG:      cCG,
+		hPtr:     hPtr,
+		hCnt:     hCnt,
+		netPtr:   netPtr,
+		conns:    C.uint32_t(normalizeConnections(opts.Connections, defaultConns)),
+		winBytes: C.uint64_t(normalizeWindowBytes(opts.RequestWindowBytes)),
+		retry:    C.uint32_t(retry),
+		connMs:   C.uint32_t(normalizeTimeoutMs(opts.ConnectTimeout)),
+		readMs:   C.uint32_t(normalizeTimeoutMs(opts.ReadTimeout)),
+		cleanup: func() {
+			freeNet()
+			freeHdrs()
+			C.free(unsafe.Pointer(cCG))
+			if cSHA != nil {
+				C.free(unsafe.Pointer(cSHA))
+			}
+			C.free(unsafe.Pointer(cKey))
+			C.free(unsafe.Pointer(cDst))
+			C.free(unsafe.Pointer(cURL))
+		},
+	}
+}
+
 func (e *androidNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint64, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.bridge == nil {
 		return 0, errors.New("engine closed")
 	}
-	cURL := C.CString(opts.URL)
-	cDst := C.CString(opts.Destination)
-	cKey := C.CString(opts.StableKey)
-	cCG := C.CString(opts.CooldownGroup)
-	defer C.free(unsafe.Pointer(cURL))
-	defer C.free(unsafe.Pointer(cDst))
-	defer C.free(unsafe.Pointer(cKey))
-	defer C.free(unsafe.Pointer(cCG))
-	hPtr, hCnt, freeHdrs := buildCHeaders(opts.Headers)
-	defer freeHdrs()
+	args := prepareAndroidCTaskArgs(opts, 16)
+	defer args.cleanup()
 
 	var tid C.td_task_id
 	rc := C.td_bridge_submit(
-		e.bridge, cURL, cDst, cKey, hPtr, hCnt,
-		C.uint32_t(opts.Connections), cCG, C.uint32_t(opts.RetryCount),
-		C.uint32_t(opts.ConnectTimeout), C.uint32_t(opts.ReadTimeout), &tid,
+		e.bridge, args.cURL, args.cDst, args.cKey, args.cSHA,
+		args.hPtr, args.hCnt, args.conns, args.winBytes, args.netPtr,
+		args.cCG, args.retry, args.connMs, args.readMs, &tid,
 	)
 	if int32(rc) != ResultOK {
 		return 0, fmt.Errorf("android td_task_submit failed: rc=%d", int32(rc))
@@ -477,17 +638,25 @@ func (e *androidNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, p
 	if e.bridge == nil {
 		return 0, errors.New("engine closed")
 	}
-	cURL := C.CString(opts.URL)
-	cDst := C.CString(opts.Destination)
-	cKey := C.CString(opts.StableKey)
-	defer C.free(unsafe.Pointer(cURL))
-	defer C.free(unsafe.Pointer(cDst))
-	defer C.free(unsafe.Pointer(cKey))
-	hPtr, hCnt, freeHdrs := buildCHeaders(opts.Headers)
-	defer freeHdrs()
+	args := prepareAndroidCTaskArgs(opts, 8)
+	defer args.cleanup()
+	if parallelSegments == 0 {
+		parallelSegments = 4
+	}
+	if parallelSegments > 16 {
+		parallelSegments = 16
+	}
+	if protocol > MediaDASH {
+		protocol = MediaAuto
+	}
 
 	var tid C.td_task_id
-	rc := C.td_bridge_media_submit(e.bridge, cURL, cDst, cKey, hPtr, hCnt, C.uint32_t(opts.Connections), C.uint32_t(protocol), C.uint32_t(parallelSegments), &tid)
+	rc := C.td_bridge_media_submit(
+		e.bridge, args.cURL, args.cDst, args.cKey, args.cSHA,
+		args.hPtr, args.hCnt, args.conns, args.winBytes, args.netPtr,
+		args.cCG, args.retry, args.connMs, args.readMs,
+		C.uint32_t(protocol), C.uint32_t(parallelSegments), &tid,
+	)
 	if int32(rc) != ResultOK {
 		return 0, fmt.Errorf("android td_media_submit failed: rc=%d", int32(rc))
 	}
@@ -520,7 +689,11 @@ func (e *androidNativeEngine) ReplaceSource(taskID uint64, newURL string, header
 	if e.bridge == nil {
 		return errors.New("engine closed")
 	}
-	cURL := C.CString(newURL)
+	cleanURL := sanitizeCleanURL(newURL)
+	if cleanURL == "" {
+		return errors.New("replace source: empty url")
+	}
+	cURL := C.CString(cleanURL)
 	defer C.free(unsafe.Pointer(cURL))
 	hPtr, hCnt, freeHdrs := buildCHeaders(headers)
 	defer freeHdrs()
@@ -607,7 +780,18 @@ func (e *androidNativeEngine) Poll(maxEvents int) ([]Event, error) {
 	return out, nil
 }
 
-func (e *androidNativeEngine) Forget(uint64) error { return nil }
+func (e *androidNativeEngine) Forget(taskID uint64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.bridge == nil || taskID == 0 {
+		return nil
+	}
+	rc := C.td_bridge_forget(e.bridge, C.td_task_id(taskID))
+	if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
+		return fmt.Errorf("android td_task_forget failed: rc=%d", int32(rc))
+	}
+	return nil
+}
 
 func (e *androidNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 	e.mu.Lock()

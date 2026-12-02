@@ -53,25 +53,28 @@ class Pan123AccountRepository(
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return      // 还有别的主账号，无需处理
         dao.demoteAll()
         dao.promoteLatest()
     }
 
 
     /** 账号密码登录（POST user.123pan.cn/api/user/sign_in，无需签名）→ token 落库，返回 true */
-    suspend fun login(account: String, password: String): Boolean {
+    suspend fun login(account: String, password: String, addNew: Boolean = false): Boolean {
         val token = api.login(account.trim(), password)
         if (token.isBlank()) return false
         val nickname = api.fetchNickname(token)?.takeIf { it.isNotBlank() } ?: account.trim()
+        val (id, primary) = resolveSaveTarget(addNew)
         dao.upsert(
             Pan123AccountEntity(
-                id = "pan123",
+                id = id,
                 accessToken = token,
                 account = account.trim(),
-                nickname = nickname
+                nickname = nickname,
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
     }
 
@@ -83,19 +86,32 @@ class Pan123AccountRepository(
      *
      * @return 校验通过并已落库返回 true；token 无效返回 false（不落库）
      */
-    suspend fun saveToken(token: String): Boolean {
+    suspend fun saveToken(token: String, addNew: Boolean = false): Boolean {
         val trimmed = token.trim()
         if (trimmed.isBlank()) return false
         val nickname = api.fetchNickname(trimmed)?.takeIf { it.isNotBlank() } ?: return false
+        val (id, primary) = resolveSaveTarget(addNew)
         dao.upsert(
             Pan123AccountEntity(
-                id = "pan123",
+                id = id,
                 accessToken = trimmed,
                 account = nickname,
-                nickname = nickname
+                nickname = nickname,
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
+    }
+
+    private suspend fun resolveSaveTarget(addNew: Boolean): Pair<String, Boolean> {
+        val isFirst = dao.count() == 0
+        val id = when {
+            isFirst -> "pan123"
+            addNew -> "pan123-${System.currentTimeMillis().toString(36)}"
+            else -> dao.getAccount()?.id ?: "pan123"
+        }
+        return id to (isFirst || !addNew)
     }
 
     /** 校验当前 token 是否仍有效（失败自动清库，下次重新登录） */
@@ -122,6 +138,22 @@ class Pan123AccountRepository(
             )
         }
         dao.clear()
+    }
+
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号，并清理 WebView 登录态。 */
+    suspend fun logout(id: String) {
+        val wasPrimary = dao.getById(id)?.isPrimary == true
+        dao.deleteById(id)
+        runCatching {
+            WebCookieCleaner.clearDomains(
+                listOf("yun.123pan.cn", "user.123pan.cn", "www.123pan.com", "www.123pan.cn", "www.123865.com", "123pan.cn", "123pan.com"),
+                clearStorage = true,
+            )
+        }
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
+        }
     }
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.accessToken }
 }

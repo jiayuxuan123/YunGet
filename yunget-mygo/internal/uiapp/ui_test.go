@@ -1,10 +1,15 @@
 package uiapp
 
 import (
+	"context"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -16,6 +21,7 @@ import (
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()
+	t.Setenv("APPDATA", t.TempDir())
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -24,7 +30,10 @@ func newTestApp(t *testing.T) *App {
 		s.ConcurrencyNoticeSeenVer = policy.ConcurrencyNoticeVersion
 	})
 	a := NewApp()
+	a.mu.Lock()
 	a.store = st
+	a.tasks = nil
+	a.mu.Unlock()
 	return a
 }
 
@@ -300,4 +309,255 @@ func TestRenderMobileScreenshots(t *testing.T) {
 		a.mu.Unlock()
 		dump(sh.name)
 	}
+}
+
+type stubUIEngine struct {
+	mu        sync.Mutex
+	nextID    uint64
+	submitted []turbodl.TaskOptions
+	forgotten []uint64
+	events    []turbodl.Event
+	states    map[uint64]uint32
+}
+
+func newStubUIEngine() *stubUIEngine {
+	return &stubUIEngine{states: map[uint64]uint32{}}
+}
+
+func (e *stubUIEngine) BackendName() string  { return "stub-ui" }
+func (e *stubUIEngine) NativeLoaded() bool   { return true }
+func (e *stubUIEngine) Capabilities() string { return "{}" }
+func (e *stubUIEngine) Submit(_ context.Context, opts turbodl.TaskOptions) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.nextID++
+	id := e.nextID
+	e.submitted = append(e.submitted, opts)
+	e.states[id] = turbodl.StateQueued
+	return id, nil
+}
+func (e *stubUIEngine) SubmitMedia(ctx context.Context, opts turbodl.TaskOptions, _ uint32, _ uint32) (uint64, error) {
+	return e.Submit(ctx, opts)
+}
+func (e *stubUIEngine) SubmitTorrent(_ context.Context, _, destDir, _ string, _ uint32) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.nextID++
+	e.submitted = append(e.submitted, turbodl.TaskOptions{Destination: destDir})
+	e.states[e.nextID] = turbodl.StateQueued
+	return e.nextID, nil
+}
+func (e *stubUIEngine) ReplaceSource(uint64, string, map[string]string) error { return nil }
+func (e *stubUIEngine) Control(taskID uint64, command uint32) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if command == turbodl.CmdCancel {
+		e.states[taskID] = turbodl.StateCancelled
+	}
+	return nil
+}
+func (e *stubUIEngine) Forget(taskID uint64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.forgotten = append(e.forgotten, taskID)
+	delete(e.states, taskID)
+	return nil
+}
+func (e *stubUIEngine) Query(taskID uint64) (turbodl.Snapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[taskID]
+	if !ok {
+		return turbodl.Snapshot{}, os.ErrNotExist
+	}
+	return turbodl.Snapshot{TaskID: taskID, State: st}, nil
+}
+func (e *stubUIEngine) Poll(maxEvents int) ([]turbodl.Event, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.events) == 0 {
+		return nil, nil
+	}
+	n := min(maxEvents, len(e.events))
+	out := append([]turbodl.Event(nil), e.events[:n]...)
+	e.events = e.events[n:]
+	return out, nil
+}
+func (e *stubUIEngine) SetSpeedLimit(uint64) error { return nil }
+func (e *stubUIEngine) Close() error               { return nil }
+
+func TestSanitizeDownloadFileName255RunesAndReserved(t *testing.T) {
+	longBase := strings.Repeat("云", 280) + ".tar.gz"
+	got := sanitizeDownloadFileName(longBase)
+	if utf8.RuneCountInString(got) > 255 {
+		t.Fatalf("expected <=255 runes, got %d", utf8.RuneCountInString(got))
+	}
+	if !strings.HasSuffix(got, ".gz") {
+		t.Fatalf("expected extension preserved, got %q", got)
+	}
+	if res := sanitizeDownloadFileName("CON.txt"); !strings.HasPrefix(res, "_") {
+		t.Fatalf("expected reserved name prefixed, got %q", res)
+	}
+}
+
+func TestEnqueueUniqueKeysConflictKeepExistingAndBTFallbackDir(t *testing.T) {
+	a := newTestApp(t)
+	defer func() {
+		a.stopPollLoop()
+		if a.relaySrv != nil {
+			a.relaySrv.Stop()
+		}
+		if a.engine != nil {
+			_ = a.engine.Close()
+		}
+	}()
+
+	stub := newStubUIEngine()
+	a.mu.Lock()
+	if a.engine != nil {
+		_ = a.engine.Close()
+	}
+	a.engine = stub
+	dlDir := t.TempDir()
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.DownloadDir = dlDir
+		s.ConflictPolicy = store.ConflictAutoRename
+	})
+	for i := 0; i < 4; i++ {
+		a.enqueueItemLocked(parser.ResolvedItem{Name: "batch.bin", URL: "https://example.com/batch.bin", Platform: "direct"})
+	}
+	if len(a.tasks) != 4 {
+		t.Fatalf("expected 4 tasks queued, got %d", len(a.tasks))
+	}
+	seenIDs := map[string]bool{}
+	seenPaths := map[string]bool{}
+	for _, tk := range a.tasks {
+		if seenIDs[tk.ID] {
+			t.Fatalf("duplicate StableKey/ID: %q", tk.ID)
+		}
+		seenIDs[tk.ID] = true
+		if seenPaths[tk.SavePath] {
+			t.Fatalf("duplicate SavePath for in-flight tasks: %q", tk.SavePath)
+		}
+		seenPaths[tk.SavePath] = true
+	}
+
+	// ConflictKeepExisting 应跳过已存在文件
+	keepFile := filepath.Join(dlDir, "already.bin")
+	if err := os.WriteFile(keepFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.ConflictPolicy = store.ConflictKeepExisting
+	})
+	a.enqueueItemLocked(parser.ResolvedItem{Name: "already.bin", URL: "https://example.com/already.bin", Platform: "direct"})
+	if len(a.tasks) != 4 || !strings.Contains(a.toastText, "已跳过已存在文件") {
+		t.Fatalf("expected ConflictKeepExisting skip toast, tasks=%d toast=%q", len(a.tasks), a.toastText)
+	}
+
+	// BT 下载在 DownloadDir 为空时使用回退后的 dlDir（在 DataDir/downloads 下）
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.DownloadDir = ""
+	})
+	a.enqueueItemLocked(parser.ResolvedItem{Name: "demo.torrent", URL: "magnet:?xt=urn:btih:123456", Platform: "magnet"})
+	a.mu.Unlock()
+
+	stub.mu.Lock()
+	btDst := stub.submitted[len(stub.submitted)-1].Destination
+	stub.mu.Unlock()
+	if !strings.HasPrefix(btDst, filepath.Join(a.store.DataDir(), "downloads")) {
+		t.Fatalf("expected BT dir under fallback dlDir, got %q", btDst)
+	}
+}
+
+func TestUIAppAsyncCancelForgetDeleteAndNoFirstFrameSpeedSpike(t *testing.T) {
+	a := newTestApp(t)
+	defer func() {
+		a.stopPollLoop()
+		if a.relaySrv != nil {
+			a.relaySrv.Stop()
+		}
+		if a.engine != nil {
+			_ = a.engine.Close()
+		}
+	}()
+
+	stub := newStubUIEngine()
+	a.mu.Lock()
+	if a.engine != nil {
+		_ = a.engine.Close()
+	}
+	a.engine = stub
+	dlDir := t.TempDir()
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.DownloadDir = dlDir
+	})
+	a.enqueueItemLocked(parser.ResolvedItem{Name: "spike.bin", URL: "https://example.com/spike.bin", Platform: "direct"})
+	rec := a.tasks[0]
+	a.mu.Unlock()
+
+	// 首帧断点恢复直接汇报 100MB 时不应算出速度尖峰
+	stub.mu.Lock()
+	stub.events = append(stub.events, turbodl.Event{
+		Kind: turbodl.EventProgress,
+		Snapshot: turbodl.Snapshot{
+			TaskID:          rec.EngineTaskID,
+			State:           turbodl.StateTransferring,
+			DownloadedBytes: 100 << 20,
+		},
+	})
+	stub.mu.Unlock()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		gotDL := a.tasks[0].Downloaded
+		gotSpd := a.tasks[0].SpeedBytesSec
+		a.mu.Unlock()
+		if gotDL == 100<<20 {
+			if gotSpd != 0 {
+				t.Fatalf("expected first frame baseline speed=0, got %d", gotSpd)
+			}
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	// 测试异步取消后终态再 Forget 与删除本地文件
+	if err := os.WriteFile(rec.SavePath, []byte("part"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.speedHistory[rec.ID] = []uint64{100}
+	a.autoRefreshed[rec.ID] = 1
+	a.removeTaskByIDLocked(rec.ID, true)
+	_, histLeft := a.speedHistory[rec.ID]
+	_, refLeft := a.autoRefreshed[rec.ID]
+	a.mu.Unlock()
+	if histLeft || refLeft {
+		t.Fatalf("expected speedHistory and autoRefreshed cleaned on remove")
+	}
+
+	stub.mu.Lock()
+	stub.events = append(stub.events, turbodl.Event{
+		Kind: turbodl.EventState,
+		Snapshot: turbodl.Snapshot{
+			TaskID: rec.EngineTaskID,
+			State:  turbodl.StateCancelled,
+		},
+	})
+	stub.mu.Unlock()
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		stub.mu.Lock()
+		fg := len(stub.forgotten)
+		stub.mu.Unlock()
+		_, statErr := os.Stat(rec.SavePath)
+		if fg >= 1 && os.IsNotExist(statErr) {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("expected async Forget and local file deletion after StateCancelled")
 }

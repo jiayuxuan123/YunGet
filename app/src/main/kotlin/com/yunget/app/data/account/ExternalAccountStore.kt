@@ -2,6 +2,8 @@ package com.yunget.app.data.account
 
 import android.content.Context
 import com.yunget.app.data.security.AndroidKeystoreCredentialCipher
+import com.yunget.app.data.security.CredentialStore
+import javax.crypto.AEADBadTagException
 import org.json.JSONObject
 
 data class StoredExternalAccount(
@@ -22,7 +24,7 @@ class ExternalAccountStore(context: Context) {
 
     fun load(platform: String): StoredExternalAccount? {
         val raw = prefs.getString(key(platform), null) ?: return null
-        return runCatching {
+        return try {
             val json = JSONObject(cipher.decrypt(raw, purpose(platform)))
             val payload = json.optString("payload")
             if (payload.isBlank()) return null
@@ -31,7 +33,20 @@ class ExternalAccountStore(context: Context) {
                 nickname = json.optString("nickname").ifBlank { "已登录账号" },
                 payload = payload,
             )
-        }.getOrNull()
+        } catch (error: Throwable) {
+            if (CredentialStore.isKeyFailure(error)) {
+                if (CredentialStore.isKeyLost(error)) {
+                    delete(platform)
+                    CredentialStore.markKeyLost(appContext)
+                }
+            } else {
+                delete(platform)
+                if (error is AEADBadTagException) {
+                    CredentialStore.markKeyLost(appContext)
+                }
+            }
+            null
+        }
     }
 
     fun save(platform: String, nickname: String, payload: String) {

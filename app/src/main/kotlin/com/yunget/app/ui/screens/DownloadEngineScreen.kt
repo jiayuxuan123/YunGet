@@ -966,6 +966,10 @@ private fun SftpConfigCard(
                 onValueChange = { sftpPass = it; sftpSavedNotice = false },
                 label = { Text("SFTP 密码（可选）") },
                 singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(

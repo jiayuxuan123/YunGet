@@ -449,41 +449,227 @@ func C139DecryptBody(b64 string, key []byte) (string, error) {
 	return string(unpadded), nil
 }
 
-func (r *Resolver) resolveC139Share(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {
+func (r *Resolver) getC139OutLinkGeneral(ctx context.Context, linkID string) (title, passwd string) {
 	payload, _ := json.Marshal(map[string]any{
-		"getOutLinkInfoReq": map[string]any{
-			"account": "",
-			"linkID":  parsed.ShareID,
-			"passwd":  parsed.Password,
-			"caSrt":   1,
-			"coSrt":   1,
-			"srtDr":   0,
-			"bNum":    1,
-			"pCaID":   "root",
-			"eNum":    200,
+		"getOutLinkGeneralReq": map[string]any{
+			"linkID":   linkID,
+			"isPasswd": 1,
+			"account":  "",
 		},
 	})
 	enc, err := C139EncryptBody(string(payload), c139ShareAESKey)
 	if err != nil {
-		return nil, "", err
+		return "", ""
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/getOutLinkInfoV6",
+		"https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/getOutLinkGeneral",
 		strings.NewReader(enc))
 	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
 	req.Header.Set("User-Agent", uaMobileAndroid)
+	req.Header.Set("Origin", "https://yun.139.com")
 	req.Header.Set("Referer", "https://yun.139.com/")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("hcy-cool-flag", "1")
 	req.Header.Set("x-deviceinfo", "||3|12.27.0|||||chrome 150.0.0.0|360X444|zh-cn|||")
 	req.Header.Set("x-huawei-channelsrc", "10245500")
 	req.Header.Set("x-mm-source", "0002")
-	req.Header.Set("x-yun-svc-type", "1")
 	resp, err := r.Client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return "", ""
 	}
 	defer resp.Body.Close()
-	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	decText := string(rawBody)
+	if !strings.HasPrefix(strings.TrimSpace(decText), "{") {
+		if dec, err := C139DecryptBody(decText, c139ShareAESKey); err == nil {
+			decText = dec
+		}
+	}
+	var res struct {
+		ResultCode string `json:"resultCode"`
+		Success    *bool  `json:"success"`
+		Data       struct {
+			GetOutLinkGeneralResp struct {
+				OutLinkGeneral []struct {
+					LkName string `json:"lkName"`
+					Passwd string `json:"passwd"`
+				} `json:"outLinkGeneral"`
+			} `json:"getOutLinkGeneralResp"`
+		} `json:"data"`
+	}
+	if json.Unmarshal([]byte(decText), &res) != nil {
+		return "", ""
+	}
+	if res.ResultCode != "" && res.ResultCode != "0" {
+		return "", ""
+	}
+	if res.Success != nil && !*res.Success {
+		return "", ""
+	}
+	arr := res.Data.GetOutLinkGeneralResp.OutLinkGeneral
+	if len(arr) == 0 {
+		return "", ""
+	}
+	return strings.TrimSpace(arr[0].LkName), strings.TrimSpace(arr[0].Passwd)
+}
+
+func (r *Resolver) resolveC139Share(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {
+	passwd := strings.TrimSpace(parsed.Password)
+	title := ""
+	if passwd == "" {
+		var leaked string
+		title, leaked = r.getC139OutLinkGeneral(ctx, parsed.ShareID)
+		if leaked != "" {
+			passwd = leaked
+		}
+	}
+	var items []ResolvedItem
+	begin := 1
+	for page := 0; page < 20; page++ {
+		payload, _ := json.Marshal(map[string]any{
+			"getOutLinkInfoReq": map[string]any{
+				"account": "",
+				"linkID":  parsed.ShareID,
+				"passwd":  passwd,
+				"caSrt":   1,
+				"coSrt":   1,
+				"srtDr":   0,
+				"bNum":    begin,
+				"pCaID":   "root",
+				"eNum":    begin + 199,
+			},
+		})
+		enc, err := C139EncryptBody(string(payload), c139ShareAESKey)
+		if err != nil {
+			return nil, "", err
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+			"https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/getOutLinkInfoV6",
+			strings.NewReader(enc))
+		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
+		req.Header.Set("User-Agent", uaMobileAndroid)
+		req.Header.Set("Origin", "https://yun.139.com")
+		req.Header.Set("Referer", "https://yun.139.com/")
+		req.Header.Set("hcy-cool-flag", "1")
+		req.Header.Set("x-deviceinfo", "||3|12.27.0|||||chrome 150.0.0.0|360X444|zh-cn|||")
+		req.Header.Set("x-huawei-channelsrc", "10245500")
+		req.Header.Set("x-mm-source", "0002")
+		req.Header.Set("x-yun-svc-type", "1")
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		decText := string(rawBody)
+		if !strings.HasPrefix(strings.TrimSpace(decText), "{") {
+			if dec, err := C139DecryptBody(decText, c139ShareAESKey); err == nil {
+				decText = dec
+			}
+		}
+		var res struct {
+			ResultCode string `json:"resultCode"`
+			Desc       string `json:"desc"`
+			Data       struct {
+				CaLst []struct {
+					CaID   string `json:"caID"`
+					CaName string `json:"caName"`
+				} `json:"caLst"`
+				CoLst []struct {
+					CoID   string `json:"coID"`
+					CoName string `json:"coName"`
+					CoSize int64  `json:"coSize"`
+					CoType int    `json:"coType"`
+				} `json:"coLst"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(decText), &res); err != nil {
+			return nil, "", err
+		}
+		if res.ResultCode != "" && res.ResultCode != "0" {
+			return nil, "", fmt.Errorf("139 云盘分享解析失败（%s）：%s", res.ResultCode, res.Desc)
+		}
+		for _, ca := range res.Data.CaLst {
+			items = append(items, ResolvedItem{
+				ID:         ca.CaID,
+				Name:       ca.CaName,
+				IsDir:      true,
+				Platform:   "c139",
+				ShareID:    parsed.ShareID,
+				ShareToken: passwd,
+			})
+		}
+		for _, co := range res.Data.CoLst {
+			items = append(items, ResolvedItem{
+				ID:         co.CoID,
+				Name:       co.CoName,
+				Size:       co.CoSize,
+				IsDir:      co.CoType == 2,
+				Platform:   "c139",
+				ShareID:    parsed.ShareID,
+				ShareToken: passwd,
+			})
+		}
+		if len(res.Data.CoLst) < 200 {
+			break
+		}
+		begin += 200
+	}
+	if title != "" {
+		return items, fmt.Sprintf("移动 139 云盘「%s」解析成功，共 %d 项", title, len(items)), nil
+	}
+	return items, fmt.Sprintf("移动 139 云盘分享解析成功，共 %d 项", len(items)), nil
+}
+
+func (r *Resolver) resolveC139ShareDownload(ctx context.Context, cookie string, item ResolvedItem) (string, map[string]string, error) {
+	auth := ""
+	if strings.TrimSpace(cookie) != "" {
+		a := extractC139Authorization(cookie)
+		if strings.HasPrefix(a, "Basic ") {
+			auth = a
+		}
+	}
+	account := extractC139Account(cookie, auth)
+	plainBytes, _ := json.Marshal(map[string]any{
+		"dlFromOutLinkReqV3": map[string]any{
+			"account": account,
+			"linkID":  item.ShareID,
+			"coIDLst": map[string]any{
+				"item": []string{item.ID},
+			},
+			"commonAccountInfo": map[string]any{
+				"account":     account,
+				"accountType": 1,
+			},
+		},
+	})
+	plain := string(plainBytes)
+	enc, err := C139EncryptBody(plain, c139ShareAESKey)
+	if err != nil {
+		return "", nil, err
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/dlFromOutLinkV3",
+		strings.NewReader(enc))
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	req.Header.Set("hcy-cool-flag", "1")
+	req.Header.Set("x-deviceinfo", "||3|12.27.0|||||chrome 150.0.0.0|360X444|zh-cn|||")
+	req.Header.Set("x-huawei-channelsrc", "10245500")
+	req.Header.Set("x-mm-source", "0002")
+	req.Header.Set("mcloud-sign", c139SignHeader(plain))
+	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
+	req.Header.Set("User-Agent", uaMobileAndroid)
+	req.Header.Set("Origin", "https://yun.139.com")
+	req.Header.Set("Referer", "https://yun.139.com/")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	decText := string(rawBody)
 	if !strings.HasPrefix(strings.TrimSpace(decText), "{") {
 		if dec, err := C139DecryptBody(decText, c139ShareAESKey); err == nil {
@@ -493,46 +679,24 @@ func (r *Resolver) resolveC139Share(ctx context.Context, parsed *ParsedLink) ([]
 	var res struct {
 		ResultCode string `json:"resultCode"`
 		Desc       string `json:"desc"`
+		Success    *bool  `json:"success"`
 		Data       struct {
-			CaLst []struct {
-				CaID   string `json:"caID"`
-				CaName string `json:"caName"`
-			} `json:"caLst"`
-			CoLst []struct {
-				CoID   string `json:"coID"`
-				CoName string `json:"coName"`
-				CoSize int64  `json:"coSize"`
-				CoType int    `json:"coType"`
-			} `json:"coLst"`
+			RedrURL string `json:"redrUrl"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(decText), &res); err != nil {
-		return nil, "", err
+		return "", nil, fmt.Errorf("139 云盘分享取链响应解析失败")
 	}
 	if res.ResultCode != "" && res.ResultCode != "0" {
-		return nil, "", fmt.Errorf("139 云盘分享解析失败（%s）：%s", res.ResultCode, res.Desc)
+		return "", nil, fmt.Errorf("139 云盘分享取链失败（%s）：%s", res.ResultCode, res.Desc)
 	}
-	var items []ResolvedItem
-	for _, ca := range res.Data.CaLst {
-		items = append(items, ResolvedItem{
-			ID:       ca.CaID,
-			Name:     ca.CaName,
-			IsDir:    true,
-			Platform: "c139",
-			ShareID:  parsed.ShareID,
-		})
+	if res.Success != nil && !*res.Success {
+		return "", nil, fmt.Errorf("139 云盘分享取链失败：%s", res.Desc)
 	}
-	for _, co := range res.Data.CoLst {
-		items = append(items, ResolvedItem{
-			ID:       co.CoID,
-			Name:     co.CoName,
-			Size:     co.CoSize,
-			IsDir:    co.CoType == 2,
-			Platform: "c139",
-			ShareID:  parsed.ShareID,
-		})
+	if strings.TrimSpace(res.Data.RedrURL) == "" {
+		return "", nil, fmt.Errorf("139 云盘分享未返回有效直链")
 	}
-	return items, fmt.Sprintf("移动 139 云盘分享解析成功，共 %d 项", len(items)), nil
+	return res.Data.RedrURL, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://yun.139.com/"}, nil
 }
 
 // =========================================================================
@@ -955,112 +1119,1002 @@ func (r *Resolver) resolveILanzouShare(ctx context.Context, parsed *ParsedLink) 
 // =========================================================================
 
 var (
-	reLanzouTitle = regexp.MustCompile(`(?is)<title>([^<]+)</title>`)
-	reLanzouAjax  = regexp.MustCompile(`(?i)['"]?url['"]?\s*:\s*['"]([^'"]*ajaxm\.php[^'"]*)['"]`)
-	reLanzouSign  = regexp.MustCompile(`(?i)['"]?sign['"]?\s*:\s*['"]([^'"]+)['"]`)
+	reLanzouTitle    = regexp.MustCompile(`(?is)<title>([^<]+)</title>`)
+	reLanzouAjax     = regexp.MustCompile(`(?i)['"]?url['"]?\s*:\s*['"]([^'"]*ajaxm\.php[^'"]*)['"]`)
+	reLanzouSign     = regexp.MustCompile(`(?i)['"]?sign['"]?\s*:\s*['"]([^'"]+)['"]`)
+	reLanzouArg1     = regexp.MustCompile(`\barg1\s*=\s*'([0-9A-Fa-f]{40})'`)
+	reLanzouHost     = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn|woozooo)\.(?:com|net|org|cn)$`)
+	reLanzouSubDir   = regexp.MustCompile(`(?i)(?:folderlink|mbxfolder).+?href="/([^"]+)"[^>]*>\s*(.+?)<`)
+	reLanzouSizeText = regexp.MustCompile(`(?i)([\d.]+)\s*([KMGT]?)`)
+	reLanzouShareID  = regexp.MustCompile(`(?i)(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9_-]+)`)
 )
 
-func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {
-	hdrs := map[string]string{
-		"User-Agent": uaChromeDesktop,
-		"Referer":    parsed.RawURL,
+type lanzouCookieJar map[string]map[string]string
+
+func (j lanzouCookieJar) set(host, k, v string) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	k = strings.TrimSpace(k)
+	v = strings.TrimSpace(v)
+	if host == "" || k == "" || v == "" {
+		return
 	}
-	html, status, finalURL, _, err := r.httpGetText(ctx, parsed.RawURL, hdrs, true)
+	if j[host] == nil {
+		j[host] = map[string]string{}
+	}
+	j[host][k] = v
+}
+
+func (j lanzouCookieJar) capture(host string, headers []string) {
+	for _, h := range headers {
+		pair := strings.TrimSpace(strings.Split(h, ";")[0])
+		if eq := strings.IndexByte(pair, '='); eq > 0 {
+			j.set(host, pair[:eq], pair[eq+1:])
+		}
+	}
+}
+
+func (j lanzouCookieJar) header(host string, extra ...string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	m := map[string]string{}
+	var order []string
+	add := func(k, v string) {
+		if k == "" || v == "" {
+			return
+		}
+		if _, ok := m[k]; !ok {
+			order = append(order, k)
+		}
+		m[k] = v
+	}
+	for k, v := range j[host] {
+		add(k, v)
+	}
+	for _, ex := range extra {
+		for _, part := range strings.Split(ex, ";") {
+			if eq := strings.IndexByte(part, '='); eq > 0 {
+				add(strings.TrimSpace(part[:eq]), strings.TrimSpace(part[eq+1:]))
+			}
+		}
+	}
+	parts := make([]string, 0, len(order))
+	for _, k := range order {
+		parts = append(parts, k+"="+m[k])
+	}
+	return strings.Join(parts, "; ")
+}
+
+// LanzouAcwScV2 计算蓝奏云滑动人机校验 Cookie acw_sc__v2。
+func LanzouAcwScV2(arg1 string) string {
+	pos := []int{
+		15, 35, 29, 24, 33, 16, 1, 38, 10, 9, 19, 31, 40, 27, 22, 23, 25, 13, 6, 11,
+		39, 18, 20, 8, 14, 21, 32, 26, 2, 30, 7, 4, 17, 5, 3, 28, 34, 37, 12, 36,
+	}
+	const mask = "3000176000856006061501533003690027800375"
+	q := make([]byte, len(pos))
+	for x := 0; x < len(arg1) && x < len(pos); x++ {
+		for z, p := range pos {
+			if p == x+1 {
+				q[z] = arg1[x]
+			}
+		}
+	}
+	u := string(q)
+	var b strings.Builder
+	for i := 0; i+2 <= len(u) && i+2 <= len(mask); i += 2 {
+		av, err1 := strconv.ParseInt(u[i:i+2], 16, 32)
+		bv, err2 := strconv.ParseInt(mask[i:i+2], 16, 32)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "%02x", av^bv)
+	}
+	return b.String()
+}
+
+func lanzouChallengeCookie(html string) string {
+	m := reLanzouArg1.FindStringSubmatch(html)
+	if len(m) < 2 {
+		return ""
+	}
+	return LanzouAcwScV2(m[1])
+}
+
+func isLanzouLockedPage(html string) bool {
+	return strings.Contains(html, "请输入密码") ||
+		strings.Contains(html, `id="pwbox"`) ||
+		strings.Contains(html, "input_password") ||
+		strings.Contains(html, "密码不正确")
+}
+
+func isLanzouSharePageURL(raw string) bool {
+	return reLanzouShareID.MatchString(raw) && !strings.Contains(raw, "/file/")
+}
+
+func lanzouAbsolutize(baseURL, target string) string {
+	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+		return target
+	}
+	bu, err := url.Parse(baseURL)
+	if err != nil {
+		return target
+	}
+	if strings.HasPrefix(target, "//") {
+		return bu.Scheme + ":" + target
+	}
+	ru, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	return bu.ResolveReference(ru).String()
+}
+
+func parseLanzouDisplaySize(text string) int64 {
+	m := reLanzouSizeText.FindStringSubmatch(strings.TrimSpace(text))
+	if len(m) < 2 {
+		return 0
+	}
+	val, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0
+	}
+	factor := float64(1)
+	switch strings.ToUpper(m[2]) {
+	case "K":
+		factor = 1024
+	case "M":
+		factor = 1024 * 1024
+	case "G":
+		factor = 1024 * 1024 * 1024
+	case "T":
+		factor = 1024 * 1024 * 1024 * 1024
+	}
+	return int64(val * factor)
+}
+
+func stripLanzouNotes(html string) string {
+	reHTMLComment := regexp.MustCompile(`(?s)<!--.*?-->`)
+	reBlockComment := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	s := reHTMLComment.ReplaceAllString(html, "\n")
+	s = reBlockComment.ReplaceAllString(s, "\n")
+	var out strings.Builder
+	out.Grow(len(s))
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			out.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == quote || c == '\n' {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			out.WriteByte(c)
+			continue
+		}
+		if c == '/' && i+1 < len(s) && s[i+1] == '/' {
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+			if i < len(s) {
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+func lanzouJSVarValue(html, name string) string {
+	re := regexp.MustCompile(`(?:(?:var|let|const)\s+)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:'([^']*)'|"([^"]*)"|([^;\s]+))\s*;?`)
+	matches := re.FindAllStringSubmatch(html, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		for j := 1; j <= 3; j++ {
+			if matches[i][j] != "" {
+				return matches[i][j]
+			}
+		}
+	}
+	return ""
+}
+
+func lanzouJSParam(html, key string) string {
+	re := regexp.MustCompile(`['"]` + regexp.QuoteMeta(key) + `['"]\s*:\s*(?:'([^']*)'|"([^"]*)"|([^,}\s]+))`)
+	matches := re.FindAllStringSubmatch(html, -1)
+	if len(matches) > 0 {
+		m := matches[len(matches)-1]
+		val := ""
+		for j := 1; j <= 3; j++ {
+			if m[j] != "" {
+				val = m[j]
+				break
+			}
+		}
+		bare := strings.Trim(strings.TrimSpace(val), `'"`)
+		if bare != "" {
+			allDigit := true
+			for _, ch := range bare {
+				if ch < '0' || ch > '9' {
+					allDigit = false
+					break
+				}
+			}
+			if !allDigit {
+				if v := lanzouJSVarValue(html, bare); v != "" {
+					return v
+				}
+			}
+			return bare
+		}
+	}
+	return lanzouJSVarValue(html, key)
+}
+
+func lanzouDataObject(html string) map[string]string {
+	reData := regexp.MustCompile(`data[:\s]+(\{[^}]+\})`)
+	bodies := reData.FindAllStringSubmatch(html, -1)
+	best := ""
+	for _, b := range bodies {
+		if len(b[1]) > len(best) {
+			best = b[1]
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	reField := regexp.MustCompile(`['"]([^'"]+)['"]\s*:\s*('?[^' },]*)`)
+	fields := reField.FindAllStringSubmatch(best, -1)
+	out := map[string]string{}
+	for _, f := range fields {
+		k := strings.TrimSpace(f[1])
+		if k == "" {
+			continue
+		}
+		raw := strings.TrimSpace(f[2])
+		if raw == "" {
+			out[k] = ""
+			continue
+		}
+		if strings.Contains(raw, "'") || strings.Contains(raw, `"`) {
+			out[k] = strings.Trim(raw, `'"`)
+			continue
+		}
+		allDigit := true
+		for _, ch := range raw {
+			if ch < '0' || ch > '9' {
+				allDigit = false
+				break
+			}
+		}
+		if allDigit {
+			out[k] = raw
+			continue
+		}
+		if v := lanzouJSVarValue(html, raw); v != "" {
+			out[k] = v
+		} else {
+			out[k] = raw
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (r *Resolver) lanzouNoRedirClient() *http.Client {
+	return &http.Client{
+		Transport: r.Client.Transport,
+		Timeout:   r.Client.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func (r *Resolver) fetchLanzouPageFollowing(ctx context.Context, rawURL string, jar lanzouCookieJar) (string, string, error) {
+	cl := r.lanzouNoRedirClient()
+	cur := rawURL
+	challenged := map[string]bool{}
+	for hop := 0; hop < 8; hop++ {
+		u, err := url.Parse(cur)
+		if err != nil {
+			return "", "", fmt.Errorf("蓝奏分享链接无效")
+		}
+		host := strings.ToLower(u.Hostname())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, cur, nil)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Referer", cur)
+		if ck := jar.header(host); ck != "" {
+			req.Header.Set("Cookie", ck)
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", "", err
+		}
+		jar.capture(host, resp.Header.Values("Set-Cookie"))
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			loc := resp.Header.Get("Location")
+			resp.Body.Close()
+			if loc == "" {
+				return "", "", fmt.Errorf("蓝奏页面跳转异常")
+			}
+			next := lanzouAbsolutize(cur, loc)
+			nu, err := url.Parse(next)
+			if err != nil || !reLanzouHost.MatchString(nu.Hostname()) {
+				return "", "", fmt.Errorf("蓝奏分享链接无效")
+			}
+			cur = next
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return "", "", fmt.Errorf("蓝奏云页面请求失败（HTTP %d）", resp.StatusCode)
+		}
+		body := string(raw)
+		if ch := lanzouChallengeCookie(body); ch != "" {
+			if challenged[host] {
+				return "", "", fmt.Errorf("蓝奏需要进一步验证，请在分享页完成验证后重试")
+			}
+			challenged[host] = true
+			jar.set(host, "acw_sc__v2", ch)
+			continue
+		}
+		if strings.Contains(body, "文件已取消") || strings.Contains(body, "不存在") {
+			return "", "", fmt.Errorf("蓝奏文件已取消分享或不存在")
+		}
+		if strings.Contains(body, "请求过于频繁") || strings.Contains(body, "稍后再试") {
+			return "", "", fmt.Errorf("蓝奏请求过于频繁，请稍后再试")
+		}
+		return body, cur, nil
+	}
+	return "", "", fmt.Errorf("蓝奏页面跳转次数过多，请重新解析")
+}
+
+func (r *Resolver) unlockLanzouSharePage(ctx context.Context, shareURL, pwd string, jar lanzouCookieJar) string {
+	cl := r.lanzouNoRedirClient()
+	cur := shareURL
+	form := url.Values{"pwd": {pwd}}.Encode()
+	for hop := 0; hop < 4; hop++ {
+		u, err := url.Parse(cur)
+		if err != nil {
+			return ""
+		}
+		host := strings.ToLower(u.Hostname())
+		origin := u.Scheme + "://" + u.Host
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, cur, strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Referer", shareURL)
+		req.Header.Set("Origin", origin)
+		if ck := jar.header(host); ck != "" {
+			req.Header.Set("Cookie", ck)
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			return ""
+		}
+		jar.capture(host, resp.Header.Values("Set-Cookie"))
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			loc := resp.Header.Get("Location")
+			resp.Body.Close()
+			if loc == "" {
+				return ""
+			}
+			cur = lanzouAbsolutize(cur, loc)
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		html := string(raw)
+		if isLanzouLockedPage(html) {
+			return ""
+		}
+		return html
+	}
+	return ""
+}
+
+func (r *Resolver) lanzouFormPost(ctx context.Context, targetURL string, form url.Values, referer, origin string, jar lanzouCookieJar) (map[string]any, error) {
+	doOnce := func(uStr string) (int, []byte, error) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, uStr, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Referer", referer)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		if u, err := url.Parse(uStr); err == nil {
+			if ck := jar.header(u.Hostname()); ck != "" {
+				req.Header.Set("Cookie", ck)
+			}
+		}
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		return resp.StatusCode, b, nil
+	}
+	status, raw, err := doOnce(targetURL)
+	if err != nil {
+		return nil, err
+	}
+	if status == 404 || status == 407 {
+		alt := ""
+		if strings.Contains(targetURL, "ajaxfile.php") {
+			alt = strings.ReplaceAll(targetURL, "ajaxfile.php", "ajaxm.php")
+		} else if strings.Contains(targetURL, "ajaxm.php") {
+			alt = strings.ReplaceAll(targetURL, "ajaxm.php", "ajaxfile.php")
+		}
+		if alt != "" {
+			status, raw, err = doOnce(alt)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("蓝奏接口请求失败（HTTP %d）", status)
+	}
+	var out map[string]any
+	if json.Unmarshal(raw, &out) != nil {
+		if strings.HasPrefix(strings.TrimSpace(string(raw)), "<") {
+			return nil, fmt.Errorf("蓝奏返回了验证页面，请稍后重试或在分享页完成验证")
+		}
+		return nil, fmt.Errorf("蓝奏解析服务响应异常，请稍后重试")
+	}
+	return out, nil
+}
+
+func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin string, jar lanzouCookieJar) (string, int64, error) {
+	cl := r.lanzouNoRedirClient()
+	cur := jumpURL
+	if u, err := url.Parse(jumpURL); err == nil {
+		jar.set(u.Hostname(), "down_ip", "1")
+	}
+	seen := map[string]bool{}
+	challenges := map[string]bool{}
+	confirmed := map[string]bool{}
+	for hop := 0; hop < 8; hop++ {
+		u, err := url.Parse(cur)
+		if err != nil || u.Host == "" {
+			return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+		}
+		host := strings.ToLower(u.Hostname())
+		ck := jar.header(host, "down_ip=1")
+		if seen[cur+"|"+ck] {
+			return "", 0, fmt.Errorf("蓝奏下载地址循环跳转，请重新解析")
+		}
+		seen[cur+"|"+ck] = true
+		req, _ := http.NewRequestWithContext(ctx, http.MethodHead, cur, nil)
+		req.Header.Set("User-Agent", uaChromeDesktop)
+		req.Header.Set("Referer", shareOrigin+"/")
+		if ck != "" {
+			req.Header.Set("Cookie", ck)
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			return "", 0, err
+		}
+		jar.capture(host, resp.Header.Values("Set-Cookie"))
+		code := resp.StatusCode
+		loc := resp.Header.Get("Location")
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		cr := resp.Header.Get("Content-Range")
+		sz := resp.ContentLength
+		resp.Body.Close()
+		if cr != "" {
+			if idx := strings.LastIndexByte(cr, '/'); idx >= 0 {
+				if n, perr := strconv.ParseInt(strings.TrimSpace(cr[idx+1:]), 10, 64); perr == nil && n > 0 {
+					sz = n
+				}
+			}
+		}
+		if code >= 300 && code < 400 {
+			if loc == "" {
+				return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+			}
+			cur = lanzouAbsolutize(cur, loc)
+			continue
+		}
+		if code == 200 || code == 206 {
+			if strings.Contains(ct, "text/html") {
+				greq, _ := http.NewRequestWithContext(ctx, http.MethodGet, cur, nil)
+				greq.Header.Set("User-Agent", uaChromeDesktop)
+				greq.Header.Set("Referer", shareOrigin+"/")
+				if ck != "" {
+					greq.Header.Set("Cookie", ck)
+				}
+				gresp, gerr := r.Client.Do(greq)
+				if gerr != nil {
+					return "", 0, gerr
+				}
+				graw, _ := io.ReadAll(io.LimitReader(gresp.Body, 1<<20))
+				gresp.Body.Close()
+				body := string(graw)
+				if ch := lanzouChallengeCookie(body); ch != "" {
+					if challenges[host] {
+						return "", 0, fmt.Errorf("蓝奏需要进一步验证，请在分享页完成验证后重试")
+					}
+					challenges[host] = true
+					jar.set(host, "acw_sc__v2", ch)
+					continue
+				}
+				if strings.Contains(body, "验证并下载") && !confirmed[host] {
+					confirmed[host] = true
+					if next := r.submitLanzouVerify(ctx, cur, body, jar); next != "" {
+						cur = next
+						continue
+					}
+				}
+				return "", 0, fmt.Errorf("蓝奏返回了验证页面，请稍后重试或在分享页完成验证")
+			}
+			if sz <= 0 {
+				sz = 0
+			}
+			return cur, sz, nil
+		}
+		if code == 403 || code == 404 || code == 410 {
+			return "", 0, fmt.Errorf("蓝奏下载地址已失效，请稍后重新解析")
+		}
+		if code == 429 {
+			return "", 0, fmt.Errorf("蓝奏下载请求过于频繁，请稍后再试")
+		}
+		return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用（HTTP %d）", code)
+	}
+	return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+}
+
+func (r *Resolver) submitLanzouVerify(ctx context.Context, nodeURL, html string, jar lanzouCookieJar) string {
+	u, err := url.Parse(nodeURL)
+	if err != nil {
+		return ""
+	}
+	reData := regexp.MustCompile(`(?s)data\s*:\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}`)
+	var fileVal, signVal string
+	for _, m := range reData.FindAllStringSubmatch(html, -1) {
+		b := m[1]
+		if strings.Contains(b, "'file'") || strings.Contains(b, `"file"`) {
+			if fm := regexp.MustCompile(`['"]?file['"]?\s*:\s*['"]([^'"]+)['"]`).FindStringSubmatch(b); len(fm) > 1 {
+				fileVal = fm[1]
+			}
+			if sm := regexp.MustCompile(`['"]?sign['"]?\s*:\s*['"]([^'"]+)['"]`).FindStringSubmatch(b); len(sm) > 1 {
+				signVal = sm[1]
+			}
+			break
+		}
+	}
+	if signVal == "" {
+		signVal = lanzouJSVarValue(html, "sign")
+	}
+	if fileVal == "" || signVal == "" {
+		return ""
+	}
+	ajaxURL := u.Scheme + "://" + u.Host + "/ajax.php"
+	form := url.Values{"file": {fileVal}, "el": {"2"}, "sign": {signVal}}
+	out, err := r.lanzouFormPost(ctx, ajaxURL, form, nodeURL, u.Scheme+"://"+u.Host, jar)
+	if err != nil {
+		return ""
+	}
+	zt := 0
+	if v, ok := out["zt"].(float64); ok {
+		zt = int(v)
+	}
+	dl, _ := out["url"].(string)
+	if zt != 1 || dl == "" || dl == "?SignError" {
+		return ""
+	}
+	return dl
+}
+
+func (r *Resolver) resolveLanzouFilePage(ctx context.Context, origin, entryURL, entryHTML, pwd string, jar lanzouCookieJar) (string, int64, string, error) {
+	html := entryHTML
+	referer := entryURL
+	reIframe := regexp.MustCompile(`(?i)<iframe[^>]+src=["']([^"']+)["']`)
+	iframeURL := ""
+	if im := reIframe.FindStringSubmatch(entryHTML); len(im) > 1 {
+		iframeURL = lanzouAbsolutize(origin, im[1])
+		ifHTML, ifFinal, err := r.fetchLanzouPageFollowing(ctx, iframeURL, jar)
+		if err == nil && ifHTML != "" {
+			html = ifHTML
+			referer = ifFinal
+		}
+	}
+	cleanHTML := stripLanzouNotes(html)
+	pickHTML := cleanHTML
+	declared := lanzouDataObject(cleanHTML)
+	if declared == nil {
+		declared = lanzouDataObject(html)
+		if declared != nil {
+			pickHTML = html
+		}
+	}
+	fileID := ""
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`(?:ajaxm|ajaxfile)\.php\?file=(\d+)`),
+		regexp.MustCompile(`(?i)\b(?:f_id|fid)\s*=\s*['"]?(\d+)['"]?`),
+		regexp.MustCompile(`file=(\d+)`),
+	} {
+		if m := re.FindStringSubmatch(pickHTML); len(m) > 1 {
+			fileID = m[1]
+			break
+		}
+	}
+	ajaxURL := ""
+	for _, name := range []string{"domain1", "domain2"} {
+		if d := lanzouJSVarValue(pickHTML, name); strings.Contains(d, "/ajax") {
+			ajaxURL = d
+			break
+		}
+	}
+	if ajaxURL == "" {
+		if m := regexp.MustCompile(`https?://[^'"\s]+/(?:ajaxm|ajaxfiles?)\.php\?file=\d+`).FindString(pickHTML); m != "" {
+			ajaxURL = m
+		}
+	}
+	if ajaxURL == "" {
+		if m := regexp.MustCompile(`(?i)(/ajax(?:m|files?)\.php(?:\?file=\d+\b)?)`).FindStringSubmatch(pickHTML); len(m) > 1 {
+			ajaxURL = lanzouAbsolutize(origin, m[1])
+		}
+	}
+	if ajaxURL == "" {
+		if m := reLanzouAjax.FindStringSubmatch(pickHTML); len(m) > 1 {
+			ajaxURL = lanzouAbsolutize(origin, m[1])
+		}
+	}
+	if ajaxURL == "" && fileID != "" {
+		ajaxURL = origin + "/ajaxm.php?file=" + fileID
+	}
+	if ajaxURL == "" {
+		return "", 0, "", fmt.Errorf("蓝奏分享页缺少下载参数，请重新解析")
+	}
+
+	form := url.Values{}
+	withPwd := strings.TrimSpace(pwd) != ""
+	sendPwd := withPwd && iframeURL == ""
+	if declared != nil {
+		for k, v := range declared {
+			if sendPwd && (k == "p" || k == "kd") {
+				continue
+			}
+			form.Set(k, v)
+		}
+		if sendPwd {
+			form.Set("p", pwd)
+			form.Set("kd", "1")
+		}
+	} else {
+		sign := lanzouJSParam(pickHTML, "wp_sign")
+		if sign == "" {
+			sign = lanzouJSParam(pickHTML, "sign")
+		}
+		if sign == "" {
+			if sm := reLanzouSign.FindStringSubmatch(pickHTML); len(sm) > 1 {
+				sign = sm[1]
+			}
+		}
+		if sign == "" {
+			return "", 0, "", fmt.Errorf("蓝奏分享页缺少下载参数，请重新解析")
+		}
+		form.Set("action", "downprocess")
+		form.Set("sign", sign)
+		if sendPwd {
+			form.Set("p", pwd)
+			form.Set("kd", "1")
+		} else {
+			key := lanzouJSParam(pickHTML, "ajaxdata")
+			if key == "" {
+				key = lanzouJSParam(pickHTML, "websignkey")
+			}
+			signs := lanzouJSParam(pickHTML, "signs")
+			if signs == "" {
+				signs = key
+			}
+			if signs == "" {
+				signs = "?ctdf"
+			}
+			kd := lanzouJSParam(pickHTML, "kdns")
+			if kd == "" {
+				kd = "1"
+			}
+			form.Set("signs", signs)
+			form.Set("websignkey", key)
+			form.Set("websign", lanzouJSParam(pickHTML, "websign"))
+			form.Set("kd", kd)
+			form.Set("ves", "1")
+		}
+	}
+
+	ar, err := r.lanzouFormPost(ctx, ajaxURL, form, referer, origin, jar)
+	if err != nil {
+		return "", 0, "", err
+	}
+	zt := 0
+	if v, ok := ar["zt"].(float64); ok {
+		zt = int(v)
+	}
+	dom, _ := ar["dom"].(string)
+	rel, _ := ar["url"].(string)
+	inf, _ := ar["inf"].(string)
+	if zt != 1 || dom == "" || rel == "" {
+		if inf != "" {
+			return "", 0, "", fmt.Errorf("蓝奏解析失败：%s", inf)
+		}
+		return "", 0, "", fmt.Errorf("蓝奏解析失败，请确认分享链接和提取码后重试")
+	}
+	du, err := url.Parse(dom)
+	if err != nil || du.Host == "" {
+		return "", 0, "", fmt.Errorf("蓝奏解析失败，请确认分享链接和提取码后重试")
+	}
+	jump := fmt.Sprintf("%s://%s/file/%s", du.Scheme, du.Host, strings.TrimLeft(rel, "/"))
+	finalDL, size, err := r.probeLanzouDownload(ctx, jump, origin, jar)
+	if err != nil {
+		return "", 0, "", err
+	}
+	return finalDL, size, inf, nil
+}
+
+func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {
+	normURL := strings.TrimSpace(parsed.RawURL)
+	if strings.HasPrefix(strings.ToLower(normURL), "http://") {
+		normURL = "https://" + normURL[7:]
+	}
+	normURL = strings.Split(normURL, "#")[0]
+	normURL = strings.TrimRight(normURL, "/")
+
+	jar := lanzouCookieJar{}
+	html, finalURL, err := r.fetchLanzouPageFollowing(ctx, normURL, jar)
 	if err != nil {
 		return nil, "", err
 	}
-	if status != 200 {
-		return nil, "", fmt.Errorf("蓝奏云页面请求失败（HTTP %d）", status)
+	if parsed.Password != "" && isLanzouLockedPage(html) {
+		if unlocked := r.unlockLanzouSharePage(ctx, normURL, parsed.Password, jar); unlocked != "" {
+			html = unlocked
+		}
 	}
 	title := parsed.ShareID
 	if m := reLanzouTitle.FindStringSubmatch(html); len(m) > 1 {
-		title = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(m[1], "- 蓝奏云"), " - 蓝奏云"))
+		t := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m[1], " - 蓝奏云", ""), "蓝奏云", ""))
+		if t != "" && !strings.Contains(t, "密码") {
+			title = t
+		}
 	}
 	u, _ := url.Parse(finalURL)
 	origin := u.Scheme + "://" + u.Host
-	// 尝试提取单文件 iframe 并换取直链
-	reIframe := regexp.MustCompile(`(?i)<iframe[^>]+src=["']([^"']+)["']`)
-	if im := reIframe.FindStringSubmatch(html); len(im) > 1 {
-		iframeURL := im[1]
-		if !strings.HasPrefix(iframeURL, "http") {
-			iframeURL = origin + "/" + strings.TrimPrefix(iframeURL, "/")
+	shareKey := strings.TrimPrefix(u.Path, "/")
+	if idx := strings.LastIndexByte(shareKey, '/'); idx >= 0 {
+		shareKey = shareKey[idx+1:]
+	}
+	isFolder := strings.Contains(html, "filemoreajax") ||
+		strings.Contains(html, `class="filemore"`) ||
+		strings.Contains(html, "file_more") ||
+		strings.HasPrefix(shareKey, "b")
+
+	if isFolder {
+		var items []ResolvedItem
+		seen := map[string]bool{}
+		for _, sub := range reLanzouSubDir.FindAllStringSubmatch(html, -1) {
+			fid := strings.TrimPrefix(strings.TrimSpace(sub[1]), "/")
+			name := strings.TrimSpace(sub[2])
+			if fid == "" || seen[fid] {
+				continue
+			}
+			seen[fid] = true
+			items = append(items, ResolvedItem{
+				ID:         fid,
+				Name:       sanitizeName(name),
+				IsDir:      true,
+				Platform:   "lanzou",
+				Path:       origin + "/" + fid,
+				ShareID:    parsed.ShareID,
+				ShareToken: parsed.Password,
+			})
 		}
-		ifHTML, _, _, _, err := r.httpGetText(ctx, iframeURL, hdrs, true)
-		if err == nil {
-			var ajaxURL string
-			form := url.Values{}
-			// 2026-10 OpenList 改版：/fn? 内页携带 domain1 + wp_sign + ajaxdata
-			reFnDomain := regexp.MustCompile(`var\s+domain[12]\s*=\s*'([^']*(?:ajaxfile|ajaxm)\.php\?file=\d+[^']*)'`)
-			reFnSign := regexp.MustCompile(`var\s+wp_sign\s*=\s*'([^']*)'`)
-			reFnData := regexp.MustCompile(`var\s+ajaxdata\s*=\s*'([^']*)'`)
-			if dm := reFnDomain.FindStringSubmatch(ifHTML); len(dm) > 1 {
-				sm := reFnSign.FindStringSubmatch(ifHTML)
-				am := reFnData.FindStringSubmatch(ifHTML)
-				if len(sm) > 1 && len(am) > 1 {
-					ajaxURL = dm[1]
-					form.Set("action", "downprocess")
-					form.Set("websignkey", am[1])
-					form.Set("signs", am[1])
-					form.Set("sign", sm[1])
-					form.Set("websign", "2")
-					form.Set("kd", "1")
-					form.Set("ves", "1")
+		clean := stripLanzouNotes(html)
+		lx := lanzouJSParam(clean, "lx")
+		if lx == "" {
+			lx = lanzouJSParam(html, "lx")
+		}
+		if lx == "" {
+			lx = "2"
+		}
+		fid := lanzouJSParam(clean, "fid")
+		if fid == "" {
+			fid = lanzouJSParam(html, "fid")
+		}
+		if fid == "" {
+			fid = shareKey
+		}
+		tParam := lanzouJSParam(clean, "t")
+		if tParam == "" {
+			tParam = lanzouJSParam(html, "t")
+		}
+		kParam := lanzouJSParam(clean, "k")
+		if kParam == "" {
+			kParam = lanzouJSParam(html, "k")
+		}
+		if tParam != "" && kParam != "" {
+			pwdToSend := parsed.Password
+			for pg := 1; pg <= 50; pg++ {
+				form := url.Values{
+					"lx":  {lx},
+					"fid": {fid},
+					"t":   {tParam},
+					"k":   {kParam},
+					"pwd": {pwdToSend},
+					"pg":  {strconv.Itoa(pg)},
 				}
-			}
-			if ajaxURL == "" {
-				ajaxPath := ""
-				if am := reLanzouAjax.FindStringSubmatch(ifHTML); len(am) > 1 {
-					ajaxPath = am[1]
-				}
-				sign := ""
-				if sm := reLanzouSign.FindStringSubmatch(ifHTML); len(sm) > 1 {
-					sign = sm[1]
-				}
-				if ajaxPath != "" && sign != "" {
-					ajaxURL = origin + "/" + strings.TrimPrefix(ajaxPath, "/")
-					form.Set("action", "downprocess")
-					form.Set("signs", "?ctdf")
-					form.Set("sign", sign)
-					form.Set("websign", "")
-					form.Set("websignkey", "")
-					form.Set("ves", "1")
-				}
-			}
-			if ajaxURL != "" {
-				reqP, _ := http.NewRequestWithContext(ctx, http.MethodPost, ajaxURL, strings.NewReader(form.Encode()))
-				reqP.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-				reqP.Header.Set("User-Agent", uaChromeDesktop)
-				reqP.Header.Set("Referer", iframeURL)
-				reqP.Header.Set("X-Requested-With", "XMLHttpRequest")
-				if respP, err := r.Client.Do(reqP); err == nil {
-					defer respP.Body.Close()
-					var ar struct {
-						Zt  int    `json:"zt"`
-						Dom string `json:"dom"`
-						URL string `json:"url"`
+				body, ferr := r.lanzouFormPost(ctx, origin+"/filemoreajax.php", form, finalURL, origin, jar)
+				if ferr != nil {
+					if pg == 1 && len(items) == 0 {
+						return nil, "", ferr
 					}
-					if json.NewDecoder(io.LimitReader(respP.Body, 1<<20)).Decode(&ar) == nil && ar.Zt == 1 && ar.Dom != "" && ar.URL != "" {
-						dl := strings.TrimRight(ar.Dom, "/") + "/file/" + strings.TrimLeft(ar.URL, "/")
-						return []ResolvedItem{{
-							ID:       parsed.ShareID,
-							Name:     sanitizeName(title),
-							URL:      dl,
-							Platform: "lanzou",
-							Headers:  map[string]string{"User-Agent": uaChromeDesktop, "Referer": origin + "/"},
-						}}, fmt.Sprintf("蓝奏云文件解析成功：%s", title), nil
+					break
+				}
+				zt := 0
+				if v, ok := body["zt"].(float64); ok {
+					zt = int(v)
+				}
+				if zt == 3 {
+					if pwdToSend != "" {
+						pwdToSend = ""
+						pg--
+						continue
 					}
+					if pg > 1 {
+						break
+					}
+					return nil, "", fmt.Errorf("蓝奏提取码错误，请检查后重新解析")
+				}
+				if zt == 2 {
+					break
+				}
+				if zt != 1 {
+					if pg == 1 && len(items) == 0 {
+						return nil, "", fmt.Errorf("蓝奏文件夹解析失败（zt=%d）", zt)
+					}
+					break
+				}
+				arr, _ := body["text"].([]any)
+				if len(arr) == 0 {
+					break
+				}
+				added := 0
+				for _, rawIt := range arr {
+					it, ok := rawIt.(map[string]any)
+					if !ok {
+						continue
+					}
+					id, _ := it["id"].(string)
+					if id == "" || seen[id] {
+						continue
+					}
+					seen[id] = true
+					fname, _ := it["name_all"].(string)
+					if strings.TrimSpace(fname) == "" {
+						fname, _ = it["name"].(string)
+					}
+					szStr, _ := it["size"].(string)
+					tmStr, _ := it["time"].(string)
+					items = append(items, ResolvedItem{
+						ID:         id,
+						Name:       sanitizeName(fname),
+						Size:       parseLanzouDisplaySize(szStr),
+						IsDir:      false,
+						Platform:   "lanzou",
+						Path:       origin + "/" + id,
+						ModTime:    tmStr,
+						ShareID:    parsed.ShareID,
+						ShareToken: parsed.Password,
+					})
+					added++
+				}
+				if added == 0 {
+					break
 				}
 			}
+		}
+		if len(items) == 0 && isLanzouLockedPage(html) && parsed.Password == "" {
+			return nil, "", fmt.Errorf("该蓝奏云文件夹需要提取码")
+		}
+		return items, fmt.Sprintf("蓝奏云文件夹解析成功：%s（共 %d 项）", title, len(items)), nil
+	}
+
+	if isLanzouLockedPage(html) && parsed.Password == "" {
+		return nil, "", fmt.Errorf("该蓝奏云分享需要提取码")
+	}
+	dl, size, inf, err := r.resolveLanzouFilePage(ctx, origin, finalURL, html, parsed.Password, jar)
+	if err != nil {
+		return nil, "", err
+	}
+	name := sanitizeName(title)
+	if name == "" || name == parsed.ShareID {
+		if inf != "" {
+			name = sanitizeName(inf)
 		}
 	}
 	return []ResolvedItem{{
 		ID:       parsed.ShareID,
-		Name:     sanitizeName(title),
-		URL:      parsed.RawURL,
+		Name:     name,
+		Size:     size,
+		URL:      dl,
 		Platform: "lanzou",
-		ShareID:  parsed.ShareID,
 		Headers:  map[string]string{"User-Agent": uaChromeDesktop, "Referer": origin + "/"},
-	}}, fmt.Sprintf("蓝奏云分享已识别：%s", title), nil
+	}}, fmt.Sprintf("蓝奏云文件解析成功：%s", title), nil
+}
+
+func (r *Resolver) fetchLanzouLoginParams(ctx context.Context, cookie string) (string, string, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://pc.woozooo.com/mydisk.php?item=files&action=index", nil)
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("Referer", "https://pc.woozooo.com/mydisk.php")
+	req.Header.Set("Origin", "https://pc.woozooo.com")
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return "", "", fmt.Errorf("蓝奏登录态无效，请重新登录")
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	html := string(raw)
+	um := reLanzouVerifyUID.FindStringSubmatch(html)
+	vm := reLanzouVerifyVEI.FindStringSubmatch(html)
+	if len(um) < 2 || len(vm) < 2 {
+		return "", "", fmt.Errorf("蓝奏登录态无效，请重新登录")
+	}
+	return um[1], vm[1], nil
+}
+
+func (r *Resolver) lanzouDoupload(ctx context.Context, cookie, uid, vei string, fields url.Values, allowEnd bool) (map[string]any, error) {
+	u := fmt.Sprintf("https://pc.woozooo.com/doupload.php?uid=%s&vei=%s", url.QueryEscape(uid), url.QueryEscape(vei))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(fields.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("Referer", "https://pc.woozooo.com/mydisk.php")
+	req.Header.Set("Origin", "https://pc.woozooo.com")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return nil, fmt.Errorf("蓝奏登录已过期，请重新登录")
+	}
+	var out map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("蓝奏个人网盘响应解析失败")
+	}
+	zt := -1
+	if v, ok := out["zt"].(float64); ok {
+		zt = int(v)
+	}
+	switch {
+	case zt == 1:
+		return out, nil
+	case zt == 2 && allowEnd:
+		return out, nil
+	case zt == 4:
+		return nil, fmt.Errorf("蓝奏请求频繁，请稍后重试")
+	case zt == 9:
+		return nil, fmt.Errorf("蓝奏登录已过期，请重新登录")
+	default:
+		return nil, fmt.Errorf("蓝奏文件操作失败（zt=%d）", zt)
+	}
 }
 
 // =========================================================================
@@ -1227,9 +2281,9 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 			pdir = "/"
 		}
 		bodyMap := map[string]any{
-			"parentFileId": pdir,
-			"pageInfo":     map[string]any{"pageSize": 100, "pageCursor": nil},
-			"orderBy":      "updated_at",
+			"parentFileId":   pdir,
+			"pageInfo":       map[string]any{"pageSize": 100, "pageCursor": nil},
+			"orderBy":        "updated_at",
 			"orderDirection": "DESC",
 		}
 		bodyBytes, _ := json.Marshal(bodyMap)
@@ -1350,6 +2404,102 @@ func (r *Resolver) ListDriveDir(ctx context.Context, platform, cookie, parentID,
 			}
 			sz, _ := f.Size.Int64()
 			items = append(items, ResolvedItem{ID: f.FileID, Name: f.Name, Size: sz, IsDir: f.Type == "folder" || f.ResType.String() == "2", Platform: "guangya", ParentID: parentID})
+		}
+		return items, nil
+
+	case "lanzou":
+		folderID := strings.TrimPrefix(strings.TrimSpace(parentID), "d:")
+		if folderID == "" {
+			folderID = "-1"
+		}
+		uid, vei, err := r.fetchLanzouLoginParams(ctx, cookie)
+		if err != nil {
+			return nil, err
+		}
+		var items []ResolvedItem
+		fRes, err := r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{"task": {"47"}, "folder_id": {folderID}}, true)
+		if err != nil {
+			return nil, err
+		}
+		if arr, ok := fRes["text"].([]any); ok {
+			for _, rawIt := range arr {
+				it, ok := rawIt.(map[string]any)
+				if !ok {
+					continue
+				}
+				fid := strings.TrimSpace(fmt.Sprint(it["fol_id"]))
+				if fid == "" || fid == "<nil>" {
+					fid = strings.TrimSpace(fmt.Sprint(it["id"]))
+				}
+				if fid == "" || fid == "<nil>" {
+					continue
+				}
+				name, _ := it["name"].(string)
+				if strings.TrimSpace(name) == "" {
+					name, _ = it["name_all"].(string)
+				}
+				if kw != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(kw)) {
+					continue
+				}
+				tm, _ := it["time"].(string)
+				items = append(items, ResolvedItem{
+					ID:       "d:" + fid,
+					Name:     name,
+					IsDir:    true,
+					Platform: "lanzou",
+					ModTime:  tm,
+					ParentID: folderID,
+				})
+			}
+		}
+		seen := map[string]bool{}
+		for pg := 1; pg <= 50; pg++ {
+			res, err := r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{
+				"task":      {"5"},
+				"folder_id": {folderID},
+				"pg":        {strconv.Itoa(pg)},
+			}, true)
+			if err != nil {
+				return nil, err
+			}
+			arr, ok := res["text"].([]any)
+			if !ok || len(arr) == 0 {
+				break
+			}
+			added := 0
+			for _, rawIt := range arr {
+				it, ok := rawIt.(map[string]any)
+				if !ok {
+					continue
+				}
+				id := strings.TrimSpace(fmt.Sprint(it["id"]))
+				if id == "" || id == "<nil>" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				added++
+				name, _ := it["name_all"].(string)
+				if strings.TrimSpace(name) == "" {
+					name, _ = it["name"].(string)
+				}
+				if kw != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(kw)) {
+					continue
+				}
+				szStr, _ := it["size"].(string)
+				tm, _ := it["time"].(string)
+				items = append(items, ResolvedItem{
+					ID:       "f:" + id,
+					Name:     name,
+					Size:     parseLanzouDisplaySize(szStr),
+					IsDir:    false,
+					Platform: "lanzou",
+					ModTime:  tm,
+					ParentID: folderID,
+				})
+			}
+			if added == 0 {
+				break
+			}
 		}
 		return items, nil
 
@@ -1490,6 +2640,9 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 		return dl, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://www.guangyapan.com/"}, nil
 
 	case "c139":
+		if strings.TrimSpace(item.ShareID) != "" {
+			return r.resolveC139ShareDownload(ctx, cookie, item)
+		}
 		bodyMap := map[string]any{"fileId": item.ID}
 		raw, _ := json.Marshal(bodyMap)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/file/getDownloadUrl", bytes.NewReader(raw))
@@ -1508,6 +2661,82 @@ func (r *Resolver) ResolveDownloadLink(ctx context.Context, cookie string, item 
 			return "", nil, fmt.Errorf("139 云盘取链失败")
 		}
 		return cr.Data.URL, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://yun.139.com/"}, nil
+
+	case "lanzou":
+		if item.URL != "" && (strings.HasPrefix(item.URL, "http://") || strings.HasPrefix(item.URL, "https://")) && !isLanzouSharePageURL(item.URL) && item.ShareID == "" {
+			return item.URL, item.Headers, nil
+		}
+		if strings.TrimSpace(item.ShareID) != "" {
+			pageURL := strings.TrimSpace(item.Path)
+			if !strings.HasPrefix(pageURL, "http") {
+				if strings.HasPrefix(item.URL, "http") {
+					pageURL = item.URL
+				} else {
+					pageURL = "https://www.lanzoux.com/" + strings.TrimPrefix(item.ID, "f:")
+				}
+			}
+			jar := lanzouCookieJar{}
+			html, finalURL, err := r.fetchLanzouPageFollowing(ctx, pageURL, jar)
+			if err != nil {
+				return "", nil, err
+			}
+			if item.ShareToken != "" && isLanzouLockedPage(html) {
+				if unlocked := r.unlockLanzouSharePage(ctx, pageURL, item.ShareToken, jar); unlocked != "" {
+					html = unlocked
+				}
+			}
+			u, _ := url.Parse(finalURL)
+			origin := u.Scheme + "://" + u.Host
+			dl, _, _, err := r.resolveLanzouFilePage(ctx, origin, finalURL, html, item.ShareToken, jar)
+			if err != nil {
+				return "", nil, err
+			}
+			return dl, map[string]string{"User-Agent": uaChromeDesktop, "Referer": origin + "/"}, nil
+		}
+		if strings.TrimSpace(cookie) == "" {
+			return "", nil, fmt.Errorf("请先登录蓝奏云账号")
+		}
+		uid, vei, err := r.fetchLanzouLoginParams(ctx, cookie)
+		if err != nil {
+			return "", nil, err
+		}
+		fileID := strings.TrimPrefix(strings.TrimSpace(item.ID), "f:")
+		if fileID == "" {
+			return "", nil, fmt.Errorf("蓝奏文件缺少 id")
+		}
+		res, err := r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{"task": {"22"}, "file_id": {fileID}}, false)
+		if err != nil {
+			return "", nil, err
+		}
+		info, _ := res["info"].(map[string]any)
+		if info == nil {
+			return "", nil, fmt.Errorf("蓝奏未返回分享链接")
+		}
+		fID, _ := info["f_id"].(string)
+		baseDomain, _ := info["is_newd"].(string)
+		pwd, _ := info["pwd"].(string)
+		onof := strings.ToLower(strings.TrimSpace(fmt.Sprint(info["onof"])))
+		if onof == "0" || onof == "false" {
+			pwd = ""
+		}
+		shareURL := strings.TrimRight(baseDomain, "/") + "/" + strings.TrimLeft(fID, "/")
+		if fID == "" || baseDomain == "" {
+			return "", nil, fmt.Errorf("蓝奏未返回有效分享地址")
+		}
+		items, _, err := r.resolveLanzouShare(ctx, &ParsedLink{
+			Kind:     KindShare,
+			Platform: "lanzou",
+			ShareID:  strings.TrimLeft(fID, "/"),
+			Password: pwd,
+			RawURL:   shareURL,
+		})
+		if err != nil {
+			return "", nil, err
+		}
+		if len(items) == 0 || items[0].URL == "" {
+			return "", nil, fmt.Errorf("蓝奏个人网盘取链失败")
+		}
+		return items[0].URL, items[0].Headers, nil
 
 	case "xunlei":
 		xc := parseXunleiCred(cookie)
@@ -1661,6 +2890,22 @@ func (r *Resolver) CreateFolder(ctx context.Context, platform, cookie, parentID,
 			return fmt.Errorf("115 新建目录失败：%s", pr.Error)
 		}
 		return nil
+	case "lanzou":
+		pid := strings.TrimPrefix(strings.TrimSpace(parentID), "d:")
+		if pid == "" {
+			pid = "-1"
+		}
+		uid, vei, err := r.fetchLanzouLoginParams(ctx, cookie)
+		if err != nil {
+			return err
+		}
+		_, err = r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{
+			"task":               {"2"},
+			"parent_id":          {pid},
+			"folder_name":        {name},
+			"folder_description": {""},
+		}, false)
+		return err
 	default:
 		return fmt.Errorf("%s 新建目录暂未支持", platform)
 	}
@@ -1733,6 +2978,23 @@ func (r *Resolver) DeleteDriveItems(ctx context.Context, platform, cookie string
 			return err
 		}
 		defer resp.Body.Close()
+		return nil
+	case "lanzou":
+		uid, vei, err := r.fetchLanzouLoginParams(ctx, cookie)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if it.IsDir || strings.HasPrefix(it.ID, "d:") {
+				if _, err := r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{"task": {"3"}, "folder_id": {strings.TrimPrefix(it.ID, "d:")}}, false); err != nil {
+					return err
+				}
+			} else {
+				if _, err := r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{"task": {"6"}, "file_id": {strings.TrimPrefix(it.ID, "f:")}}, false); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	default:
 		return fmt.Errorf("%s 批量删除暂未支持", platform)

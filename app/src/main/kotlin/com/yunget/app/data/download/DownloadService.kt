@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import com.yunget.app.MainActivity
 import com.yunget.app.R
+import com.yunget.app.util.DiagLog
 
 /**
  * 下载前台服务：下载进行中保持前台运行。
@@ -36,8 +37,11 @@ class DownloadService : Service() {
         runCatching { startAsForeground(title, progress, speed, showSpeed, lines) }
             .onFailure { android.util.Log.e("YunGet-DL", "startForeground failed: ${it.message}", it) }
 
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP || keepAliveUsers.get() <= 0) {
             // 已在上面满足 startForeground 契约，这里安全地退出前台并停止。
+            synchronized(serviceLock) {
+                if (keepAliveUsers.get() <= 0) serviceActive = false
+            }
             stopForegroundCompat()
             stopSelf()
         }
@@ -54,73 +58,21 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(serviceLock) {
+            if (keepAliveUsers.get() <= 0) serviceActive = false
+        }
         stopForegroundCompat()
         super.onDestroy()
     }
 
     private fun startAsForeground(title: String, progress: Int, speed: String, showSpeed: Boolean, lines: List<String>) {
-        ensureChannel()
-        val notification = buildNotification(title, progress, speed, showSpeed, lines)
+        ensureChannel(this)
+        val notification = buildNotification(this, title, progress, speed, showSpeed, lines)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "下载任务", NotificationManager.IMPORTANCE_LOW)
-                )
-            }
-        }
-    }
-
-    private fun buildNotification(
-        title: String,
-        progress: Int,
-        speed: String,
-        showSpeed: Boolean,
-        lines: List<String>,
-    ): Notification {
-        val contentIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        val summaryText = when {
-            lines.size >= 2 && showSpeed && speed.isNotBlank() -> "共 ${lines.size} 个任务 · 总速度 $speed"
-            lines.size >= 2 -> "共 ${lines.size} 个任务正在后台下载"
-            showSpeed && speed.isNotBlank() -> "下载速度 $speed"
-            else -> "正在后台下载，完成前请勿关闭应用"
-        }
-        builder
-            .setSmallIcon(R.drawable.yunget_mark_monochrome)
-            .setContentTitle(title)
-            .setContentText(summaryText)
-            .setContentIntent(contentIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-        if (lines.size >= 2) {
-            val inbox = Notification.InboxStyle()
-                .setBigContentTitle(title)
-                .setSummaryText(summaryText)
-            lines.take(6).forEach { inbox.addLine(it) }
-            if (lines.size > 6) inbox.addLine("…以及另外 ${lines.size - 6} 个任务")
-            builder.setStyle(inbox)
-        }
-        // 仅「完整通知」模式显示进度条；简化模式隐藏进度条
-        if (showSpeed && progress in 0..100) {
-            builder.setProgress(100, progress, false)
-        }
-        return builder.build()
     }
 
     companion object {
@@ -133,12 +85,76 @@ class DownloadService : Service() {
         private const val EXTRA_SHOW_SPEED = "show_speed"
         private const val EXTRA_LINES = "lines"
 
-        /** 下载任务开始时调用（服务不存在则创建前台服务） */
-        fun start(context: Context, title: String, progress: Int = 0) {
-            start(context, title, progress, "", true, emptyList())
+        private val serviceLock = Any()
+        @Volatile
+        private var serviceActive = false
+
+        private fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(CHANNEL_ID, "下载任务", NotificationManager.IMPORTANCE_LOW)
+                    )
+                }
+            }
         }
 
-        /** 更新/启动前台通知（支持多任务多行展开；调用方节流） */
+        private fun buildNotification(
+            context: Context,
+            title: String,
+            progress: Int,
+            speed: String,
+            showSpeed: Boolean,
+            lines: List<String>,
+        ): Notification {
+            val contentIntent = PendingIntent.getActivity(
+                context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+            val summaryText = when {
+                lines.size >= 2 && showSpeed && speed.isNotBlank() -> "共 ${lines.size} 个任务 · 总速度 $speed"
+                lines.size >= 2 -> "共 ${lines.size} 个任务正在后台下载"
+                showSpeed && speed.isNotBlank() -> "下载速度 $speed"
+                else -> "正在后台下载，完成前请勿关闭应用"
+            }
+            builder
+                .setSmallIcon(R.drawable.yunget_mark_monochrome)
+                .setContentTitle(title)
+                .setContentText(summaryText)
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+            if (lines.size >= 2) {
+                val inbox = Notification.InboxStyle()
+                    .setBigContentTitle(title)
+                    .setSummaryText(summaryText)
+                lines.take(6).forEach { inbox.addLine(it) }
+                if (lines.size > 6) inbox.addLine("…以及另外 ${lines.size - 6} 个任务")
+                builder.setStyle(inbox)
+            }
+            // 仅「完整通知」模式显示进度条；简化模式隐藏进度条
+            if (showSpeed && progress in 0..100) {
+                builder.setProgress(100, progress, false)
+            }
+            return builder.build()
+        }
+
+        /** 下载任务开始时调用（服务不存在则创建前台服务） */
+        fun start(context: Context, title: String, progress: Int = 0) {
+            synchronized(serviceLock) {
+                if (startForegroundCompat(context, title, progress, "", true, emptyList())) {
+                    serviceActive = true
+                }
+            }
+        }
+
+        /** 仅在服务已处于活跃态且保活计数 > 0 时直接通过 NotificationManager 刷新通知 */
         fun update(
             context: Context,
             title: String,
@@ -147,33 +163,56 @@ class DownloadService : Service() {
             showSpeed: Boolean,
             lines: List<String> = emptyList(),
         ) {
-            start(context, title, progress, speed, showSpeed, lines)
+            synchronized(serviceLock) {
+                if (!serviceActive || keepAliveUsers.get() <= 0) return
+                runCatching {
+                    val appCtx = context.applicationContext
+                    ensureChannel(appCtx)
+                    val nm = appCtx.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                    val notification = buildNotification(appCtx, title, progress, speed, showSpeed, lines)
+                    nm.notify(NOTIFICATION_ID, notification)
+                }.onFailure { e ->
+                    android.util.Log.w("YunGet-DL", "update notification failed: ${e.message}")
+                }
+            }
         }
 
-        private fun start(
+        private fun startForegroundCompat(
             context: Context,
             title: String,
             progress: Int,
             speed: String,
             showSpeed: Boolean,
             lines: List<String>,
-        ) {
-            val intent = Intent(context, DownloadService::class.java)
+        ): Boolean {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, DownloadService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_PROGRESS, progress)
                 .putExtra(EXTRA_SPEED, speed)
                 .putExtra(EXTRA_SHOW_SPEED, showSpeed)
                 .putStringArrayListExtra(EXTRA_LINES, ArrayList(lines))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+                true
+            }.onFailure { e ->
+                android.util.Log.w("YunGet-DL", "startForegroundService failed: ${e.message}", e)
+                DiagLog.w(appCtx, DiagLog.Category.DOWNLOAD, "拉起下载前台服务失败（${e.javaClass.simpleName}）：${e.message}")
+            }.getOrDefault(false)
         }
 
         /** 全部任务结束：停止前台服务（stopService 无后台启动限制，安全） */
         fun stop(context: Context) {
-            context.stopService(Intent(context, DownloadService::class.java))
+            val appCtx = context.applicationContext
+            runCatching { appCtx.stopService(Intent(appCtx, DownloadService::class.java)) }
+                .onFailure { android.util.Log.w("YunGet-DL", "stopService failed: ${it.message}") }
+            runCatching {
+                (appCtx.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
+            }
         }
 
         /** 引用计数（跨来源共享：内置下载器的任务 + Gopeed 内核包下载，见 KernelProvisioner） */
@@ -185,14 +224,30 @@ class DownloadService : Service() {
          * Gopeed 内核包下载用自己的 try/finally 配对）。
          */
         fun acquire(context: Context, title: String) {
-            if (keepAliveUsers.incrementAndGet() == 1) start(context, title)
+            runCatching {
+                synchronized(serviceLock) {
+                    if (keepAliveUsers.incrementAndGet() == 1) {
+                        serviceActive = startForegroundCompat(context, title, 0, "", true, emptyList())
+                    }
+                }
+            }.onFailure { e ->
+                android.util.Log.w("YunGet-DL", "acquire keep-alive failed: ${e.message}", e)
+                DiagLog.w(
+                    context.applicationContext,
+                    DiagLog.Category.DOWNLOAD,
+                    "申请下载保活失败（${e.javaClass.simpleName}）：${e.message}",
+                )
+            }
         }
 
         /** 释放保活：最后一个走的才关掉服务，避免把别人的保活一起关掉 */
         fun release(context: Context) {
-            if (keepAliveUsers.decrementAndGet() <= 0) {
-                keepAliveUsers.set(0)
-                stop(context)
+            synchronized(serviceLock) {
+                val next = keepAliveUsers.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
+                if (next == 0) {
+                    serviceActive = false
+                    stop(context)
+                }
             }
         }
     }

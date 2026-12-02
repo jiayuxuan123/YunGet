@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity type="win32" name="com.yunget.app" version="3.0.0.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="com.yunget.app" version="2.8.0.0" processorArchitecture="amd64"/>
   <description>YunGet</description>
   <dependency>
     <dependentAssembly>
@@ -16,6 +16,7 @@
     <asmv3:windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+      <ws2:longPathAware xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</ws2:longPathAware>
     </asmv3:windowsSettings>
   </asmv3:application>
 </assembly>

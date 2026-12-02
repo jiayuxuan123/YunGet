@@ -310,13 +310,27 @@ abstract class AppDatabase : RoomDatabase() {
          */
         private val MIGRATION_23_24 = object : Migration(23, 24) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE download_task ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN fallbackUrl TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN altSourcesJson TEXT NOT NULL DEFAULT '[]'")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN mergeAudioUrl TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN mergeAudioHeadersJson TEXT NOT NULL DEFAULT '{}'")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN motionUrl TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE download_task ADD COLUMN audioOnly INTEGER NOT NULL DEFAULT 0")
+                if (!db.hasColumn("download_task", "platform")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
+                }
+                if (!db.hasColumn("download_task", "fallbackUrl")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN fallbackUrl TEXT NOT NULL DEFAULT ''")
+                }
+                if (!db.hasColumn("download_task", "altSourcesJson")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN altSourcesJson TEXT NOT NULL DEFAULT '[]'")
+                }
+                if (!db.hasColumn("download_task", "mergeAudioUrl")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN mergeAudioUrl TEXT NOT NULL DEFAULT ''")
+                }
+                if (!db.hasColumn("download_task", "mergeAudioHeadersJson")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN mergeAudioHeadersJson TEXT NOT NULL DEFAULT '{}'")
+                }
+                if (!db.hasColumn("download_task", "motionUrl")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN motionUrl TEXT NOT NULL DEFAULT ''")
+                }
+                if (!db.hasColumn("download_task", "audioOnly")) {
+                    db.execSQL("ALTER TABLE download_task ADD COLUMN audioOnly INTEGER NOT NULL DEFAULT 0")
+                }
             }
         }
 

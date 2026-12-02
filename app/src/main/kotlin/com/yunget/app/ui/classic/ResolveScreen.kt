@@ -7,17 +7,22 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,17 +32,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import com.yunget.app.ui.components.HomeShortcutGrid
 import com.yunget.app.ui.components.YunGetLoading
 import com.yunget.app.ui.theme.effectsDefault
@@ -59,12 +71,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -122,6 +137,7 @@ fun ResolveScreen(
     bookmarkViewModel: BookmarkViewModel,
     /** 点快捷方式网格的「管理」：切到收藏页 */
     onOpenBookmarks: () -> Unit,
+    onOpenExternalWeb: (platform: String, url: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val state = viewModel.uiState
@@ -138,6 +154,7 @@ fun ResolveScreen(
     // 用 rememberSaveable：切换 Tab 后返回仍保留（避免「忽略后切页回来又弹」）
     var clipboardSuggestion by rememberSaveable { mutableStateOf<String?>(null) }
     var ignoredClipboard by rememberSaveable { mutableStateOf<String?>(null) }
+    var history by remember { mutableStateOf(ResolveHistoryStore.load(context)) }
 
     // 检测函数：读取剪贴板，满足条件则设置提示（三重触发：组合时 / ON_RESUME / 剪贴板变化）
     // 网盘分享链接、普通 http(s) 直链均提示（后者粘贴后直接走多线程下载）
@@ -153,27 +170,29 @@ fun ResolveScreen(
             clipboardSuggestion = text
         }
     }
+    val latestMaybeSuggest by rememberUpdatedState(maybeSuggestClipboard)
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     DisposableEffect(lifecycleOwner, clipboard) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
         // 剪贴板变化立即检测（前台最灵敏，复制即提示）
         val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-            maybeSuggestClipboard()
+            latestMaybeSuggest()
             // 部分 ROM 剪贴板内容写入有延迟，300ms 后重试一次
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                maybeSuggestClipboard()
-            }, 300)
+            handler.removeCallbacksAndMessages(null)
+            handler.postDelayed({ latestMaybeSuggest() }, 300)
         }
         clipboard.addPrimaryClipChangedListener(clipListener)
         // 打开应用 / 从后台切回时检测
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) maybeSuggestClipboard()
+            if (event == Lifecycle.Event.ON_RESUME) latestMaybeSuggest()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         // 冷启动兜底：组合完成立即检测一次（避免 ON_RESUME 早于 observer 注册导致漏检）
-        maybeSuggestClipboard()
+        latestMaybeSuggest()
         onDispose {
+            handler.removeCallbacksAndMessages(null)
             clipboard.removePrimaryClipChangedListener(clipListener)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
@@ -185,7 +204,7 @@ fun ResolveScreen(
         LaunchedEffect(Unit) {
             while (true) {
                 kotlinx.coroutines.delay(2000)
-                maybeSuggestClipboard()
+                latestMaybeSuggest()
             }
         }
     }
@@ -193,7 +212,7 @@ fun ResolveScreen(
     // 链接变化时自动匹配提取码（用户未手动输入时）
     LaunchedEffect(link) {
         if (!pwdEdited && pwd.isEmpty()) {
-            ShareLinkParser.parse(link)?.pwd?.let { pwd = it }
+            extractPwdFromText(link)?.let { pwd = it }
         }
     }
 
@@ -245,8 +264,28 @@ fun ResolveScreen(
                     onDownloadAll = { viewModel.downloadAllVideoMedia() },
                 )
 
+                is ResolveUiState.OpenWeb -> Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(s.title, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "该网盘使用应用内官方网页连接器。登录后可浏览文件，网页触发的下载会交给云取。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 20.dp),
+                    )
+                    Button(onClick = { onOpenExternalWeb(s.platform, s.url) }) {
+                        Text("打开应用内网页")
+                    }
+                }
+
                 else -> ResolveInputContent(
-                    onResolve = { input, password -> viewModel.startResolve(input, password) },
+                    onResolve = { input, password ->
+                        ResolveHistoryStore.record(context, input, password)
+                        history = ResolveHistoryStore.load(context)
+                        viewModel.startResolve(input, password)
+                    },
                     scrollBehavior = scrollBehavior,
                     state = s,
                     link = link,
@@ -267,7 +306,27 @@ fun ResolveScreen(
                             viewModel = bookmarkViewModel, onManage = onOpenBookmarks,
                             onOpen = { bookmark ->
                                 link = bookmark.link; pwd = bookmark.pwd; pwdEdited = true
+                                ResolveHistoryStore.record(context, bookmark.link, bookmark.pwd)
+                                history = ResolveHistoryStore.load(context)
                                 viewModel.startResolve(bookmark.link, bookmark.pwd)
+                            },
+                        )
+                    },
+                    historySection = {
+                        ResolveHistorySection(
+                            history = history,
+                            onSelect = { item ->
+                                link = item.link
+                                pwd = item.pwd
+                                pwdEdited = true
+                            },
+                            onClear = {
+                                ResolveHistoryStore.clear(context)
+                                history = emptyList()
+                            },
+                            onRemove = { item ->
+                                ResolveHistoryStore.remove(context, item.link)
+                                history = ResolveHistoryStore.load(context)
                             },
                         )
                     },
@@ -304,12 +363,15 @@ fun ResolveScreen(
                     platformName = parsed?.platform?.let { platformLabel(it) } ?: if (command != null) "139 网盘口令" else "下载",
                     isDirectLink = parsed == null && command == null,
                     onPaste = {
+                        val resolvedPwd = parsed?.pwd ?: command?.password
                         link = suggestion
-                        pwd = parsed?.pwd ?: command?.password.orEmpty()
+                        pwd = resolvedPwd.orEmpty()
                         pwdEdited = true
                         clipboardSuggestion = null
+                        ResolveHistoryStore.record(context, suggestion, pwd)
+                        history = ResolveHistoryStore.load(context)
                         // 网盘链接 → 解析；非网盘直链 → ViewModel 内部自动转为多线程下载
-                        viewModel.startResolve(suggestion, parsed?.pwd)
+                        viewModel.startResolve(suggestion, resolvedPwd)
                     },
                     onDismiss = {
                         ignoredClipboard = suggestion
@@ -367,17 +429,63 @@ internal fun ResolveInputContent(
     onClearLink: () -> Unit,
     onClearPwd: () -> Unit,
     shortcuts: @Composable () -> Unit = {},
+    historySection: @Composable () -> Unit = {},
 ) {
     val isLoading = state is ResolveUiState.Loading
     val context = LocalContext.current
-    val launchQrScanner = rememberQrScanLauncher { text ->
+    var showPassword by rememberSaveable { mutableStateOf(pwd.isNotBlank()) }
+    var multiLineCandidates by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(pwd) {
+        if (pwd.isNotBlank()) showPassword = true
+    }
+    val passwordRotation by animateFloatAsState(
+        targetValue = if (showPassword) 180f else 0f,
+        animationSpec = spatialFast(),
+        label = "classicResolvePasswordArrow",
+    )
+    fun applyExtractedText(text: String) {
         onLinkChange(text)
-        ShareLinkParser.parse(text)?.pwd?.let(onPwdChange)
+        val extracted = extractPwdFromText(text)
+        if (!extracted.isNullOrBlank()) {
+            onPwdChange(extracted)
+            showPassword = true
+        }
+    }
+    val autoResolvePref = remember(context) { com.yunget.app.data.prefs.SettingsRepository(context) }
+    val pasteLink = {
+        val raw = readClipboardSafely(context)?.trim().orEmpty()
+        if (raw.isBlank()) {
+            SnackbarController.show("剪贴板为空")
+        } else {
+            val candidates = extractMultiLineLinkCandidates(raw)
+            val target = if (candidates.size > 1) {
+                multiLineCandidates = candidates
+                SnackbarController.show("检测到 ${candidates.size} 条链接，已提取第 1 条，可在下方切换")
+                candidates.first()
+            } else {
+                multiLineCandidates = emptyList()
+                raw
+            }
+            applyExtractedText(target)
+            if (autoResolvePref.autoResolveOnPaste) {
+                val p = extractPwdFromText(target) ?: pwd
+                onResolve(target, p)
+            }
+        }
+    }
+    val launchQrScanner = rememberQrScanLauncher { text ->
+        multiLineCandidates = emptyList()
+        applyExtractedText(text)
         com.yunget.app.data.analytics.AnonymousAnalytics.track(
             "qr_scan_success",
             mapOf("kind" to if (ShareLinkParser.parse(text) != null) "share" else "other"),
         )
-        SnackbarController.show("已识别二维码内容，确认后即可解析")
+        if (autoResolvePref.autoResolveOnPaste) {
+            val p = extractPwdFromText(text) ?: pwd
+            onResolve(text, p)
+        } else {
+            SnackbarController.show("已识别二维码内容，确认后即可解析")
+        }
     }
 
     Column(
@@ -386,7 +494,7 @@ internal fun ResolveInputContent(
             .nestedScroll(scrollBehavior.nestedScrollConnection)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
             text = "粘贴分享链接，一键解析分享内容",
@@ -396,26 +504,20 @@ internal fun ResolveInputContent(
 
         OutlinedTextField(
             value = link,
-            onValueChange = onLinkChange,
+            onValueChange = {
+                if (it.isBlank()) multiLineCandidates = emptyList()
+                onLinkChange(it)
+            },
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("例如：https://pan.quark.cn/s/xxxx") },
             leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
             trailingIcon = {
                 if (link.isNotEmpty()) {
-                    IconButton(onClick = onClearLink) {
-                        Icon(Icons.Filled.Close, contentDescription = "清空链接")
-                    }
-                } else {
-                    // 空输入框时给「粘贴」：剪贴板提示卡片只在内容被识别为链接时才出现，
-                    // 识别不出（或已被忽略）时用户仍需要一个一键粘贴的入口。
                     IconButton(onClick = {
-                        readClipboardSafely(context)?.takeIf { it.isNotBlank() }?.let { text ->
-                            onLinkChange(text)
-                            // 粘贴的链接自带提取码时顺手填上（与提示卡片的行为一致）
-                            ShareLinkParser.parse(text)?.pwd?.let { onPwdChange(it) }
-                        }
+                        multiLineCandidates = emptyList()
+                        onClearLink()
                     }) {
-                        Icon(Icons.Outlined.ContentPaste, contentDescription = "粘贴")
+                        Icon(Icons.Filled.Close, contentDescription = "清空链接")
                     }
                 }
             },
@@ -424,30 +526,128 @@ internal fun ResolveInputContent(
             shape = MaterialTheme.shapes.large
         )
 
-        OutlinedTextField(
-            value = pwd,
-            onValueChange = onPwdChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("提取码（可选）") },
-            placeholder = { Text("自动识别或手动输入") },
-            trailingIcon = {
-                if (pwd.isNotEmpty()) {
-                    IconButton(onClick = onClearPwd) {
-                        Icon(Icons.Filled.Close, contentDescription = "清空提取码")
+        if (multiLineCandidates.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "检测到 ${multiLineCandidates.size} 条链接，点击切换：",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(
+                        onClick = { multiLineCandidates = emptyList() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("收起", style = MaterialTheme.typography.labelSmall)
                     }
                 }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large
-        )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    multiLineCandidates.forEachIndexed { idx, candidate ->
+                        FilterChip(
+                            selected = link == candidate,
+                            onClick = { applyExtractedText(candidate) },
+                            label = {
+                                Text(
+                                    text = "${idx + 1}. ${candidate.take(28)}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
 
-        TextButton(
-            onClick = launchQrScanner,
-            modifier = Modifier.heightIn(min = 48.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("扫码填入链接")
+            FilledTonalButton(
+                onClick = pasteLink,
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("粘贴", maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(
+                onClick = launchQrScanner,
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("扫码", maxLines = 1, softWrap = false)
+            }
+            val hasPwd = pwd.isNotBlank()
+            FilledTonalButton(
+                onClick = { showPassword = !showPassword },
+                modifier = Modifier.heightIn(min = 44.dp).widthIn(max = 112.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                colors = if (hasPwd) {
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                } else {
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            ) {
+                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (hasPwd) "码:$pwd" else "提取码",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (showPassword) "收起提取码" else "展开提取码",
+                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = passwordRotation },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showPassword,
+            enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
+            exit = fadeOut(effectsFast()) + shrinkVertically(spatialFast()),
+        ) {
+            OutlinedTextField(
+                value = pwd,
+                onValueChange = onPwdChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("提取码（可选）") },
+                placeholder = { Text("自动识别或手动输入") },
+                trailingIcon = {
+                    if (pwd.isNotEmpty()) {
+                        IconButton(onClick = onClearPwd) {
+                            Icon(Icons.Filled.Close, contentDescription = "清空提取码")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large
+            )
         }
 
         // 按钮文案随链接类型变化：网盘分享链接→「开始解析」；普通直链→「开始下载」
@@ -498,6 +698,7 @@ internal fun ResolveInputContent(
         // 放在输入区最后一个子项（错误卡片之后）—— 它是「快速入口」，
         // 不该挤在输入框与解析按钮之间打断主流程。
         shortcuts()
+        historySection()
     }
 }
 

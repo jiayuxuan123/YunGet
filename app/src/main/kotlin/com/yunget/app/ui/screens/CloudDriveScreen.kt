@@ -180,6 +180,11 @@ fun CloudDriveScreen(
 
 
 
+    // 进程重建或重新打开网盘页时确保加载根目录
+    LaunchedEffect(viewModel) {
+        viewModel.loadRoot()
+    }
+
     // 操作结果 Toast（放在本层：弹窗关闭后仍能正常弹出）
 
     LaunchedEffect(viewModel.cloudMessage) {
@@ -315,14 +320,18 @@ fun CloudDriveScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Medium
                                 )
+                                val allSelected = displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size
                                 Text(
-                                    text = if (viewModel.selected.size == displayFiles.size) "已全选" else "点击选择更多文件",
+                                    text = if (allSelected) "已全选" else "点击选择更多文件",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = { viewModel.toggleSelectAll(displayFiles) }) {
-                                Text(if (viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
+                            TextButton(
+                                onClick = { viewModel.toggleSelectAll(displayFiles) },
+                                enabled = displayFiles.isNotEmpty()
+                            ) {
+                                Text(if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
                             }
                         } else {
                             IconButton(onClick = onExit) {
@@ -434,7 +443,7 @@ fun CloudDriveScreen(
                 }
             }
 
-            itemsIndexed(displayFiles, key = { _, f -> f.fid }) { index, file ->
+            itemsIndexed(displayFiles, key = { idx, f -> "${idx}_${f.fid}" }) { index, file ->
                 ShareFileRow(
                     file = file,
                     shape = listGroupShape(index, displayFiles.size),
@@ -498,22 +507,34 @@ fun CloudDriveScreen(
                     exit = slideOutVertically(spatialFast()) { it } + fadeOut(effectsFast()),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
+                    val hasSelection = viewModel.selected.isNotEmpty()
+                    val primaryTint = if (hasSelection) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    }
+                    val errorTint = if (hasSelection) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    }
                     MultiSelectBar(
+                        busy = viewModel.isOperating || !hasSelection,
                         count = viewModel.selected.size,
                         actions = listOf(
-                            MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
+                            MultiSelectAction("下载", Icons.Outlined.Download, primaryTint) {
                                 // 批量下载：保持网盘页显示处理中弹窗，不自动切页
                                 viewModel.downloadSelected()
                             },
-                            MultiSelectAction("分享", Icons.Outlined.Share, MaterialTheme.colorScheme.primary) {
+                            MultiSelectAction("分享", Icons.Outlined.Share, primaryTint) {
                                 batchInitial = com.yunget.app.ui.screens.BatchStep.SHARE
                                 showBatchActions = true
                             },
-                            MultiSelectAction("移动", Icons.Outlined.DriveFileMove, MaterialTheme.colorScheme.primary) {
+                            MultiSelectAction("移动", Icons.Outlined.DriveFileMove, primaryTint) {
                                 batchInitial = com.yunget.app.ui.screens.BatchStep.MOVE
                                 showBatchActions = true
                             },
-                            MultiSelectAction("删除", Icons.Outlined.Delete, MaterialTheme.colorScheme.error) {
+                            MultiSelectAction("删除", Icons.Outlined.Delete, errorTint) {
                                 showDeleteConfirm = true
                             }
                         )
@@ -726,7 +747,9 @@ fun CloudDriveScreen(
 
             info = info,
 
-            onDismiss = { viewModel.dismissShareResult() }
+            onDismiss = { viewModel.dismissShareResult() },
+
+            platformName = "夸克网盘"
 
         )
 

@@ -18,6 +18,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -42,8 +45,18 @@ class UCAccountViewModel(
             initialValue = null
         )
 
-    suspend fun saveUCAccount(cookie: String): Boolean =
-        repository.saveUCAccount(cookie)
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
+    suspend fun saveUCAccount(cookie: String, addNew: Boolean = addAsNewAccount): Boolean {
+        val ok = repository.saveUCAccount(cookie, addNew = addNew)
+        if (ok) addAsNewAccount = false
+        return ok
+    }
 
     fun logout() {
         viewModelScope.launch { repository.logoutUC() }

@@ -119,7 +119,7 @@ class DownloadSaverTest {
         }
 
         assertNull("open failure must return null", saved)
-        assertTrue(observedFailure is IllegalStateException)
+        assertTrue(observedFailure is IOException)
         assertTrue("open failure must abort the created target", aborted)
         assertFalse(target.exists())
     }
@@ -169,6 +169,58 @@ class DownloadSaverTest {
 
         assertTrue(failure.message.orEmpty().contains("0"))
         DownloadSaver.ensureMediaStoreCommit(1)
+    }
+
+    @Test
+    fun `conflict policy handles rename skip and overwrite in destination directory`() {
+        val root = temp.newFolder("downloads")
+        val source = temp.newFile("new.bin").apply { writeText("new-content") }
+        val existing = File(root, "demo.txt").apply { writeText("old-content") }
+
+        // SKIP: 保留已有文件且不写入
+        val skipDest = DownloadSaver.legacyDestinationInDir(root, "demo.txt", "", FileConflictPolicy.SKIP)!!
+        assertTrue(skipDest.skipped)
+        val skipPath = DownloadSaver.saveToDestination(skipDest, source) { fail("skip should not fail") }
+        assertEquals(existing.absolutePath, skipPath)
+        assertEquals("old-content", existing.readText())
+
+        // RENAME: 自动另存新文件名，保留原文件
+        val renameDest = DownloadSaver.legacyDestinationInDir(root, "demo.txt", "", FileConflictPolicy.RENAME)!!
+        assertFalse(renameDest.skipped)
+        val renamePath = DownloadSaver.saveToDestination(renameDest, source) { fail("rename should not fail") }!!
+        assertTrue(renamePath != existing.absolutePath)
+        assertEquals("old-content", existing.readText())
+        assertEquals("new-content", File(renamePath).readText())
+
+        // OVERWRITE: 覆盖原文件
+        val overwriteDest = DownloadSaver.legacyDestinationInDir(root, "demo.txt", "", FileConflictPolicy.OVERWRITE)!!
+        assertFalse(overwriteDest.skipped)
+        val overwritePath = DownloadSaver.saveToDestination(overwriteDest, source) { fail("overwrite should not fail") }
+        assertEquals(existing.absolutePath, overwritePath)
+        assertEquals("new-content", existing.readText())
+    }
+
+    @Test
+    fun `category subdir applies only when relative directory is empty`() {
+        val root = temp.newFolder("categorized")
+        assertEquals("视频", DownloadSaver.resolveEffectiveSubDir("", "视频"))
+        assertEquals("合集", DownloadSaver.resolveEffectiveSubDir("合集", "视频"))
+        assertEquals("", DownloadSaver.resolveEffectiveSubDir("", ".."))
+
+        val source = temp.newFile("clip.mp4").apply { writeText("video") }
+        val subDir = DownloadSaver.resolveEffectiveSubDir("", DownloadCategoryRules.categoryFor("clip.mp4"))
+        val dest = DownloadSaver.legacyDestinationInDir(root, "clip.mp4", subDir, FileConflictPolicy.RENAME)!!
+        val saved = DownloadSaver.saveToDestination(dest, source) { fail("save failed: ${it.message}") }!!
+        assertEquals(File(root, "视频/clip.mp4").canonicalPath, File(saved).canonicalPath)
+    }
+
+    @Test
+    fun `conflict policy fromKey defaults safely to rename`() {
+        assertEquals(FileConflictPolicy.SKIP, FileConflictPolicy.fromKey("skip"))
+        assertEquals(FileConflictPolicy.OVERWRITE, FileConflictPolicy.fromKey("OVERWRITE"))
+        assertEquals(FileConflictPolicy.RENAME, FileConflictPolicy.fromKey("rename"))
+        assertEquals(FileConflictPolicy.RENAME, FileConflictPolicy.fromKey("unknown"))
+        assertEquals(FileConflictPolicy.RENAME, FileConflictPolicy.fromKey(null))
     }
 
     private fun trackingStream(file: File, onClose: () -> Unit): OutputStream {

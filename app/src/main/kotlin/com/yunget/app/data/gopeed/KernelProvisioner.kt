@@ -43,6 +43,7 @@ import com.yunget.app.data.update.UpdateChecker
 import com.yunget.app.util.LogRedactor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -201,7 +202,12 @@ object KernelProvisioner {
     /** 下载/导入阶段：界面唯一的状态源（切页/退后台都不影响，任务跑在 [scope] 上） */
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
+    private val stateLock = Any()
+    private val generationCounter = AtomicLong(0L)
+    @Volatile
+    private var activeGeneration: Long = 0L
     private var job: Job? = null
+    private var lastCancellingJob: Job? = null
     private val activeCalls = CopyOnWriteArrayList<Call>()
 
     /**
@@ -215,25 +221,19 @@ object KernelProvisioner {
     /** 通知栏节流时间戳（[NOTIFY_INTERVAL_MS]） */
     private var lastNotifyAt = 0L
 
-    /**
-     * 本任务是否已经申请过保活（[DownloadService.acquire] 成功与否都算，因为计数器已经加了）。
-     * `release` 必须与 `acquire` **严格配对**：一次都没申请过就去 release，会把计数打到负数，
-     * 那时 `decrementAndGet() <= 0` 成立 → 把用户正在跑的内置下载的保活一起关掉。
-     */
-    @Volatile
-    private var keepAliveAcquired = false
-
     // 进度采样（只有下载线程在写，reportProgress 用 @Synchronized 兜住并发）
     private var lastReportAt = 0L
     private var lastReportBytes = 0L
     private var lastSpeed = 0L
 
-    fun isRunning(): Boolean = job?.isActive == true
+    fun isRunning(): Boolean = synchronized(stateLock) { job?.isActive == true }
 
     /** 关掉「完成/失败」弹窗时调用：只在没有任务在跑时才允许回到空闲 */
     fun reset() {
-        if (isRunning()) return
-        _phase.value = Phase.Idle
+        synchronized(stateLock) {
+            if (job?.isActive == true) return
+            _phase.value = Phase.Idle
+        }
     }
 
     /**
@@ -295,112 +295,168 @@ object KernelProvisioner {
      * 重复调用（已有任务在跑）直接忽略 —— 界面那个弹窗是不可关闭的，正常也点不到第二次。
      */
     fun start(context: Context, release: KernelRelease, source: Source) {
-        if (isRunning()) return
         val appContext = context.applicationContext
-        keepAliveContext = appContext
-        job = scope.launch {
-            var cleanupDirFid: String? = null
-            var cleanupCookie = ""
-            var cleanupRepo: QuarkResolveRepository? = null
-            try {
-                _phase.value = Phase.Resolving
-                val plan = when (source) {
-                    Source.PAN -> {
-                        val panUrl = release.panUrl
-                            ?: throw IllegalStateException("这个版本的说明里没有网盘链接，请改用 GitHub 下载")
-                        resolveFromPan(appContext, panUrl, release.assetName).also {
-                            cleanupDirFid = it.cleanupDirFid
-                            cleanupCookie = it.cleanupCookie
-                            cleanupRepo = it.repo
-                        }
-                    }
-                    Source.GITHUB -> Plan(
-                        url = release.directUrl,
-                        size = release.assetSize,
-                        headers = emptyMap(),
-                        label = "GitHub 直链",
-                        digest = release.digest
-                    )
-                    Source.GITHUB_MIRROR -> Plan(
-                        url = mirrorUrl(appContext, release.directUrl),
-                        size = release.assetSize,
-                        headers = emptyMap(),
-                        label = "GitHub 镜像站",
-                        // 镜像站失效/超时时回退直连：与「网盘更新」的 APK 下载同一口径
-                        fallbackUrl = release.directUrl,
-                        digest = release.digest
-                    )
+        val gen: Long
+        val waitFor: Job?
+        val launched: Job
+        synchronized(stateLock) {
+            if (job?.isActive == true) return
+            waitFor = lastCancellingJob
+            gen = generationCounter.incrementAndGet()
+            activeGeneration = gen
+            keepAliveContext = appContext
+            launched = scope.launch(start = CoroutineStart.LAZY) {
+                if (waitFor != null) {
+                    runCatching { waitFor.join() }
                 }
-
-                val dir = GopeedEngine.kernelTempDir(appContext)
-                val chunkDir = File(dir, "chunks")
-                val target = File(dir, release.assetName)
-                val bytes = downloadToPrivate(appContext, plan, target, chunkDir)
-
-                _phase.value = Phase.Importing
-                notifyStage("正在导入 Gopeed 内核", 100)
-                // 导入前必须先停引擎：installFromAar 不允许在 RUNNING 时覆盖 .so（Go 侧还占着它）
-                val wasRunning = GopeedEngine.state.value == GopeedEngine.State.RUNNING
-                val downloadDir = GopeedEngine.resolveDownloadDir(appContext)
-                if (wasRunning) withContext(Dispatchers.IO) { GopeedEngine.stop() }
-                val soBytes = try {
-                    withContext(Dispatchers.IO) {
-                        GopeedEngine.installFromAar(appContext, Uri.fromFile(target))
+                if (activeGeneration != gen) {
+                    synchronized(stateLock) {
+                        if (job === coroutineContext[Job]) job = null
                     }
-                } finally {
-                    // 之前就在跑就把它拉回来，别因为更新内核把正在下载的任务晾着。
-                    // 新 .so 只有**全新进程**才 dlopen 得进来（已加载的库无法卸载），所以这次重启用的是
-                    // 进程里那份**旧**内核；「要不要重启应用」这条状态由
-                    // GopeedEngine.pendingRestartForNewKernel 单独承载 —— 不能借 lastError 传，
-                    // 因为 start() 开头会把 lastError 清掉（这里正好是 stop → 导入 → start 连着走）。
-                    if (wasRunning) {
-                        runCatching {
-                            withContext(Dispatchers.IO) { GopeedEngine.start(appContext, downloadDir) }
-                        }.onFailure { Log.w(TAG, "导入后重启引擎失败：${it.message}") }
+                    return@launch
+                }
+                runProvision(appContext, release, source, gen)
+            }
+            job = launched
+        }
+        launched.start()
+    }
+
+    private suspend fun runProvision(
+        appContext: Context,
+        release: KernelRelease,
+        source: Source,
+        gen: Long,
+    ) {
+        var cleanupDirFid: String? = null
+        var cleanupCookie = ""
+        var cleanupRepo: QuarkResolveRepository? = null
+        var acquiredInThisAttempt = false
+        try {
+            if (activeGeneration != gen) return
+            _phase.value = Phase.Resolving
+            val plan = when (source) {
+                Source.PAN -> {
+                    val panUrl = release.panUrl
+                        ?: throw IllegalStateException("这个版本的说明里没有网盘链接，请改用 GitHub 下载")
+                    resolveFromPan(appContext, panUrl, release.assetName).also {
+                        cleanupDirFid = it.cleanupDirFid
+                        cleanupCookie = it.cleanupCookie
+                        cleanupRepo = it.repo
                     }
                 }
-                // 导入成功：临时包与分片一起清掉（内核已经解到私有目录，这两样都没用了）
-                runCatching { chunkDir.deleteRecursively() }
-                runCatching { target.delete() }
-                _phase.value = Phase.Done(release.assetName, soBytes)
-                Log.d(TAG, "内核已导入：${release.assetName} ${bytes}B → libgojni.so ${soBytes}B")
-            } catch (e: CancellationException) {
-                Log.d(TAG, "内核下载被取消")
-                _phase.value = Phase.Idle
-                throw e
-            } catch (e: Throwable) {
-                Log.e(TAG, "内核下载失败：${e.message}", e)
-                _phase.value = Phase.Failed(e.message ?: e.toString())
+                Source.GITHUB -> Plan(
+                    url = release.directUrl,
+                    size = release.assetSize,
+                    headers = emptyMap(),
+                    label = "GitHub 直链",
+                    digest = release.digest
+                )
+                Source.GITHUB_MIRROR -> Plan(
+                    url = mirrorUrl(appContext, release.directUrl),
+                    size = release.assetSize,
+                    headers = emptyMap(),
+                    label = "GitHub 镜像站",
+                    // 镜像站失效/超时时回退直连：与「网盘更新」的 APK 下载同一口径
+                    fallbackUrl = release.directUrl,
+                    digest = release.digest
+                )
+            }
+
+            if (activeGeneration != gen) throw CancellationException("内核下载已取消")
+            val dir = GopeedEngine.kernelTempDir(appContext)
+            val chunkDir = File(dir, "chunks")
+            val target = File(dir, release.assetName)
+            runCatching { DownloadService.acquire(appContext, NOTIFY_TITLE) }
+            acquiredInThisAttempt = true
+            val bytes = downloadToPrivate(appContext, plan, target, chunkDir, gen)
+
+            if (activeGeneration != gen) throw CancellationException("内核下载已取消")
+            _phase.value = Phase.Importing
+            notifyStage(gen, "正在导入 Gopeed 内核", 100)
+            // 导入前必须先停引擎：installFromAar 不允许在 RUNNING 时覆盖 .so（Go 侧还占着它）
+            val wasRunning = GopeedEngine.state.value == GopeedEngine.State.RUNNING
+            val downloadDir = GopeedEngine.resolveDownloadDir(appContext)
+            if (wasRunning) withContext(Dispatchers.IO) { GopeedEngine.stop() }
+            val soBytes = try {
+                withContext(Dispatchers.IO) {
+                    GopeedEngine.installFromAar(appContext, Uri.fromFile(target))
+                }
             } finally {
-                // 转存出来的临时目录必须清掉（用户网盘里留垃圾比失败更糟）；
-                // 协程被取消后普通挂起调用会立刻抛异常，所以整段放进 NonCancellable
-                val dirFid = cleanupDirFid
-                val repo = cleanupRepo
-                if (dirFid != null && repo != null && cleanupCookie.isNotBlank()) {
-                    withContext(NonCancellable) {
-                        runCatching { repo.cleanupTempDir(dirFid, cleanupCookie) }
-                            .onFailure { Log.w(TAG, "清理转存临时目录失败：${it.message}") }
-                    }
+                // 之前就在跑就把它拉回来，别因为更新内核把正在下载的任务晾着。
+                if (wasRunning) {
+                    runCatching {
+                        withContext(Dispatchers.IO) { GopeedEngine.start(appContext, downloadDir) }
+                    }.onFailure { Log.w(TAG, "导入后重启引擎失败：${it.message}") }
                 }
-                // 收工（无论完成/失败/取消）：释放本任务的保活引用，别留一条不会自己消失的通知
-                // （引用计数归零才会真的关掉服务，见 DownloadService.acquire/release）
-                if (keepAliveAcquired) {
-                    keepAliveAcquired = false
-                    runCatching { DownloadService.release(appContext) }
+            }
+            // 导入成功：临时包与分片一起清掉（内核已经解到私有目录，这两样都没用了）
+            runCatching { chunkDir.deleteRecursively() }
+            runCatching { target.delete() }
+            if (activeGeneration == gen) {
+                _phase.value = Phase.Done(release.assetName, soBytes)
+            }
+            Log.d(TAG, "内核已导入：${release.assetName} ${bytes}B → libgojni.so ${soBytes}B")
+        } catch (e: CancellationException) {
+            Log.d(TAG, "内核下载被取消")
+            synchronized(stateLock) {
+                if (activeGeneration == gen) _phase.value = Phase.Idle
+            }
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "内核下载失败：${e.message}", e)
+            synchronized(stateLock) {
+                if (activeGeneration == gen) _phase.value = Phase.Failed(e.message ?: e.toString())
+            }
+        } finally {
+            // 转存出来的临时目录必须清掉（用户网盘里留垃圾比失败更糟）；
+            // 协程被取消后普通挂起调用会立刻抛异常，所以整段放进 NonCancellable
+            val dirFid = cleanupDirFid
+            val repo = cleanupRepo
+            if (dirFid != null && repo != null && cleanupCookie.isNotBlank()) {
+                withContext(NonCancellable) {
+                    runCatching { repo.cleanupTempDir(dirFid, cleanupCookie) }
+                        .onFailure { Log.w(TAG, "清理转存临时目录失败：${it.message}") }
                 }
-                keepAliveContext = null
+            }
+            // 收工（无论完成/失败/取消）：严格按本次获取状态释放保活，并按代次释放 keepAliveContext
+            if (acquiredInThisAttempt) {
+                runCatching { DownloadService.release(appContext) }
+            }
+            synchronized(stateLock) {
+                if (activeGeneration == gen) {
+                    keepAliveContext = null
+                    job = null
+                }
             }
         }
     }
 
     /** 取消下载（界面那个弹窗上的「取消」）。已下载的分片保留在私有目录，下次重下按断点续传接着走。 */
     fun cancel() {
-        val running = job ?: return
+        val running: Job?
+        synchronized(stateLock) {
+            running = job
+            job = null
+            activeGeneration = generationCounter.incrementAndGet()
+            if (running != null) {
+                lastCancellingJob = running
+            }
+            _phase.value = Phase.Idle
+        }
         activeCalls.forEach { runCatching { it.cancel() } }
         activeCalls.clear()
-        running.cancel()
-        job = null
-        _phase.value = Phase.Idle
+        running?.cancel()
+        if (running != null) {
+            scope.launch {
+                runCatching { running.join() }
+                synchronized(stateLock) {
+                    if (lastCancellingJob === running) {
+                        lastCancellingJob = null
+                    }
+                }
+            }
+        }
     }
 
     /** 镜像站前缀：与「检查更新」共用同一个设置（未配置则用内置默认） */
@@ -519,11 +575,10 @@ object KernelProvisioner {
         context: Context,
         plan: Plan,
         target: File,
-        chunkDir: File
+        chunkDir: File,
+        gen: Long,
     ): Long = coroutineScope {
         chunkDir.mkdirs()
-        runCatching { DownloadService.acquire(context, NOTIFY_TITLE) }
-        keepAliveAcquired = true
         lastNotifyAt = 0L
         val urls = buildList {
             if (plan.url.isNotBlank()) add(plan.url)
@@ -533,7 +588,7 @@ object KernelProvisioner {
         for ((index, url) in urls.withIndex()) {
             if (index > 0) Log.w(TAG, "主地址失败，回退备用地址：${LogRedactor.url(url)}")
             try {
-                val written = downloadFrom(context, url, plan, target, chunkDir)
+                val written = downloadFrom(context, url, plan, target, chunkDir, gen)
                 verifyDigest(target, plan.digest)
                 return@coroutineScope written
             } catch (e: CancellationException) {
@@ -660,7 +715,8 @@ object KernelProvisioner {
         url: String,
         plan: Plan,
         target: File,
-        chunkDir: File
+        chunkDir: File,
+        gen: Long,
     ): Long {
         val threads = if (plan.cleanupCookie.isNotBlank() || plan.repo != null) {
             PAN_CHUNKS.coerceAtMost(16)
@@ -675,10 +731,10 @@ object KernelProvisioner {
         if (total <= 0L) {
             Log.d(TAG, "拿不到大小，退回单流整文件：${LogRedactor.url(url)}")
             val counter = AtomicLong(0L)
-            _phase.value = Phase.Downloading(0L, -1L, 0L, 1)
+            if (activeGeneration == gen) _phase.value = Phase.Downloading(0L, -1L, 0L, 1)
             val ok = withContext(Dispatchers.IO) {
                 downloadWholeStream(url, target, plan.headers) { bytes ->
-                    reportProgress(counter, bytes, -1L, 1)
+                    reportProgress(gen, counter, bytes, -1L, 1)
                 }
             }
             if (!ok) throw IllegalStateException("下载失败（单流）")
@@ -703,13 +759,13 @@ object KernelProvisioner {
         parts.forEach { (part, start, end) ->
             counter.addAndGet(part.length().coerceIn(0L, end - start + 1))
         }
-        _phase.value = Phase.Downloading(counter.get(), total, 0L, parts.size)
+        if (activeGeneration == gen) _phase.value = Phase.Downloading(counter.get(), total, 0L, parts.size)
 
         val results = coroutineScope {
             parts.map { (part, start, end) ->
                 async(Dispatchers.IO) {
                     downloadPartRange(url, start, end, part, plan.headers) { bytes ->
-                        reportProgress(counter, bytes, total, parts.size)
+                        reportProgress(gen, counter, bytes, total, parts.size)
                     }
                 }
             }.awaitAll()
@@ -719,10 +775,10 @@ object KernelProvisioner {
             Log.w(TAG, "服务器忽略 Range，回退单流整文件")
             runCatching { chunkDir.listFiles()?.forEach { it.delete() } }
             val single = AtomicLong(0L)
-            _phase.value = Phase.Downloading(0L, total, 0L, 1)
+            if (activeGeneration == gen) _phase.value = Phase.Downloading(0L, total, 0L, 1)
             val ok = withContext(Dispatchers.IO) {
                 downloadWholeStream(url, target, plan.headers) { bytes ->
-                    reportProgress(single, bytes, total, 1)
+                    reportProgress(gen, single, bytes, total, 1)
                 }
             }
             if (!ok) throw IllegalStateException("下载失败（单流）")
@@ -732,8 +788,8 @@ object KernelProvisioner {
             throw IllegalStateException("分片下载失败（$url）")
         }
 
-        _phase.value = Phase.Merging(0)
-        notifyStage("正在合并 Gopeed 内核分片", 100)
+        if (activeGeneration == gen) _phase.value = Phase.Merging(0)
+        notifyStage(gen, "正在合并 Gopeed 内核分片", 100)
         val written = withContext(Dispatchers.IO) {
             var copied = 0L
             val buf = ByteArray(128 * 1024)
@@ -746,7 +802,7 @@ object KernelProvisioner {
                             out.write(buf, 0, n)
                             copied += n
                             val percent = ((copied * 100) / total).toInt().coerceIn(0, 100)
-                            _phase.value = Phase.Merging(percent)
+                            if (activeGeneration == gen) _phase.value = Phase.Merging(percent)
                         }
                     }
                     part.delete()
@@ -766,7 +822,8 @@ object KernelProvisioner {
      * 顺带用滑动窗口内的平均速度填 [Phase.Downloading.speedBps]。多分片并发调用，故加锁。
      */
     @Synchronized
-    private fun reportProgress(counter: AtomicLong, delta: Long, total: Long, chunks: Int) {
+    private fun reportProgress(gen: Long, counter: AtomicLong, delta: Long, total: Long, chunks: Int) {
+        if (activeGeneration != gen) return
         val done = counter.addAndGet(delta)
         val now = System.currentTimeMillis()
         if (lastReportAt == 0L) {
@@ -781,13 +838,17 @@ object KernelProvisioner {
         } else {
             return
         }
-        _phase.value = Phase.Downloading(done, total, lastSpeed, chunks)
-        notifyProgress(done, total)
+        if (activeGeneration == gen) {
+            _phase.value = Phase.Downloading(done, total, lastSpeed, chunks)
+            notifyProgress(gen, done, total)
+        }
     }
 
     /** 通知栏进度（进度弹窗的镜像，顺带把前台服务顶住）：[NOTIFY_INTERVAL_MS] 一次 */
-    private fun notifyProgress(done: Long, total: Long) {
-        val context = keepAliveContext ?: return
+    private fun notifyProgress(gen: Long, done: Long, total: Long) {
+        val context = synchronized(stateLock) {
+            if (activeGeneration == gen) keepAliveContext else null
+        } ?: return
         val now = System.currentTimeMillis()
         if (now - lastNotifyAt < NOTIFY_INTERVAL_MS) return
         lastNotifyAt = now
@@ -798,8 +859,10 @@ object KernelProvisioner {
     }
 
     /** 把通知切到某个阶段的文案（合并/导入这些没有百分比的阶段用） */
-    private fun notifyStage(title: String, percent: Int) {
-        val context = keepAliveContext ?: return
+    private fun notifyStage(gen: Long, title: String, percent: Int) {
+        val context = synchronized(stateLock) {
+            if (activeGeneration == gen) keepAliveContext else null
+        } ?: return
         lastNotifyAt = System.currentTimeMillis()
         runCatching { DownloadService.update(context, title, percent, "", false) }
     }

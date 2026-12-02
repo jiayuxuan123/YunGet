@@ -1,0 +1,305 @@
+package uiapp
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
+)
+
+func (a *App) checkUpdateLocked() {
+	a.checkUpdateInternalLocked(true)
+}
+
+func (a *App) checkUpdateInternalLocked(manual bool) {
+	if a.checkingUpdate {
+		return
+	}
+	cfg := a.store.Settings()
+	a.checkingUpdate = true
+	if manual {
+		a.updateStatus = "正在检查最新版本（优先官网镜像，自动回退 GitHub）…"
+	}
+	opts := updater.CheckOptions{
+		CurrentVersion:     version.Current,
+		IncludePrerelease:  cfg.AcceptPrereleaseUpdate,
+		ProxyURL:           cfg.ProxyURL,
+		GitHubMirrorPrefix: cfg.GitHubMirrorPrefix,
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+		defer cancel()
+		res := updater.Check(ctx, opts)
+		a.mu.Lock()
+		a.checkingUpdate = false
+		if res.Error != "" {
+			if manual {
+				a.updateStatus = "检查更新失败：" + res.Error
+			}
+			a.store.AddLog("WARN", "updater", "检查更新失败："+res.Error)
+		} else if res.HasUpdate && res.Latest != nil {
+			a.updateResult = &res
+			a.updateDownloadErr = ""
+			srcName := "官网镜像"
+			if res.Latest.Source == "github" {
+				srcName = "GitHub"
+			}
+			a.updateStatus = fmt.Sprintf("发现新版本 v%s（当前 v%s · 来源：%s）", res.Latest.Version, version.Current, srcName)
+			a.store.AddLog("INFO", "updater", a.updateStatus)
+			if manual {
+				a.showUpdateDialog = true
+			} else if res.Latest.Version != a.store.Settings().IgnoredUpdateVersion {
+				a.setToastLocked(fmt.Sprintf("发现云取新版本 v%s，可点击顶部横幅或设置页一键更新", res.Latest.Version))
+			}
+		} else {
+			a.updateResult = &res
+			if manual {
+				a.updateStatus = fmt.Sprintf("当前 v%s 已是最新版本", version.Current)
+				a.setToastLocked(a.updateStatus)
+			}
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) hasUnreadUpdateLocked(cfg store.Settings) bool {
+	if a.updateResult == nil || !a.updateResult.HasUpdate || a.updateResult.Latest == nil {
+		return false
+	}
+	return a.updateResult.Latest.Version != "" && a.updateResult.Latest.Version != cfg.IgnoredUpdateVersion
+}
+
+func (a *App) startInAppUpdateLocked() {
+	if a.updateDownloading || a.updateResult == nil || !a.updateResult.HasUpdate || a.updateResult.Latest == nil {
+		return
+	}
+	if a.updateResult.SelectedAsset == nil || len(a.updateResult.DownloadURLs) == 0 {
+		a.updateDownloadErr = "当前版本未匹配到 Windows 安装包，请点击「前往官网下载」。"
+		return
+	}
+	cfg := a.store.Settings()
+	ctx, cancel := context.WithCancel(context.Background())
+	a.updateCancel = cancel
+	a.updateDownloading = true
+	a.updateDownloadErr = ""
+	a.updateDownloadedPath = ""
+	a.updateProgress = updater.DownloadProgress{Stage: "正在连接下载镜像…"}
+
+	res := *a.updateResult
+	asset := *res.SelectedAsset
+	urls := append([]string(nil), res.DownloadURLs...)
+	ver := res.Latest.Version
+	mode := res.InstallMode
+	proxyURL := cfg.ProxyURL
+
+	go func() {
+		defer cancel()
+		var lastInvalidate time.Time
+		dstPath, err := updater.DownloadAndVerify(ctx, ver, asset, urls, proxyURL, func(p updater.DownloadProgress) {
+			a.mu.Lock()
+			a.updateProgress = p
+			a.mu.Unlock()
+			if time.Since(lastInvalidate) >= 120*time.Millisecond {
+				lastInvalidate = time.Now()
+				a.invalidate()
+			}
+		})
+		if err != nil {
+			a.mu.Lock()
+			a.updateDownloading = false
+			a.updateCancel = nil
+			if ctx.Err() != nil {
+				a.updateDownloadErr = "已取消下载更新"
+			} else {
+				a.updateDownloadErr = "更新下载/校验失败：" + err.Error()
+			}
+			a.store.AddLog("ERROR", "updater", a.updateDownloadErr)
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+
+		a.mu.Lock()
+		a.updateDownloadedPath = dstPath
+		a.updateProgress = updater.DownloadProgress{
+			Downloaded: asset.Size,
+			Total:      asset.Size,
+			Stage:      "校验通过，正在启动安装/自更新程序…",
+		}
+		a.mu.Unlock()
+		a.invalidate()
+
+		if err := updater.ApplyUpdate(mode, dstPath); err != nil {
+			a.mu.Lock()
+			a.updateDownloading = false
+			a.updateCancel = nil
+			a.updateDownloadErr = "启动更新失败：" + err.Error()
+			a.store.AddLog("ERROR", "updater", a.updateDownloadErr)
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+
+		a.mu.Lock()
+		a.quitting = true
+		a.updateDownloading = false
+		a.updateCancel = nil
+		a.showUpdateDialog = false
+		a.setToastLocked("更新程序已启动，正在退出当前版本完成升级…")
+		a.mu.Unlock()
+		a.invalidate()
+
+		time.Sleep(350 * time.Millisecond)
+		mygo.App.Quit()
+	}()
+}
+
+func (a *App) cancelInAppUpdateLocked() {
+	if a.updateCancel != nil {
+		a.updateCancel()
+		a.updateCancel = nil
+	}
+	a.updateDownloading = false
+}
+
+func (a *App) renderUpdateBanner(c *ui.Context, p Palette, cfg store.Settings) {
+	if !a.hasUnreadUpdateLocked(cfg) || a.showUpdateDialog {
+		return
+	}
+	rel := a.updateResult.Latest
+	ui.Row(c.Key("upd-banner")).FillWidth().Padding(8, 16).Gap(10).Background(p.PrimaryContainer).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Textf(c, "发现云取新版本 v%s（当前 v%s），支持应用内高速下载与 SHA-256 校验一键更新", rel.Version, version.Current).FontSize(12).Bold().TextColor(p.OnPrimaryContainer).Grow(1)
+		if PrimaryBtn(c.Key("upd-ban-open"), p, "查看并更新").Padding(5, 12).Clicked() {
+			a.showUpdateDialog = true
+		}
+		if OutlinedBtn(c.Key("upd-ban-ign"), p, "忽略此版本").Padding(5, 10).Clicked() {
+			_ = a.store.UpdateSettings(func(s *store.Settings) { s.IgnoredUpdateVersion = rel.Version })
+		}
+	})
+}
+
+func (a *App) renderUpdateModal(c *ui.Context, p Palette, cfg store.Settings) bool {
+	if !a.showUpdateDialog || a.updateResult == nil || a.updateResult.Latest == nil {
+		return false
+	}
+	rel := a.updateResult.Latest
+	onClose := func() {
+		if a.updateDownloading {
+			a.setToastLocked("正在下载更新，请先点击「取消下载」再关闭")
+			return
+		}
+		a.showUpdateDialog = false
+	}
+	a.renderModalShell(c, p, "app-update", 620, fmt.Sprintf("发现新版本 v%s", rel.Version), onClose, func() {
+		modeText := "便携版（自动解压覆盖并重启）"
+		if a.updateResult.InstallMode == "installer" {
+			modeText = "安装版（拉起安装器无损覆盖升级）"
+		}
+		srcText := "Cloudflare 官网镜像"
+		if rel.Source == "github" {
+			srcText = "GitHub Releases"
+		}
+		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+			DesktopPillColors(c, "当前 v"+version.Current+" → v"+rel.Version, p.PrimaryContainer, p.OnPrimaryContainer)
+			DesktopPill(c, p, modeText)
+			DesktopPill(c, p, "源："+srcText)
+			if rel.Prerelease {
+				DesktopPillColors(c, "测试版", p.ErrorContainer, p.OnErrorContainer)
+			}
+		})
+
+		if a.updateResult.SelectedAsset != nil {
+			as := a.updateResult.SelectedAsset
+			info := fmt.Sprintf("匹配安装包：%s（%s）", as.Name, FormatBytes(as.Size))
+			if as.SHA256 != "" {
+				shortSHA := as.SHA256
+				if len(shortSHA) > 16 {
+					shortSHA = shortSHA[:16] + "…"
+				}
+				info += " · SHA-256: " + shortSHA
+			}
+			ui.Text(c, info).FontSize(12).TextColor(p.OnSurfaceVariant)
+		}
+
+		if strings.TrimSpace(rel.Summary) != "" {
+			ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+				ui.Text(c, "更新说明").FontSize(13).Bold().TextColor(p.OnSurface)
+				ui.Text(c, rel.Summary).FontSize(12).TextColor(p.OnSurfaceVariant)
+			})
+		}
+
+		if a.updateDownloading {
+			pr := a.updateProgress
+			pct := float32(0)
+			if pr.Total > 0 && pr.Downloaded > 0 {
+				pct = float32(pr.Downloaded) / float32(pr.Total)
+				if pct > 1 {
+					pct = 1
+				}
+			}
+			ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.Primary).Children(func() {
+				stage := pr.Stage
+				if stage == "" {
+					stage = "正在下载更新包…"
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, stage).FontSize(13).Bold().TextColor(p.Primary).Grow(1)
+					if pr.SpeedBps > 0 {
+						ui.Text(c, FormatSpeed(uint64(pr.SpeedBps))).FontSize(12).TextColor(p.OnSurfaceVariant)
+					}
+				})
+				ui.Box(c).FillWidth().Height(8).Radius(4).Background(p.SurfaceContainerHighest).Clip().Children(func() {
+					fillW := pct * 540
+					if fillW < 6 && pct > 0 {
+						fillW = 6
+					}
+					ui.Box(c).Width(fillW).Height(8).Radius(4).Background(p.Primary)
+				})
+				if pr.Total > 0 {
+					ui.Textf(c, "已下载 %s / %s (%.1f%%)", FormatBytes(pr.Downloaded), FormatBytes(pr.Total), pct*100).FontSize(11).TextColor(p.OnSurfaceVariant)
+				} else if pr.Downloaded > 0 {
+					ui.Textf(c, "已下载 %s", FormatBytes(pr.Downloaded)).FontSize(11).TextColor(p.OnSurfaceVariant)
+				}
+			})
+		}
+
+		if a.updateDownloadErr != "" {
+			ui.Text(c, a.updateDownloadErr).FontSize(12).TextColor(p.Error)
+		}
+
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Wrap().Children(func() {
+			if a.updateDownloading {
+				if OutlinedBtn(c.Key("upd-cancel"), p, "取消下载").Clicked() {
+					a.cancelInAppUpdateLocked()
+				}
+			} else {
+				if OutlinedBtn(c.Key("upd-ignore"), p, "忽略此版本").Clicked() {
+					_ = a.store.UpdateSettings(func(s *store.Settings) { s.IgnoredUpdateVersion = rel.Version })
+					a.showUpdateDialog = false
+				}
+				if OutlinedBtn(c.Key("upd-web"), p, "前往官网下载").Clicked() {
+					_ = platform.OpenURL("https://yunget.yunl.us.ci/download/")
+				}
+				if OutlinedBtn(c.Key("upd-later"), p, "稍后再说").Clicked() {
+					a.showUpdateDialog = false
+				}
+				if runtime.GOOS == "windows" && a.updateResult.SelectedAsset != nil {
+					if PrimaryBtn(c.Key("upd-now"), p, "立即下载并一键更新").Clicked() {
+						a.startInAppUpdateLocked()
+					}
+				}
+			}
+		})
+	})
+	return true
+}

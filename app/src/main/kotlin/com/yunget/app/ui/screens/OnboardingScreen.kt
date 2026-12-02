@@ -268,26 +268,18 @@ private fun WelcomePage(context: Context) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // 应用图标：外层是同色渐变底 + 图标，形成"浮在 blob 上"的观感
-        Box(
-            modifier = Modifier
-                .size(112.dp)
-                .background(
-                    brush = Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.tertiary
-                        )
-                    ),
-                    shape = RoundedCornerShape(30.dp)
-                ),
-            contentAlignment = Alignment.Center
+        // 应用图标：柔和圆角容器 + 裁切自适应，保证透明通道图标对比清晰、无黑边
+        Surface(
+            modifier = Modifier.size(112.dp),
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 2.dp,
         ) {
             Image(
                 painter = painterResource(R.drawable.yunget_mark_approved),
                 contentDescription = "云取图标",
                 modifier = Modifier
-                    .size(112.dp)
+                    .fillMaxSize()
                     .clip(RoundedCornerShape(30.dp)),
                 contentScale = ContentScale.Crop
             )

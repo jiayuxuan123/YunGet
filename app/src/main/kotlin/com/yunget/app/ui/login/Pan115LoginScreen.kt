@@ -53,11 +53,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -86,10 +88,17 @@ import androidx.compose.material3.TopAppBar
 fun Pan115LoginScreen(
     viewModel: Pan115AccountViewModel,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    addNew: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(addNew) { viewModel.changeLoginMode(addNew) }
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(Unit) {
+        if (existingCount == 0) existingCount = allAccounts.size
+    }
     var isSaving by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -202,6 +211,7 @@ fun Pan115LoginScreen(
                         onClick = {
                             scope.launch {
                                 isSaving = true
+                                CookieManager.getInstance().flush()
                                 // 读取 WebView CookieManager 中的登录 Cookie 作为登录凭证
                                 val cookie = Pan115Constants.extractCookies {
                                     CookieManager.getInstance().getCookie(it)
@@ -238,17 +248,29 @@ fun Pan115LoginScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize()
-            )
-            if (isLoading) {
-                YunGetLoading(modifier = Modifier.fillMaxWidth())
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isLoading) {
+                    YunGetLoading(modifier = Modifier.align(Alignment.Center).size(40.dp))
+                }
+            }
+            if (existingCount > 0) {
+                SaveAsNewAccountBar(
+                    addAsNew = viewModel.addAsNewAccount,
+                    onCheckedChange = { viewModel.changeLoginMode(it) },
+                )
             }
         }
     }

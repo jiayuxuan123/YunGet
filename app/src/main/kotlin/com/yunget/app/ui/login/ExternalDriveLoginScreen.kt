@@ -307,17 +307,30 @@ fun ExternalDriveLoginScreen(
             "tianyi" -> """(function(){try{var bid='';var iframe=document.getElementById('udb_login');if(iframe&&iframe.src){var m=iframe.src.match(/[?&]browserId=([^&]+)/i);if(m)bid=decodeURIComponent(m[1]);}if(!bid&&window.__yungetTianyiBrowserId)bid=window.__yungetTianyiBrowserId;return bid?JSON.stringify({browserId:bid}):'';}catch(e){return '';}})()"""
             else -> "''"
         }
-        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            webView.post {
-                webView.evaluateJavascript(js) { raw ->
-                    val decoded = runCatching {
-                        if (raw.isNullOrBlank() || raw == "null") ""
-                        else JSONObject("{\"v\":$raw}").optString("v")
-                    }.getOrDefault("")
-                    if (cont.isActive) cont.resumeWith(Result.success(decoded))
-                }
+        return kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                val posted = runCatching {
+                    webView.post {
+                        if (webViewRef !== webView) {
+                            if (cont.isActive) cont.resumeWith(Result.success(""))
+                            return@post
+                        }
+                        runCatching {
+                            webView.evaluateJavascript(js) { raw ->
+                                val decoded = runCatching {
+                                    if (raw.isNullOrBlank() || raw == "null") ""
+                                    else JSONObject("{\"v\":$raw}").optString("v")
+                                }.getOrDefault("")
+                                if (cont.isActive) cont.resumeWith(Result.success(decoded))
+                            }
+                        }.onFailure {
+                            if (cont.isActive) cont.resumeWith(Result.success(""))
+                        }
+                    }
+                }.getOrDefault(false)
+                if (!posted && cont.isActive) cont.resumeWith(Result.success(""))
             }
-        }
+        } ?: ""
     }
 
     fun collectDomainCookies(url: String, extras: List<String>): String {
@@ -758,7 +771,9 @@ fun ExternalDriveLoginScreen(
                                                 code = response.statusCode,
                                                 summary = "platform=$platform main=${request.isForMainFrame}",
                                             )
-                                            if (request.isForMainFrame) pageError = "网页返回 HTTP ${response.statusCode}，可以重试或改用浏览器。"
+                                            if (request.isForMainFrame && response.statusCode != 401 && response.statusCode != 403) {
+                                                pageError = "网页返回 HTTP ${response.statusCode}，可以重试或改用浏览器。"
+                                            }
                                         }
 
                                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -770,7 +785,11 @@ fun ExternalDriveLoginScreen(
                                     setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                                         val cookie = CookieManager.getInstance().getCookie(url).orEmpty()
                                         val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                                            .ifBlank { URLDecoder.decode(url.substringAfterLast('/'), "UTF-8") }
+                                            .ifBlank {
+                                                runCatching {
+                                                    URLDecoder.decode(url.substringAfterLast('/'), "UTF-8")
+                                                }.getOrDefault("")
+                                            }
                                         scope.launch {
                                             runCatching {
                                                 downloadManager.enqueue(

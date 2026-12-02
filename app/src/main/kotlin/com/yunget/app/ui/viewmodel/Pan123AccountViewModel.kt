@@ -35,18 +35,26 @@ class Pan123AccountViewModel(
     var isLoggingIn by mutableStateOf(false)
         private set
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     fun consumeLoginError() {
         loginError = null
     }
 
     /** 账号密码登录；成功返回 true */
-    fun login(account: String, password: String) {
+    fun login(account: String, password: String, addNew: Boolean = addAsNewAccount) {
         viewModelScope.launch {
             loginError = null
             isLoggingIn = true
             try {
-                val ok = repository.login(account, password)
-                if (!ok) loginError = "登录失败，请检查账号密码"
+                val ok = repository.login(account, password, addNew = addNew)
+                if (ok) addAsNewAccount = false
+                else loginError = "登录失败，请检查账号密码"
             } catch (e: Exception) {
                 loginError = e.message ?: "登录失败，请检查账号密码"
             } finally {
@@ -63,7 +71,11 @@ class Pan123AccountViewModel(
      *
      * @return 校验并落库成功返回 true
      */
-    suspend fun saveToken(token: String): Boolean = repository.saveToken(token)
+    suspend fun saveToken(token: String, addNew: Boolean = addAsNewAccount): Boolean {
+        val ok = repository.saveToken(token, addNew = addNew)
+        if (ok) addAsNewAccount = false
+        return ok
+    }
 
     fun logout() {
         viewModelScope.launch { repository.logout() }

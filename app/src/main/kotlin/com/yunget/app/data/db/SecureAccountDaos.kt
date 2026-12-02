@@ -48,14 +48,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: QuarkAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptQuark(cipher, account))
         }
-        override suspend fun getAccount(): QuarkAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): QuarkAccountEntity? =
             raw.getAccount()?.let { decryptQuark(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<QuarkAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptQuark(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): QuarkAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): QuarkAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptQuark(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -75,14 +74,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: UCAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptUc(cipher, account))
         }
-        override suspend fun getAccount(): UCAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): UCAccountEntity? =
             raw.getAccount()?.let { decryptUc(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<UCAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptUc(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): UCAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): UCAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptUc(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -102,14 +100,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: BaiduAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptBaidu(cipher, account))
         }
-        override suspend fun getAccount(): BaiduAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): BaiduAccountEntity? =
             raw.getAccount()?.let { decryptBaidu(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<BaiduAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptBaidu(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): BaiduAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): BaiduAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptBaidu(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -129,14 +126,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: C139AccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptC139(cipher, account))
         }
-        override suspend fun getAccount(): C139AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): C139AccountEntity? =
             raw.getAccount()?.let { decryptC139(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<C139AccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptC139(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): C139AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): C139AccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptC139(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -156,14 +152,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: Pan123AccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptPan123(cipher, account))
         }
-        override suspend fun getAccount(): Pan123AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): Pan123AccountEntity? =
             raw.getAccount()?.let { decryptPan123(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<Pan123AccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptPan123(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): Pan123AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): Pan123AccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptPan123(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -183,20 +178,19 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: XunleiAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptXunlei(cipher, account))
         }
-        override suspend fun getAccount(): XunleiAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): XunleiAccountEntity? =
             raw.getAccount()?.let { decryptXunlei(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<XunleiAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptXunlei(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): XunleiAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): XunleiAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptXunlei(raw, cipher, it) }
         }
         override suspend fun replaceTokens(
             id: String, previousAccess: String, previousRefresh: String, access: String, refresh: String, now: Long,
         ): Int = withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(id) }) {
                 val stored = raw.getById(id) ?: return@decryptGuarded 0
                 if (cipher.decrypt(stored.accessToken, "xunlei.accessToken") != previousAccess ||
                     cipher.decrypt(stored.refreshToken, "xunlei.refreshToken") != previousRefresh
@@ -224,14 +218,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: Pan115AccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptPan115(cipher, account))
         }
-        override suspend fun getAccount(): Pan115AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): Pan115AccountEntity? =
             raw.getAccount()?.let { decryptPan115(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<Pan115AccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptPan115(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): Pan115AccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): Pan115AccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptPan115(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -251,14 +244,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: GuangYaAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptGuangYa(cipher, account))
         }
-        override suspend fun getAccount(): GuangYaAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): GuangYaAccountEntity? =
             raw.getAccount()?.let { decryptGuangYa(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<GuangYaAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptGuangYa(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): GuangYaAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): GuangYaAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptGuangYa(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -278,14 +270,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: ILanzouAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptILanzou(cipher, account))
         }
-        override suspend fun getAccount(): ILanzouAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): ILanzouAccountEntity? =
             raw.getAccount()?.let { decryptILanzou(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<ILanzouAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptILanzou(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): ILanzouAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): ILanzouAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptILanzou(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -305,14 +296,13 @@ internal object SecureAccountDaos {
         override suspend fun upsert(account: LanzouAccountEntity) = withContext(Dispatchers.IO) {
             raw.upsert(encryptLanzou(cipher, account))
         }
-        override suspend fun getAccount(): LanzouAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getAccount(): LanzouAccountEntity? =
             raw.getAccount()?.let { decryptLanzou(raw, cipher, it) }
-        }
         override suspend fun clear() = raw.clear()
         override fun observeAll(): Flow<List<LanzouAccountEntity>> = raw.observeAll().map { list ->
             list.mapNotNull { decryptLanzou(raw, cipher, it) }
         }.catch { emit(emptyList()) }
-        override suspend fun getById(id: String): LanzouAccountEntity? = decryptGuarded(raw::clear) {
+        override suspend fun getById(id: String): LanzouAccountEntity? = decryptGuarded({ raw.deleteById(id) }) {
             raw.getById(id)?.let { decryptLanzou(raw, cipher, it) }
         }
         override suspend fun count(): Int = raw.count()
@@ -327,7 +317,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptQuark(raw: QuarkAccountDao, cipher: CredentialCipher, stored: QuarkAccountEntity): QuarkAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(cookie = cipher.decrypt(stored.cookie, "quark.cookie"))
                 if (!cipher.isEncrypted(stored.cookie)) raw.upsert(encryptQuark(cipher, plain))
                 plain
@@ -336,7 +326,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptUc(raw: UCAccountDao, cipher: CredentialCipher, stored: UCAccountEntity): UCAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(cookie = cipher.decrypt(stored.cookie, "uc.cookie"))
                 if (!cipher.isEncrypted(stored.cookie)) raw.upsert(encryptUc(cipher, plain))
                 plain
@@ -345,7 +335,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptBaidu(raw: BaiduAccountDao, cipher: CredentialCipher, stored: BaiduAccountEntity): BaiduAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(cookie = cipher.decrypt(stored.cookie, "baidu.cookie"))
                 if (!cipher.isEncrypted(stored.cookie)) raw.upsert(encryptBaidu(cipher, plain))
                 plain
@@ -354,7 +344,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptC139(raw: C139AccountDao, cipher: CredentialCipher, stored: C139AccountEntity): C139AccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(
                     cookie = cipher.decrypt(stored.cookie, "c139.cookie"),
                     authorization = cipher.decrypt(stored.authorization, "c139.authorization")
@@ -368,7 +358,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptPan123(raw: Pan123AccountDao, cipher: CredentialCipher, stored: Pan123AccountEntity): Pan123AccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(accessToken = cipher.decrypt(stored.accessToken, "pan123.accessToken"))
                 if (!cipher.isEncrypted(stored.accessToken)) raw.upsert(encryptPan123(cipher, plain))
                 plain
@@ -377,7 +367,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptXunlei(raw: XunleiAccountDao, cipher: CredentialCipher, stored: XunleiAccountEntity): XunleiAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(
                     accessToken = cipher.decrypt(stored.accessToken, "xunlei.accessToken"),
                     refreshToken = cipher.decrypt(stored.refreshToken, "xunlei.refreshToken"),
@@ -393,7 +383,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptPan115(raw: Pan115AccountDao, cipher: CredentialCipher, stored: Pan115AccountEntity): Pan115AccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(cookie = cipher.decrypt(stored.cookie, "pan115.cookie"))
                 if (!cipher.isEncrypted(stored.cookie)) raw.upsert(encryptPan115(cipher, plain))
                 plain
@@ -402,7 +392,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptGuangYa(raw: GuangYaAccountDao, cipher: CredentialCipher, stored: GuangYaAccountEntity): GuangYaAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(
                     accessToken = cipher.decrypt(stored.accessToken, "guangya.accessToken"),
                     refreshToken = cipher.decrypt(stored.refreshToken, "guangya.refreshToken"),
@@ -418,7 +408,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptILanzou(raw: ILanzouAccountDao, cipher: CredentialCipher, stored: ILanzouAccountEntity): ILanzouAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(
                     appToken = cipher.decrypt(stored.appToken, "ilanzou.appToken"),
                     // 密码也必须加密：它用于 appToken 失效后自动重新登录，泄露等同于账号泄露
@@ -433,7 +423,7 @@ internal object SecureAccountDaos {
 
     private suspend fun decryptLanzou(raw: LanzouAccountDao, cipher: CredentialCipher, stored: LanzouAccountEntity): LanzouAccountEntity? =
         withContext(Dispatchers.IO) {
-            decryptGuarded(raw::clear) {
+            decryptGuarded({ raw.deleteById(stored.id) }) {
                 val plain = stored.copy(cookie = cipher.decrypt(stored.cookie, "lanzou.cookie"))
                 if (!cipher.isEncrypted(stored.cookie)) raw.upsert(encryptLanzou(cipher, plain))
                 plain

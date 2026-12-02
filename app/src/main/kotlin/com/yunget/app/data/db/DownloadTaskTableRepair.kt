@@ -50,8 +50,37 @@ internal object DownloadTaskTableRepair {
         db.execSQL(copy)
         fun count(table: String) = db.query("SELECT count(*) FROM `$table`").use { it.moveToFirst(); it.getLong(0) }
         check(count("download_task") == count("download_task_repaired")) { "Task migration count mismatch; original data was retained" }
-        db.execSQL("UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name='download_task'), 0)) WHERE name='download_task_repaired'")
+        preserveSequence(db)
         db.execSQL("DROP TABLE `download_task`")
         db.execSQL("ALTER TABLE `download_task_repaired` RENAME TO `download_task`")
+    }
+
+    private fun preserveSequence(db: SupportSQLiteDatabase) {
+        val hasSequence = db.query(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+        ).use { it.moveToFirst() }
+        if (!hasSequence) return
+
+        val oldSeq = db.query(
+            "SELECT seq FROM sqlite_sequence WHERE name='download_task'"
+        ).use { if (it.moveToFirst()) it.getLong(0) else null } ?: return
+
+        val repairedSeq = db.query(
+            "SELECT seq FROM sqlite_sequence WHERE name='download_task_repaired'"
+        ).use { if (it.moveToFirst()) it.getLong(0) else null }
+
+        if (repairedSeq != null) {
+            if (oldSeq > repairedSeq) {
+                db.execSQL(
+                    "UPDATE sqlite_sequence SET seq = ? WHERE name='download_task_repaired'",
+                    arrayOf<Any>(oldSeq),
+                )
+            }
+        } else {
+            db.execSQL(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES ('download_task_repaired', ?)",
+                arrayOf<Any>(oldSeq),
+            )
+        }
     }
 }

@@ -2,6 +2,8 @@ package com.yunget.app.data.prefs
 
 import android.content.Context
 import com.yunget.app.data.download.EngineDefaults
+import com.yunget.app.data.security.AndroidKeystoreCredentialCipher
+import com.yunget.app.data.security.CredentialStore
 
 /**
  * 应用设置（SharedPreferences 持久化）。
@@ -608,6 +610,13 @@ class SettingsRepository(context: Context) {
 
         /** 默认主题种子色：Material Blue（与内置默认方案一致） */
         const val DEFAULT_SEED_COLOR = 0xFF415F91L
+
+        const val CONFLICT_RENAME = "rename"
+        const val CONFLICT_SKIP = "skip"
+        const val CONFLICT_OVERWRITE = "overwrite"
+
+        private const val SFTP_PASSWORD_KEY = "sftp_password"
+        private const val SFTP_PASSWORD_PURPOSE = "sftp_password"
     }
     var contrastLevel: Int
         get() = prefs.getInt("contrast_level", 0)
@@ -646,10 +655,68 @@ class SettingsRepository(context: Context) {
         get() = prefs.getString("sftp_username", "") ?: ""
         set(value) { prefs.edit().putString("sftp_username", value.trim()).apply() }
 
-    /** 原生引擎 SFTP 默认密码。 */
+    /** 下载完成后按文件扩展名自动分目录保存（默认关闭，保持老用户习惯）。 */
+    var autoCategorizeDownloads: Boolean
+        get() = prefs.getBoolean("auto_categorize_downloads", false)
+        set(value) {
+            prefs.edit().putBoolean("auto_categorize_downloads", value).apply()
+        }
+
+    /** 同名文件冲突策略：`"rename"`（默认重命名）、`"skip"`（跳过保留）、`"overwrite"`（直接覆盖）。 */
+    var fileConflictPolicy: String
+        get() = prefs.getString("file_conflict_policy", CONFLICT_RENAME)?.takeIf {
+            it == CONFLICT_RENAME || it == CONFLICT_SKIP || it == CONFLICT_OVERWRITE
+        } ?: CONFLICT_RENAME
+        set(value) {
+            val safe = value.takeIf {
+                it == CONFLICT_RENAME || it == CONFLICT_SKIP || it == CONFLICT_OVERWRITE
+            } ?: CONFLICT_RENAME
+            prefs.edit().putString("file_conflict_policy", safe).apply()
+        }
+
+    /** 粘贴分享链接后自动触发解析（默认关闭）。 */
+    var autoResolveOnPaste: Boolean
+        get() = prefs.getBoolean("auto_resolve_on_paste", false)
+        set(value) {
+            prefs.edit().putBoolean("auto_resolve_on_paste", value).apply()
+        }
+
+    /** 原生引擎 SFTP 默认密码（使用 CredentialCipher 加密落盘，平滑兼容旧明文读入）。 */
     var sftpPassword: String
-        get() = prefs.getString("sftp_password", "") ?: ""
-        set(value) { prefs.edit().putString("sftp_password", value).apply() }
+        get() {
+            val raw = prefs.getString(SFTP_PASSWORD_KEY, "").orEmpty()
+            if (raw.isEmpty()) return ""
+            val cipher = AndroidKeystoreCredentialCipher.shared
+            if (!cipher.isEncrypted(raw)) {
+                runCatching {
+                    val encrypted = cipher.encrypt(raw, SFTP_PASSWORD_PURPOSE)
+                    prefs.edit().putString(SFTP_PASSWORD_KEY, encrypted).apply()
+                }
+                return raw
+            }
+            return try {
+                cipher.decrypt(raw, SFTP_PASSWORD_PURPOSE)
+            } catch (error: Throwable) {
+                if (CredentialStore.isKeyLost(error)) {
+                    prefs.edit().remove(SFTP_PASSWORD_KEY).apply()
+                }
+                ""
+            }
+        }
+        set(value) {
+            if (value.isEmpty()) {
+                prefs.edit().remove(SFTP_PASSWORD_KEY).apply()
+                return
+            }
+            try {
+                val encrypted = AndroidKeystoreCredentialCipher.shared.encrypt(value, SFTP_PASSWORD_PURPOSE)
+                prefs.edit().putString(SFTP_PASSWORD_KEY, encrypted).apply()
+            } catch (error: Throwable) {
+                if (CredentialStore.isKeyLost(error)) {
+                    prefs.edit().remove(SFTP_PASSWORD_KEY).apply()
+                }
+            }
+        }
 
     /** 原生引擎 SFTP known_hosts 路径（主机密钥校验）。 */
     var sftpKnownHosts: String

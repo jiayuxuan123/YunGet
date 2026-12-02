@@ -198,7 +198,7 @@ func appChoiceGroupCore(c *ui.Context, s M3Scheme, keyPrefix string, labels []st
 	if n == 0 {
 		return
 	}
-	track := ui.Row(c.Key(keyPrefix+"-track")).FillWidth().Padding(4).Gap(4).Radius(14).Background(s.SurfaceContainerHigh)
+	track := ui.Row(c.Key(keyPrefix + "-track")).FillWidth().Padding(4).Gap(4).Radius(14).Background(s.SurfaceContainerHigh)
 	pos := liveProgress
 	if !useLive {
 		pos = track.AnimateTo("ch-"+keyPrefix, float32(selected), ui.Snappy)
@@ -478,7 +478,7 @@ func (a *App) renderMobileMainAppBar(c *ui.Context, s M3Scheme, tab int) {
 func (a *App) renderMobileSubTopBar(c *ui.Context, p Palette, title string, onBack func(), right func()) {
 	bg := p.Background
 	ui.Row(c).FillWidth().Height(56).Padding(0, 12, 0, 6).Gap(6).AlignItems(ui.Center).Background(bg).Children(func() {
-		backBtn := mobile.Ink(ui.ButtonBase(c.Key("msub-back-"+title)).Width(44).Height(44).Radius(22).Clip().Center()).Children(func() {
+		backBtn := mobile.Ink(ui.ButtonBase(c.Key("msub-back-" + title)).Width(44).Height(44).Radius(22).Clip().Center()).Children(func() {
 			ui.Icon(c, MatArrowBack).Size(22, 22).TextColor(p.OnSurface)
 		})
 		if backBtn.Clicked() {
@@ -681,6 +681,9 @@ func (a *App) renderMobileShell(c *ui.Context, p Palette, cfg store.Settings, da
 		}).Fill()
 
 		a.renderMobileGlobalSheets(c, s, cfg)
+		if !a.renderUpdateModal(c, p, cfg) {
+			a.renderShutdownModal(c, p)
+		}
 		a.renderMobileToast(c, s)
 	})
 }

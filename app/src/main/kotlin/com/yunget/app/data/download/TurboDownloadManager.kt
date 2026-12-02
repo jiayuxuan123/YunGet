@@ -2,10 +2,19 @@ package com.yunget.app.data.download
 
 import android.content.Context
 import android.util.Log
+import com.yunget.app.data.db.AppDatabase
 import com.yunget.app.data.db.DownloadTaskDao
 import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.gopeed.GopeedEngine
+import com.yunget.app.data.network.GuangYaApi
+import com.yunget.app.data.network.Pan115Api
+import com.yunget.app.data.network.QuarkApi
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.data.repository.GuangYaAccountRepository
+import com.yunget.app.data.repository.GuangYaResolveRepository
+import com.yunget.app.data.repository.Pan115ResolveRepository
+import com.yunget.app.data.repository.QuarkAccountRepository
+import com.yunget.app.data.repository.QuarkResolveRepository
 import dev.turbodl.core.DownloadRequest
 import dev.turbodl.core.DnsMode
 import dev.turbodl.core.ProxyMode
@@ -24,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -352,6 +362,9 @@ class TurboDownloadManager(
      * 触发一次全表 Flow 重发 → 主线程重组整个下载列表。
      */
     private val engineLastEngineStatus = ConcurrentHashMap<Long, String>()
+
+    /** roomId → 恢复引擎任务过渡截止时间戳（防止继续刚发起时旧 `"pause"` 轮询误撤保活） */
+    private val engineResumingUntil = ConcurrentHashMap<Long, Long>()
 
     /** 引擎任务同步间隔（毫秒）：调用是本进程内分发、不走网络，可以问得勤一点 */
     private val engineSyncIntervalMs = 700L
@@ -916,6 +929,7 @@ class TurboDownloadManager(
 
     override fun shutdown() {
         if (!shutdownFlag.compareAndSet(false, true)) return
+        runCatching { networkReconnectMonitor.stop() }
         runCatching { scope.cancel() }
         runCatching { bootstrap.shutdown() }
         runCatching { nativePreview.close() }
@@ -924,6 +938,7 @@ class TurboDownloadManager(
         // （Gopeed 内核包下载 KernelProvisioner 也在用同一条前台服务），直接停会把别人的保活一起关掉。
         // getAndSet(0) 的旧值 > 0 说明本管理器确实持有一份（acquire 只在 0→1 时真正拉起服务）。
         if (activeTaskCount.getAndSet(0) > 0) runCatching { DownloadService.release(context) }
+        activeNotifyRows.clear()
         turboIds.clear()
         turboIdToRoomId.clear()
         taskHeaders.clear()
@@ -943,6 +958,14 @@ class TurboDownloadManager(
         saveJobs.clear()
         refreshJobs.clear()
         stoppingJobs.clear()
+        metadataAtMs.clear()
+        lastNotifyTsByTask.clear()
+        lastDbWriteTs.clear()
+        lastDbWriteBytes.clear()
+        lastSeenBytes.clear()
+        engineKeepAliveIds.clear()
+        engineResumingUntil.clear()
+        controlLocks.clear()
         Log.i(TAG, "manager shutdown 完成（引擎与连接池已释放）")
     }
 
@@ -996,6 +1019,7 @@ class TurboDownloadManager(
                 safeName.substringBeforeLast('.') + ".mp4"
             else -> safeName
         }
+        val cleanupId = extractCleanupId(submission)
         val id = dao.insert(
             DownloadTaskEntity(
                 url = url,
@@ -1007,6 +1031,7 @@ class TurboDownloadManager(
                 mergeAudioHeadersJson = org.json.JSONObject(mergeAudioHeaders as Map<*, *>).toString(),
                 motionUrl = motionUrl,
                 audioOnly = audioOnly,
+                cleanupId = cleanupId,
                 sourceAccountId = submission.sourceAccountId,
                 refreshReferenceJson = submission.refreshReferenceJson,
                 transferPolicyJson = submission.transferPolicyJson.ifBlank { "{}" }.let { stored ->
@@ -1021,7 +1046,7 @@ class TurboDownloadManager(
                         if (fallbackUrl.isNotBlank()) add(DownloadSource(fallbackUrl, headers))
                         addAll(altSources)
                     }.takeIf { it.isNotEmpty() }?.let(DownloadPostProcessor::encodeSources)
-                    NativePreviewRouting.pin(
+                    val pinned = NativePreviewRouting.pin(
                         policy = policy,
                         useNative = useNative,
                         mediaKind = nativeMediaKind
@@ -1029,6 +1054,7 @@ class TurboDownloadManager(
                             ?: NativePreviewRouting.METALINK_FILE.takeIf { nativeMetalink },
                         altSourcesJson = pinnedAlt,
                     )
+                    TaskTransferPolicies.withExpectedSha256(pinned, submission.expectedSha256)
                 },
 
                 requestHeadersJson = headersJson,
@@ -1053,8 +1079,10 @@ class TurboDownloadManager(
 
     /** 开始/恢复下载（断点续传）。 */
     override fun start(id: Long, headers: Map<String, String>) {
+        val serialAtStart = pauseSerials[id] ?: 0L
         scope.launch {
             val task = dao.get(id) ?: return@launch
+            if ((pauseSerials[id] ?: 0L) != serialAtStart) return@launch
             val now = System.currentTimeMillis()
             val until = rateLimitUntil[id]
             val sourceKey = RateLimitCooldown.sourceKey(task.platform, task.url)
@@ -1077,15 +1105,32 @@ class TurboDownloadManager(
             if (until != null) rateLimitUntil.remove(id, until)
             if (sourceKey != null && sourceUntil != null) sourceRateLimitUntil.remove(sourceKey, sourceUntil)
             sourceRefreshAttempts.remove(id)
-            startTransfer(id, headers)
+            startTransfer(id, headers, requiredPauseSerial = serialAtStart)
         }
     }
 
-    private fun startTransfer(id: Long, headers: Map<String, String>, requiredPauseSerial: Long? = null) {
+    private fun startTransfer(
+        id: Long,
+        headers: Map<String, String>,
+        requiredPauseSerial: Long? = null,
+        handoffKeepAliveHeld: Boolean = false,
+    ) {
+        val handoffPending = java.util.concurrent.atomic.AtomicBoolean(handoffKeepAliveHeld)
+        fun releaseHandoff() {
+            if (handoffPending.compareAndSet(true, false)) onTaskFinished()
+        }
+        val expectedPauseSerial = requiredPauseSerial ?: (pauseSerials[id] ?: 0L)
+        if (isShutdown || (pauseSerials[id] ?: 0L) != expectedPauseSerial) {
+            releaseHandoff()
+            return
+        }
         val effectiveHeaders = headers.ifEmpty { taskHeaders[id] ?: emptyMap() }
         Log.d(TAG, "start: id=$id headers=${effectiveHeaders.keys}")
         // 已在运行：忽略重复启动
-        if (turboIds.containsKey(id) || startJobs[id]?.isActive == true) return
+        if (turboIds.containsKey(id) || startJobs[id]?.isActive == true) {
+            releaseHandoff()
+            return
+        }
         refreshConfigIfChanged()
         val startJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
           var admitted: PipelinePermits.Lease? = null
@@ -1094,23 +1139,24 @@ class TurboDownloadManager(
           try {
             stoppingJobs[id]?.join()
            controlLocks.getOrPut(id) { Mutex() }.withLock {
-            if (requiredPauseSerial != null && (pauseSerials[id] ?: 0L) != requiredPauseSerial) return@launch
-            if (turboIds.containsKey(id)) return@launch
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if ((pauseSerials[id] ?: 0L) != expectedPauseSerial) return@withLock
+            if (turboIds.containsKey(id)) return@withLock
             saveJobs[id]?.let { old -> old.cancel(); old.join() }
-            var task = dao.get(id) ?: return@launch
+            var task = dao.get(id) ?: return@withLock
             // 引擎任务分流：DB 里的 engineTaskId 非空说明这条任务由 Gopeed 引擎执行。
             // ★ 绝不能落到下面的 TurboDL 路径 —— 同一个 URL 会被两套引擎重复下载。
             // 走 DB 而不是内存索引：进程重启后索引是空的，而库里的记录还在。
             if (task.engineTaskId.isNotBlank()) {
                 taskNames[id] = task.fileName
                 resumeEngineTask(id, task.engineTaskId)
-                return@launch
+                return@withLock
             }
             pipelineLeases.remove(id)?.release()
             admitted = pipelinePermits.acquire()
             pipelineLeases[id] = requireNotNull(admitted)
             dao.advanceGeneration(id)
-            task = dao.get(id) ?: return@launch
+            task = dao.get(id) ?: return@withLock
             generation = task.attemptGeneration
              dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
             taskNames[id] = task.fileName
@@ -1130,7 +1176,7 @@ class TurboDownloadManager(
                 dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
                 onTurboCompleted(id, cached, task.totalSize,
                     alreadyProcessed = task.pipelineStage != "PROCESSING")
-                return@launch
+                return@withLock
             }
             // 下载前剩余空间预检：提前拦截明显放不下的大文件，避免下到 99% 落盘才报错。
             val spaceError = StoragePreflight.checkDirectory(
@@ -1141,7 +1187,7 @@ class TurboDownloadManager(
             if (spaceError != null) {
                 dao.failGeneration(id, task.attemptGeneration, spaceError)
                 DiagLog.e(context, DiagLog.Category.DOWNLOAD, "空间预检未通过：id=$id $spaceError")
-                return@launch
+                return@withLock
             }
             networkReconnectMonitor.clearTask(id)
             dao.updatePipelineStage(id, "NETWORK", "", 0)
@@ -1152,11 +1198,14 @@ class TurboDownloadManager(
             val isNativeHttp = tags[NativePreviewRouting.TAG] == NativePreviewRouting.NATIVE &&
                 tags[NativePreviewRouting.MEDIA_TAG] == null &&
                 NativePreviewRouting.supportsDirectLink(task.url, task.fileName)
+            val expectedSha256 = TaskTransferPolicies.expectedSha256(task.transferPolicyJson)
+                ?.takeIf { tags[NativePreviewRouting.MEDIA_TAG] == null }
             val request = DownloadRequest(
                 url = task.url,
                 destination = out,
                 headers = restoredHeaders,
                 knownSize = knownSize,
+                expectedSha256 = expectedSha256,
                 connectionsOverride = RateLimitCooldown.connectionLimit(
                     platform = task.platform,
                     url = task.url,
@@ -1179,6 +1228,8 @@ class TurboDownloadManager(
                     DownloadPostProcessor.mirrors(task, restoredHeaders)
                 },
             )
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if ((pauseSerials[id] ?: 0L) != expectedPauseSerial) return@withLock
             dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
             submittedRequests[id] = request
             val policy = TaskTransferPolicies.decode(task.transferPolicyJson)
@@ -1206,6 +1257,7 @@ class TurboDownloadManager(
                 sdkFinished(id, generation)
                 admitted?.let { lease -> pipelineLeases.remove(id, lease); lease.release() }
             }
+            releaseHandoff()
             startJobs.remove(id, kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job])
           }
         }
@@ -1226,10 +1278,10 @@ class TurboDownloadManager(
         pauseSerials.merge(id, 1L, Long::plus)
         networkReconnectMonitor.clearTask(id)
         submittedRequests.remove(id)
-        startJobs.remove(id)?.cancel()
+        val oldStartJob = startJobs.remove(id)?.also { it.cancel() }
         refreshJobs.remove(id)?.cancel()
-        val oldSaveJob = saveJobs.remove(id)
-        oldSaveJob?.cancel()
+        val oldSaveJob = saveJobs.remove(id)?.also { it.cancel() }
+        val prevStoppingJob = stoppingJobs.remove(id)
         val pausedGeneration = sdkGenerations[id]
         val turboId = turboIds.remove(id)
         if (turboId != null) turboIdToRoomId.remove(turboId)
@@ -1240,20 +1292,33 @@ class TurboDownloadManager(
         val pauseAt = turboId?.let { client.progress.value[it]?.downloadedBytes }
             ?: lastSeenBytes[id] ?: lastDbWriteBytes[id]
         val stoppingJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            prevStoppingJob?.join()
+            oldStartJob?.join()
             oldSaveJob?.join()
-            if (turboId != null) { client.pause(turboId); client.awaitSettled(turboId) }
-            if (pauseAt != null) {
-                // 总大小不能写成 0：那会让列表上的「/ 221.1 MB」变成「/ 0 B」。
-                // 内存里没有就回读一次库里的原值。
-                val total = taskSizes[id]?.takeIf { it > 0 } ?: dao.get(id)?.totalSize ?: 0L
-                if (dao.get(id)?.status != DownloadTaskEntity.STATUS_COMPLETED) {
-                    dao.updateProgress(id, DownloadTaskEntity.STATUS_PAUSED, pauseAt, total)
+            controlLocks.getOrPut(id) { Mutex() }.withLock {
+                val lateTurboId = turboIds.remove(id)?.also { turboIdToRoomId.remove(it) }
+                val activeTurboId = turboId ?: lateTurboId
+                if (activeTurboId != null) {
+                    client.pause(activeTurboId)
+                    client.awaitSettled(activeTurboId)
                 }
-            } else {
-                dao.pauseActiveTask(id)
+                val finalPauseAt = pauseAt
+                    ?: activeTurboId?.let { client.progress.value[it]?.downloadedBytes }
+                    ?: lastSeenBytes[id]
+                    ?: lastDbWriteBytes[id]
+                if (finalPauseAt != null) {
+                    // 总大小不能写成 0：那会让列表上的「/ 221.1 MB」变成「/ 0 B」。
+                    // 内存里没有就回读一次库里的原值。
+                    val current = dao.get(id)
+                    val total = taskSizes[id]?.takeIf { it > 0 } ?: current?.totalSize ?: 0L
+                    if (current != null && current.status != DownloadTaskEntity.STATUS_COMPLETED) {
+                        dao.pauseWithProgressAndAdvance(id, finalPauseAt, total)
+                    }
+                } else {
+                    dao.pauseTaskAndAdvance(id)
+                }
+                sdkFinished(id, pausedGeneration ?: sdkGenerations[id])
             }
-            dao.pauseActiveTask(id)
-            sdkFinished(id, pausedGeneration)
         }
         stoppingJobs[id] = stoppingJob
         stoppingJob.invokeOnCompletion { stoppingJobs.remove(id, stoppingJob) }
@@ -1266,37 +1331,63 @@ class TurboDownloadManager(
         // 引擎任务分流（只做「额外」的事）：通知引擎把任务删掉；本地清理（DB 记录、已下载文件、
         // 清理回调）继续走下面的原逻辑 —— 语义与内置路径完全一致。
         val engineId = taskEngineIds.remove(id)
+        engineResumingUntil.remove(id)
         if (engineId != null) {
             releaseEngineTaskMemory(id)
             // 保活按集合精确配对：可能从未计入（进程重启后才发现的历史任务），那时不扣。
             if (engineKeepAliveIds.remove(id)) onTaskFinished()
-            scope.launch {
-                runCatching { withContext(Dispatchers.IO) { GopeedEngine.deleteTask(engineId) } }
-                    .onFailure { Log.e(TAG, "引擎任务删除失败：id=$id ${it.message}", it) }
-            }
         }
         pauseSerials.merge(id, 1L, Long::plus)
-        refreshJobs.remove(id)?.cancel()
-        startJobs.remove(id)?.cancel()
-        saveJobs.remove(id)?.cancel()
+        networkReconnectMonitor.clearTask(id)
+        submittedRequests.remove(id)
+        val refreshJob = refreshJobs.remove(id)?.also { it.cancel() }
+        val startJob = startJobs.remove(id)?.also { it.cancel() }
+        val saveJob = saveJobs.remove(id)?.also { it.cancel() }
+        val stoppingJob = stoppingJobs.remove(id)?.also { it.cancel() }
         val removedGeneration = sdkGenerations[id]
         val turboId = turboIds.remove(id)
         if (turboId != null) turboIdToRoomId.remove(turboId)
         _stats.update { it - id }
         taskHeaders.remove(id)
         taskSizes.remove(id)
+        taskNames.remove(id)
         rateLimitUntil.remove(id)
         rateLimitFailures.remove(id)
+        metadataAtMs.remove(id)
         lastSeenBytes.remove(id)
+        lastNotifyTsByTask.remove(id)
         lastDbWriteTs.remove(id)
         lastDbWriteBytes.remove(id)
+        activeNotifyRows.remove(id)
         val cleanup = taskCallbacks.remove(id)
         scope.launch {
-            if (turboId != null) {
-                client.cancel(turboId, deleteOutput = true)
-                client.awaitSettled(turboId)
+            if (engineId == null) {
+                refreshJob?.cancelAndJoin()
+                startJob?.cancelAndJoin()
+                saveJob?.cancelAndJoin()
+                stoppingJob?.cancelAndJoin()
+                controlLocks.getOrPut(id) { Mutex() }.withLock {
+                    refreshJobs.remove(id)?.cancelAndJoin()
+                    startJobs.remove(id)?.cancelAndJoin()
+                    saveJobs.remove(id)?.cancelAndJoin()
+                    stoppingJobs.remove(id)?.cancelAndJoin()
+                    val lateTurboId = turboIds.remove(id)?.also { turboIdToRoomId.remove(it) }
+                    val activeTurboId = turboId ?: lateTurboId
+                    if (activeTurboId != null) {
+                        client.cancel(activeTurboId, deleteOutput = true)
+                        client.awaitSettled(activeTurboId)
+                    }
+                    sdkFinished(id, sdkGenerations[id] ?: removedGeneration)
+                    pipelineLeases.remove(id)?.release()
+                }
             }
             val task = dao.get(id)
+            val targetEngineId = engineId ?: task?.engineTaskId?.takeIf { it.isNotBlank() }
+            if (targetEngineId != null) {
+                if (engineId == null && engineKeepAliveIds.remove(id)) onTaskFinished()
+                runCatching { withContext(Dispatchers.IO) { GopeedEngine.deleteTask(targetEngineId) } }
+                    .onFailure { Log.e(TAG, "引擎任务删除失败：id=$id ${it.message}", it) }
+            }
             val output = turboOutputs.remove(id) ?: File(turboCacheDir(), "task_${id}.part")
             withContext(Dispatchers.IO) {
                 if (output.isDirectory) output.deleteRecursively() else output.delete()
@@ -1313,10 +1404,11 @@ class TurboDownloadManager(
                 }
             }
             dao.delete(id)
-            cleanup?.let { runCatching { it() } }
-            // 引擎任务的保活已在上面的分流里按集合精确配对过，这里不能再扣（否则会多扣一次，
-            // 把其它仍在下载的任务的前台服务一起关掉）
-            if (engineId == null) onTaskFinished()
+            if (cleanup != null) {
+                runCatching { cleanup() }
+            } else if (task != null && task.cleanupId.isNotBlank() && task.status != DownloadTaskEntity.STATUS_COMPLETED) {
+                runCatching { cleanupStoredCloudDir(task) }
+            }
         }
     }
 
@@ -1416,7 +1508,16 @@ class TurboDownloadManager(
         engineSyncJob = scope.launch {
             while (isActive) {
                 val pending = runCatching { dao.listSyncableEngineTasks() }.getOrDefault(emptyList())
-                if (pending.isEmpty()) return@launch
+                pending.forEach { task ->
+                    taskEngineIds[task.id] = task.engineTaskId
+                    taskNames[task.id] = task.fileName
+                }
+                val activeTasks = pending.filter {
+                    it.status == DownloadTaskEntity.STATUS_PENDING ||
+                        it.status == DownloadTaskEntity.STATUS_DOWNLOADING
+                }
+                // App 重启或仅剩暂停任务时不再自动拉起 Gopeed 内核，避免无意义加载 .so 与常驻轮询
+                if (activeTasks.isEmpty()) return@launch
                 if (GopeedEngine.state.value != GopeedEngine.State.RUNNING && GopeedEngine.isInstalled(context)) {
                     runCatching {
                         engineLock.withLock {
@@ -1426,25 +1527,35 @@ class TurboDownloadManager(
                         }
                     }.onFailure { Log.e(TAG, "引擎同步时启动引擎失败：${it.message}", it) }
                 }
-                for (task in pending) {
-                    // 索引每轮补一次：进程重启后的历史引擎任务靠它进入 pause/remove 的分流判据
-                    taskEngineIds[task.id] = task.engineTaskId
-                    taskNames[task.id] = task.fileName
+                for (task in activeTasks) {
                     val status = runCatching {
                         withContext(Dispatchers.IO) { GopeedEngine.taskStatus(task.engineTaskId) }
                     }.getOrNull() ?: continue
                     when (status.status) {
-                        "done" -> completeEngineTask(task, status.total)
+                        "done" -> {
+                            engineResumingUntil.remove(task.id)
+                            completeEngineTask(task, status.total)
+                        }
                         "error" -> {
-                            Log.e(TAG, "引擎任务失败：roomId=${task.id} engineId=${task.engineTaskId}")
+                            engineResumingUntil.remove(task.id)
+                            val engineError = status.error.takeIf { it.isNotBlank() }
+                                ?: runCatching { withContext(Dispatchers.IO) { GopeedEngine.taskError(task.engineTaskId) } }.getOrNull()
+                                ?: "Gopeed 引擎下载失败"
+                            Log.e(TAG, "引擎任务失败：roomId=${task.id} engineId=${task.engineTaskId} err=$engineError")
+                            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "引擎任务失败：id=${task.id} $engineError")
                             dao.updateStatus(task.id, DownloadTaskEntity.STATUS_FAILED)
-                            dao.updateError(task.id, "Gopeed 引擎下载失败")
+                            dao.updateError(task.id, engineError)
                             _stats.update { it - task.id }
                             taskEngineIds.remove(task.id)
                             releaseEngineTaskMemory(task.id)
                             if (engineKeepAliveIds.remove(task.id)) onTaskFinished()
                         }
                         "pause" -> {
+                            val resumingUntil = engineResumingUntil[task.id]
+                            if (resumingUntil != null && System.currentTimeMillis() < resumingUntil) {
+                                continue
+                            }
+                            engineResumingUntil.remove(task.id)
                             // 引擎侧自己变暂停（进程重启后未续传等）：保活到此为止，用户点继续时会重新拉起。
                             // ★ 状态没变就不写库：暂停中的任务每轮都会读回 "pause"，不加这道闸就是
                             //   每 700ms 一次全表 Flow 重发 → 下载列表整表重组。
@@ -1455,6 +1566,7 @@ class TurboDownloadManager(
                             if (engineKeepAliveIds.remove(task.id)) onTaskFinished()
                         }
                         "wait" -> {
+                            engineResumingUntil.remove(task.id)
                             // 超出「最大同时下载任务数」，被引擎排进 waitTasks 等空位
                             // （上限见 GopeedEngine.applyRuntimeConfig）→ 本地记成「等待中」。
                             // ★ 不能落到下面的 else：那会显示成 0% 的「下载中」，看着像卡死；
@@ -1465,6 +1577,7 @@ class TurboDownloadManager(
                             _stats.update { it - task.id }
                         }
                         else -> {
+                            engineResumingUntil.remove(task.id)
                             // 其余（running/ready…）按「正在下载」处理；记一次基准供上面的状态比较使用
                             engineStatusChanged(task.id, "running")
                             val total = if (status.total > 0L) status.total else task.totalSize
@@ -1552,7 +1665,15 @@ class TurboDownloadManager(
         // 保活收尾（可能从未计入，见 engineKeepAliveIds 注释）
         if (engineKeepAliveIds.remove(task.id)) onTaskFinished()
         // 保存成功才触发清理回调（如删除网盘临时转存文件），语义与内置路径一致
-        taskCallbacks.remove(task.id)?.let { cb -> runCatching { cb() } }
+        val cb = taskCallbacks.remove(task.id)
+        if (cb != null) {
+            runCatching { cb() }
+        } else if (task.cleanupId.isNotBlank()) {
+            runCatching { cleanupStoredCloudDir(task) }
+        }
+        if (task.cleanupId.isNotBlank()) {
+            runCatching { dao.updateCleanupId(task.id, "") }
+        }
     }
 
     /** 清掉只服务于某个引擎任务的内存数据（请求头/大小来自入队，引擎侧不用它们） */
@@ -1561,6 +1682,7 @@ class TurboDownloadManager(
         taskSizes.remove(id)
         taskEngineDirs.remove(id)
         engineLastEngineStatus.remove(id)
+        engineResumingUntil.remove(id)
     }
 
     /**
@@ -1571,6 +1693,7 @@ class TurboDownloadManager(
      */
     private fun pauseEngineTask(id: Long, engineId: String) {
         Log.d(TAG, "引擎任务暂停：id=$id engineId=$engineId")
+        engineResumingUntil.remove(id)
         _stats.update { it - id }
         if (engineKeepAliveIds.remove(id)) onTaskFinished()
         scope.launch {
@@ -1580,17 +1703,38 @@ class TurboDownloadManager(
         }
     }
 
-    /** 引擎任务继续：转发 continue 并重新拉起同步循环 */
+    /** 引擎任务继续：确保引擎启动、标记过渡态防旧 `"pause"` 误撤保活、转发 continue 并拉起同步循环 */
     private fun resumeEngineTask(id: Long, engineId: String) {
         Log.d(TAG, "引擎任务继续：id=$id engineId=$engineId")
         taskEngineIds[id] = engineId
+        engineLastEngineStatus.remove(id)
+        engineResumingUntil[id] = Long.MAX_VALUE
         // 继续下载：重新拉起前台服务保活（暂停/完成时刚收尾过）
         if (engineKeepAliveIds.add(id)) onTaskStarted(id)
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { GopeedEngine.continueTask(engineId) } }
-                .onFailure { Log.e(TAG, "引擎继续失败：id=$id ${it.message}", it) }
-            dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
-            startEngineSync()
+            val resumed = runCatching {
+                engineLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        if (GopeedEngine.state.value != GopeedEngine.State.RUNNING) {
+                            GopeedEngine.start(context, GopeedEngine.resolveDownloadDir(context))
+                        }
+                        GopeedEngine.continueTask(engineId)
+                    }
+                }
+            }
+            resumed.onSuccess {
+                engineResumingUntil[id] = System.currentTimeMillis() + 3_000L
+                dao.updateError(id, "")
+                dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
+                startEngineSync()
+            }.onFailure { error ->
+                engineResumingUntil.remove(id)
+                Log.e(TAG, "引擎继续失败：id=$id ${error.message}", error)
+                DiagLog.e(context, DiagLog.Category.DOWNLOAD, "引擎继续失败：id=$id", error)
+                if (engineKeepAliveIds.remove(id)) onTaskFinished()
+                dao.updateStatus(id, DownloadTaskEntity.STATUS_FAILED)
+                dao.updateError(id, error.message ?: "Gopeed 引擎恢复失败")
+            }
         }
     }
 
@@ -1862,68 +2006,77 @@ class TurboDownloadManager(
           } else downloadedFile.length()
           if (!alreadyProcessed && dao.markDownloadedGeneration(roomId, expectedGeneration,
               downloadedFile.canonicalPath, inputSize, maxOf(total, inputSize)) == 0) return
-          saveLock.withLock {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val file = if (alreadyProcessed || downloadedFile.isDirectory) {
-                downloadedFile
-            } else {
-                DownloadPostProcessor.process(context, task, downloadedFile)
-            }
-            unregisteredProcessed = file.takeIf { it != downloadedFile }
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val latest = dao.get(roomId) ?: return
-            if (latest.status != DownloadTaskEntity.STATUS_DOWNLOADING || latest.attemptGeneration != expectedGeneration) return
-            val processedSize = if (file.isDirectory) {
-                file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            } else file.length()
-            if (dao.updatePipelineGeneration(roomId, expectedGeneration, "SAVING", file.canonicalPath, processedSize) == 0) return
-            unregisteredProcessed = null
-            if (!storagePermissionProvider()) throw IllegalStateException("未授予存储权限")
-            var savedName = task.fileName
-            val savedPath = withContext(Dispatchers.IO) {
-                val path = if (file.isDirectory) {
-                    val entries = file.walkTopDown().filter { it.isFile }.take(2).toList()
-                    val single = entries.singleOrNull()
-                    if (single != null) {
-                        savedName = single.name
-                        DownloadSaver.save(context, savedName, single, saveDirProvider()) { operation.isActive }
-                    } else {
-                        DownloadSaver.saveDirectory(context, task.fileName, file, saveDirProvider()) { operation.isActive }
-                    }
-                } else {
-                    DownloadSaver.save(context, task.fileName, file, saveDirProvider()) { operation.isActive }
-                }
-                committedPath = path
-                path
-            } ?: throw IllegalStateException("保存失败")
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val actualSize = if (file.isDirectory) {
-                file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            } else file.length()
-            val finalTotal = actualSize
-            if (dao.completeGeneration(roomId, expectedGeneration, savedPath, actualSize, finalTotal) == 0) {
-                withContext(Dispatchers.IO) { DownloadSaver.delete(context, savedPath) }
-                committedPath = null
-                return
-            }
-            committedPath = null
-            if (savedName != task.fileName) dao.updateFileName(roomId, savedName)
-            clearSdkMapping(roomId, expectedGeneration)
-            _stats.update { it - roomId }
-            metadataAtMs.remove(roomId)
-            val transferOutput = turboOutputs.remove(roomId) ?: File(turboCacheDir(), "task_${roomId}.part")
-            withContext(Dispatchers.IO) {
-                for (output in setOf(transferOutput, downloadedFile, file)) {
-                    if (output.isDirectory) output.deleteRecursively() else output.delete()
-                }
-            }
-            sourceRefreshAttempts.remove(roomId)
-            rateLimitUntil.remove(roomId)
-            rateLimitFailures.remove(roomId)
-            dispatchToFileHandlers(task.copy(fileName = savedName), savedPath, actualSize)
-            taskCallbacks.remove(roomId)?.let { callback -> runCatching { callback() } }
-            DiagLog.i(context, DiagLog.Category.DOWNLOAD, "下载完成：id=$roomId 实际=$actualSize")
+          kotlinx.coroutines.currentCoroutineContext().ensureActive()
+          val file = if (alreadyProcessed || downloadedFile.isDirectory) {
+              downloadedFile
+          } else {
+              DownloadPostProcessor.process(context, task, downloadedFile)
           }
+          unregisteredProcessed = file.takeIf { it != downloadedFile }
+          kotlinx.coroutines.currentCoroutineContext().ensureActive()
+          val latest = dao.get(roomId) ?: return
+          if (latest.status != DownloadTaskEntity.STATUS_DOWNLOADING || latest.attemptGeneration != expectedGeneration) return
+          val processedSize = if (file.isDirectory) {
+              file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+          } else file.length()
+          if (dao.updatePipelineGeneration(roomId, expectedGeneration, "SAVING", file.canonicalPath, processedSize) == 0) return
+          unregisteredProcessed = null
+          if (!storagePermissionProvider()) throw IllegalStateException("未授予存储权限")
+          var savedName = task.fileName
+          val savedPath = if (file.isDirectory) {
+              val entries = withContext(Dispatchers.IO) {
+                  file.walkTopDown().filter { it.isFile }.take(2).toList()
+              }
+              val single = entries.singleOrNull()
+              if (single != null) {
+                  savedName = single.name
+                  saveSingleToDestination(savedName, single, operation) { committedPath = it }
+              } else {
+                  saveLock.withLock {
+                      kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                      withContext(Dispatchers.IO) {
+                          DownloadSaver.saveDirectory(context, task.fileName, file, saveDirProvider()) { operation.isActive }
+                      }?.also { committedPath = it } ?: throw IllegalStateException("保存失败")
+                  }
+              }
+          } else {
+              saveSingleToDestination(task.fileName, file, operation) { committedPath = it }
+          }
+          kotlinx.coroutines.currentCoroutineContext().ensureActive()
+          val actualSize = if (file.isDirectory) {
+              file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+          } else file.length()
+          val finalTotal = actualSize
+          if (dao.completeGeneration(roomId, expectedGeneration, savedPath, actualSize, finalTotal) == 0) {
+              withContext(Dispatchers.IO) { DownloadSaver.delete(context, savedPath) }
+              committedPath = null
+              return
+          }
+          committedPath = null
+          if (savedName != task.fileName) dao.updateFileName(roomId, savedName)
+          clearSdkMapping(roomId, expectedGeneration)
+          _stats.update { it - roomId }
+          metadataAtMs.remove(roomId)
+          val transferOutput = turboOutputs.remove(roomId) ?: File(turboCacheDir(), "task_${roomId}.part")
+          withContext(Dispatchers.IO) {
+              for (output in setOf(transferOutput, downloadedFile, file)) {
+                  if (output.isDirectory) output.deleteRecursively() else output.delete()
+              }
+          }
+          sourceRefreshAttempts.remove(roomId)
+          rateLimitUntil.remove(roomId)
+          rateLimitFailures.remove(roomId)
+          dispatchToFileHandlers(task.copy(fileName = savedName), savedPath, actualSize)
+          val callback = taskCallbacks.remove(roomId)
+          if (callback != null) {
+              runCatching { callback() }
+          } else if (latest.cleanupId.isNotBlank()) {
+              runCatching { cleanupStoredCloudDir(latest) }
+          }
+          if (latest.cleanupId.isNotBlank()) {
+              runCatching { dao.updateCleanupId(roomId, "") }
+          }
+          DiagLog.i(context, DiagLog.Category.DOWNLOAD, "下载完成：id=$roomId 实际=$actualSize")
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             committedPath?.let { path -> withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { DownloadSaver.delete(context, path) } }
             throw cancelled
@@ -1982,9 +2135,12 @@ class TurboDownloadManager(
                         JSONObject(renewed.headers as Map<*, *>).toString()) > 0) {
                     taskHeaders[roomId] = renewed.headers
                     clearSdkMapping(roomId, generation)
+                    // 换链重提期间先持有临时保活，避免计数短暂归零停服后又在后台触发 startForegroundService()
+                    val handoffHeld = sdkGenerations[roomId] == generation
+                    if (handoffHeld) onTaskStarted(roomId)
                     sdkFinished(roomId, generation)
                     DiagLog.i(context, DiagLog.Category.DOWNLOAD, "下载地址已自动换链（第 ${attemptCount + 1} 次），从有效断点继续：id=$roomId")
-                    startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial)
+                    startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
                     return
                 }
             }
@@ -2047,6 +2203,102 @@ class TurboDownloadManager(
 
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
+    }
+
+    private suspend fun saveSingleToDestination(
+        fileName: String,
+        source: File,
+        operation: kotlin.coroutines.CoroutineContext,
+        onCommitted: (String) -> Unit,
+    ): String {
+        val settings = com.yunget.app.data.prefs.SettingsRepository(context)
+        val conflictPolicy = FileConflictPolicy.fromKey(settings.fileConflictPolicy)
+        val categorySubDir = DownloadCategoryRules
+            .resolveSubDirectory(fileName, settings.autoCategorizeDownloads)
+            .ifBlank { null }
+        val destination = saveLock.withLock {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            withContext(Dispatchers.IO) {
+                DownloadSaver.openDestination(
+                    context = context,
+                    fileName = fileName,
+                    targetDirUri = saveDirProvider(),
+                    conflictPolicy = conflictPolicy,
+                    categorySubDir = categorySubDir,
+                )
+            } ?: throw IllegalStateException("无法创建下载目标")
+        }
+        var saveError: Exception? = null
+        var enteredSave = false
+        return try {
+            val savedPath = withContext(Dispatchers.IO) {
+                enteredSave = true
+                DownloadSaver.saveToDestination(destination, source, { operation.isActive }) { err ->
+                    saveError = err
+                    Log.e(TAG, "保存异常（$fileName）: ${err.message}")
+                }
+            }
+            if (savedPath != null) {
+                onCommitted(savedPath)
+                savedPath
+            } else {
+                throw saveError ?: IllegalStateException("保存失败")
+            }
+        } catch (t: Throwable) {
+            if (!enteredSave) destination.abort()
+            throw t
+        }
+    }
+
+    private fun extractCleanupId(submission: DownloadSubmissionContext): String {
+        fun findInJson(raw: String): String {
+            if (raw.isBlank() || raw == "{}") return ""
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return ""
+            val direct = obj.optString("cleanupId").takeIf { !obj.isNull("cleanupId") && it.isNotBlank() }
+                ?: obj.optString("cleanupDirFid").takeIf { !obj.isNull("cleanupDirFid") && it.isNotBlank() }
+            if (!direct.isNullOrBlank()) return direct.trim()
+            val extra = obj.optJSONObject("extra") ?: return ""
+            val inExtra = extra.optString("cleanupId").takeIf { !extra.isNull("cleanupId") && it.isNotBlank() }
+                ?: extra.optString("cleanupDirFid").takeIf { !extra.isNull("cleanupDirFid") && it.isNotBlank() }
+            return inExtra?.trim().orEmpty()
+        }
+        return findInJson(submission.refreshReferenceJson).ifBlank { findInJson(submission.transferPolicyJson) }
+    }
+
+    private suspend fun cleanupStoredCloudDir(task: DownloadTaskEntity) {
+        val cleanupId = task.cleanupId.trim()
+        if (cleanupId.isBlank()) return
+        val headers = taskHeaders[task.id] ?: parseHeadersJson(task.requestHeadersJson)
+        val refPlatform = TaskRefreshReference.decode(task.refreshReferenceJson)?.platform
+        val platform = task.platform.trim().lowercase().ifBlank { refPlatform.orEmpty() }
+        val db = AppDatabase.get(context)
+        when (platform) {
+            DownloadPlatform.QUARK, "quark", "夸克", "夸克网盘" -> {
+                val api = QuarkApi()
+                val repo = QuarkAccountRepository(db.quarkAccountDao(), api)
+                val cookie = if (task.sourceAccountId.isNotBlank()) {
+                    repo.getFreshCookie(task.sourceAccountId) ?: db.quarkAccountDao().getById(task.sourceAccountId)?.cookie
+                } else {
+                    headers["Cookie"]?.takeIf { it.isNotBlank() } ?: repo.getFreshCookie() ?: db.quarkAccountDao().getAccount()?.cookie
+                }.orEmpty()
+                if (cookie.isNotBlank()) QuarkResolveRepository(api).cleanupTempDir(cleanupId, cookie)
+            }
+            DownloadPlatform.PAN115, "pan115", "115", "115网盘" -> {
+                val dao = db.pan115AccountDao()
+                val cookie = (if (task.sourceAccountId.isNotBlank()) dao.getById(task.sourceAccountId)?.cookie else null)
+                    ?: headers["Cookie"]?.takeIf { it.isNotBlank() }
+                    ?: dao.getAccount()?.cookie.orEmpty()
+                if (cookie.isNotBlank()) Pan115ResolveRepository(Pan115Api()).cleanupTempDir(cleanupId, cookie)
+            }
+            DownloadPlatform.GUANGYA, "guangya", "光鸭", "光鸭云盘" -> {
+                val dao = db.guangYaAccountDao()
+                val api = GuangYaApi()
+                val token = (if (task.sourceAccountId.isNotBlank()) dao.getById(task.sourceAccountId)?.accessToken else null)
+                    ?: GuangYaAccountRepository(dao, api).ensureAccessToken()
+                    ?: dao.getAccount()?.accessToken.orEmpty()
+                if (token.isNotBlank()) GuangYaResolveRepository(api) { token }.cleanupTempDir(cleanupId, token)
+            }
+        }
     }
 
     private fun turboCacheDir(): File =

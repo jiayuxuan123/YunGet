@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +79,8 @@ import com.yunget.app.ui.theme.LocalAppUiStyle
 import com.yunget.app.data.db.AppDatabase
 import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.download.DownloadManager
+import com.yunget.app.data.download.DownloadSource
+import com.yunget.app.data.download.DownloadSubmissionContext
 import com.yunget.app.data.backup.AuthBackupManager
 import com.yunget.app.data.network.BaiduApi
 import com.yunget.app.data.network.C139Api
@@ -216,6 +219,7 @@ fun MainScreen(
     var showGuangYaLogin by rememberSaveable { mutableStateOf(false) }
     var showILanzouLogin by rememberSaveable { mutableStateOf(false) }
     var showLanzouLogin by rememberSaveable { mutableStateOf(false) }
+    var loginAddNew by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
@@ -236,11 +240,15 @@ fun MainScreen(
         showOnboarding = !prefs.getBoolean("onboarding_shown", false)
     }
 
-    // 更新检测：请求 GitHub 最新 Release（仓库无 Release / 网络失败则不提示）
+    // 更新检测：优先请求官网镜像，失败回退 GitHub Release（按设置决定是否包含预发布版）
     var showUpdateDialog by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     LaunchedEffect(Unit) {
-        val release = UpdateChecker.fetchLatestRelease() ?: return@LaunchedEffect
+        val includePrerelease = SettingsRepository(context).acceptPrereleaseUpdate
+        val release = UpdateChecker.fetchLatestRelease(
+            includePrerelease = includePrerelease,
+            context = context,
+        ) ?: return@LaunchedEffect
         val current = UpdateChecker.currentVersion(context)
         val prefs = context.getSharedPreferences("yunget_prefs", android.content.Context.MODE_PRIVATE)
         val ignored = prefs.getString("ignored_version", "")
@@ -750,8 +758,14 @@ fun MainScreen(
     if (showQuarkLogin) {
         QuarkLoginScreen(
             viewModel = viewModel,
-            onBack = { showQuarkLogin = false },
-            onSaved = { showQuarkLogin = false }
+            onBack = {
+                loginAddNew = false
+                showQuarkLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showQuarkLogin = false
+            }
         )
         return
     }
@@ -760,8 +774,15 @@ fun MainScreen(
     if (showUCLogin) {
         UCLoginScreen(
             viewModel = ucViewModel,
-            onBack = { showUCLogin = false },
-            onSaved = { showUCLogin = false }
+            onBack = {
+                loginAddNew = false
+                showUCLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showUCLogin = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -770,15 +791,22 @@ fun MainScreen(
     if (showXunleiLogin) {
         XunleiLoginScreen(
             viewModel = xunleiViewModel,
-            onBack = { showXunleiLogin = false },
-            onSaved = { showXunleiLogin = false },
+            onBack = {
+                loginAddNew = false
+                showXunleiLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showXunleiLogin = false
+            },
             onVerify = { url, deviceId ->
                 // 应用内验证：登录页让位，切到验证 WebView 全屏承载（不再跳外部浏览器）
                 xunleiVerifyUrl = url
                 xunleiVerifyDeviceId = deviceId
                 showXunleiLogin = false
                 showXunleiVerify = true
-            }
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -811,8 +839,15 @@ fun MainScreen(
     if (showBaiduLogin) {
         BaiduLoginScreen(
             viewModel = baiduViewModel,
-            onBack = { showBaiduLogin = false },
-            onSaved = { showBaiduLogin = false }
+            onBack = {
+                loginAddNew = false
+                showBaiduLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showBaiduLogin = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -821,8 +856,15 @@ fun MainScreen(
     if (showC139Login) {
         C139LoginScreen(
             viewModel = c139ViewModel,
-            onBack = { showC139Login = false },
-            onSaved = { showC139Login = false }
+            onBack = {
+                loginAddNew = false
+                showC139Login = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showC139Login = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -831,8 +873,15 @@ fun MainScreen(
     if (showPan123Login) {
         Pan123LoginScreen(
             viewModel = pan123ViewModel,
-            onBack = { showPan123Login = false },
-            onSaved = { showPan123Login = false }
+            onBack = {
+                loginAddNew = false
+                showPan123Login = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showPan123Login = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -841,8 +890,15 @@ fun MainScreen(
     if (showPan115Login) {
         Pan115LoginScreen(
             viewModel = pan115ViewModel,
-            onBack = { showPan115Login = false },
-            onSaved = { showPan115Login = false }
+            onBack = {
+                loginAddNew = false
+                showPan115Login = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showPan115Login = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -851,8 +907,15 @@ fun MainScreen(
     if (showGuangYaLogin) {
         GuangYaLoginScreen(
             viewModel = guangyaViewModel,
-            onBack = { showGuangYaLogin = false },
-            onSaved = { showGuangYaLogin = false }
+            onBack = {
+                loginAddNew = false
+                showGuangYaLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showGuangYaLogin = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -973,7 +1036,11 @@ fun MainScreen(
                         ilanzouCloudViewModel = ilanzouCloudViewModel,
                         lanzouCloudViewModel = lanzouCloudViewModel,
                         driveQuotaViewModel = driveQuotaViewModel,
-                        onQuarkLogin = { showQuarkLogin = true },
+                        onQuarkLogin = {
+                            loginAddNew = false
+                            viewModel.changeLoginMode(false)
+                            showQuarkLogin = true
+                        },
                         onQuarkLogout = { viewModel.logout() },
                         onQuarkUpdateRemark = { r -> quarkAccount?.let { viewModel.updateRemark(it.id, r) } },
                         quarkAllAccounts = quarkAccounts.map {
@@ -988,19 +1055,23 @@ fun MainScreen(
                         onQuarkDeleteAccount = { viewModel.removeAccount(it) },
                         onManageAccounts = { showAccountManager = true },
                         onDownloadStarted = { openActiveDownloads() },
-                        onUCLogin = { showUCLogin = true },
+                        onUCLogin = { loginAddNew = false; showUCLogin = true },
                         onUCLogout = { ucViewModel.logout() },
-                        onXunleiLogin = { showXunleiLogin = true },
+                        onXunleiLogin = {
+                            loginAddNew = false
+                            xunleiViewModel.resetLoginFlow()
+                            showXunleiLogin = true
+                        },
                         onXunleiLogout = { xunleiViewModel.logout() },
-                        onBaiduLogin = { showBaiduLogin = true },
+                        onBaiduLogin = { loginAddNew = false; showBaiduLogin = true },
                         onBaiduLogout = { baiduViewModel.logout() },
-                        onC139Login = { showC139Login = true },
+                        onC139Login = { loginAddNew = false; showC139Login = true },
                         onC139Logout = { c139ViewModel.logout() },
-                        onPan123Login = { showPan123Login = true },
+                        onPan123Login = { loginAddNew = false; showPan123Login = true },
                         onPan123Logout = { pan123ViewModel.logout() },
-                        onPan115Login = { showPan115Login = true },
+                        onPan115Login = { loginAddNew = false; showPan115Login = true },
                         onPan115Logout = { pan115ViewModel.logout() },
-                        onGuangYaLogin = { showGuangYaLogin = true },
+                        onGuangYaLogin = { loginAddNew = false; showGuangYaLogin = true },
                         onGuangYaLogout = { guangyaViewModel.logout() },
                         onILanzouLogin = { showILanzouLogin = true },
                         onILanzouLogout = { ilanzouViewModel.logout() },
@@ -1036,6 +1107,7 @@ fun MainScreen(
                         onSupportClick = { showSupport = true },
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
+                        onAccountsRestored = { externalAccountRefresh++ },
                         backupManager = backupManager,
                         onConnectionDiagnose = { urlOverride -> downloadManager.diagnoseConnections(urlOverride = urlOverride) },
                         onConcurrentDiagnose = { downloadManager.diagnoseConcurrentTasks() },
@@ -1048,9 +1120,15 @@ fun MainScreen(
                         activeConnectionsProvider = {
                             liveStats.values.maxOfOrNull { it.chunkCount }
                         },
-                        onDownloadUpdateApk = { url, name ->
+                        onDownloadUpdateApk = { url, name, fallbackUrl, altSources, expectedSha256 ->
                             scope.launch {
-                                downloadManager.enqueue(url = url, fileName = name)
+                                downloadManager.enqueue(
+                                    url = url,
+                                    fileName = name,
+                                    fallbackUrl = fallbackUrl,
+                                    altSources = altSources,
+                                    submission = DownloadSubmissionContext(expectedSha256 = expectedSha256),
+                                )
                                 openActiveDownloads()
                             }
                         }
@@ -1133,10 +1211,7 @@ fun MainScreen(
         AboutScreen(
             onBack = { showAbout = false },
             onPreviewOnboarding = {
-                context.getSharedPreferences("yunget_prefs", android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean("onboarding_shown", false)
-                    .apply()
+                // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
                 showAbout = false
                 showOnboarding = true
             }
@@ -1232,6 +1307,7 @@ fun MainScreen(
                             )
                         }
                     ),
+                    openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "aliyun", "阿里云盘",
@@ -1323,10 +1399,17 @@ fun MainScreen(
             // 不需要额外传"这次是新增"的意图 —— 由用户在那个开关上决定。
             onAddAccount = { platform ->
                 showAccountManager = false
+                loginAddNew = true
                 when (platform) {
-                    "quark" -> showQuarkLogin = true
+                    "quark" -> {
+                        viewModel.changeLoginMode(true)
+                        showQuarkLogin = true
+                    }
                     "uc" -> showUCLogin = true
-                    "xunlei" -> showXunleiLogin = true
+                    "xunlei" -> {
+                        xunleiViewModel.resetLoginFlow()
+                        showXunleiLogin = true
+                    }
                     "baidu" -> showBaiduLogin = true
                     "c139" -> showC139Login = true
                     "pan123" -> showPan123Login = true
@@ -1334,8 +1417,10 @@ fun MainScreen(
                     "guangya" -> showGuangYaLogin = true
                     "ilanzou" -> showILanzouLogin = true
                     "lanzou" -> showLanzouLogin = true
-                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" ->
+                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                        loginAddNew = false
                         externalLoginPlatform = platform
+                    }
                 }
             },
             onOpenAccount = { platform, _ ->
@@ -1454,6 +1539,7 @@ fun MainScreen(
     }
 
     var communityUseWeb by rememberSaveable { mutableStateOf(false) }
+    var communityNativeRefreshKey by remember { mutableStateOf(0) }
 
     AnimatedVisibility(
         visible = showCommunity,
@@ -1467,29 +1553,35 @@ fun MainScreen(
                 initialUrl = communityUrl,
                 onBack = {
                     communityUseWeb = false
-                },
-            )
-        } else if (isDeveloperRoute) {
-            com.yunget.app.ui.screens.NativeDeveloperScreen(
-                onBack = {
+                    communityNativeRefreshKey++
                     communityUnreadRefresh++
-                    showCommunity = false
-                    showAnnouncement = communityFromAnnouncement
                 },
-                onOpenWebFallback = { communityUseWeb = true },
-                onUnreadChanged = { communityUnreadRefresh++ },
             )
         } else {
-            com.yunget.app.ui.screens.NativeCommunityScreen(
-                openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
-                onBack = {
-                    communityUnreadRefresh++
-                    showCommunity = false
-                    showAnnouncement = communityFromAnnouncement
-                },
-                onOpenWebFallback = { communityUseWeb = true },
-                onUnreadChanged = { communityUnreadRefresh++ },
-            )
+            key(communityNativeRefreshKey) {
+                if (isDeveloperRoute) {
+                    com.yunget.app.ui.screens.NativeDeveloperScreen(
+                        onBack = {
+                            communityUnreadRefresh++
+                            showCommunity = false
+                            showAnnouncement = communityFromAnnouncement
+                        },
+                        onOpenWebFallback = { communityUseWeb = true },
+                        onUnreadChanged = { communityUnreadRefresh++ },
+                    )
+                } else {
+                    com.yunget.app.ui.screens.NativeCommunityScreen(
+                        openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
+                        onBack = {
+                            communityUnreadRefresh++
+                            showCommunity = false
+                            showAnnouncement = communityFromAnnouncement
+                        },
+                        onOpenWebFallback = { communityUseWeb = true },
+                        onUnreadChanged = { communityUnreadRefresh++ },
+                    )
+                }
+            }
         }
     }
 
@@ -1576,30 +1668,46 @@ fun MainScreen(
                 release = release,
                 onDownload = {
                     showUpdateDialog = false
-                    // 用内置下载功能下载更新 APK 到 Download 目录，并切到下载页
+                    // 优先走 Cloudflare 边缘直链，保留 cdn.gh-proxy.org 与 GitHub 原链回退，并透传 SHA-256 校验
                     val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                     if (apk != null) {
+                        val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = false)
                         scope.launch {
-                            downloadManager.enqueue(url = apk.downloadUrl, fileName = apk.name)
+                            downloadManager.enqueue(
+                                url = plan.primaryUrl,
+                                fileName = apk.name,
+                                fallbackUrl = plan.fallbackUrl,
+                                altSources = plan.altSources,
+                                submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
+                            )
                             openActiveDownloads()
                         }
                         SnackbarController.show("已加入下载，完成后点击「打开」即可安装")
                     } else {
-                        SnackbarController.show("未找到 APK 下载链接")
+                        val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                        SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
                     }
                 },
                 onDownloadMirror = {
                     showUpdateDialog = false
-                    // 镜像站下载：GitHub 直连慢/失败时走国内加速镜像
+                    // 备用镜像下载：优先 cdn.gh-proxy.org，保留边缘直链与 GitHub 原链回退
                     val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                     if (apk != null) {
+                        val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = true)
                         scope.launch {
-                            downloadManager.enqueue(url = UpdateChecker.mirrorUrl(apk.downloadUrl), fileName = apk.name)
+                            downloadManager.enqueue(
+                                url = plan.primaryUrl,
+                                fileName = apk.name,
+                                fallbackUrl = plan.fallbackUrl,
+                                altSources = plan.altSources,
+                                submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
+                            )
                             openActiveDownloads()
                         }
                         SnackbarController.show("已通过镜像站加入下载，完成后点击「打开」即可安装")
                     } else {
-                        SnackbarController.show("未找到 APK 下载链接")
+                        val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                        SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
                     }
                 },
                 onLater = { showUpdateDialog = false },

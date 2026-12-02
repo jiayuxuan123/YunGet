@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -141,8 +141,10 @@ fun ShareDetailScreen(
             proceed()
         }
     }
-    // 系统返回键 → 返回上一级目录 / 根目录回输入页（而不是退出应用）
-    BackHandler { onBack() }
+    // 系统返回键：多选模式下先退出多选；否则返回上一级目录 / 根目录回输入页
+    BackHandler {
+        if (viewModel.multiSelectMode) viewModel.exitMultiSelect() else onBack()
+    }
     // 文件列表滚动状态（返回顶部按钮用）
     val listState = rememberLazyListState()
     // 多选模式：底部批量操作栏 + 处理中弹窗
@@ -172,14 +174,18 @@ fun ShareDetailScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Medium
                                 )
+                                val allSelected = files.isNotEmpty() && viewModel.selected.size == files.size
                                 Text(
-                                    text = if (viewModel.selected.size == files.size) "已全选" else "点击选择更多文件",
+                                    text = if (allSelected) "已全选" else "点击选择更多文件",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = { viewModel.toggleSelectAll(files) }) {
-                                Text(if (viewModel.selected.size == files.size) "取消全选" else "全选")
+                            TextButton(
+                                onClick = { viewModel.toggleSelectAll(files) },
+                                enabled = files.isNotEmpty()
+                            ) {
+                                Text(if (files.isNotEmpty() && viewModel.selected.size == files.size) "取消全选" else "全选")
                             }
                         } else {
                             IconButton(onClick = onExit) {
@@ -233,7 +239,7 @@ fun ShareDetailScreen(
                 }
             }
 
-            items(files, key = { it.fid }) { file ->
+            itemsIndexed(files, key = { idx, file -> "${idx}_${file.fid}" }) { _, file ->
                 ShareFileRow(
                     file = file,
                     modifier = Modifier.animateItem(),
@@ -284,19 +290,26 @@ fun ShareDetailScreen(
 
         // 多选模式：底部批量操作栏（转存/下载）
         if (viewModel.multiSelectMode) {
+            val hasSelection = viewModel.selected.isNotEmpty()
+            val tint = if (hasSelection) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            }
             MultiSelectBar(
                 count = viewModel.selected.size,
+                busy = !hasSelection,
                 actions = buildList {
                     // 转存仅夸克分享支持
                     if (viewModel.canSave) {
                         add(
-                            MultiSelectAction("转存", Icons.Outlined.SaveAlt, MaterialTheme.colorScheme.primary) {
+                            MultiSelectAction("转存", Icons.Outlined.SaveAlt, tint) {
                                 viewModel.batchSaveToCloud()
                             }
                         )
                     }
                     add(
-                        MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
+                        MultiSelectAction("下载", Icons.Outlined.Download, tint) {
                             // 百度批量下载：选中项含 >300MB 文件时先弹限速提示
                             val hasBig = viewModel.selected.any { it.fsize > BAIDU_LIMIT_BYTES }
                             if (viewModel.isBaidu && !baiduLimitDismissed && hasBig) {

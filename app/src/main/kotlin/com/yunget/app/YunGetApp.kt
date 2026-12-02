@@ -18,17 +18,23 @@
 
 package com.yunget.app
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.os.Build
+import android.os.Process
 import com.yunget.app.crash.CrashHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 class YunGetApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        if (!isMainProcess()) return
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler(this))
         // 网络日志拦截器需要上下文（读「诊断模式」开关）。
         // 放在最前面：之后任何一次 apiClient() 都会带上它。
@@ -73,6 +79,28 @@ class YunGetApp : Application() {
         // 插件健康检查（P4）：把"已启用但加载不起来"的插件在启动时就记回库里。
         // 刻意放后台线程且吞掉异常 —— 插件坏了不该影响应用启动，也不该阻塞首屏。
         healthCheckPlugins(this)
+        // 异步清理历史遗留的 MediaStore IS_PENDING=1 孤儿占位记录
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            com.yunget.app.data.download.DownloadSaver.purgeOwnPendingFiles(this@YunGetApp)
+        }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val processName = currentProcessName()
+        return processName.isNullOrBlank() || processName == packageName
+    }
+
+    private fun currentProcessName(): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return Application.getProcessName()
+        }
+        val cmdline = runCatching {
+            File("/proc/self/cmdline").readText().substringBefore('\u0000').trim()
+        }.getOrNull()
+        if (!cmdline.isNullOrBlank()) return cmdline
+        val pid = Process.myPid()
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        return am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
     }
 
     /**

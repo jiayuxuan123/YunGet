@@ -25,9 +25,9 @@ const (
 	baiduSapiUA     = "tpl:netdisk;android_sapi_v9.0.0.0.3"
 	baiduSapiKey    = "0c2d71b9d3aee3947c59a7480df05e85"
 
-	xunleiWebClientID  = "Xqp0kJBXWhwaTpB6"
-	xunleiAppClientID  = "Xp6vsxz_7IYVw2BB"
-	xunleiAppUA        = "ANDROID-com.xunlei.downloadprovider/8.31.0.9726 netWorkType/5G appid/40 deviceName/Xiaomi_M2004j7ac deviceModel/M2004J7AC OSVersion/12 protocolVersion/301 platformVersion/10 sdkVersion/512000 Oauth2Client/0.9 (Linux 4_14_186-perf-gddfs8vbb238b) (JAVA 0)"
+	xunleiWebClientID = "Xqp0kJBXWhwaTpB6"
+	xunleiAppClientID = "Xp6vsxz_7IYVw2BB"
+	xunleiAppUA       = "ANDROID-com.xunlei.downloadprovider/8.31.0.9726 netWorkType/5G appid/40 deviceName/Xiaomi_M2004j7ac deviceModel/M2004J7AC OSVersion/12 protocolVersion/301 platformVersion/10 sdkVersion/512000 Oauth2Client/0.9 (Linux 4_14_186-perf-gddfs8vbb238b) (JAVA 0)"
 )
 
 var (
@@ -92,25 +92,182 @@ func isAllowedBaiduDownloadURL(raw string) bool {
 		h == "baidubce.com" || strings.HasSuffix(h, ".baidubce.com")
 }
 
+var baiduTempCleanupDelay = 15 * time.Second
+
+func (r *Resolver) getBaiduBdstoken(ctx context.Context, cookie string) (string, error) {
+	u := "https://pan.baidu.com/api/gettemplatevariable?clienttype=0&app_id=250528&web=1&fields=" + url.QueryEscape(`["bdstoken"]`)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	resp, err := r.Client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		var tr struct {
+			Errno  int `json:"errno"`
+			Result struct {
+				Bdstoken string `json:"bdstoken"`
+			} `json:"result"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tr) == nil && tr.Errno == 0 && strings.TrimSpace(tr.Result.Bdstoken) != "" {
+			return strings.TrimSpace(tr.Result.Bdstoken), nil
+		}
+	}
+	if tok := strings.TrimSpace(ParseCookieMap(cookie)["bdstoken"]); tok != "" {
+		return tok, nil
+	}
+	return "", fmt.Errorf("获取百度 bdstoken 失败，请重新登录")
+}
+
+func (r *Resolver) ensureBaiduTempDir(ctx context.Context, cookie, bdstoken string) string {
+	const tempDir = "/YunGet_Temp"
+	listURL := "https://pan.baidu.com/api/list?channel=chunlei&clienttype=0&app_id=250528&order=time&desc=1&showempty=0&web=1&page=1&num=100&dir=%2F"
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("Referer", "https://pan.baidu.com/disk/main")
+	if resp, err := r.Client.Do(req); err == nil {
+		var lr struct {
+			Errno int `json:"errno"`
+			List  []struct {
+				Path  string      `json:"path"`
+				IsDir json.Number `json:"isdir"`
+			} `json:"list"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&lr)
+		resp.Body.Close()
+		for _, it := range lr.List {
+			if it.IsDir.String() == "1" && it.Path == tempDir {
+				return tempDir
+			}
+		}
+	}
+	createURL := "https://pan.baidu.com/api/create?a=commit&channel=chunlei&web=1&app_id=250528&clienttype=0&bdstoken=" + url.QueryEscape(bdstoken)
+	body := "path=" + url.QueryEscape(tempDir) + "&isdir=1&size&block_list=%5B%5D&method=post&dataType=json"
+	creq, _ := http.NewRequestWithContext(ctx, http.MethodPost, createURL, strings.NewReader(body))
+	creq.Header.Set("Cookie", cookie)
+	creq.Header.Set("User-Agent", baiduAppUA)
+	creq.Header.Set("Referer", "https://yun.baidu.com/disk/main")
+	creq.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	if cresp, err := r.Client.Do(creq); err == nil {
+		var cr struct {
+			Errno int `json:"errno"`
+		}
+		_ = json.NewDecoder(io.LimitReader(cresp.Body, 1<<20)).Decode(&cr)
+		cresp.Body.Close()
+		if cr.Errno == 0 {
+			return tempDir
+		}
+	}
+	return "/"
+}
+
+func (r *Resolver) transferBaiduShare(ctx context.Context, cookie, bdstoken, shareID, uk, sekey, fsID, toDir string) (string, string, error) {
+	u := fmt.Sprintf("https://pan.baidu.com/share/transfer?shareid=%s&from=%s&channel=chunlei&ondup=newcopy&web=1&app_id=250528&bdstoken=%s&clienttype=0",
+		url.QueryEscape(shareID), url.QueryEscape(uk), url.QueryEscape(bdstoken))
+	if sekey != "" {
+		u += "&sekey=" + sekey
+	}
+	body := "fsidlist=" + url.QueryEscape(fmt.Sprintf(`["%s"]`, fsID)) + "&path=" + url.QueryEscape(toDir)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(body))
+	req.Header.Set("Cookie", replaceCookieKey(cookie, "BDCLND", sekey))
+	req.Header.Set("User-Agent", uaChromeDesktop)
+	req.Header.Set("Origin", "https://pan.baidu.com")
+	req.Header.Set("Referer", "https://pan.baidu.com/s/")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	var tr struct {
+		Errno int `json:"errno"`
+		Extra struct {
+			List []struct {
+				ToFsID json.Number `json:"to_fs_id"`
+				To     string      `json:"to"`
+			} `json:"list"`
+		} `json:"extra"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&tr); err != nil {
+		return "", "", err
+	}
+	if tr.Errno != 0 {
+		return "", "", fmt.Errorf("百度分享转存失败（errno=%d %s）", tr.Errno, BaiduErrnoHint(tr.Errno))
+	}
+	if len(tr.Extra.List) == 0 || tr.Extra.List[0].ToFsID.String() == "" {
+		return "", "", fmt.Errorf("百度分享转存失败：未返回新文件")
+	}
+	newFsID := tr.Extra.List[0].ToFsID.String()
+	newPath := strings.TrimSpace(tr.Extra.List[0].To)
+	if newPath == "" {
+		newPath = strings.TrimRight(toDir, "/") + "/"
+	}
+	return newFsID, newPath, nil
+}
+
+func (r *Resolver) deleteBaiduPath(ctx context.Context, cookie, bdstoken, targetPath string) {
+	if strings.TrimSpace(targetPath) == "" || strings.TrimSpace(bdstoken) == "" {
+		return
+	}
+	u := "https://pan.baidu.com/api/filemanager?async=2&onnest=fail&opera=delete&bdstoken=" +
+		url.QueryEscape(bdstoken) + "&newVerify=1&clienttype=0&app_id=250528&web=1"
+	fl, _ := json.Marshal([]string{targetPath})
+	body := "filelist=" + url.QueryEscape(string(fl))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("User-Agent", baiduAppUA)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	if resp, err := r.Client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
 // resolveBaiduDynamicDownload 对齐文析助手 3 级动态百度取链（SAPI getuinfo + report/user RC4 + SHA1 locatedownload → 普通 locatedownload → filemetas）。
+// 遇到百度分享项（ShareID 非空）时自动先静默转存到 /YunGet_Temp → 调 locatedownload → 延迟清理临时转存文件。
 func (r *Resolver) resolveBaiduDynamicDownload(ctx context.Context, cookie string, item ResolvedItem) (string, map[string]string, error) {
 	bduss := strings.TrimSpace(ParseCookieMap(cookie)["bduss"])
 	if bduss == "" {
 		return "", nil, fmt.Errorf("请先登录百度网盘")
 	}
+	var cleanupPath, cleanupBdstoken string
+	if strings.TrimSpace(item.ShareID) != "" {
+		bdstoken, err := r.getBaiduBdstoken(ctx, cookie)
+		if err != nil {
+			return "", nil, err
+		}
+		fsID := strings.TrimSpace(item.FIDToken)
+		if fsID == "" {
+			fsID = strings.TrimSpace(item.ID)
+		}
+		if fsID == "" || strings.TrimSpace(item.UserID) == "" {
+			return "", nil, fmt.Errorf("百度分享项缺少转存所需的 share_id / uk / fs_id")
+		}
+		tempDir := r.ensureBaiduTempDir(ctx, cookie, bdstoken)
+		newFsID, newPath, err := r.transferBaiduShare(ctx, cookie, bdstoken, item.ShareID, item.UserID, item.ShareToken, fsID, tempDir)
+		if err != nil {
+			return "", nil, err
+		}
+		item.ID = newFsID
+		item.Path = newPath
+		cleanupPath = newPath
+		cleanupBdstoken = bdstoken
+	}
 	devID := strings.ToUpper(md5Hex("yunx|"+bduss)) + "|0"
 	bdstoken := md5Hex(bduss)
 	baseParams := map[string]string{
-		"devuid":    devID,
-		"cuid":      devID,
-		"freeisp":   "0",
-		"queryfree": "2",
-		"apn_id":    "0_0",
-		"app_id":    "250528",
+		"devuid":     devID,
+		"cuid":       devID,
+		"freeisp":    "0",
+		"queryfree":  "2",
+		"apn_id":     "0_0",
+		"app_id":     "250528",
 		"clienttype": "1",
-		"version":   baiduAppVersion,
-		"channel":   "",
-		"bdstoken":  bdstoken,
+		"version":    baiduAppVersion,
+		"channel":    "",
+		"bdstoken":   bdstoken,
 	}
 	doAppGet := func(endpoint string, q map[string]string, allowMissing bool) (map[string]any, error) {
 		full := endpoint + "?" + baiduSortedForm(q)
@@ -208,11 +365,31 @@ func (r *Resolver) resolveBaiduDynamicDownload(ctx context.Context, cookie strin
 		"Cookie":          cookie,
 	}
 
+	scheduleCleanup := func() {
+		if cleanupPath == "" {
+			return
+		}
+		p := cleanupPath
+		tok := cleanupBdstoken
+		ck := cookie
+		delay := baiduTempCleanupDelay
+		go func() {
+			if delay > 0 {
+				t := time.NewTimer(delay)
+				<-t.C
+			}
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			r.deleteBaiduPath(cleanCtx, ck, tok, p)
+		}()
+	}
+
 	var lastErr error
 	if strings.HasPrefix(item.Path, "/") {
 		// Tier 1: SAPI getuinfo + report/user RC4 + SHA1
 		if extra, err := r.buildBaiduPreviewParams(ctx, bduss, devID, baseParams, vipType, cookie, doAppGet); err == nil {
 			if u, lerr := locateOnce(extra); lerr == nil {
+				scheduleCleanup()
 				return u, dlHeaders, nil
 			} else {
 				lastErr = lerr
@@ -226,6 +403,7 @@ func (r *Resolver) resolveBaiduDynamicDownload(ctx context.Context, cookie strin
 			plainExtra["vip"] = vipType
 		}
 		if u, lerr := locateOnce(plainExtra); lerr == nil {
+			scheduleCleanup()
 			return u, dlHeaders, nil
 		} else {
 			lastErr = lerr
@@ -244,6 +422,7 @@ func (r *Resolver) resolveBaiduDynamicDownload(ctx context.Context, cookie strin
 			if arr, ok := res["info"].([]any); ok && len(arr) > 0 {
 				if m, ok := arr[0].(map[string]any); ok {
 					if u, _ := m["dlink"].(string); isAllowedBaiduDownloadURL(u) {
+						scheduleCleanup()
 						return u, dlHeaders, nil
 					}
 				}
@@ -519,6 +698,29 @@ func extractC139Authorization(cookie string) string {
 		}
 	}
 	return trimmed
+}
+
+func extractC139Account(cookie, auth string) string {
+	cm := ParseCookieMap(cookie)
+	if enc := strings.TrimSpace(cm["orches-i-account-encrypt"]); enc != "" {
+		if raw, err := base64.StdEncoding.DecodeString(enc); err == nil {
+			if acct := strings.TrimSpace(string(raw)); acct != "" {
+				return acct
+			}
+		}
+	}
+	if strings.HasPrefix(auth, "Basic ") {
+		if raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(auth, "Basic "))); err == nil {
+			parts := strings.Split(string(raw), ":")
+			if len(parts) >= 2 && strings.TrimSpace(parts[1]) != "" {
+				return strings.TrimSpace(parts[1])
+			}
+		}
+	}
+	if acct := strings.TrimSpace(cm["login_usernumber"]); acct != "" {
+		return acct
+	}
+	return ""
 }
 
 func applyC139CloudHeaders(req *http.Request, bodyStr, cookie string) {

@@ -417,17 +417,22 @@ object DiagnosticLog {
         val target = dir ?: return
         if (!target.isDirectory && !target.mkdirs()) return
         val line = "${formatTime(entry.time)} | ${entry.level} | ${entry.module} | pid=${android.os.Process.myPid()} | ${entry.line}"
+        val lineBytes = line.toByteArray(Charsets.UTF_8).size.toLong()
+        val newlineBytes = System.lineSeparator().toByteArray(Charsets.UTF_8).size.toLong()
         synchronized(lock) {
             val current = File(target, "${entry.module}.log")
-            // 全部按 Long 计算：sizes 是 Long 表，混进 Int 会直接编译不过
-            val writtenBytes: Long = sizes[entry.module] ?: current.length()
-            if (writtenBytes + line.length > MAX_FILE_BYTES) rotate(entry.module, target)
+            // 全部按 Long 计算 UTF-8 字节数：sizes 是 Long 表，混进 Int 会直接编译不过
+            var writtenBytes: Long = sizes[entry.module] ?: current.length()
+            if (writtenBytes + lineBytes + newlineBytes > MAX_FILE_BYTES) {
+                rotate(entry.module, target)
+                writtenBytes = 0L
+            }
             val writer = writers.getOrPut(entry.module) {
                 BufferedWriter(OutputStreamWriter(FileOutputStream(File(target, "${entry.module}.log"), true), Charsets.UTF_8))
             }
             writer.write(line)
             writer.newLine()
-            sizes[entry.module] = writtenBytes + line.length + 1
+            sizes[entry.module] = writtenBytes + lineBytes + newlineBytes
             written.incrementAndGet()
         }
     }

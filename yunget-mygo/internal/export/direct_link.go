@@ -56,7 +56,7 @@ func filteredHeaders(headers map[string]string) [][2]string {
 	for k, v := range headers {
 		kt := strings.TrimSpace(k)
 		vt := strings.TrimSpace(v)
-		if kt == "" || vt == "" || strings.ContainsAny(kt, "\r\n") || strings.ContainsAny(vt, "\r\n") {
+		if kt == "" || vt == "" || hasControlChars(kt) || hasControlChars(vt) {
 			continue
 		}
 		list = append(list, [2]string{kt, vt})
@@ -68,16 +68,34 @@ func filteredHeaders(headers map[string]string) [][2]string {
 }
 
 func sanitizeFileName(raw string) string {
-	repl := strings.NewReplacer("\\", "_", "/", "_", ":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_", "\r", "_", "\n", "_")
-	out := strings.TrimSpace(repl.Replace(raw))
+	cleaned := stripControlChars(raw)
+	repl := strings.NewReplacer("\\", "_", "/", "_", ":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_")
+	out := strings.TrimSpace(repl.Replace(cleaned))
 	if out == "" {
 		return "download.bin"
 	}
 	return out
 }
 
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func stripControlChars(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func quoteArg(raw string) string {
-	esc := strings.ReplaceAll(raw, "\\", "\\\\")
-	esc = strings.ReplaceAll(esc, "\"", "\\\"")
-	return `"` + esc + `"`
+	clean := stripControlChars(raw)
+	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
 }

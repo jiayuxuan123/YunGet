@@ -138,6 +138,7 @@ fun VideoResultSection(
     val isImageNote = images.isNotEmpty() && result.medias.none { it.kind != VideoMediaKind.IMAGE }
 
     // 图集多选（长按缩略图进入）。用 **url 当键**而不是下标：切页、以及同 url 的重复项都不会串选
+    val distinctImageUrls = remember(images) { images.map { it.url }.toSet() }
     var selectionMode by remember(result) { mutableStateOf(false) }
     var selectedUrls by remember(result) { mutableStateOf(emptySet<String>()) }
     val exitSelection: () -> Unit = {
@@ -158,15 +159,16 @@ fun VideoResultSection(
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (selectionMode) {
+                    val allSelected = distinctImageUrls.isNotEmpty() && selectedUrls == distinctImageUrls
                     ImageSelectionTopBar(
                         selectedCount = selectedUrls.size,
-                        allSelected = selectedUrls.size == images.size,
+                        allSelected = allSelected,
                         onExit = exitSelection,
                         onToggleSelectAll = {
-                            selectedUrls = if (selectedUrls.size == images.size) {
+                            selectedUrls = if (allSelected) {
                                 emptySet()
                             } else {
-                                images.map { it.url }.toSet()
+                                distinctImageUrls
                             }
                         }
                     )
@@ -218,7 +220,10 @@ fun VideoResultSection(
                             }
                         }
 
-                        itemsIndexed(result.medias) { index, media ->
+                        itemsIndexed(
+                            items = result.medias,
+                            key = { idx, media -> "${idx}_${media.url}" }
+                        ) { index, media ->
                             VideoMediaRow(
                                 index = index,
                                 count = result.medias.size,
@@ -239,13 +244,19 @@ fun VideoResultSection(
             }
 
             if (selectionMode) {
+                val hasSelection = selectedUrls.isNotEmpty()
                 MultiSelectBar(
                     count = selectedUrls.size,
+                    busy = !hasSelection,
                     actions = listOf(
                         MultiSelectAction(
                             label = "下载所选",
                             icon = Icons.Outlined.Download,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = if (hasSelection) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            }
                         ) {
                             // 走批量入口：多张会在下载页收纳成一个可折叠的文件夹组（见 downloadVideoMedias）
                             onDownloadSelected(images.filter { it.url in selectedUrls })
@@ -389,7 +400,10 @@ private fun ImageNoteContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(count = pageImages.size, key = { pageImages[it].url }) { i ->
+            items(
+                count = pageImages.size,
+                key = { i -> "${page * IMAGE_PAGE_SIZE + i}_${pageImages[i].url}" }
+            ) { i ->
                 val media = pageImages[i]
                 ImageGridCell(
                     media = media,

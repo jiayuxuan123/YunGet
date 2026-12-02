@@ -12,9 +12,11 @@ const providerRules = [
   ["UC 网盘", ["drive.uc.cn"]],
   ["迅雷网盘", ["pan.xunlei.com"]],
   ["百度网盘", ["pan.baidu.com"]],
-  ["139 网盘", ["caiyun.139.com"]],
+  ["139 网盘", ["caiyun.139.com", "yun.139.com"]],
   ["123 云盘", ["123pan.com", "123684.com", "123865.com"]],
   ["115 网盘", ["115.com", "115cdn.com"]],
+  ["蓝奏云", ["woozooo.com", "ilanzou.com"]],
+  ["光鸭盘", ["guangyapan.com"]],
   ["小飞机网盘", ["feijipan.com", "feijix.com"]],
   ["城通网盘", ["ctfile.com"]],
   ["阿里云盘", ["alipan.com", "aliyundrive.com"]],
@@ -104,15 +106,38 @@ async function checkPcOnline() {
       pcStateNode.className = "badge-status online";
       return true;
     }
-  } catch {}
-  pcStateNode.textContent = "桌面端未连接";
-  pcStateNode.className = "badge-status offline";
-  return false;
+    pcStateNode.textContent = `桌面端异常 (HTTP ${resp.status})`;
+    pcStateNode.className = "badge-status offline";
+    return false;
+  } catch {
+    pcStateNode.textContent = "桌面端未连接";
+    pcStateNode.className = "badge-status offline";
+    return false;
+  }
 }
 
 async function sendViaBackground(payload) {
   const resp = await chrome.runtime.sendMessage({ type: "SEND_TO_PC", ...payload });
-  if (!resp?.ok) throw new Error(resp?.error || "发送失败");
+  if (!resp?.ok) {
+    const err = new Error(resp?.error || "发送失败");
+    err.status = resp?.status || 0;
+    err.isHttpError = Boolean(resp?.isHttpError);
+    throw err;
+  }
+}
+
+function formatDesktopError(err) {
+  if (!err?.isHttpError) return "";
+  if (err.status === 401) {
+    return `桌面端鉴权失败（401 Token 错误）：${err.message}`;
+  }
+  if (err.status === 403) {
+    return `桌面端拒绝请求（403 权限或来源受限）：${err.message}`;
+  }
+  if (err.status === 400) {
+    return `桌面端参数错误（400）：${err.message}`;
+  }
+  return `桌面端返回错误（${err.message}）`;
 }
 
 // 在当前标签页 DOM 中主动扫描可下载直链、音视频元素、磁力链接与网盘分享链接
@@ -128,8 +153,9 @@ function scanPageDomResources() {
   };
   const CLOUD_HOSTS = [
     "pan.quark.cn", "drive.uc.cn", "pan.xunlei.com", "pan.baidu.com",
-    "caiyun.139.com", "123pan.com", "123684.com", "123865.com",
-    "115.com", "115cdn.com", "feijipan.com", "feijix.com", "ctfile.com",
+    "caiyun.139.com", "yun.139.com", "123pan.com", "123684.com", "123865.com",
+    "115.com", "115cdn.com", "woozooo.com", "ilanzou.com", "guangyapan.com",
+    "feijipan.com", "feijix.com", "ctfile.com",
     "alipan.com", "aliyundrive.com", "cloud.189.cn", "weiyun.com", "pan.wo.cn", "mypikpak.com"
   ];
   const seen = new Set();
@@ -239,11 +265,15 @@ async function scanAndRenderSniffed() {
   if (currentTab.url && /^https?:\/\//i.test(currentTab.url)) {
     try {
       const results = await chrome.scripting.executeScript({
-        target: { tabId: currentTab.id },
+        target: { tabId: currentTab.id, allFrames: true },
         func: scanPageDomResources
       });
-      if (Array.isArray(results) && Array.isArray(results[0]?.result)) {
-        domItems = results[0].result;
+      if (Array.isArray(results)) {
+        for (const frameRes of results) {
+          if (Array.isArray(frameRes?.result)) {
+            domItems.push(...frameRes.result);
+          }
+        }
       }
     } catch {}
   }
@@ -315,9 +345,14 @@ function renderSniffed(items) {
         statusNode.textContent = isResolve
           ? `已发送到云取 PC 解析：${item.name}`
           : `已交给云取 PC 下载：${item.name}`;
-      } catch {
-        await writeClipboard(item.url);
-        statusNode.textContent = "未连接到云取 PC，已自动复制该资源链接。";
+      } catch (err) {
+        const httpMsg = formatDesktopError(err);
+        if (httpMsg) {
+          statusNode.textContent = httpMsg;
+        } else {
+          await writeClipboard(item.url);
+          statusNode.textContent = "未连接到云取 PC，已自动复制该资源链接。";
+        }
       } finally {
         dlBtn.disabled = false;
       }
@@ -396,9 +431,14 @@ async function init() {
     try {
       await sendViaBackground({ url: currentTab.url, mode: "resolve" });
       statusNode.textContent = "已发送到云取 PC 解析。";
-    } catch {
-      await writeClipboard(currentTab.url);
-      statusNode.textContent = "未连接到云取 PC，已自动复制链接。";
+    } catch (err) {
+      const httpMsg = formatDesktopError(err);
+      if (httpMsg) {
+        statusNode.textContent = httpMsg;
+      } else {
+        await writeClipboard(currentTab.url);
+        statusNode.textContent = "未连接到云取 PC，已自动复制链接。";
+      }
     }
   });
 

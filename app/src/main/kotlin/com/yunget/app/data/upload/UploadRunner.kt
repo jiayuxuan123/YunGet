@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -77,6 +78,8 @@ class UploadRunner(
 
     private var active: UploadIo? = null
 
+    private var activeJob: Job? = null
+
     @Volatile
     private var cancelRequested = false
 
@@ -85,12 +88,14 @@ class UploadRunner(
     private var running by mutableStateOf(false)
     val isRunning: Boolean get() = running
 
-    /** 取消：主线程点「取消」→ 打断在飞请求，读循环下一轮就退出 */
+    /** 取消：主线程点「取消」→ 打断在飞请求并取消外层协程，解析元数据阶段也可立即中止 */
     fun cancel() {
-        if (progress == null) return
+        val job = activeJob
+        if (!running && job?.isActive != true) return
         cancelRequested = true
         progress = progress?.copy(cancelling = true)
         active?.cancel()
+        job?.cancel()
     }
 
     /**
@@ -106,7 +111,7 @@ class UploadRunner(
         if (isRunning || uris.isEmpty()) return
         cancelRequested = false
         running = true
-        scope.launch {
+        activeJob = scope.launch {
             var uploaded = 0
             var failed = 0
             var error: String? = null
@@ -154,6 +159,7 @@ class UploadRunner(
                 error = e.message ?: "上传已中断，请重试"
             } finally {
                 active = null
+                activeJob = null
                 progress = null
                 running = false
                 onFinished(UploadOutcome(uploaded, failed, cancelled, error))

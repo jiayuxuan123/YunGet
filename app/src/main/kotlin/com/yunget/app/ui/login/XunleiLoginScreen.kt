@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.yunget.app.data.network.XunleiLoginStep
 import com.yunget.app.ui.viewmodel.XunleiAccountViewModel
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
@@ -40,30 +41,80 @@ fun XunleiLoginScreen(
     viewModel: XunleiAccountViewModel,
     onBack: () -> Unit,
     onSaved: () -> Unit,
-    onVerify: (url: String, deviceId: String) -> Unit = { _, _ -> }
+    onVerify: (url: String, deviceId: String) -> Unit = { _, _ -> },
+    addNew: Boolean = false,
 ) {
     val context = LocalContext.current
     val step = viewModel.loginStep
     val error = viewModel.loginError
     val smsSent = viewModel.smsSent
-    // collectAsState 订阅账号：登录成功后 account 变非空，必触发重组 → 自动关闭登录页
-    val account by viewModel.xunleiAccount.collectAsState()
+    LaunchedEffect(addNew) { viewModel.changeLoginMode(addNew) }
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(Unit) {
+        if (existingCount == 0) existingCount = allAccounts.size
+    }
+    val initialSuccessTick = remember { viewModel.loginSuccessTick }
 
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var smsCode by rememberSaveable { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
+    var isLoggingIn by remember { mutableStateOf(false) }
+    var isSendingSms by remember { mutableStateOf(false) }
+    var pendingSmsFeedback by remember { mutableStateOf(false) }
+    var wasSmsSentBeforeRequest by remember { mutableStateOf(false) }
+    var stepBeforeSmsRequest by remember { mutableStateOf<XunleiLoginStep?>(null) }
 
     // 登录错误提示
     LaunchedEffect(error) {
         error?.let {
+            isLoggingIn = false
+            isSendingSms = false
+            pendingSmsFeedback = false
             SnackbarController.show(it)
             viewModel.consumeLoginError()
         }
     }
-    // 登录成功后自动关闭登录页（短信/密码任一方式成功，账号非空即关闭）
-    LaunchedEffect(account) {
-        if (account != null) onSaved()
+    // 登录成功后自动关闭登录页（仅当本次页面内触发新的登录成功事件时关闭）
+    LaunchedEffect(viewModel.loginSuccessTick) {
+        if (viewModel.loginSuccessTick > initialSuccessTick) {
+            isLoggingIn = false
+            isSendingSms = false
+            pendingSmsFeedback = false
+            onSaved()
+        }
+    }
+    LaunchedEffect(step, viewModel.loginSuccessTick, error) {
+        if (isLoggingIn && (viewModel.loginSuccessTick > initialSuccessTick || error != null || (step != null && step.needSms))) {
+            isLoggingIn = false
+        }
+    }
+    LaunchedEffect(smsSent, step, error) {
+        if (isSendingSms) {
+            if (error != null) {
+                isSendingSms = false
+                pendingSmsFeedback = false
+            } else if ((!wasSmsSentBeforeRequest && smsSent) || (smsSent && step != stepBeforeSmsRequest)) {
+                isSendingSms = false
+                if (pendingSmsFeedback) {
+                    pendingSmsFeedback = false
+                    SnackbarController.show("验证码已发送")
+                }
+            }
+        }
+    }
+    LaunchedEffect(isLoggingIn) {
+        if (isLoggingIn) {
+            kotlinx.coroutines.delay(20_000)
+            isLoggingIn = false
+        }
+    }
+    LaunchedEffect(isSendingSms) {
+        if (isSendingSms) {
+            kotlinx.coroutines.delay(15_000)
+            isSendingSms = false
+            pendingSmsFeedback = false
+        }
     }
 
     BackHandler { onBack() }
@@ -89,10 +140,15 @@ fun XunleiLoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             Text(
                 text = if (step?.needSms == true) "短信验证" else "登录迅雷网盘",
                 style = MaterialTheme.typography.headlineSmall,
@@ -131,10 +187,15 @@ fun XunleiLoginScreen(
                     shape = MaterialTheme.shapes.large
                 )
                 Button(
-                    onClick = { viewModel.login(username, password) },
+                    onClick = {
+                        if (!isLoggingIn) {
+                            isLoggingIn = true
+                            viewModel.login(username, password)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    enabled = username.isNotBlank() && password.isNotBlank() && !isSending
-                ) { Text("登录") }
+                    enabled = username.isNotBlank() && password.isNotBlank() && !isLoggingIn
+                ) { Text(if (isLoggingIn) "登录中…" else "登录") }
             } else {
                 OutlinedTextField(
                     value = smsCode,
@@ -148,33 +209,46 @@ fun XunleiLoginScreen(
                 )
                 Button(
                     onClick = {
-                        isSending = true
-                        viewModel.loginWithSms(
-                            username, smsCode,
-                            step.smsCreditKey, step.smsToken
-                        )
-                        isSending = false
+                        if (!isLoggingIn) {
+                            isLoggingIn = true
+                            viewModel.loginWithSms(
+                                username, smsCode,
+                                step.smsCreditKey, step.smsToken
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    enabled = smsCode.isNotBlank()
-                ) { Text("验证并登录") }
+                    enabled = smsCode.isNotBlank() && !isLoggingIn && !isSendingSms
+                ) { Text(if (isLoggingIn) "验证中…" else "验证并登录") }
                 if (!smsSent) {
                     // 进入界面不会自动发送验证码：主按钮「发送验证码」提示用户主动获取
                     FilledTonalButton(
                         onClick = {
-                            viewModel.sendSms(username)
-                            SnackbarController.show("验证码已发送")
+                            if (!isSendingSms) {
+                                wasSmsSentBeforeRequest = smsSent
+                                stepBeforeSmsRequest = step
+                                isSendingSms = true
+                                pendingSmsFeedback = true
+                                viewModel.sendSms(username)
+                            }
                         },
+                        enabled = !isSendingSms && !isLoggingIn,
                         modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) { Text("发送验证码") }
+                    ) { Text(if (isSendingSms) "发送中…" else "发送验证码") }
                 } else {
                     TextButton(
                         onClick = {
-                            viewModel.sendSms(username)
-                            SnackbarController.show("验证码已发送")
+                            if (!isSendingSms) {
+                                wasSmsSentBeforeRequest = smsSent
+                                stepBeforeSmsRequest = step
+                                isSendingSms = true
+                                pendingSmsFeedback = true
+                                viewModel.sendSms(username)
+                            }
                         },
+                        enabled = !isSendingSms && !isLoggingIn,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) { Text("重新发送验证码") }
+                    ) { Text(if (isSendingSms) "发送中…" else "重新发送验证码") }
                 }
                 Text(
                     text = "若始终收不到短信，请确认手机号正确，或稍后重试 / 切换网络",
@@ -228,6 +302,13 @@ fun XunleiLoginScreen(
                     text = "未设置密码，点我前往设置",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+            if (existingCount > 0) {
+                SaveAsNewAccountBar(
+                    addAsNew = viewModel.addAsNewAccount,
+                    onCheckedChange = { viewModel.changeLoginMode(it) },
                 )
             }
         }

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -269,14 +269,18 @@ fun NativeExternalDriveScreen(
                 },
                 actions = {
                     if (multiSelect) {
-                        TextButton(onClick = {
-                            val downloadable = displayFiles.filter { !it.isdir }
-                            if (selected.size == downloadable.size) {
-                                selected.clear()
-                            } else {
-                                downloadable.forEach { selected[it.fid] = it }
+                        val downloadable = displayFiles.filter { !it.isdir }
+                        val allSelected = downloadable.isNotEmpty() && selected.size == downloadable.size
+                        TextButton(
+                            enabled = downloadable.isNotEmpty(),
+                            onClick = {
+                                if (allSelected) {
+                                    selected.clear()
+                                } else {
+                                    downloadable.forEach { selected[it.fid] = it }
+                                }
                             }
-                        }) { Text("全选") }
+                        ) { Text(if (allSelected) "取消全选" else "全选") }
                     } else {
                         IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                             Icon(Icons.Outlined.Search, contentDescription = "搜索文件")
@@ -440,7 +444,7 @@ fun NativeExternalDriveScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 84.dp),
                         ) {
-                            items(displayFiles, key = { it.fid }) { file ->
+                            itemsIndexed(displayFiles, key = { idx, f -> "${idx}_${f.fid}" }) { _, file ->
                                 val isChecked = selected.containsKey(file.fid)
                                 Row(
                                     modifier = Modifier

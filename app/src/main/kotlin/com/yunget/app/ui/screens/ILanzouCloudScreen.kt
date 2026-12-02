@@ -172,6 +172,10 @@ fun ILanzouCloudScreen(
 
 
 
+    LaunchedEffect(viewModel) {
+        viewModel.loadRoot()
+    }
+
     LaunchedEffect(viewModel.cloudMessage) {
 
         viewModel.cloudMessage?.let {
@@ -290,14 +294,18 @@ fun ILanzouCloudScreen(
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Medium
                                                 )
+                                                val allSelected = displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size
                                                 Text(
-                                                    text = if (viewModel.selected.size == displayFiles.size) "已全选" else "点击选择更多文件",
+                                                    text = if (allSelected) "已全选" else "点击选择更多文件",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            TextButton(onClick = { viewModel.toggleSelectAll(displayFiles) }) {
-                                                Text(if (viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
+                                            TextButton(
+                                                onClick = { viewModel.toggleSelectAll(displayFiles) },
+                                                enabled = displayFiles.isNotEmpty()
+                                            ) {
+                                                Text(if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
                                             }
                                         } else {
                                             IconButton(onClick = onExit) {
@@ -398,7 +406,7 @@ fun ILanzouCloudScreen(
                                 }
                             }
 
-                            itemsIndexed(displayFiles, key = { _, f -> f.fid }) { index, file ->
+                            itemsIndexed(displayFiles, key = { idx, f -> "${idx}_${f.fid}" }) { index, file ->
                                 ShareFileRow(
                                     file = file,
                                     shape = listGroupShape(index, displayFiles.size),
@@ -442,17 +450,29 @@ fun ILanzouCloudScreen(
                         exit = slideOutVertically(spatialFast()) { it } + fadeOut(effectsFast()),
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
+                        val hasSelection = viewModel.selected.isNotEmpty()
+                        val primaryTint = if (hasSelection) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        }
+                        val errorTint = if (hasSelection) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        }
                         MultiSelectBar(
+                            busy = viewModel.isOperating || !hasSelection,
                             count = viewModel.selected.size,
                             actions = listOf(
-                                MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
+                                MultiSelectAction("下载", Icons.Outlined.Download, primaryTint) {
                                     viewModel.downloadSelected()
                                 },
-                                MultiSelectAction("移动", Icons.Outlined.DriveFileMove, MaterialTheme.colorScheme.primary) {
+                                MultiSelectAction("移动", Icons.Outlined.DriveFileMove, primaryTint) {
                                     batchInitial = BatchStep.MOVE
                                     showBatchActions = true
                                 },
-                                MultiSelectAction("删除", Icons.Outlined.Delete, MaterialTheme.colorScheme.error) {
+                                MultiSelectAction("删除", Icons.Outlined.Delete, errorTint) {
                                     showDeleteConfirm = true
                                 }
                             )
@@ -506,7 +526,7 @@ fun ILanzouCloudScreen(
 
             onPreview = { viewModel.openPreview() },
 
-            onShare = { _, _, _ -> viewModel.shareFile() },
+            onShare = null,
 
             onRename = { viewModel.renameFile(it) },
 
@@ -545,7 +565,7 @@ fun ILanzouCloudScreen(
 
             onDownload = { viewModel.downloadSelected() },
 
-            onShare = { _, _, _ -> viewModel.shareSelected() },
+            onShare = null,
 
             onDelete = {
 
@@ -686,7 +706,7 @@ private fun ILanzouMoveStep(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
                             verticalArrangement = Arrangement.spacedBy(ListGroupGap)
                         ) {
-                            itemsIndexed(dirs, key = { _, d -> d.fid }) { index, dir ->
+                            itemsIndexed(dirs, key = { idx, d -> "${idx}_${d.fid}" }) { index, dir ->
                                 ShareFileRow(
                                     file = dir,
                                     onClick = { viewModel.openMoveFolder(dir) },
@@ -706,6 +726,7 @@ private fun ILanzouMoveStep(
                 if (viewModel.multiSelectMode) viewModel.moveSelected(to) else viewModel.moveFile(to)
                 onDone()
             },
+            enabled = moveState is ILanzouCloudUiState.Loaded && !viewModel.isOperating,
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
             Icon(Icons.Outlined.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))

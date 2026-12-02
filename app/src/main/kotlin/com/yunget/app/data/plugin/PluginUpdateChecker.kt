@@ -203,7 +203,7 @@ class PluginUpdateChecker(private val context: Context) {
      * 界面上不该显示成绿的 —— 但插件仍然是可用的，原因里会写清楚。
      */
     suspend fun apply(available: Available): Result<String> = withContext(Dispatchers.IO) {
-        val runtime = PluginRuntime(context)
+        val runtime = sharedPluginRuntime(context)
         client.installOrUpdate(
             plugin = available.plugin,
             version = available.version,

@@ -59,6 +59,22 @@ class XunleiAccountViewModel(
     var smsSent by androidx.compose.runtime.mutableStateOf(false)
         private set
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    var loginSuccessTick by mutableStateOf(0)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
+    fun resetLoginFlow() {
+        loginStep = null
+        loginError = null
+        smsSent = false
+    }
+
     /** 最近一次密码登录凭据（WebView 验证成功后自动重试登录用，仅内存，不持久化） */
     private var lastUsername = ""
     private var lastPassword = ""
@@ -68,7 +84,7 @@ class XunleiAccountViewModel(
     }
 
     /** 账号密码登录 */
-    fun login(username: String, password: String) {
+    fun login(username: String, password: String, addNew: Boolean = addAsNewAccount) {
         lastUsername = username.trim()
         lastPassword = password
         viewModelScope.launch {
@@ -99,8 +115,13 @@ class XunleiAccountViewModel(
                     }
                 }
             } else if (step.sessionKey.isNotBlank() && step.sessionId.isNotBlank()) {
-                val ok = repository.finishLogin(step, username.trim())
-                if (!ok) loginError = "登录失败，无法换取凭证"
+                val ok = repository.finishLogin(step, username.trim(), addNew = addNew)
+                if (ok) {
+                    addAsNewAccount = false
+                    loginSuccessTick++
+                } else {
+                    loginError = "登录失败，无法换取凭证"
+                }
             } else {
                 loginError = step.message.ifBlank { "登录失败，请检查账号密码" }
             }
@@ -126,11 +147,22 @@ class XunleiAccountViewModel(
     }
 
     /** 短信验证码登录并完成 */
-    fun loginWithSms(mobile: String, code: String, creditKey: String, smsToken: String) {
+    fun loginWithSms(
+        mobile: String,
+        code: String,
+        creditKey: String,
+        smsToken: String,
+        addNew: Boolean = addAsNewAccount,
+    ) {
         viewModelScope.launch {
             loginError = null
-            val ok = repository.loginWithSms(mobile.trim(), code.trim(), creditKey, smsToken)
-            if (!ok) loginError = "验证码校验失败"
+            val ok = repository.loginWithSms(mobile.trim(), code.trim(), creditKey, smsToken, addNew = addNew)
+            if (ok) {
+                addAsNewAccount = false
+                loginSuccessTick++
+            } else {
+                loginError = "验证码校验失败"
+            }
         }
     }
 

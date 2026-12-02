@@ -308,8 +308,8 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
       http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
       stage: r.stage, count: num(r.count), installs: num(r.installs),
     })),
-    engines: engines.map(r => ({engine: r.engine, count: num(r.count), installs: num(r.count)})),
-    sources: sources.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: num(r.count)})),
+    engines: engines.map(r => ({engine: r.engine, count: num(r.count), installs: 0})),
+    sources: sources.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: 0})),
     methodology: '按日聚合匿名统计（同步写入 Analytics Engine 与轻量 D1 按日计数表，保留 90 天，不含任何个人隐私或链接信息）。',
   };
 }

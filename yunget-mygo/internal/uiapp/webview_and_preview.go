@@ -189,14 +189,28 @@ func extractWebLoginCredential(wv *mygo.WebView, sess *mygo.Session, platformKey
 }
 
 func formatMyGoCookies(cookies []mygo.Cookie) string {
-	seen := map[string]bool{}
-	parts := make([]string, 0, len(cookies))
+	valByName := map[string]string{}
+	order := make([]string, 0, len(cookies))
 	for _, ck := range cookies {
-		if ck.Name == "" || seen[ck.Name] {
+		name := strings.TrimSpace(ck.Name)
+		val := strings.TrimSpace(ck.Value)
+		if name == "" {
 			continue
 		}
-		seen[ck.Name] = true
-		parts = append(parts, ck.Name+"="+ck.Value)
+		prev, exists := valByName[name]
+		if !exists {
+			order = append(order, name)
+			valByName[name] = val
+		} else if prev == "" && val != "" {
+			// 主域已保留非空 Cookie 时不被次域覆盖；若主域为空而次域非空则补全
+			valByName[name] = val
+		}
+	}
+	parts := make([]string, 0, len(order))
+	for _, name := range order {
+		if v := valByName[name]; v != "" {
+			parts = append(parts, name+"="+v)
+		}
 	}
 	return strings.Join(parts, "; ")
 }
@@ -220,6 +234,18 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 		a.accErr = "无法打开应用内嵌网页：" + err.Error()
 		return
 	}
+	// 拦截 window.open() / target="_blank"（如 QQ/微信 OAuth 弹窗），保持在同一隔离会话内并维持 window.opener
+	wv.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if strings.TrimSpace(req.URL) == "" {
+			return nil
+		}
+		return &mygo.WindowOptions{
+			Title:  kind.DisplayName + " · 授权验证",
+			Width:  540,
+			Height: 680,
+			Page:   mygo.PageOptions{Session: sess},
+		}
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	a.webLoginKind = kind.Key
 	a.webLoginSession = sess
@@ -265,7 +291,7 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 					nick = kind.DisplayName + "账号"
 				}
 				a.mu.Lock()
-				if a.webLoginKind != kind.Key {
+				if a.webLoginKind != kind.Key || a.webLoginView != wv || ctx.Err() != nil {
 					a.mu.Unlock()
 					return
 				}

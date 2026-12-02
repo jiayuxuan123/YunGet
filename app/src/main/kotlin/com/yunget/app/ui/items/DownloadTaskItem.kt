@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -105,6 +106,7 @@ internal fun DownloadTaskItem(
     onRemove: (Long) -> Unit,
     modifier: Modifier = Modifier,
     inFolder: Boolean = false,
+    onCheckHash: ((Long) -> Unit)? = null,
 ) {
     val ui = LocalUiMetrics.current
     Surface(
@@ -159,6 +161,7 @@ internal fun DownloadTaskItem(
                 onInstall = onInstall,
                 onRemove = onRemove,
                 onDetails = onDetails,
+                onCheckHash = onCheckHash,
             )
         }
     }
@@ -433,6 +436,7 @@ internal fun DownloadTaskActions(
     onInstall: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onDetails: ((Long) -> Unit)? = null,
+    onCheckHash: ((Long) -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -527,6 +531,22 @@ internal fun DownloadTaskActions(
                         showMore = false
                         onOpen(item.id)
                     })
+                }
+                if (item.isCompleted && item.hasSavedFile && onCheckHash != null) {
+                    DropdownMenuItem(
+                        text = { Text("校验文件哈希") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            showMore = false
+                            onCheckHash(item.id)
+                        },
+                    )
                 }
                 DropdownMenuItem(text = { Text("删除任务") }, onClick = {
                     showMore = false

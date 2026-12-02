@@ -213,9 +213,31 @@ func SourceKey(platform, rawURL, sourceLabel string) string {
 		return "pan123"
 	case under("139.com") || under("mcloud.139.com") || under("yun.139.com"):
 		return "c139"
+	case under("ilanzou.com"):
+		return "ilanzou"
+	case isLanzouHost(host):
+		return "lanzou"
+	case under("guangyapan.com"):
+		return "guangya"
+	case under("feijipan.com") || under("feijix.com"):
+		return "feijipan"
 	default:
 		return ""
 	}
+}
+
+func isLanzouHost(host string) bool {
+	if host == "woozooo.com" || strings.HasSuffix(host, ".woozooo.com") {
+		return true
+	}
+	if !strings.HasSuffix(host, ".com") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	return strings.HasPrefix(labels[len(labels)-2], "lanzou")
 }
 
 func IsExpiredSourceFailure(httpStatus int, reason string) bool {

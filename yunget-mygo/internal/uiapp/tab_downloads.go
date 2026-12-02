@@ -2,10 +2,13 @@ package uiapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -17,6 +20,44 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
+
+var downloadTaskSeq atomic.Uint64
+
+func nextDownloadStableKey() string {
+	seq := downloadTaskSeq.Add(1)
+	return fmt.Sprintf("ygm-%d-%d", time.Now().UnixMilli(), seq)
+}
+
+func normalizePathKey(p string) string {
+	c := filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(c)
+	}
+	return c
+}
+
+func (a *App) occupiedPathsLocked() map[string]struct{} {
+	occupied := make(map[string]struct{}, len(a.tasks))
+	for _, t := range a.tasks {
+		if t.SavePath == "" {
+			continue
+		}
+		if t.State == turbodl.StateCompleted || t.State == turbodl.StateFailed || t.State == turbodl.StateCancelled {
+			continue
+		}
+		occupied[normalizePathKey(t.SavePath)] = struct{}{}
+	}
+	return occupied
+}
+
+func (a *App) findTaskIndexByIDLocked(id string) int {
+	for i := range a.tasks {
+		if a.tasks[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
 
 func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expectedSHA, cooldownGroup string, headers map[string]string, conns int) turbodl.TaskOptions {
 	retry := uint32(cfg.RetryCount)
@@ -110,25 +151,68 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 	if fileName == "" {
 		fileName = fmt.Sprintf("download_%d.bin", time.Now().Unix())
 	}
-	dst := filepath.Join(dlDir, fileName)
+	lowURL := strings.ToLower(strings.TrimSpace(item.URL))
+	isBT := item.Platform == "magnet" || strings.HasPrefix(lowURL, "magnet:?") || strings.HasSuffix(lowURL, ".torrent")
+	targetDir := dlDir
+	if !isBT && cfg.AutoCategorizeDownloads {
+		if sub := CategorySubdirForFile(fileName); sub != "" {
+			targetDir = filepath.Join(dlDir, sub)
+			_ = os.MkdirAll(targetDir, 0o755)
+		}
+	}
+	dst := filepath.Join(targetDir, fileName)
 	if absDst, absErr := filepath.Abs(dst); absErr == nil {
 		dst = absDst
 	}
-	if cfg.ConflictPolicy == store.ConflictAutoRename {
-		dst = uniqueFilePath(dst)
-		fileName = filepath.Base(dst)
+	if !isBT {
+		occupied := a.occupiedPathsLocked()
+		switch cfg.ConflictPolicy {
+		case store.ConflictKeepExisting:
+			free, statErr := isPathFree(dst, occupied)
+			if statErr != nil {
+				a.setToastLocked("检查目标路径失败：" + statErr.Error())
+				a.store.AddLog("ERROR", "download", "检查目标路径失败："+statErr.Error())
+				return
+			}
+			if !free {
+				a.setToastLocked("已跳过已存在文件：" + fileName)
+				a.store.AddLog("INFO", "download", "已跳过已存在文件："+dst)
+				return
+			}
+		case store.ConflictOverwrite:
+			if _, busy := occupied[normalizePathKey(dst)]; busy {
+				resolvedDst, pathErr := uniqueFilePath(dst, occupied)
+				if pathErr != nil {
+					a.setToastLocked("检查目标路径失败：" + pathErr.Error())
+					a.store.AddLog("ERROR", "download", "检查目标路径失败："+pathErr.Error())
+					return
+				}
+				dst = resolvedDst
+				fileName = filepath.Base(dst)
+			} else if info, stErr := os.Stat(dst); stErr == nil && !info.IsDir() {
+				_ = os.Remove(dst)
+			}
+		default:
+			resolvedDst, pathErr := uniqueFilePath(dst, occupied)
+			if pathErr != nil {
+				a.setToastLocked("检查目标路径失败：" + pathErr.Error())
+				a.store.AddLog("ERROR", "download", "检查目标路径失败："+pathErr.Error())
+				return
+			}
+			dst = resolvedDst
+			fileName = filepath.Base(dst)
+		}
 	}
-	stableKey := fmt.Sprintf("ygm-%d", time.Now().UnixNano())
+	stableKey := nextDownloadStableKey()
 	cg := policy.SourceKey(item.Platform, item.URL, "")
 
 	var (
 		taskID uint64
 		err    error
 	)
-	lowURL := strings.ToLower(strings.TrimSpace(item.URL))
 	switch {
-	case item.Platform == "magnet" || strings.HasPrefix(lowURL, "magnet:?") || strings.HasSuffix(lowURL, ".torrent"):
-		btDir := filepath.Join(cfg.DownloadDir, "bt-"+stableKey)
+	case isBT:
+		btDir := filepath.Join(dlDir, "bt-"+stableKey)
 		_ = os.MkdirAll(btDir, 0o755)
 		dst = btDir
 		taskID, err = a.engine.SubmitTorrent(context.Background(), item.URL, btDir, stableKey, 64)
@@ -207,6 +291,31 @@ func sanitizeDownloadFileName(raw string) string {
 	if out == "" || out == "." || out == ".." {
 		return ""
 	}
+	const maxNameRunes = 255
+	if runes := []rune(out); len(runes) > maxNameRunes {
+		ext := filepath.Ext(out)
+		extRunes := []rune(ext)
+		if len(extRunes) > 0 && len(extRunes) < 64 && ext != out {
+			baseRunes := []rune(strings.TrimSuffix(out, ext))
+			maxBase := maxNameRunes - len(extRunes)
+			if maxBase < 1 {
+				maxBase = 1
+			}
+			if len(baseRunes) > maxBase {
+				baseRunes = baseRunes[:maxBase]
+			}
+			trimmedBase := strings.TrimRight(string(baseRunes), ". ")
+			if trimmedBase != "" {
+				out = trimmedBase + ext
+			}
+		}
+		if r := []rune(out); len(r) > maxNameRunes {
+			out = strings.TrimRight(string(r[:maxNameRunes]), ". ")
+		}
+		if out == "" || out == "." || out == ".." {
+			return ""
+		}
+	}
 	upper := strings.ToUpper(strings.TrimSuffix(out, filepath.Ext(out)))
 	switch upper {
 	case "CON", "PRN", "AUX", "NUL",
@@ -252,10 +361,21 @@ func (a *App) refreshAndResumeTaskLocked(idx int) {
 			return
 		}
 		// 优先热替换原生引擎中的任务源（保留已下载断点），失败则以同一 StableKey 重新提交续传
-		if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, hdrs); repErr == nil {
-			_ = a.engine.Control(task.EngineTaskID, turbodl.CmdResume)
-			a.setToastLocked("直链已刷新，正在从断点续传：" + task.FileName)
-			return
+		if task.EngineTaskID > 0 {
+			if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, hdrs); repErr == nil {
+				_ = a.engine.Control(task.EngineTaskID, turbodl.CmdResume)
+				if curIdx := a.findTaskIndexByIDLocked(task.ID); curIdx >= 0 {
+					a.tasks[curIdx].URL = dl
+					if len(hdrs) > 0 {
+						a.tasks[curIdx].Headers = hdrs
+					}
+					a.tasks[curIdx].State = turbodl.StateQueued
+					a.tasks[curIdx].ErrorMessage = ""
+					_ = a.store.SaveTasks(a.tasks)
+				}
+				a.setToastLocked("直链已刷新，正在从断点续传：" + task.FileName)
+				return
+			}
 		}
 		cfg := a.store.Settings()
 		conns := policy.EffectiveConnections(task.Platform, dl, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
@@ -263,43 +383,76 @@ func (a *App) refreshAndResumeTaskLocked(idx int) {
 		if task.EngineTaskID > 0 {
 			_ = a.engine.Forget(task.EngineTaskID)
 		}
-		newID, subErr := a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns))
+		dlOpts := buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns)
+		lowDL := strings.ToLower(strings.TrimSpace(dl))
+		lowOrig := strings.ToLower(strings.TrimSpace(task.URL))
+		var (
+			newID  uint64
+			subErr error
+		)
+		if strings.Contains(lowDL, ".m3u8") || strings.Contains(lowOrig, ".m3u8") {
+			newID, subErr = a.engine.SubmitMedia(context.Background(), dlOpts, turbodl.MediaHLS, 4)
+		} else {
+			newID, subErr = a.engine.Submit(context.Background(), dlOpts)
+		}
 		if subErr != nil {
 			a.setToastLocked("断点续传提交失败：" + subErr.Error())
 			return
 		}
-		for i := range a.tasks {
-			if a.tasks[i].ID == task.ID {
-				a.tasks[i].EngineTaskID = newID
-				a.tasks[i].URL = dl
-				a.tasks[i].Headers = hdrs
-				a.tasks[i].Connections = conns
-				a.tasks[i].State = turbodl.StateQueued
-				a.tasks[i].ErrorMessage = ""
-				break
-			}
+		if curIdx := a.findTaskIndexByIDLocked(task.ID); curIdx >= 0 {
+			a.tasks[curIdx].EngineTaskID = newID
+			a.tasks[curIdx].URL = dl
+			a.tasks[curIdx].Headers = hdrs
+			a.tasks[curIdx].Connections = conns
+			a.tasks[curIdx].State = turbodl.StateQueued
+			a.tasks[curIdx].ErrorMessage = ""
 		}
 		_ = a.store.SaveTasks(a.tasks)
 		a.setToastLocked("直链已刷新并重新接续下载：" + task.FileName)
 	}(rec)
 }
 
-func uniqueFilePath(path string) string {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return path
+func isPathFree(path string, occupied map[string]struct{}) (bool, error) {
+	if occupied != nil {
+		if _, ok := occupied[normalizePathKey(path)]; ok {
+			return false, nil
+		}
+	}
+	_, err := os.Stat(path)
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+func uniqueFilePath(path string, occupied map[string]struct{}) (string, error) {
+	free, err := isPathFree(path, occupied)
+	if err != nil {
+		return "", err
+	}
+	if free {
+		return path, nil
 	}
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(path, ext)
 	for i := 1; i < 999; i++ {
 		cand := fmt.Sprintf("%s (%d)%s", base, i, ext)
-		if _, err := os.Stat(cand); os.IsNotExist(err) {
-			return cand
+		free, err = isPathFree(cand, occupied)
+		if err != nil {
+			return "", err
+		}
+		if free {
+			return cand, nil
 		}
 	}
-	return path
+	return fmt.Sprintf("%s (%d)%s", base, time.Now().UnixNano(), ext), nil
 }
 
 func (a *App) pauseAllLocked() {
+	a.hadCompletionSinceActive = false
 	for i := range a.tasks {
 		if a.tasks[i].State == turbodl.StateQueued || a.tasks[i].State == turbodl.StateTransferring || a.tasks[i].State == turbodl.StateProbing {
 			if a.tasks[i].EngineTaskID > 0 {
@@ -403,7 +556,13 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						for _, t := range a.tasks {
 							if t.State != turbodl.StateCompleted {
 								next = append(next, t)
+								continue
 							}
+							if t.EngineTaskID > 0 {
+								_ = a.engine.Forget(t.EngineTaskID)
+							}
+							delete(a.speedHistory, t.ID)
+							delete(a.autoRefreshed, t.ID)
 						}
 						a.tasks = next
 						_ = a.store.SaveTasks(a.tasks)
@@ -411,6 +570,15 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 					if OutlinedBtn(c.Key("dl-opendir"), p, "打开下载目录").Clicked() {
 						_ = platform.OpenFolder(cfg.DownloadDir)
+					}
+					if FilterChip(c.Key("dl-multiselect"), p, "多选", a.dlMultiSelect).Clicked() {
+						a.dlMultiSelect = !a.dlMultiSelect
+					}
+					if OutlinedBtn(c.Key("dl-auto-cfg"), p, "自动与定时").Clicked() {
+						a.showWave5Automation = true
+					}
+					if OutlinedBtn(c.Key("dl-diag-zip"), p, "导出诊断包").Disabled(a.diagExportBusy).Clicked() {
+						a.startExportDiagnosticsBundleLocked()
 					}
 				})
 			})
@@ -448,7 +616,8 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 			})
 
 			q := strings.ToLower(strings.TrimSpace(a.dlSearch))
-			shown := 0
+			var filteredIdx []int
+			var visibleIDs []string
 			for i := range a.tasks {
 				row := a.tasks[i]
 				if a.dlFilter == DlFilterActive && (row.State == turbodl.StateCompleted || row.State == turbodl.StatePaused || row.State == turbodl.StateFailed || row.State == turbodl.StateCancelled) {
@@ -463,8 +632,15 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				if q != "" && !strings.Contains(strings.ToLower(row.FileName), q) && !strings.Contains(strings.ToLower(row.SourceLabel), q) && !strings.Contains(strings.ToLower(row.URL), q) {
 					continue
 				}
-				shown++
-				a.renderTaskCard(c, p, cfg, i, row)
+				filteredIdx = append(filteredIdx, i)
+				visibleIDs = append(visibleIDs, row.ID)
+			}
+
+			a.renderBatchActionBar(c, p, visibleIDs)
+
+			shown := len(filteredIdx)
+			for _, i := range filteredIdx {
+				a.renderTaskCard(c, p, cfg, i, a.tasks[i])
 			}
 
 			if shown == 0 {
@@ -500,6 +676,17 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 
 	cardEl := CardSurface(c.Key("tcard-"+row.ID), p, 16, func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+			if a.dlMultiSelect {
+				a.ensureSelectedMapLocked()
+				checked := a.dlSelectedIDs[row.ID]
+				if ui.Checkbox(c.Key("tsel-"+row.ID), &checked, "").Changed() {
+					if checked {
+						a.dlSelectedIDs[row.ID] = true
+					} else {
+						delete(a.dlSelectedIDs, row.ID)
+					}
+				}
+			}
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Icon(c, FileIconFor(row.FileName, false)).Size(16, 16).TextColor(p.Primary)
@@ -523,6 +710,9 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					}
 					if OutlinedBtn(c.Key("treveal-"+row.ID), p, "定位目录").Clicked() {
 						_ = platform.RevealInExplorer(row.SavePath)
+					}
+					if OutlinedBtn(c.Key("thash-"+row.ID), p, "校验哈希").Clicked() {
+						a.openHashVerifyLocked(row)
 					}
 				default:
 					lbl := "继续"
@@ -591,17 +781,25 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 		if row.ErrorMessage != "" {
 			ui.Text(c, row.ErrorMessage).FontSize(12).TextColor(p.Error)
 		}
+		a.renderTaskCardSpeedStrip(c, p, row)
 	})
 	if cardEl.RightClicked() && a.win != nil {
 		recCopy := row
-		idxCopy := idx
 		var mItems []*mygo.MenuItem
 		switch recCopy.State {
 		case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
 			mItems = append(mItems, &mygo.MenuItem{
 				Label: "暂停任务",
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					_ = a.engine.Control(recCopy.EngineTaskID, turbodl.CmdPause)
+					a.mu.Lock()
+					tid := recCopy.EngineTaskID
+					if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+						tid = a.tasks[curIdx].EngineTaskID
+					}
+					if tid > 0 {
+						_ = a.engine.Control(tid, turbodl.CmdPause)
+					}
+					a.mu.Unlock()
 				},
 			})
 		case turbodl.StateCompleted:
@@ -618,13 +816,24 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 						_ = platform.RevealInExplorer(recCopy.SavePath)
 					},
 				},
+				&mygo.MenuItem{
+					Label: "校验文件哈希…",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						a.mu.Lock()
+						a.openHashVerifyLocked(recCopy)
+						a.mu.Unlock()
+						a.invalidate()
+					},
+				},
 			)
 		default:
 			mItems = append(mItems, &mygo.MenuItem{
 				Label: "继续 / 重试",
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 					a.mu.Lock()
-					a.resumeTaskLocked(idxCopy)
+					if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+						a.resumeTaskLocked(curIdx)
+					}
 					a.mu.Unlock()
 					a.invalidate()
 				},
@@ -634,7 +843,9 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					Label: "刷新过期直链并续传",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						a.mu.Lock()
-						a.refreshAndResumeTaskLocked(idxCopy)
+						if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+							a.refreshAndResumeTaskLocked(curIdx)
+						}
 						a.mu.Unlock()
 						a.invalidate()
 					},

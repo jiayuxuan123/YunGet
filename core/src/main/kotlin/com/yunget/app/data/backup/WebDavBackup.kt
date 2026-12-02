@@ -25,21 +25,43 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
         ) { "请输入完整的 HTTPS 备份文件地址，账号和密码请单独填写" }
     }
 
-    suspend fun upload(snapshot: JSONObject, password: String) = withContext(Dispatchers.IO) {
+    suspend fun upload(
+        snapshot: JSONObject,
+        password: String,
+        forceOverwrite: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         validate(snapshot)
         val encrypted = AuthCrypto.encrypt(snapshot.toString(), password)
         require(encrypted.length <= MAX_BYTES) { "备份超过大小限制" }
         val current = read()
-        val request = request().put(encrypted.toRequestBody("application/octet-stream".toMediaType()))
+        val body = encrypted.toRequestBody("application/octet-stream".toMediaType())
+        val request = request().put(body)
+        val etag = current?.etag?.trim()
         if (current == null) {
             request.header("If-None-Match", "*")
         } else {
-            validate(JSONObject(AuthCrypto.decrypt(current.content, password)))
-            val etag = current.etag
-            require(etag != null && etag.startsWith('"') && etag.endsWith('"')) { "服务器缺少可用于安全更新的 ETag" }
-            request.header("If-Match", etag)
+            if (!forceOverwrite) {
+                validate(JSONObject(AuthCrypto.decrypt(current.content, password)))
+                require(isValidEtag(etag)) { "服务器缺少可用于安全更新的 ETag" }
+            }
+            if (etag != null && isValidEtag(etag)) {
+                request.header("If-Match", etag)
+            }
         }
         client.newCall(request.build()).execute().use { response ->
+            if (response.code == 412 && etag != null && isWeakEtag(etag)) {
+                // RFC 7232 §3.1 规定 If-Match 必须用强比较，部分服务端（如 Nginx/Caddy）会拒绝弱 ETag 返回 412；
+                // 重新读取确认远端 ETag 未变化后再走无条件 PUT，若确实变化仍报错拦截。
+                val latest = read()
+                if (latest == null || latest.etag?.trim() != etag) {
+                    error("远端备份已变化，请重新读取后再上传")
+                }
+                client.newCall(request().put(body).build()).execute().use { retryResponse ->
+                    if (retryResponse.code == 412) error("远端备份已变化，请重新读取后再上传")
+                    check(retryResponse.isSuccessful) { "上传失败（HTTP ${retryResponse.code}）" }
+                }
+                return@use
+            }
             if (response.code == 412) error("远端备份已变化，请重新读取后再上传")
             check(response.isSuccessful) { "上传失败（HTTP ${response.code}）" }
         }
@@ -83,6 +105,14 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
                 }
             })
             .build()
+
+        fun isWeakEtag(etag: String): Boolean = etag.startsWith("W/")
+
+        fun isValidEtag(etag: String?): Boolean {
+            val trimmed = etag?.trim() ?: return false
+            val opaque = if (trimmed.startsWith("W/")) trimmed.substring(2) else trimmed
+            return opaque.length >= 2 && opaque.startsWith('"') && opaque.endsWith('"')
+        }
 
         fun validate(snapshot: JSONObject) {
             require(snapshot.optString("app") == "yunget_auth_backup" && snapshot.optInt("version") == 1 &&

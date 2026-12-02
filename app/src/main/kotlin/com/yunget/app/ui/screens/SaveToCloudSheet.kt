@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.SaveAlt
@@ -114,6 +116,7 @@ fun SaveToCloudSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 32.dp)
         ) {
             // 标题 + 待转存文件名
@@ -224,7 +227,7 @@ fun SaveToCloudSheet(
                             verticalArrangement = Arrangement.spacedBy(ListGroupGap)
                         ) {
                             // 目录列表拼成一组：首/末项大圆角、中间项小圆角
-                            itemsIndexed(dirs, key = { _, d -> d.fid }) { index, dir ->
+                            itemsIndexed(dirs, key = { idx, d -> "${idx}_${d.fid}" }) { index, dir ->
                                 ShareFileRow(
                                     file = dir,
                                     shape = listGroupShape(index, dirs.size),
@@ -247,7 +250,7 @@ fun SaveToCloudSheet(
                     val dirFid = (cloudState as? QuarkCloudUiState.Loaded)?.dirFid ?: "0"
                     resolveViewModel.saveToCloud(dirFid)
                 },
-                enabled = !saving,
+                enabled = cloudState is QuarkCloudUiState.Loaded && !saving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

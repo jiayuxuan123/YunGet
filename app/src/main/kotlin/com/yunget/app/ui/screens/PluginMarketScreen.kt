@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -161,8 +160,6 @@ import androidx.compose.material3.TopAppBar
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { PluginRepository(context) }
@@ -1479,7 +1476,7 @@ private fun PluginMarketDetailSheet(
             if (needsNewerApp) {
                 Text(
                     text = "这一版要求云取 ${target.version.minHostVersion} 或更高版本" +
-                        if (appVersion.isNotBlank()) "（当前 $appVersion）" else "" +
+                        (if (appVersion.isNotBlank()) "（当前 $appVersion）" else "") +
                         "，先更新应用再回来装。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error

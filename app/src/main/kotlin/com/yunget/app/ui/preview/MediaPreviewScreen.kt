@@ -61,9 +61,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -347,7 +349,7 @@ private fun ZoomableImage(media: PreviewMedia, modifier: Modifier = Modifier) {
             }
         )
         if (loading) {
-            YunGetLoading(modifier = Modifier.width(140.dp))
+            YunGetLoading(modifier = Modifier.size(48.dp))
         }
     }
 }
@@ -414,6 +416,8 @@ internal fun MediaPlayerPane(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // 切后台释放解码器前记住当前播放进度，回到前台后从上次进度续播
+    var savedPositionMs by rememberSaveable(media.url) { mutableLongStateOf(0L) }
     // Leaving the foreground disposes the player and releases decoders and network buffers.
     if (!foreground) return
     val player = remember(context, media) { buildPlayer(context, media) }
@@ -431,6 +435,8 @@ internal fun MediaPlayerPane(
         }
         player.addListener(listener)
         onDispose {
+            val pos = player.currentPosition
+            if (pos > 0L) savedPositionMs = pos
             player.removeListener(listener)
             // ★ 退出预览页 / 换媒体必须释放：否则解码器、音频输出与网络连接会一直被占着
             player.release()
@@ -457,6 +463,9 @@ internal fun MediaPlayerPane(
             )
         } else {
             player.setMediaItem(MediaItem.fromUri(media.url))
+        }
+        if (savedPositionMs > 0L) {
+            player.seekTo(savedPositionMs)
         }
         player.prepare()
     }
@@ -523,7 +532,7 @@ private fun previewLoadControl(): DefaultLoadControl =
             /* bufferForPlaybackAfterRebufferMs = */ 3_000
         )
         .setTargetBufferBytes(8 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(false)
+        .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 
 /**
@@ -583,7 +592,7 @@ private fun TextPreviewPane(request: PreviewRequest, modifier: Modifier = Modifi
     when (val current = state) {
         TextPreviewState.Loading -> Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                YunGetLoading(modifier = Modifier.width(160.dp))
+                YunGetLoading(modifier = Modifier.size(48.dp))
                 Spacer(modifier = Modifier.size(12.dp))
                 Text(
                     text = "正在读取前 512KB…",

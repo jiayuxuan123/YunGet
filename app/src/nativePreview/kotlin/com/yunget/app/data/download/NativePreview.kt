@@ -249,7 +249,10 @@ internal class NativePreview(
                             destination = request.destination,
                             stableKey = requireNotNull(request.stableKey),
                             expectedSha256 = request.expectedSha256,
-                            knownSize = request.knownSize.takeIf { it > 0 },
+                            // 网盘列表接口（小飞机/蓝奏/城通/光鸭等）常返回 KB/MB 近似估算大小，
+                            // 不能作为字节级严格 expected_size 传入 C++ 引擎，否则 0 B 即报 TD_ERROR_SOURCE_CHANGED；
+                            // 由引擎首包读取 CDN 真实 Content-Range/Content-Length 并在已下载字节 >0 后继续严格校验。
+                            knownSize = null,
                             mirrors = mirrorSources,
                             policy = policy(config, connections, request.url),
                             network = network(config, request.url, connections),
@@ -302,7 +305,7 @@ internal class NativePreview(
                             destination = request.destination,
                             stableKey = requireNotNull(request.stableKey),
                             expectedSha256 = request.expectedSha256,
-                            knownSize = request.knownSize.takeIf { it > 0 },
+                            knownSize = null,
                             policy = policy(config, connections, candidate.url),
                             network = network(config, candidate.url, connections),
                         )
@@ -315,7 +318,10 @@ internal class NativePreview(
                         recordFailure(context, task, snapshot, started, mediaKind != null, torrent)
                         val prefix = snapshot.httpStatus.takeIf { it >= 400 }?.let { "HTTP $it · " }.orEmpty()
                         error(prefix + when (snapshot.errorCode) {
-                            5, 6 -> "无法校验原生断点与下载来源，已保留已下载数据"
+                            5, 6 -> {
+                                val detail = snapshot.message.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                                "无法校验原生断点与下载来源，已保留已下载数据$detail"
+                            }
                             9 -> "服务器限流，请稍后重试"
                             else -> snapshot.message.ifBlank { "原生下载失败" }
                         })

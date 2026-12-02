@@ -23,56 +23,66 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
  * 全局 Snackbar 通道：任何位置（Composable / 工具函数）调用 show() 即可显示。
  * 页面层使用 GlobalSnackbarHost() / rememberGlobalSnackbarHostState() 渲染监听。
  *
- * 修复要点：多条消息并发时不会互相覆盖——每条 show() 都生成自增序号的独立事件，
- * consume(seq) 只清空"刚显示的那条"，期间新来的消息保留排队，前一条消失后继续显示。
- * 多个宿主（MainScreen / 各 Sheet / 各 LoginScreen）同时活跃时共享广播，各自渲染。
+ * 内部使用 `Channel<Event>(Channel.BUFFERED)` 单消费分发，避免短时间连发丢消息及并发竞争；
+ * 当多个宿主（MainScreen / 覆盖层 / 弹窗）同时挂载时，只路由给栈顶（最新挂载）的可见宿主。
  */
 object SnackbarController {
     internal data class Event(val seq: Long, val message: String)
 
-    private val _events = MutableStateFlow<Event?>(null)
-    private var seq = 0L
+    private val _events = Channel<Event>(Channel.BUFFERED)
+    private val seq = AtomicLong(0L)
+    private val activeHosts = MutableStateFlow<List<SnackbarHostState>>(emptyList())
+    private val hostLock = Any()
 
-    internal val events: StateFlow<Event?> = _events
+    internal val events: Flow<Event> = _events.receiveAsFlow()
 
     fun show(message: String) {
-        // 每次 show 都是新 Event（seq 递增），StateFlow 值必然变化 → 所有收集者都会收到
-        _events.value = Event(++seq, message)
+        _events.trySend(Event(seq.incrementAndGet(), message))
     }
 
-    /**
-     * 消费（清空）事件：仅当当前事件就是刚刚显示的那条时置空，
-     * 避免清空动作覆盖期间新 show 进来的消息（这是旧实现丢失第二条的根因）。
-     */
-    fun consume(shownSeq: Long) {
-        val cur = _events.value
-        if (cur != null && cur.seq == shownSeq) _events.value = null
+    internal fun registerHost(hostState: SnackbarHostState) {
+        synchronized(hostLock) {
+            activeHosts.value = activeHosts.value.filterNot { it === hostState } + hostState
+        }
     }
+
+    internal fun unregisterHost(hostState: SnackbarHostState) {
+        synchronized(hostLock) {
+            activeHosts.value = activeHosts.value.filterNot { it === hostState }
+        }
+    }
+
+    internal suspend fun dispatchLoop(owner: SnackbarHostState) {
+        for (event in _events) {
+            val target = activeHosts.first { it.isNotEmpty() }.last()
+            target.showSnackbar(event.message)
+        }
+    }
+
+    /** 兼容旧调用点（Channel 单消费模型下消息出队即消费） */
+    fun consume(@Suppress("UNUSED_PARAMETER") shownSeq: Long) {}
 }
 
 /** 渲染 SnackbarHost 并监听全局事件（放在页面最外层 Box 内即可，位于内容之上、不拦截点击） */
 @Composable
 fun GlobalSnackbarHost(modifier: Modifier = Modifier) {
-    val hostState = remember { SnackbarHostState() }
-    LaunchedEffect(hostState) {
-        SnackbarController.events.collect { event ->
-            if (event != null) {
-                hostState.showSnackbar(event.message)
-                SnackbarController.consume(event.seq)
-            }
-        }
-    }
+    val hostState = rememberGlobalSnackbarHostState()
     Box(modifier = modifier.fillMaxSize()) {
         SnackbarHost(hostState = hostState, modifier = Modifier.align(Alignment.BottomCenter))
     }
@@ -82,13 +92,12 @@ fun GlobalSnackbarHost(modifier: Modifier = Modifier) {
 @Composable
 fun rememberGlobalSnackbarHostState(): SnackbarHostState {
     val hostState = remember { SnackbarHostState() }
+    DisposableEffect(hostState) {
+        SnackbarController.registerHost(hostState)
+        onDispose { SnackbarController.unregisterHost(hostState) }
+    }
     LaunchedEffect(hostState) {
-        SnackbarController.events.collect { event ->
-            if (event != null) {
-                hostState.showSnackbar(event.message)
-                SnackbarController.consume(event.seq)
-            }
-        }
+        SnackbarController.dispatchLoop(hostState)
     }
     return hostState
 }

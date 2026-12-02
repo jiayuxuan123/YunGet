@@ -18,6 +18,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -42,9 +45,19 @@ class BaiduAccountViewModel(
             initialValue = null
         )
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     /** 保存百度 Cookie；返回是否保存成功 */
-    suspend fun saveBaiduAccount(cookie: String): Boolean =
-        repository.saveBaiduAccount(cookie)
+    suspend fun saveBaiduAccount(cookie: String, addNew: Boolean = addAsNewAccount): Boolean {
+        val ok = repository.saveBaiduAccount(cookie, addNew = addNew)
+        if (ok) addAsNewAccount = false
+        return ok
+    }
 
     /** 退出登录：清除本地 Cookie */
     fun logout() {

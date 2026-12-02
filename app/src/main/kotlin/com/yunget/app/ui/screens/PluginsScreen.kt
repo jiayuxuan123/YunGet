@@ -278,6 +278,15 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
+    // 编辑器为独立全屏页，必须提前 return，否则渲染在全屏 Scaffold 之后无法显示
+    if (showEditor) {
+        PluginEditorScreen(
+            onBack = { showEditor = false; editorFor = null },
+            initialPluginId = editorFor
+        )
+        return
+    }
+
     // 详情跟着库里那一行走：卸载后记录没了，详情自己就关了
     val detailPlugin = detailId?.let { id -> installed.firstOrNull { it.id == id } }
 
@@ -425,14 +434,6 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             },
             onDismiss = { showPasteSheet = false }
-        )
-    }
-
-    // 编辑器：新建（editorFor=null）或编辑已装插件（editorFor=<id>）
-    if (showEditor) {
-        PluginEditorScreen(
-            onBack = { showEditor = false; editorFor = null },
-            initialPluginId = editorFor
         )
     }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
@@ -53,7 +54,17 @@ func (a *App) renderMobileResolveTab(c *ui.Context, s M3Scheme, _ store.Settings
 				ui.Box(c).FillWidth().Padding(6, 0, 0, 0).Children(func() {
 					ui.Row(c).FillWidth().Height(76).Padding(12, 12).Gap(10).Radius(16).Border(1, s.Outline).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, MatLinkHoriz).Size(20, 20).TextColor(s.OnSurfaceVariant)
-						ui.TextInput(c.Key("mres-input"), &a.rawInput).Placeholder("粘贴分享链接、口令或直链").Background(ui.Transparent).Border(0, ui.Transparent).Grow(1)
+						mIn := ui.TextInput(c.Key("mres-input"), &a.rawInput).Placeholder("粘贴分享链接、口令或直链").Background(ui.Transparent).Border(0, ui.Transparent).Grow(1)
+						if mIn.Changed() || resolveLastAutoRawMap[a] != a.rawInput {
+							resolveLastAutoRawMap[a] = a.rawInput
+							if detected := parser.Detect(a.rawInput); detected != nil && detected.Password != "" {
+								a.passcode = detected.Password
+							}
+						}
+						if mIn.Submitted() && strings.TrimSpace(a.rawInput) != "" && !a.resolveBusy {
+							a.startResolveLocked("")
+							a.pushMobilePage("resolve_result")
+						}
 						if a.rawInput != "" {
 							if mobile.Ink(ui.ButtonBase(c.Key("mres-clr")).Width(32).Height(32).Radius(16).Clip().Center()).Children(func() {
 								ui.Icon(c, MatClose).Size(18, 18).TextColor(s.OnSurfaceVariant)
@@ -261,13 +272,7 @@ func (a *App) renderMobileResolveTab(c *ui.Context, s M3Scheme, _ store.Settings
 
 // renderMobileResolveResultPage 全屏推入的解析结果页（对应原版 ShareDetailScreen.kt）。
 func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool) {
-	s := ModernLightScheme
-	if dark {
-		s = ModernDarkScheme
-	}
-	s.Primary = p.Primary
-	s.PrimaryContainer = p.PrimaryContainer
-	s.OnPrimaryContainer = p.OnPrimaryContainer
+	s := ResolveMobileSchemeWithDynamic(a.store.Settings(), c.Theme().Dark, a.dynamicColorsCache)
 
 	title := "解析结果"
 	if a.resolvedSource != "" {
@@ -284,7 +289,11 @@ func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool)
 					ui.Icon(c, starIcon).Size(22, 22).TextColor(s.Primary)
 				})
 				if favBtn.Clicked() {
-					if a.store.ToggleFavorite(a.rawInput, a.passcode, a.resolvedSource, a.resolvedSource) {
+					favTitle := a.resolvedSource
+					if len(a.resolvedItems) > 0 && strings.TrimSpace(a.resolvedItems[0].Name) != "" {
+						favTitle = a.resolvedItems[0].Name
+					}
+					if a.store.ToggleFavorite(a.rawInput, a.passcode, favTitle, a.resolvedSource) {
 						a.setToastLocked("已加入收藏")
 					} else {
 						a.setToastLocked("已取消收藏")
@@ -334,18 +343,9 @@ func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool)
 						ui.TextInput(c.Key("mres-filter"), &a.resolveFilter).Placeholder("搜索文件名…").Grow(1)
 					})
 					if M3FilledTonalBtn(c.Key("mres-dl-all"), s, MatDownload, fmt.Sprintf("全部 (%d)", len(a.resolvedItems))).Clicked() {
-						cnt := 0
-						for _, it := range a.resolvedItems {
-							if !it.IsDir {
-								a.enqueueItemLocked(it)
-								cnt++
-							}
-						}
-						if cnt > 0 {
-							a.mobileStack = nil
-							a.currentTab = TabDownload
-							a.dlFilter = DlFilterActive
-						}
+						a.enqueueItemsAsyncLocked(a.resolvedItems, true, func() {
+							a.pushMobilePage("")
+						})
 					}
 				})
 
@@ -368,10 +368,9 @@ func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool)
 						if !item.IsDir {
 							ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 								if M3FilledTonalBtn(c.Key(fmt.Sprintf("mridl-%d", i)), s, MatDownload, "高速下载").Clicked() {
-									a.enqueueItemLocked(item)
-									a.mobileStack = nil
-									a.currentTab = TabDownload
-									a.dlFilter = DlFilterActive
+									a.resolveAndEnqueueLocked(item, true, func() {
+										a.pushMobilePage("")
+									})
 								}
 								if isPreviewableImage(item.Name) {
 									if MobileSubtlePillBtn(c.Key(fmt.Sprintf("mriprev-%d", i)), p, dark, "预览").Clicked() {
@@ -397,7 +396,7 @@ func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool)
 										}()
 									}
 								}
-								if item.URL != "" {
+								if item.URL != "" || (item.Platform != "" && item.ID != "") {
 									if MobileSubtlePillBtn(c.Key(fmt.Sprintf("mriexp-%d", i)), p, dark, "直链 / 推PC").Clicked() {
 										itCopy := item
 										a.exportLinkItem = &itCopy

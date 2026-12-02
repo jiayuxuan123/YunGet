@@ -87,54 +87,57 @@ func (a *App) renderMobileDriveTab(c *ui.Context, s M3Scheme, cfg store.Settings
 					if hasAcc {
 						desc = acc.DisplayLabel()
 					}
-					row := mobile.Ink(ui.ButtonBase(c.Key("mdrv-card-"+kind.Key)).FillWidth().Padding(12).Radius(16).Clip()).Children(func() {
-						ui.Column(c).FillWidth().Gap(8).Children(func() {
-							ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-								if kind.Key == "baidu" {
-									ui.Box(c).Width(44).Height(44).Radius(12).Background(s.SurfaceContainerLowest).Center().Children(func() {
-										RenderPlatformLogo(c, s, kind.Key, abbr, 34)
-									})
-								} else {
-									RenderPlatformLogo(c, s, kind.Key, abbr, 42)
-								}
-								ui.Text(c, kind.DisplayName).FontSize(16).TextColor(s.OnSurface).Grow(1)
-								if logged {
-									more := mobile.Ink(ui.ButtonBase(c.Key("mdrv-more-"+kind.Key)).Width(40).Height(40).Radius(20).Clip().Center()).Children(func() {
-										ui.Icon(c, MatMoreVert).Size(22, 22).TextColor(s.OnSurfaceVariant)
-									})
-									if more.Clicked() {
-										a.openAccountDialogLocked(kind.Key)
-										a.pushMobilePage("account_login")
+					ui.Row(c).FillWidth().Padding(4, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+						row := mobile.Ink(ui.ButtonBase(c.Key("mdrv-card-"+kind.Key)).Grow(1).Padding(8, 6).Radius(16).Clip()).Children(func() {
+							ui.Column(c).FillWidth().Gap(8).Children(func() {
+								ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+									if kind.Key == "baidu" {
+										ui.Box(c).Width(44).Height(44).Radius(12).Background(s.SurfaceContainerLowest).Center().Children(func() {
+											RenderPlatformLogo(c, s, kind.Key, abbr, 34)
+										})
+									} else {
+										RenderPlatformLogo(c, s, kind.Key, abbr, 42)
 									}
-								} else {
-									ui.Icon(c, MatLogin).Size(22, 22).TextColor(s.Primary)
-								}
-							})
-							ui.Column(c).FillWidth().Padding(0, 0, 0, 54).Gap(6).Children(func() {
-								ui.Text(c, desc).FontSize(13).TextColor(s.OnSurfaceVariant)
-								if logged && hasAcc && acc.TotalBytes > 0 {
-									ratio := float64(acc.UsedBytes) / float64(acc.TotalBytes)
-									ui.Textf(c, "已用 %s / %s", FormatBytes(acc.UsedBytes), FormatBytes(acc.TotalBytes)).FontSize(13).TextColor(s.OnSurfaceVariant)
-									M3ProgressBar(c, s, ratio, s.Primary)
-								}
+									ui.Text(c, kind.DisplayName).FontSize(16).TextColor(s.OnSurface).Grow(1)
+									if !logged {
+										ui.Icon(c, MatLogin).Size(22, 22).TextColor(s.Primary)
+									}
+								})
+								ui.Column(c).FillWidth().Padding(0, 0, 0, 54).Gap(6).Children(func() {
+									ui.Text(c, desc).FontSize(13).TextColor(s.OnSurfaceVariant)
+									if logged && hasAcc && acc.TotalBytes > 0 {
+										ratio := float64(acc.UsedBytes) / float64(acc.TotalBytes)
+										ui.Textf(c, "已用 %s / %s", FormatBytes(acc.UsedBytes), FormatBytes(acc.TotalBytes)).FontSize(13).TextColor(s.OnSurfaceVariant)
+										M3ProgressBar(c, s, ratio, s.Primary)
+									}
+								})
 							})
 						})
-					})
-					if row.Clicked() {
-						if logged {
-							a.selectedWebDrive = ""
-							a.selectedDrive = kind.Key
-							a.driveFiles = nil
-							a.driveErr = ""
-							a.driveBreadcrumbs = nil
-							a.driveSelectedIDs = map[string]bool{}
-							a.loadDriveFilesLocked()
-							a.pushMobilePage("drive_browser")
-						} else {
-							a.openAccountDialogLocked(kind.Key)
-							a.pushMobilePage("account_login")
+						if row.Clicked() {
+							if logged {
+								a.selectedWebDrive = ""
+								a.selectedDrive = kind.Key
+								a.driveFiles = nil
+								a.driveErr = ""
+								a.driveBreadcrumbs = nil
+								a.driveSelectedIDs = map[string]bool{}
+								a.loadDriveFilesLocked()
+								a.pushMobilePage("drive_browser")
+							} else {
+								a.openAccountDialogLocked(kind.Key)
+								a.pushMobilePage("account_login")
+							}
 						}
-					}
+						if logged {
+							more := mobile.Ink(ui.ButtonBase(c.Key("mdrv-more-" + kind.Key)).Width(40).Height(40).Radius(20).Clip().Center()).Children(func() {
+								ui.Icon(c, MatMoreVert).Size(22, 22).TextColor(s.OnSurfaceVariant)
+							})
+							if more.Clicked() {
+								a.openAccountDialogLocked(kind.Key)
+								a.pushMobilePage("account_login")
+							}
+						}
+					})
 				}
 			})
 		})
@@ -238,7 +241,7 @@ func (a *App) renderMobileDriveTab(c *ui.Context, s M3Scheme, cfg store.Settings
 						if idx > 0 {
 							M3Divider(c, s, 12, 12)
 						}
-						btn := mobile.Ink(ui.ButtonBase(c.Key("mdrv-web-"+w.ID)).FillWidth().Padding(12).Radius(16).Clip()).Children(func() {
+						btn := mobile.Ink(ui.ButtonBase(c.Key("mdrv-web-" + w.ID)).FillWidth().Padding(12).Radius(16).Clip()).Children(func() {
 							ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 								RenderPlatformLogo(c, s, w.ID, "网", 40)
 								ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -281,7 +284,7 @@ func (a *App) renderMobileDriveTab(c *ui.Context, s M3Scheme, cfg store.Settings
 							if ok {
 								sub = "已登录：" + acc.DisplayLabel()
 							}
-							btn := mobile.Ink(ui.ButtonBase(c.Key("mdrv-aux-"+kind.Key)).FillWidth().Padding(12).Radius(16).Clip()).Children(func() {
+							btn := mobile.Ink(ui.ButtonBase(c.Key("mdrv-aux-" + kind.Key)).FillWidth().Padding(12).Radius(16).Clip()).Children(func() {
 								ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 									RenderPlatformLogo(c, s, kind.Key, abbr, 40)
 									ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -485,14 +488,15 @@ func (a *App) renderMobileDriveBrowserPage(c *ui.Context, p Palette, dark bool) 
 						ui.Textf(c, "已选 %d 项", selCount).FontSize(13).Bold().TextColor(p.Primary)
 						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 							if MobileTonalPillBtn(c.Key("mdb-bdl"), p, "下载所选").Clicked() {
+								var targets []parser.ResolvedItem
 								for _, f := range a.driveFiles {
 									if a.driveSelectedIDs[f.ID] && !f.IsDir {
-										a.enqueueItemLocked(f)
+										targets = append(targets, f)
 									}
 								}
-								a.mobileStack = nil
-								a.currentTab = TabDownload
-								a.dlFilter = DlFilterActive
+								a.enqueueItemsAsyncLocked(targets, true, func() {
+									a.pushMobilePage("")
+								})
 							}
 							if MobileSubtlePillBtn(c.Key("mdb-bmv"), p, dark, "移动").Clicked() {
 								a.showMoveBar = !a.showMoveBar
@@ -651,10 +655,9 @@ func (a *App) renderMobileDriveBrowserPage(c *ui.Context, p Palette, dark bool) 
 								}
 							} else {
 								if MobileTonalPillBtn(c.Key(fmt.Sprintf("mdbdl-%d", i)), p, "下载").Clicked() {
-									a.enqueueItemLocked(item)
-									a.mobileStack = nil
-									a.currentTab = TabDownload
-									a.dlFilter = DlFilterActive
+									a.resolveAndEnqueueLocked(item, true, func() {
+										a.pushMobilePage("")
+									})
 								}
 								if isPreviewableImage(item.Name) {
 									if MobileSubtlePillBtn(c.Key(fmt.Sprintf("mdbprv-%d", i)), p, dark, "预览").Clicked() {
@@ -698,7 +701,7 @@ func (a *App) renderMobileWebDrivePage(c *ui.Context, p Palette, dark bool) {
 					cur := strings.TrimSpace(wv.Page().URL())
 					if cur != "" {
 						a.rawInput = cur
-						a.mobileStack = nil
+						a.pushMobilePage("")
 						a.currentTab = TabResolve
 						a.startResolveLocked(cur)
 						a.pushMobilePage("resolve_result")

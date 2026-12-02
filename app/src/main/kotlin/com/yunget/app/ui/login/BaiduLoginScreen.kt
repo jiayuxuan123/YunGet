@@ -58,8 +58,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.collectAsState
 
 /**
  * 百度网盘登录页：
@@ -72,10 +75,17 @@ import androidx.compose.material3.TopAppBar
 fun BaiduLoginScreen(
     viewModel: BaiduAccountViewModel,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    addNew: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(addNew) { viewModel.changeLoginMode(addNew) }
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(Unit) {
+        if (existingCount == 0) existingCount = allAccounts.size
+    }
     var isSaving by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -157,6 +167,7 @@ fun BaiduLoginScreen(
                         onClick = {
                             scope.launch {
                                 isSaving = true
+                                CookieManager.getInstance().flush()
                                 val cookie = CookieManager.getInstance()
                                     .getCookie(BaiduConstants.COOKIE_DOMAIN)
                                     .orEmpty()
@@ -186,17 +197,29 @@ fun BaiduLoginScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize()
-            )
-            if (isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+            if (existingCount > 0) {
+                SaveAsNewAccountBar(
+                    addAsNew = viewModel.addAsNewAccount,
+                    onCheckedChange = { viewModel.changeLoginMode(it) },
+                )
             }
         }
     }
@@ -204,8 +227,7 @@ fun BaiduLoginScreen(
     // 风控温馨提示弹窗（进入登录页优先展示）：勾选「已阅读」后才能继续
     if (showRiskDialog) {
         AlertDialog(
-            // 不允许点外部/返回键关掉：这是使用前必须确认的前置提示
-            onDismissRequest = {},
+            onDismissRequest = onBack,
             icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
             title = { Text("使用前请阅读") },
             text = {
@@ -247,6 +269,9 @@ fun BaiduLoginScreen(
                     },
                     enabled = riskAcknowledged
                 ) { Text("继续") }
+            },
+            dismissButton = {
+                TextButton(onClick = onBack) { Text("取消") }
             }
         )
     }
@@ -340,5 +365,44 @@ fun BaiduLoginScreen(
                 ) { Text("取消") }
             }
         )
+    }
+}
+
+@Composable
+internal fun SaveAsNewAccountBar(
+    addAsNew: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "保存为新增账号",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = if (addAsNew) {
+                        "本次登录会新增一个账号，不改变当前主账号"
+                    } else {
+                        "本次登录会覆盖当前主账号的凭证"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = addAsNew,
+                onCheckedChange = onCheckedChange,
+            )
+        }
     }
 }

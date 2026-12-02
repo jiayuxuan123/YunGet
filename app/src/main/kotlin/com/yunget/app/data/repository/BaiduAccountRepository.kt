@@ -57,7 +57,7 @@ class BaiduAccountRepository(
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return      // 还有别的主账号，无需处理
         dao.demoteAll()
         dao.promoteLatest()
     }
@@ -78,19 +78,43 @@ class BaiduAccountRepository(
         dao.clear()
     }
 
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号，并清理 WebView Cookie。 */
+    suspend fun logout(id: String) {
+        val wasPrimary = dao.getById(id)?.isPrimary == true
+        dao.deleteById(id)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                WebCookieCleaner.clearDomains(listOf("pan.baidu.com", "yun.baidu.com", "passport.baidu.com", "baidu.com"))
+            }
+        }
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
+        }
+    }
+
     /**
      * 校验 Cookie 有效性（需含 BDUSS）；有效则拉取昵称并落库，返回 true；无效返回 false。
      */
-    suspend fun saveBaiduAccount(cookie: String): Boolean {
+    suspend fun saveBaiduAccount(cookie: String, addNew: Boolean = false): Boolean {
         if (!BaiduConstants.isValidCookie(cookie)) return false
         val nickname = api.fetchNickname(cookie) ?: "百度用户"
+        val isFirst = dao.count() == 0
+        val id = when {
+            isFirst -> "baidu"
+            addNew -> "baidu-${System.currentTimeMillis().toString(36)}"
+            else -> dao.getAccount()?.id ?: "baidu"
+        }
+        val primary = isFirst || !addNew
         dao.upsert(
             BaiduAccountEntity(
-                id = "baidu",
+                id = id,
                 cookie = cookie,
-                nickname = nickname
+                nickname = nickname,
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
     }
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.cookie }

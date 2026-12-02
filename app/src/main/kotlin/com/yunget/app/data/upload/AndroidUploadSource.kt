@@ -4,15 +4,18 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.io.InputStream
+import kotlin.coroutines.coroutineContext
 
 private const val ANDROID_SKIP_BUFFER = 64 * 1024
 
 /**
  * Android SAF extension for resolving a content [Uri] into a shared [UploadSource].
  */
-fun UploadSource.Companion.resolve(resolver: ContentResolver, uri: Uri): UploadSource? {
+suspend fun UploadSource.Companion.resolve(resolver: ContentResolver, uri: Uri): UploadSource? {
     var name = uri.lastPathSegment.orEmpty()
     var size = -1L
     runCatching {
@@ -41,18 +44,23 @@ fun UploadSource.Companion.resolve(resolver: ContentResolver, uri: Uri): UploadS
         }.getOrDefault(-1L)
     }
     if (size < 0) {
-        size = runCatching {
+        size = try {
             resolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(ANDROID_SKIP_BUFFER)
                 var total = 0L
                 while (true) {
+                    coroutineContext.ensureActive()
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
                 }
                 total
             } ?: -1L
-        }.getOrDefault(-1L)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            -1L
+        }
     }
     if (size < 0) return null
     val rawType = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()

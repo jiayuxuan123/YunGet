@@ -144,7 +144,6 @@ func (r *Resolver) RenameDriveItem(ctx context.Context, platform, cookie string,
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPatch, "https://api-pan.xunlei.com/drive/v1/files/"+url.PathEscape(item.ID), bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		applyXunleiHeaders(req, xc, capTok)
-		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(strings.TrimSpace(cookie), "Bearer "))
 		resp, err := r.Client.Do(req)
 		if err != nil {
 			return err
@@ -154,6 +153,27 @@ func (r *Resolver) RenameDriveItem(ctx context.Context, platform, cookie string,
 			return fmt.Errorf("迅雷重命名失败（HTTP %d）", resp.StatusCode)
 		}
 		return nil
+	case "lanzou":
+		uid, vei, err := r.fetchLanzouLoginParams(ctx, cookie)
+		if err != nil {
+			return err
+		}
+		if item.IsDir || strings.HasPrefix(item.ID, "d:") {
+			_, err = r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{
+				"task":               {"4"},
+				"folder_id":          {strings.TrimPrefix(item.ID, "d:")},
+				"folder_name":        {newName},
+				"folder_description": {""},
+			}, false)
+			return err
+		}
+		_, err = r.lanzouDoupload(ctx, cookie, uid, vei, url.Values{
+			"task":      {"46"},
+			"file_id":   {strings.TrimPrefix(item.ID, "f:")},
+			"file_name": {newName},
+			"type":      {"2"},
+		}, false)
+		return err
 	default:
 		return fmt.Errorf("%s 暂不支持重命名", platform)
 	}
@@ -714,9 +734,35 @@ func (r *Resolver) UploadLocalFile(ctx context.Context, platform, cookie, parent
 // =========================================================================
 
 var (
-	reGHTree = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/tree/([^/?#]+)(?:/(.*))?$`)
-	reGHBlob = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/blob/([^/?#]+)/(.+)$`)
+	reGHTree       = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/tree/([^/?#]+)(?:/([^?#]*))?`)
+	reGHBlob       = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/blob/([^/?#]+)/([^?#]+)`)
+	reGHRaw        = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/raw/([^/?#]+)/([^?#]+)`)
+	reGHRawDirect  = regexp.MustCompile(`(?i)^https?://raw\.githubusercontent\.com/([^/]+)/([^/?#]+)/([^/?#]+)/([^?#]+)`)
+	reGHReleaseDL  = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)/releases/download/([^/?#]+)/([^?#]+)`)
+	reGHUsersAPI   = regexp.MustCompile(`(?i)^https?://(?:api\.)?github\.com/users/([^/?#]+)/repos/?`)
+	reGHAccount    = regexp.MustCompile(`(?i)^https?://github\.com/([A-Za-z0-9_.-]+)/?(?:[?#].*)?$`)
+	ghSpecialPaths = map[string]bool{
+		"features": true, "topics": true, "trending": true, "collections": true, "events": true,
+		"sponsors": true, "about": true, "pricing": true, "login": true, "signup": true, "join": true,
+		"marketplace": true, "explore": true, "notifications": true, "settings": true, "new": true,
+		"orgs": true, "sites": true, "customer-stories": true, "team": true, "enterprise": true,
+		"readme": true, "contact": true, "security": true, "resources": true, "users": true,
+	}
 )
+
+func isGitHubURL(raw string) bool {
+	if reGHRawDirect.MatchString(raw) || reGHReleaseDL.MatchString(raw) || reGHRaw.MatchString(raw) ||
+		reGHBlob.MatchString(raw) || reGHTree.MatchString(raw) || reGHUsersAPI.MatchString(raw) {
+		return true
+	}
+	if m := reGHRepo.FindStringSubmatch(raw); len(m) >= 3 {
+		return !ghSpecialPaths[strings.ToLower(m[1])]
+	}
+	if m := reGHAccount.FindStringSubmatch(raw); len(m) >= 2 {
+		return !ghSpecialPaths[strings.ToLower(m[1])]
+	}
+	return false
+}
 
 func applyGitHubMirror(rawURL, mirrorPrefix string) string {
 	p := strings.TrimSpace(mirrorPrefix)
@@ -737,6 +783,38 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
 		}
 	}
+	// 0. raw.githubusercontent.com / releases/download / github.com/.../raw/ 直链
+	if m := reGHRawDirect.FindStringSubmatch(rawURL); len(m) == 5 {
+		clean := strings.Split(strings.Split(rawURL, "?")[0], "#")[0]
+		return []ResolvedItem{{
+			ID:       clean,
+			Name:     filepath.Base(m[4]),
+			URL:      applyGitHubMirror(clean, mirrorPrefix),
+			Platform: "github",
+			Author:   m[1],
+		}}, fmt.Sprintf("GitHub Raw 直链：%s/%s", m[1], strings.TrimSuffix(m[2], ".git")), nil
+	}
+	if m := reGHReleaseDL.FindStringSubmatch(rawURL); len(m) == 5 {
+		clean := strings.Split(strings.Split(rawURL, "?")[0], "#")[0]
+		return []ResolvedItem{{
+			ID:       clean,
+			Name:     filepath.Base(m[4]),
+			URL:      applyGitHubMirror(clean, mirrorPrefix),
+			Platform: "github",
+			Author:   m[1],
+		}}, fmt.Sprintf("GitHub Release 文件直链：%s/%s", m[1], strings.TrimSuffix(m[2], ".git")), nil
+	}
+	if m := reGHRaw.FindStringSubmatch(rawURL); len(m) == 5 {
+		owner, repo, branch, fpath := m[1], strings.TrimSuffix(m[2], ".git"), m[3], m[4]
+		raw := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, branch, fpath)
+		return []ResolvedItem{{
+			ID:       raw,
+			Name:     filepath.Base(fpath),
+			URL:      applyGitHubMirror(raw, mirrorPrefix),
+			Platform: "github",
+			Author:   owner,
+		}}, fmt.Sprintf("GitHub Raw 文件已解析：%s/%s@%s", owner, repo, branch), nil
+	}
 	// 1. 单文件 blob 链接 -> raw 直链（套用镜像）
 	if m := reGHBlob.FindStringSubmatch(rawURL); len(m) == 5 {
 		owner, repo, branch, fpath := m[1], strings.TrimSuffix(m[2], ".git"), m[3], m[4]
@@ -747,6 +825,7 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 			Name:     filepath.Base(fpath),
 			URL:      dl,
 			Platform: "github",
+			Author:   owner,
 		}}, fmt.Sprintf("GitHub 单文件已解析：%s/%s@%s", owner, repo, branch), nil
 	}
 	// 2. 仓库目录 tree 链接 -> Contents API 列出目录文件
@@ -787,11 +866,64 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 				URL:      dl,
 				Path:     e.Path,
 				Platform: "github",
+				Author:   owner,
 			})
 		}
 		return items, fmt.Sprintf("GitHub 仓库目录 %s/%s@%s（共 %d 项）", owner, repo, branch, len(items)), nil
 	}
-	// 3. 仓库主页 / Release -> Release 附件（失败时退回仓库默认分支 zip）
+	// 3. 用户 / 组织仓库列表（/users/{owner}/repos 或 github.com/{owner}）
+	userOwner := ""
+	if m := reGHUsersAPI.FindStringSubmatch(rawURL); len(m) == 2 {
+		userOwner = m[1]
+	} else if m := reGHAccount.FindStringSubmatch(rawURL); len(m) == 2 && !ghSpecialPaths[strings.ToLower(m[1])] {
+		userOwner = m[1]
+	}
+	if userOwner != "" {
+		apiURL := fmt.Sprintf("https://api.github.com/users/%s/repos?per_page=100&page=1&sort=updated", url.PathEscape(userOwner))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+		authHdrs(req)
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, "", fmt.Errorf("GitHub 用户仓库列表请求失败（HTTP %d）", resp.StatusCode)
+		}
+		var repos []struct {
+			Name          string `json:"name"`
+			FullName      string `json:"full_name"`
+			Description   string `json:"description"`
+			DefaultBranch string `json:"default_branch"`
+			UpdatedAt     string `json:"updated_at"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&repos); err != nil {
+			return nil, "", err
+		}
+		items := make([]ResolvedItem, 0, len(repos))
+		for _, rp := range repos {
+			branch := strings.TrimSpace(rp.DefaultBranch)
+			if branch == "" {
+				branch = "main"
+			}
+			fullName := rp.FullName
+			if fullName == "" {
+				fullName = userOwner + "/" + rp.Name
+			}
+			zipURL := applyGitHubMirror(fmt.Sprintf("https://github.com/%s/archive/refs/heads/%s.zip", fullName, branch), mirrorPrefix)
+			items = append(items, ResolvedItem{
+				ID:       fullName,
+				Name:     fmt.Sprintf("%s-%s.zip", rp.Name, branch),
+				URL:      zipURL,
+				Platform: "github",
+				Author:   userOwner,
+				Summary:  rp.Description,
+				ModTime:  rp.UpdatedAt,
+			})
+		}
+		return items, fmt.Sprintf("GitHub 用户 %s 公开仓库（共 %d 个）", userOwner, len(items)), nil
+	}
+	// 4. 仓库主页 / Release -> Release 附件（失败时查 default_branch 并退回默认分支 zip）
 	m := reGHRepo.FindStringSubmatch(rawURL)
 	if len(m) < 3 {
 		return []ResolvedItem{r.probeDirect(ctx, applyGitHubMirror(rawURL, mirrorPrefix))}, "GitHub 直链", nil
@@ -824,6 +956,7 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 					Size:     a.Size,
 					URL:      applyGitHubMirror(a.BrowserDownloadURL, mirrorPrefix),
 					Platform: "github",
+					Author:   owner,
 				})
 			}
 			return items, fmt.Sprintf("GitHub Release %s/%s %s（共 %d 个附件）", owner, repo, rel.TagName, len(items)), nil
@@ -831,12 +964,27 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 	} else if resp != nil {
 		resp.Body.Close()
 	}
-	// 无 Release 时返回仓库源码 ZIP 包
-	zipURL := applyGitHubMirror(fmt.Sprintf("https://github.com/%s/%s/archive/refs/heads/main.zip", owner, repo), mirrorPrefix)
+	// 无 Release 时查询仓库 default_branch 再生成源码 ZIP 包
+	defaultBranch := "main"
+	repoReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s", owner, repo), nil)
+	authHdrs(repoReq)
+	if repoResp, rerr := r.Client.Do(repoReq); rerr == nil {
+		if repoResp.StatusCode == 200 {
+			var info struct {
+				DefaultBranch string `json:"default_branch"`
+			}
+			if json.NewDecoder(io.LimitReader(repoResp.Body, 1<<20)).Decode(&info) == nil && strings.TrimSpace(info.DefaultBranch) != "" {
+				defaultBranch = strings.TrimSpace(info.DefaultBranch)
+			}
+		}
+		repoResp.Body.Close()
+	}
+	zipURL := applyGitHubMirror(fmt.Sprintf("https://github.com/%s/%s/archive/refs/heads/%s.zip", owner, repo, defaultBranch), mirrorPrefix)
 	return []ResolvedItem{{
 		ID:       zipURL,
-		Name:     repo + "-main.zip",
+		Name:     fmt.Sprintf("%s-%s.zip", repo, defaultBranch),
 		URL:      zipURL,
 		Platform: "github",
-	}}, fmt.Sprintf("GitHub 仓库 %s/%s（源码归档）", owner, repo), nil
+		Author:   owner,
+	}}, fmt.Sprintf("GitHub 仓库 %s/%s（%s 分支源码归档）", owner, repo, defaultBranch), nil
 }

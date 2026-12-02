@@ -358,10 +358,24 @@ class MarketClient(private val context: Context) {
                 .build()
             client.newCall(req).execute().use { resp: Response ->
                 if (!resp.isSuccessful) return@use null
+                val body = resp.body ?: return@use null
                 // 声明长度就超限的直接放弃（避免把大文件读进内存才发现）
-                val declared = resp.body?.contentLength() ?: -1L
+                val declared = body.contentLength()
                 if (declared > maxBytes) return@use null
-                resp.body?.bytes()
+                // 流式限额读取：Chunked 响应（contentLength == -1）也必须受 maxBytes 约束，防止恶意大文件 OOM
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) return@use null
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
             }.let { bytes -> if (bytes == null || bytes.isEmpty()) null else bytes }
         }
     }

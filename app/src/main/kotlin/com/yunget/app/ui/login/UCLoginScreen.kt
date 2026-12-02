@@ -33,6 +33,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +62,17 @@ import androidx.compose.material3.TopAppBar
 fun UCLoginScreen(
     viewModel: UCAccountViewModel,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    addNew: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(addNew) { viewModel.changeLoginMode(addNew) }
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(Unit) {
+        if (existingCount == 0) existingCount = allAccounts.size
+    }
     var isSaving by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var showCookieDialog by remember { mutableStateOf(false) }
@@ -134,6 +142,7 @@ fun UCLoginScreen(
                         onClick = {
                             scope.launch {
                                 isSaving = true
+                                CookieManager.getInstance().flush()
                                 val cookie = CookieManager.getInstance()
                                     .getCookie(UCConstants.COOKIE_DOMAIN).orEmpty()
                                 val saved = viewModel.saveUCAccount(cookie)
@@ -157,9 +166,17 @@ fun UCLoginScreen(
             )
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
-            if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+                if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (existingCount > 0) {
+                SaveAsNewAccountBar(
+                    addAsNew = viewModel.addAsNewAccount,
+                    onCheckedChange = { viewModel.changeLoginMode(it) },
+                )
+            }
         }
     }
 

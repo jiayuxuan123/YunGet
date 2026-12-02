@@ -189,7 +189,7 @@ fun EngineAdvancedScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "这些开关的默认值与内置下载器的既有行为完全一致。" +
-                            "改错方向通常会让下载**变慢**，而不是变快 —— " +
+                            "改错方向通常会让下载变慢，而不是变快 —— " +
                             "每项下面都写了「什么时候该动它」。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -306,16 +306,16 @@ fun EngineAdvancedScreen(
             Spacer(modifier = Modifier.height(20.dp))
             SectionLabel("吞吐与并发")
 
-            // 5. 吞吐自适应（默认开启：先从用户线程数起跑，再向下收敛）
+            // 5. 吞吐自适应（默认关闭：网盘多为每连接限速，关闭后速度明显更高）
             ParamSwitch(
                 title = "吞吐自适应",
-                description = "默认开启：先按你设置的最大线程数立即起跑，" +
-                    "再根据总吞吐向下收敛，避免聚合限速时白白堆连接。",
+                description = "默认关闭：开启后会先按你设置的最大线程数起跑，" +
+                    "再根据实测总吞吐向下收敛；仅在服务端总带宽封顶、想少开连接时手动开启。",
                 checked = adaptiveConcurrency,
                 onCheckedChange = { on ->
                     adaptiveConcurrency = on
                     repo.adaptiveConcurrency = on
-                    if (!on) showAdaptiveWarning = true
+                    if (on) showAdaptiveWarning = true
                 },
                 accentIcon = Icons.Outlined.Warning
             )
@@ -323,9 +323,8 @@ fun EngineAdvancedScreen(
             // 8. 背压降并发阈值
             ParamStepper(
                 title = "背压降并发阈值",
-                description = "连续 N 个分片失败就把并发减半。默认 0 = 关闭：" +
-                    "网盘 CDN 频繁 502/503，开了会让线程只降难升。" +
-                    "只有服务端确实按并发限流时才该打开。",
+                description = "连续 N 个分片失败就把并发减半。默认 3 次（0 = 关闭）：" +
+                    "关闭后服务端限流时引擎不会降并发；若某 CDN 频繁 502/503 导致线程只降难升，可调大或设为关闭。",
                 value = backpressureFailures,
                 range = 0..16,
                 unit = "次",
@@ -537,7 +536,7 @@ fun EngineAdvancedScreen(
                 title = "弱校验器续传",
                 description = "服务器只回 Content-Length、没有 ETag/Last-Modified 时，" +
                     "续传令牌退化为 len=N，检测不到「同尺寸的新文件」，" +
-                    "旧分片会被复用 → **合并出静默损坏的文件**。默认关闭是安全选择。",
+                    "旧分片会被复用 → 合并出静默损坏的文件。默认关闭是安全选择。",
                 checked = trustWeakValidator,
                 onCheckedChange = {
                     trustWeakValidator = it
@@ -568,7 +567,7 @@ fun EngineAdvancedScreen(
         }
     }
 
-    // 关闭「吞吐自适应」后的提示：默认开启，关闭会让并发完全由手动线程数决定
+    // 开启「吞吐自适应」后的提示：网盘多为每连接限速，默认关闭速度更高
     if (showAdaptiveWarning) {
         AlertDialog(
             onDismissRequest = { showAdaptiveWarning = false },
@@ -579,11 +578,10 @@ fun EngineAdvancedScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("已关闭吞吐自适应") },
+            title = { Text("已开启吞吐自适应") },
             text = {
                 Text(
-                    text = "并发现在完全由你设置的线程数决定，引擎不会再按实测吞吐收敛。" +
-                        "普通下载通常不需要关闭它；只有在排查链路问题时再使用这个状态。",
+                    text = "引擎现在会按实测总吞吐向下收敛并发。网盘多为每连接限速，通常保持关闭速度更快；仅在服务端总带宽封顶、需要少开连接时开启。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

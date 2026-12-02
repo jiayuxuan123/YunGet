@@ -58,7 +58,20 @@ interface DownloadTaskDao {
     @Query("UPDATE download_task SET status = 2, attemptGeneration = attemptGeneration + 1 WHERE id = :id AND status IN (0,1)")
     suspend fun pauseActiveTask(id: Long): Int
 
-    @Query("UPDATE download_task SET downloadedSize = :bytes, totalSize = :total WHERE id = :id AND attemptGeneration = :generation AND status = 1 AND pipelineStage = 'NETWORK'")
+    /** 原子暂停并推进代次（不限于 status IN (0,1)，避免竞态下漏递增 attemptGeneration）。 */
+    @Query("UPDATE download_task SET status = 2, attemptGeneration = attemptGeneration + 1 WHERE id = :id AND status != 3")
+    suspend fun pauseTaskAndAdvance(id: Long): Int
+
+    /** 原子暂停并写回最新字节数与总大小，同时推进代次。 */
+    @Query(
+        "UPDATE download_task SET status = 2, attemptGeneration = attemptGeneration + 1, " +
+            "downloadedSize = :downloadedSize, " +
+            "totalSize = CASE WHEN :totalSize > 0 THEN :totalSize ELSE totalSize END " +
+            "WHERE id = :id AND status != 3"
+    )
+    suspend fun pauseWithProgressAndAdvance(id: Long, downloadedSize: Long, totalSize: Long): Int
+
+    @Query("UPDATE download_task SET downloadedSize = :bytes, totalSize = CASE WHEN :total > 0 THEN :total ELSE totalSize END WHERE id = :id AND attemptGeneration = :generation AND status = 1 AND pipelineStage = 'NETWORK'")
     suspend fun updateProgressGeneration(id: Long, generation: Long, bytes: Long, total: Long): Int
 
     @Query("UPDATE download_task SET downloadedSize = :size, totalSize = :total, pipelineStage = 'PROCESSING', completedCachePath = :path, completedCacheSize = :size WHERE id = :id AND attemptGeneration = :generation AND status = 1")

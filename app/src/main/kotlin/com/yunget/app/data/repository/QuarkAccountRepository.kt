@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -52,9 +53,15 @@ class QuarkAccountRepository(
         // 每次 API 响应若带 Set-Cookie（__puus/__pus），自动合并并落库，保持会话始终新鲜
         api.cookieSink = { merged, requestCookie ->
             sinkScope.launch {
-                dao.observeAll().first().firstOrNull { it.cookie == requestCookie }?.let { acc ->
-                    if (acc.cookie != merged) {
-                        dao.upsert(acc.copy(cookie = merged, updatedAt = System.currentTimeMillis()))
+                val target = dao.observeAll().first().firstOrNull { it.cookie == requestCookie }
+                    ?: return@launch
+                val lock = refreshLocks.getOrPut(target.id) { kotlinx.coroutines.sync.Mutex() }
+                lock.withLock {
+                    val current = dao.getById(target.id) ?: return@withLock
+                    // 防止旧请求响应覆写新登录或复活已注销账号
+                    if (current.cookie != requestCookie) return@withLock
+                    if (current.cookie != merged) {
+                        dao.upsert(current.copy(cookie = merged, updatedAt = System.currentTimeMillis()))
                     }
                 }
             }
@@ -172,21 +179,27 @@ class QuarkAccountRepository(
     suspend fun removeAccount(id: String) {
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
+        lastRefreshByAccount.remove(id)
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return   // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return   // 还有别的主账号，无需处理
         // 主账号被删且没有其它主账号：把剩下最新的提上来
-        dao.observeAll()
         dao.demoteAll()
         dao.promoteLatest()
     }
 
-    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号。 */
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号，并清理 WebView Cookie。 */
     suspend fun logout(id: String) {
+        val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
-        if (dao.getAccount() == null) {
-            // 主账号被删掉后没有主账号了：把剩下的第一个提上来，
-            // 否则所有"需要单一身份"的操作都会拿不到账号。
-            dao.observeAll()
+        lastRefreshByAccount.remove(id)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                WebCookieCleaner.clearDomains(listOf("pan.quark.cn", "drive-pc.quark.cn", "uop.quark.cn", "quark.cn"))
+            }
+        }
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
         }
     }
     suspend fun refreshIfPrimary(credential: String): String =

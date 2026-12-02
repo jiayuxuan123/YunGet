@@ -73,10 +73,13 @@ class XunleiAccountRepository(
         refreshLock.withLock { recentlyRefreshed.clear() }
         api.resetSessionCache()
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return      // 还有别的主账号，无需处理
         dao.demoteAll()
         dao.promoteLatest()
     }
+
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号。 */
+    suspend fun logout(id: String) = removeAccount(id)
 
 
     /** 账号密码登录；返回登录步骤（needSms=true 表示需短信验证，携带 smsCreditKey/smsToken） */
@@ -101,7 +104,8 @@ class XunleiAccountRepository(
         mobile: String,
         smsCode: String,
         creditKey: String,
-        smsToken: String
+        smsToken: String,
+        addNew: Boolean = false,
     ): Boolean {
         val deviceId = XunleiApi.newDeviceId()
         val step = api.smsLogin(mobile, smsCode, creditKey, smsToken, deviceId)
@@ -114,23 +118,27 @@ class XunleiAccountRepository(
         val captchaToken = api.initCaptcha(deviceId, mobile, userId = step.userID) ?: ""
 
         val tokens = api.exchangeToken(step.sessionId, deviceId, captchaToken) ?: return false
+        val (id, primary) = resolveSaveTarget(addNew)
         dao.upsert(
             XunleiAccountEntity(
-                id = "xunlei",
+                id = id,
                 accessToken = tokens.first,
                 refreshToken = tokens.second,
                 deviceId = deviceId,
                 captchaToken = captchaToken,
-                nickname = step.nickname.ifBlank { "迅雷用户" }
+                nickname = step.nickname.ifBlank { "迅雷用户" },
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
     }
 
     /** 密码登录成功后用 sessionID 换 token 落库 */
     suspend fun finishLogin(
         step: XunleiLoginStep,
-        username: String
+        username: String,
+        addNew: Boolean = false,
     ): Boolean {
         if (step.sessionId.isBlank()) return false
         val deviceId = XunleiApi.newDeviceId()
@@ -140,17 +148,30 @@ class XunleiAccountRepository(
         val captchaToken = api.initCaptcha(deviceId, username, userId = step.userID) ?: ""
 
         val tokens = api.exchangeToken(step.sessionId, deviceId, captchaToken) ?: return false
+        val (id, primary) = resolveSaveTarget(addNew)
         dao.upsert(
             XunleiAccountEntity(
-                id = "xunlei",
+                id = id,
                 accessToken = tokens.first,
                 refreshToken = tokens.second,
                 deviceId = deviceId,
                 captchaToken = captchaToken,
-                nickname = step.nickname.ifBlank { "迅雷用户" }
+                nickname = step.nickname.ifBlank { "迅雷用户" },
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
+    }
+
+    private suspend fun resolveSaveTarget(addNew: Boolean): Pair<String, Boolean> {
+        val isFirst = dao.count() == 0
+        val id = when {
+            isFirst -> "xunlei"
+            addNew -> "xunlei-${System.currentTimeMillis().toString(36)}"
+            else -> dao.getAccount()?.id ?: "xunlei"
+        }
+        return id to (isFirst || !addNew)
     }
 
     private val refreshLock = Mutex()

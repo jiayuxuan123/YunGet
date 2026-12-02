@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -207,7 +207,7 @@ fun ShareDetailScreen(
                                         }
                                         Text(
                                             text = if (viewModel.multiSelectMode) {
-                                                if (viewModel.selected.size == files.size) "已全选" else "点击文件继续选择"
+                                                if (files.isNotEmpty() && viewModel.selected.size == files.size) "已全选" else "点击文件继续选择"
                                             } else "共 ${files.size} 项 · 长按文件可多选",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -217,9 +217,10 @@ fun ShareDetailScreen(
                                 if (viewModel.multiSelectMode) {
                                     TextButton(
                                         onClick = { viewModel.toggleSelectAll(files) },
+                                        enabled = files.isNotEmpty(),
                                         modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
                                     ) {
-                                        Text(if (viewModel.selected.size == files.size) "取消全选" else "全选")
+                                        Text(if (files.isNotEmpty() && viewModel.selected.size == files.size) "取消全选" else "全选")
                                     }
                                 } else {
                                     CrumbBar(
@@ -248,11 +249,11 @@ fun ShareDetailScreen(
                             }
                         }
                     }
-                    items(
+                    itemsIndexed(
                         items = files,
-                        key = { "share_file:${it.fid}" },
-                        contentType = { if (it.isdir) "folder" else "file" }
-                    ) { file ->
+                        key = { idx, file -> "${idx}_${file.fid}" },
+                        contentType = { _, file -> if (file.isdir) "folder" else "file" }
+                    ) { _, file ->
                         ShareFileRow(
                             file = file,
                             modifier = Modifier.animateItem(

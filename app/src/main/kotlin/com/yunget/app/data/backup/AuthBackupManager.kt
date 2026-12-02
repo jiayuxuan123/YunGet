@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.yunget.app.data.account.ExternalAccountStore
 import com.yunget.app.data.db.BaiduAccountDao
 import com.yunget.app.data.db.BaiduAccountEntity
 import com.yunget.app.data.db.C139AccountDao
@@ -26,6 +27,9 @@ import com.yunget.app.data.db.UCAccountDao
 import com.yunget.app.data.db.UCAccountEntity
 import com.yunget.app.data.db.XunleiAccountDao
 import com.yunget.app.data.db.XunleiAccountEntity
+import com.yunget.app.data.network.GitHubTokenStore
+import com.yunget.app.data.network.HttpClients
+import com.yunget.app.data.network.OfficialWebDrive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -52,13 +56,17 @@ class AuthBackupManager(
     private val pan115Dao: Pan115AccountDao,
     private val guangyaDao: GuangYaAccountDao,
     private val ilanzouDao: ILanzouAccountDao,
-    private val lanzouDao: LanzouAccountDao
+    private val lanzouDao: LanzouAccountDao,
+    private val appContext: Context? = null,
 ) {
 
     private companion object {
         const val APP_TAG = "yunget_auth_backup"
         const val VERSION = 1
+        val EXTERNAL_PLATFORMS = listOf("feijipan") + OfficialWebDrive.entries.map { it.id }
     }
+
+    private fun resolveContext(): Context? = appContext?.applicationContext ?: HttpClients.appContext
 
     /**
      * 导出网盘认证（强制 AES-GCM 加密）：
@@ -79,24 +87,29 @@ class AuthBackupManager(
         quarkDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "quark")
                     .put("cookie", a.cookie)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         ucDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "uc")
                     .put("cookie", a.cookie)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         xunleiDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "xunlei")
                     .put("accessToken", a.accessToken)
                     .put("refreshToken", a.refreshToken)
@@ -104,50 +117,60 @@ class AuthBackupManager(
                     .put("captchaToken", a.captchaToken)
                     .put("authType", a.authType)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         baiduDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "baidu")
                     .put("cookie", a.cookie)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         c139Dao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "c139")
                     .put("cookie", a.cookie)
                     .put("authorization", a.authorization)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         pan123Dao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "pan123")
                     .put("accessToken", a.accessToken)
                     .put("account", a.account)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         pan115Dao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "pan115")
                     .put("cookie", a.cookie)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         guangyaDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "guangya")
                     .put("accessToken", a.accessToken)
                     .put("refreshToken", a.refreshToken)
@@ -155,12 +178,14 @@ class AuthBackupManager(
                     .put("deviceSign", a.deviceSign)
                     .put("account", a.account)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         ilanzouDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.appToken.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "ilanzou")
                     .put("appToken", a.appToken)
                     .put("uuid", a.uuid)
@@ -169,15 +194,18 @@ class AuthBackupManager(
                     .put("password", a.password)
                     .put("userId", a.userId)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
         lanzouDao.getAccount()?.let { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) accounts.put(
                 JSONObject()
+                    .put("id", a.id)
                     .put("platform", "lanzou")
                     .put("cookie", a.cookie)
                     .put("nickname", a.nickname)
+                    .put("remark", a.remark)
                     .put("updatedAt", a.updatedAt)
             )
         }
@@ -185,19 +213,19 @@ class AuthBackupManager(
         // 导出副账号（保留主账号在 accounts 里的 v1 兼容性，副账号走 extraAccounts 供新版本跨端同步）
         runCatching { quarkDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "quark").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "quark").put("cookie", a.cookie)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { ucDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "uc").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "uc").put("cookie", a.cookie)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { xunleiDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "xunlei").put("accessToken", a.accessToken)
+                JSONObject().put("id", a.id).put("platform", "xunlei").put("accessToken", a.accessToken)
                     .put("refreshToken", a.refreshToken).put("deviceId", a.deviceId)
                     .put("captchaToken", a.captchaToken).put("authType", a.authType)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
@@ -205,33 +233,33 @@ class AuthBackupManager(
         }
         runCatching { baiduDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "baidu").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "baidu").put("cookie", a.cookie)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { c139Dao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "c139").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "c139").put("cookie", a.cookie)
                     .put("authorization", a.authorization).put("nickname", a.nickname)
                     .put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { pan123Dao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "pan123").put("accessToken", a.accessToken)
+                JSONObject().put("id", a.id).put("platform", "pan123").put("accessToken", a.accessToken)
                     .put("account", a.account).put("nickname", a.nickname)
                     .put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { pan115Dao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "pan115").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "pan115").put("cookie", a.cookie)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
         }
         runCatching { guangyaDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.accessToken.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "guangya").put("accessToken", a.accessToken)
+                JSONObject().put("id", a.id).put("platform", "guangya").put("accessToken", a.accessToken)
                     .put("refreshToken", a.refreshToken).put("deviceId", a.deviceId)
                     .put("deviceSign", a.deviceSign).put("account", a.account)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
@@ -239,7 +267,7 @@ class AuthBackupManager(
         }
         runCatching { ilanzouDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.appToken.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "ilanzou").put("appToken", a.appToken)
+                JSONObject().put("id", a.id).put("platform", "ilanzou").put("appToken", a.appToken)
                     .put("uuid", a.uuid).put("account", a.account).put("password", a.password)
                     .put("userId", a.userId).put("nickname", a.nickname)
                     .put("remark", a.remark).put("updatedAt", a.updatedAt)
@@ -247,16 +275,39 @@ class AuthBackupManager(
         }
         runCatching { lanzouDao.observeAll().first() }.getOrDefault(emptyList()).filter { !it.isPrimary }.forEach { a ->
             if (!onlyLoggedIn || a.cookie.isNotBlank()) extraAccounts.put(
-                JSONObject().put("platform", "lanzou").put("cookie", a.cookie)
+                JSONObject().put("id", a.id).put("platform", "lanzou").put("cookie", a.cookie)
                     .put("nickname", a.nickname).put("remark", a.remark).put("updatedAt", a.updatedAt)
             )
+        }
+        val externalAccounts = JSONArray()
+        val ctx = resolveContext()
+        var githubToken: String? = null
+        if (ctx != null) {
+            val externalStore = ExternalAccountStore(ctx)
+            for (platform in EXTERNAL_PLATFORMS) {
+                runCatching { externalStore.load(platform) }.getOrNull()?.let { acc ->
+                    if (!onlyLoggedIn || acc.payload.isNotBlank()) {
+                        externalAccounts.put(
+                            JSONObject()
+                                .put("platform", acc.platform)
+                                .put("nickname", acc.nickname)
+                                .put("payload", acc.payload)
+                        )
+                    }
+                }
+            }
+            githubToken = runCatching { GitHubTokenStore.getToken(ctx) }.getOrNull()?.takeIf { it.isNotBlank() }
         }
         JSONObject()
             .put("app", APP_TAG)
             .put("version", VERSION)
             .put("exportedAt", System.currentTimeMillis())
             .put("accounts", accounts)
-            .apply { if (extraAccounts.length() > 0) put("extraAccounts", extraAccounts) }
+            .apply {
+                if (extraAccounts.length() > 0) put("extraAccounts", extraAccounts)
+                if (externalAccounts.length() > 0) put("externalAccounts", externalAccounts)
+                if (!githubToken.isNullOrBlank()) put("githubToken", githubToken)
+            }
             .toString(2)
     }
 
@@ -280,15 +331,19 @@ class AuthBackupManager(
         var count = 0
         for (i in 0 until accounts.length()) {
             val obj = accounts.optJSONObject(i) ?: continue
-            when (obj.optString("platform")) {
+            val platform = obj.optString("platform")
+            val restoredId = obj.optString("id").trim().ifBlank { platform }
+            val remark = obj.optString("remark")
+            when (platform) {
                 "quark" -> {
                     val c = obj.optString("cookie")
                     if (c.isNotBlank()) {
                         quarkDao.demoteAll()
                         quarkDao.upsert(
                             QuarkAccountEntity(
-                                id = "quark", cookie = c,
+                                id = restoredId, cookie = c,
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -301,8 +356,9 @@ class AuthBackupManager(
                         ucDao.demoteAll()
                         ucDao.upsert(
                             UCAccountEntity(
-                                id = "uc", cookie = c,
+                                id = restoredId, cookie = c,
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -315,12 +371,13 @@ class AuthBackupManager(
                         xunleiDao.demoteAll()
                         xunleiDao.upsert(
                             XunleiAccountEntity(
-                                id = "xunlei", accessToken = t,
+                                id = restoredId, accessToken = t,
                                 refreshToken = obj.optString("refreshToken"),
                                 deviceId = obj.optString("deviceId"),
                                 captchaToken = obj.optString("captchaToken"),
                                 authType = obj.optString("authType"),
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -333,8 +390,9 @@ class AuthBackupManager(
                         baiduDao.demoteAll()
                         baiduDao.upsert(
                             BaiduAccountEntity(
-                                id = "baidu", cookie = c,
+                                id = restoredId, cookie = c,
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -347,9 +405,10 @@ class AuthBackupManager(
                         c139Dao.demoteAll()
                         c139Dao.upsert(
                             C139AccountEntity(
-                                id = "c139", cookie = c,
+                                id = restoredId, cookie = c,
                                 authorization = obj.optString("authorization"),
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -362,9 +421,10 @@ class AuthBackupManager(
                         pan123Dao.demoteAll()
                         pan123Dao.upsert(
                             Pan123AccountEntity(
-                                id = "pan123", accessToken = t,
+                                id = restoredId, accessToken = t,
                                 account = obj.optString("account"),
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -377,8 +437,9 @@ class AuthBackupManager(
                         pan115Dao.demoteAll()
                         pan115Dao.upsert(
                             Pan115AccountEntity(
-                                id = "pan115", cookie = c,
+                                id = restoredId, cookie = c,
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -391,12 +452,13 @@ class AuthBackupManager(
                         guangyaDao.demoteAll()
                         guangyaDao.upsert(
                             GuangYaAccountEntity(
-                                id = "guangya", accessToken = t,
+                                id = restoredId, accessToken = t,
                                 refreshToken = obj.optString("refreshToken"),
                                 deviceId = obj.optString("deviceId"),
                                 deviceSign = obj.optString("deviceSign"),
                                 account = obj.optString("account"),
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -409,12 +471,13 @@ class AuthBackupManager(
                         ilanzouDao.demoteAll()
                         ilanzouDao.upsert(
                             ILanzouAccountEntity(
-                                id = "ilanzou", appToken = t,
+                                id = restoredId, appToken = t,
                                 uuid = obj.optString("uuid"),
                                 account = obj.optString("account"),
                                 password = obj.optString("password"),
                                 userId = obj.optString("userId"),
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -427,8 +490,9 @@ class AuthBackupManager(
                         lanzouDao.demoteAll()
                         lanzouDao.upsert(
                             LanzouAccountEntity(
-                                id = "lanzou", cookie = c,
+                                id = restoredId, cookie = c,
                                 nickname = obj.optString("nickname"),
+                                remark = remark,
                                 isPrimary = true,
                                 updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                             )
@@ -437,37 +501,41 @@ class AuthBackupManager(
                 }
             }
         }
-        // 恢复副账号（不覆盖主账号，按凭证去重）
+        // 恢复副账号（不覆盖主账号，保留原 id 并按凭证/主键去重）
         val extras = root.optJSONArray("extraAccounts")
         if (extras != null) {
             for (i in 0 until extras.length()) {
                 val obj = extras.optJSONObject(i) ?: continue
+                val platform = obj.optString("platform")
                 val remark = obj.optString("remark")
                 val updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
-                val genId = "${obj.optString("platform")}-${UUID.randomUUID().toString().take(8)}"
-                when (obj.optString("platform")) {
+                val restoredId = obj.optString("id").trim().ifBlank { "$platform-${UUID.randomUUID().toString().take(8)}" }
+                when (platform) {
                     "quark" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { quarkDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            quarkDao.upsert(QuarkAccountEntity(id = genId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            quarkDao.upsert(QuarkAccountEntity(id = restoredId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "uc" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { ucDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            ucDao.upsert(UCAccountEntity(id = genId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            ucDao.upsert(UCAccountEntity(id = restoredId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "xunlei" -> {
                         val t = obj.optString("accessToken")
                         val existing = runCatching { xunleiDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (t.isNotBlank() && existing.none { it.accessToken == t }) {
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (t.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.accessToken == t })) {
                             xunleiDao.upsert(XunleiAccountEntity(
-                                id = genId, accessToken = t, refreshToken = obj.optString("refreshToken"),
+                                id = restoredId, accessToken = t, refreshToken = obj.optString("refreshToken"),
                                 deviceId = obj.optString("deviceId"), captchaToken = obj.optString("captchaToken"),
                                 authType = obj.optString("authType"), nickname = obj.optString("nickname"),
                                 remark = remark, isPrimary = false, updatedAt = updatedAt
@@ -478,60 +546,87 @@ class AuthBackupManager(
                     "baidu" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { baiduDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            baiduDao.upsert(BaiduAccountEntity(id = genId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            baiduDao.upsert(BaiduAccountEntity(id = restoredId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "c139" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { c139Dao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            c139Dao.upsert(C139AccountEntity(id = genId, cookie = c, authorization = obj.optString("authorization"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            c139Dao.upsert(C139AccountEntity(id = restoredId, cookie = c, authorization = obj.optString("authorization"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "pan123" -> {
                         val t = obj.optString("accessToken")
                         val existing = runCatching { pan123Dao.observeAll().first() }.getOrDefault(emptyList())
-                        if (t.isNotBlank() && existing.none { it.accessToken == t }) {
-                            pan123Dao.upsert(Pan123AccountEntity(id = genId, accessToken = t, account = obj.optString("account"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (t.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.accessToken == t })) {
+                            pan123Dao.upsert(Pan123AccountEntity(id = restoredId, accessToken = t, account = obj.optString("account"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "pan115" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { pan115Dao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            pan115Dao.upsert(Pan115AccountEntity(id = genId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            pan115Dao.upsert(Pan115AccountEntity(id = restoredId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "guangya" -> {
                         val t = obj.optString("accessToken")
                         val existing = runCatching { guangyaDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (t.isNotBlank() && existing.none { it.accessToken == t }) {
-                            guangyaDao.upsert(GuangYaAccountEntity(id = genId, accessToken = t, refreshToken = obj.optString("refreshToken"), deviceId = obj.optString("deviceId"), deviceSign = obj.optString("deviceSign"), account = obj.optString("account"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (t.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.accessToken == t })) {
+                            guangyaDao.upsert(GuangYaAccountEntity(id = restoredId, accessToken = t, refreshToken = obj.optString("refreshToken"), deviceId = obj.optString("deviceId"), deviceSign = obj.optString("deviceSign"), account = obj.optString("account"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "ilanzou" -> {
                         val t = obj.optString("appToken")
                         val existing = runCatching { ilanzouDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (t.isNotBlank() && existing.none { it.appToken == t }) {
-                            ilanzouDao.upsert(ILanzouAccountEntity(id = genId, appToken = t, uuid = obj.optString("uuid"), account = obj.optString("account"), password = obj.optString("password"), userId = obj.optString("userId"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (t.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.appToken == t })) {
+                            ilanzouDao.upsert(ILanzouAccountEntity(id = restoredId, appToken = t, uuid = obj.optString("uuid"), account = obj.optString("account"), password = obj.optString("password"), userId = obj.optString("userId"), nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                     "lanzou" -> {
                         val c = obj.optString("cookie")
                         val existing = runCatching { lanzouDao.observeAll().first() }.getOrDefault(emptyList())
-                        if (c.isNotBlank() && existing.none { it.cookie == c }) {
-                            lanzouDao.upsert(LanzouAccountEntity(id = genId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
+                        val sameId = existing.firstOrNull { it.id == restoredId }
+                        if (c.isNotBlank() && sameId?.isPrimary != true && (sameId != null || existing.none { it.cookie == c })) {
+                            lanzouDao.upsert(LanzouAccountEntity(id = restoredId, cookie = c, nickname = obj.optString("nickname"), remark = remark, isPrimary = false, updatedAt = updatedAt))
                             count++
                         }
                     }
                 }
+            }
+        }
+        val ctx = resolveContext()
+        if (ctx != null) {
+            val externalArr = root.optJSONArray("externalAccounts")
+            if (externalArr != null) {
+                val externalStore = ExternalAccountStore(ctx)
+                for (i in 0 until externalArr.length()) {
+                    val obj = externalArr.optJSONObject(i) ?: continue
+                    val platform = obj.optString("platform").trim()
+                    val payload = obj.optString("payload")
+                    if (platform in EXTERNAL_PLATFORMS && payload.isNotBlank()) {
+                        val nickname = obj.optString("nickname").ifBlank { "已登录账号" }
+                        runCatching { externalStore.save(platform, nickname, payload) }.onSuccess { count++ }
+                    }
+                }
+            }
+            val githubToken = root.optString("githubToken").trim()
+            if (githubToken.isNotBlank()) {
+                runCatching { GitHubTokenStore.setToken(ctx, githubToken) }
             }
         }
         count

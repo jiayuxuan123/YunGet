@@ -6,7 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
+import com.yunget.app.data.download.DownloadEngineRegistry
 import com.yunget.app.data.network.HttpClients
+import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.util.DiagLog
+import com.yunget.app.util.LogRedactor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -211,9 +215,13 @@ class NativeCommunityClient(
     }
 
     fun currentToken(): String? {
-        val webCookie = runCatching {
+        val webCookieResult = runCatching {
             CookieManager.getInstance().getCookie(CommunityApi.BASE_URL).orEmpty()
-        }.getOrDefault("")
+        }
+        if (webCookieResult.isFailure) {
+            return prefs.getString(KEY_TOKEN, null)?.takeIf { TOKEN_REGEX.matches(it) }
+        }
+        val webCookie = webCookieResult.getOrDefault("")
         val webToken = webCookie.split(';')
             .map { it.trim() }
             .firstOrNull { it.startsWith("$COOKIE_NAME=") }
@@ -221,22 +229,40 @@ class NativeCommunityClient(
             ?.trim()
             ?.takeIf { TOKEN_REGEX.matches(it) }
         val stored = prefs.getString(KEY_TOKEN, null)?.takeIf { TOKEN_REGEX.matches(it) }
-        if (stored != null) {
-            if (webToken != stored) syncTokenToWebCookie(stored)
-            return stored
-        }
         if (webToken != null) {
-            saveToken(webToken)
+            if (webToken != stored || !prefs.getBoolean(KEY_WEB_SYNCED, false)) {
+                prefs.edit()
+                    .putString(KEY_TOKEN, webToken)
+                    .putBoolean(KEY_WEB_SYNCED, true)
+                    .apply()
+            }
             return webToken
+        }
+        if (stored != null) {
+            if (prefs.getBoolean(KEY_WEB_SYNCED, false)) {
+                prefs.edit()
+                    .remove(KEY_TOKEN)
+                    .putBoolean(KEY_WEB_SYNCED, false)
+                    .apply()
+                return null
+            }
+            syncTokenToWebCookie(stored)
+            prefs.edit().putBoolean(KEY_WEB_SYNCED, true).apply()
+            return stored
         }
         return null
     }
 
     fun saveToken(token: String?) {
+        val clean = token?.takeIf { TOKEN_REGEX.matches(it) }
         val editor = prefs.edit()
-        if (token.isNullOrBlank()) editor.remove(KEY_TOKEN) else editor.putString(KEY_TOKEN, token)
+        if (clean == null) {
+            editor.remove(KEY_TOKEN).putBoolean(KEY_WEB_SYNCED, false)
+        } else {
+            editor.putString(KEY_TOKEN, clean).putBoolean(KEY_WEB_SYNCED, true)
+        }
         editor.apply()
-        syncTokenToWebCookie(token)
+        syncTokenToWebCookie(clean)
     }
 
     private fun syncTokenToWebCookie(token: String?) {
@@ -354,7 +380,7 @@ class NativeCommunityClient(
     }
 
     suspend fun deleteUnusedImage(imageId: String) = withContext(Dispatchers.IO) {
-        runCatching { requestJson("DELETE", "/media/$imageId") }
+        runCatching { requestJson("DELETE", "/api/media/$imageId") }
     }
 
     suspend fun createPost(
@@ -392,6 +418,14 @@ class NativeCommunityClient(
     suspend fun votePoll(postId: String, optionId: String): CommunityPost = withContext(Dispatchers.IO) {
         val json = requestJson("POST", "/api/posts/$postId/vote", JSONObject().put("optionId", optionId))
         parsePost(json.getJSONObject("post"))
+    }
+
+    suspend fun deleteMyPost(postId: String) = withContext(Dispatchers.IO) {
+        requestJson("DELETE", "/api/posts/$postId")
+    }
+
+    suspend fun deleteMyComment(postId: String, commentId: String) = withContext(Dispatchers.IO) {
+        requestJson("DELETE", "/api/posts/$postId/comments", JSONObject().put("id", commentId))
     }
 
     suspend fun fetchComments(postId: String): List<CommunityComment> = withContext(Dispatchers.IO) {
@@ -496,6 +530,12 @@ class NativeCommunityClient(
         requestJson("POST", "/api/feedback/$id/replies", JSONObject().put("body", body.trim()), idempotent = true)
     }
 
+    suspend fun deleteMyFeedback(feedbackId: String) = withContext(Dispatchers.IO) {
+        requestJson("DELETE", "/api/feedback/$feedbackId")
+    }
+
+    fun buildDiagnosticSummary(): String = buildSanitizedDiagnosticSummary(appContext)
+
     suspend fun fetchChat(after: Long = 0L): List<CommunityChatMessage> = withContext(Dispatchers.IO) {
         val json = requestJson("GET", "/api/chat?after=$after")
         val arr = json.optJSONArray("items") ?: JSONArray()
@@ -545,13 +585,14 @@ class NativeCommunityClient(
         }.getOrDefault("")
         if (fullWebCookie.contains("CF_Authorization=")) {
             runCatching {
+                val adminClient = noRedirectClient()
                 val adminInboxReq = Request.Builder()
                     .url(CommunityApi.url("/admin/api/notifications"))
                     .header("Accept", "application/json")
                     .header("Cookie", fullWebCookie)
                     .get()
                     .build()
-                val adminJson = clientProvider().newCall(adminInboxReq).execute().use { resp ->
+                val adminJson = adminClient.newCall(adminInboxReq).execute().use { resp ->
                     if (resp.isSuccessful) runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() else null
                 }
                 if (adminJson != null) {
@@ -573,7 +614,7 @@ class NativeCommunityClient(
                         .header("Cookie", fullWebCookie)
                         .post(adminBody)
                         .build()
-                    clientProvider().newCall(markAdmin).execute().close()
+                    adminClient.newCall(markAdmin).execute().close()
                 }
             }
         }
@@ -672,6 +713,20 @@ class NativeCommunityClient(
             payload.put("poll", JSONObject().put("options", JSONArray(cleanPoll)).put("durationHours", pollDurationHours))
         }
         requestAdminJson("POST", "/admin/api/posts", payload, idempotent = true).optString("id")
+    }
+
+    suspend fun adminFetchPostById(postId: String): CommunityPost = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("GET", "/admin/api/posts/$postId")
+        parsePost(json.getJSONObject("post"))
+    }
+
+    suspend fun adminDeleteUnusedImage(imageId: String) = withContext(Dispatchers.IO) {
+        runCatching { requestAdminJson("DELETE", "/admin/media/$imageId") }
+    }
+
+    suspend fun adminVotePoll(postId: String, optionId: String): CommunityPost = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("POST", "/admin/api/posts/$postId/vote", JSONObject().put("optionId", optionId))
+        parsePost(json.getJSONObject("post"))
     }
 
     suspend fun adminFetchComments(postId: String): List<CommunityComment> = withContext(Dispatchers.IO) {
@@ -927,6 +982,9 @@ class NativeCommunityClient(
         requestAdminJson("PATCH", "/admin/api/messages/$id", JSONObject().put("hidden", hidden))
     }
 
+    private fun noRedirectClient(): OkHttpClient =
+        clientProvider().newBuilder().followRedirects(false).followSslRedirects(false).build()
+
     private fun requestAdminJson(
         method: String,
         path: String,
@@ -934,7 +992,7 @@ class NativeCommunityClient(
         idempotent: Boolean = false,
     ): JSONObject {
         val cookie = adminWebCookieHeader() ?: throw AdminAuthRequiredException()
-        val noRedirectClient = clientProvider().newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val noRedirectClient = noRedirectClient()
         val builder = Request.Builder()
             .url(CommunityApi.url(path))
             .header("Accept", "application/json")
@@ -1124,11 +1182,90 @@ class NativeCommunityClient(
     companion object {
         private const val PREFS_NAME = "community_native_session"
         private const val KEY_TOKEN = "session_token"
+        private const val KEY_WEB_SYNCED = "web_session_synced"
         private const val KEY_RECOVERY_CODE = "recovery_code"
         private const val COOKIE_NAME = "__Host-yunget-community"
         private val TOKEN_REGEX = Regex("^[a-f0-9]{64}$")
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private val WEBP_TYPE = "image/webp".toMediaType()
+        const val DIAG_SUMMARY_MARKER = "--- 设备与诊断摘要（已脱敏）---"
+        private const val DIAG_SUMMARY_MAX_CHARS = 1400
+        private val DIAG_CONTROL_CHARS = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]")
+
+        private fun sanitizeDiagLine(raw: String): String {
+            val stripped = DIAG_CONTROL_CHARS.replace(raw, " ")
+            return DiagLog.redact(LogRedactor.line(stripped)).trimEnd()
+        }
+
+        /**
+         * 采集设备环境与最近错误/崩溃日志尾部，经双重脱敏（[LogRedactor.line] + [DiagLog.redact]）
+         * 并剥离控制字符，严格控制总长 <= 1400 字符。
+         */
+        fun buildSanitizedDiagnosticSummary(context: Context): String {
+            val appCtx = context.applicationContext
+            val pkg = runCatching { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0) }.getOrNull()
+            val versionName = pkg?.versionName?.takeIf { it.isNotBlank() } ?: "unknown"
+            val versionCode = pkg?.let {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode
+                else @Suppress("DEPRECATION") it.versionCode.toLong()
+            } ?: 0L
+            val deviceModel = listOf(Build.MANUFACTURER, Build.MODEL)
+                .map { it.orEmpty().trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+                .ifBlank { "unknown" }
+            val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" }
+            val engineLabel = runCatching {
+                val settings = SettingsRepository(appCtx)
+                if (settings.downloadEngine == SettingsRepository.ENGINE_GOPEED) {
+                    "Gopeed (${settings.downloadEngineId})"
+                } else {
+                    val name = DownloadEngineRegistry.find(settings.downloadEngineId)?.displayName ?: settings.downloadEngineId
+                    "$name (${settings.downloadEngineId})"
+                }
+            }.getOrDefault("unknown")
+
+            val header = buildString {
+                appendLine(DIAG_SUMMARY_MARKER)
+                appendLine("应用版本：$versionName ($versionCode)")
+                appendLine("系统版本：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                appendLine("设备机型：${sanitizeDiagLine(deviceModel)}")
+                appendLine("主架构：${sanitizeDiagLine(primaryAbi)}")
+                append("下载引擎：${sanitizeDiagLine(engineLabel)}")
+            }
+
+            val rawErrors = DiagLog.readErrors(appCtx)
+            if (rawErrors.isNullOrBlank()) {
+                return "$header\n最近错误日志：暂无记录".take(DIAG_SUMMARY_MAX_CHARS)
+            }
+
+            val logPrefix = "\n最近错误日志（已脱敏）：\n"
+            val budget = (DIAG_SUMMARY_MAX_CHARS - header.length - logPrefix.length).coerceAtLeast(120)
+            val tailLines = rawErrors.lineSequence()
+                .map { sanitizeDiagLine(it) }
+                .filter { it.isNotBlank() }
+                .toList()
+            if (tailLines.isEmpty()) {
+                return "$header\n最近错误日志：暂无记录".take(DIAG_SUMMARY_MAX_CHARS)
+            }
+
+            val selectedReversed = mutableListOf<String>()
+            var used = 0
+            for (idx in tailLines.lastIndex downTo 0) {
+                val line = tailLines[idx]
+                val addLen = line.length + (if (selectedReversed.isEmpty()) 0 else 1)
+                if (used + addLen > budget) {
+                    if (selectedReversed.isEmpty()) {
+                        selectedReversed += line.takeLast(budget)
+                    }
+                    break
+                }
+                selectedReversed += line
+                used += addLen
+            }
+            val full = header + logPrefix + selectedReversed.asReversed().joinToString("\n")
+            return if (full.length <= DIAG_SUMMARY_MAX_CHARS) full else full.take(DIAG_SUMMARY_MAX_CHARS)
+        }
 
         private fun compressImageToWebp(context: Context, uri: Uri): ByteArray? = runCatching {
             val resolver = context.contentResolver

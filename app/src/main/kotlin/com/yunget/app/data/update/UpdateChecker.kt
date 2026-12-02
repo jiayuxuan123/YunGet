@@ -1,11 +1,18 @@
 package com.yunget.app.data.update
 
 import android.content.Context
+import android.net.Uri
+import com.yunget.app.data.download.DownloadSource
+import com.yunget.app.data.network.GitHubTokenStore
 import com.yunget.app.data.network.HttpClients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
  * GitHub Release 更新检测。
@@ -27,6 +34,12 @@ import org.json.JSONObject
  * （补发旧版本、撤回重发都会打乱时间线）。
  */
 object UpdateChecker {
+
+    /** 官网 Cloudflare Release 元数据镜像（国内免代理秒开，失败自动回退 GitHub API） */
+    const val RELEASES_MIRROR_URL = "https://yunget.yunl.us.ci/assets/releases.json"
+
+    /** 官网 Cloudflare 下载直链镜像前缀（优先通道，保留 cdn.gh-proxy.org 与 GitHub 原链回退） */
+    const val DOWNLOAD_EDGE_PREFIX = "https://dl.yunl.us.ci/yunget/releases/download"
 
     /**
      * 列表接口：一次取最近 30 个 release（含预发布），按版本号挑最大者。
@@ -50,6 +63,48 @@ object UpdateChecker {
     /** 把 GitHub release 直链转成镜像站直链：`<前缀><原直链>`；前缀未配置时用内置默认 */
     fun mirrorUrl(url: String, prefix: String = MIRROR_PREFIX): String = prefix + url
 
+    /** 构造官网 Cloudflare 边缘下载镜像直链 */
+    fun edgeDownloadUrl(tag: String, assetName: String): String {
+        val cleanTag = tag.trim()
+        val cleanName = assetName.trim()
+        if (cleanTag.isBlank() || cleanName.isBlank()) return ""
+        return "$DOWNLOAD_EDGE_PREFIX/$cleanTag/$cleanName"
+    }
+
+    /** 更新 APK 下载计划：主链接 + 回退链接 + 候选源 + 可选 SHA-256 */
+    data class UpdateDownloadPlan(
+        val primaryUrl: String,
+        val fallbackUrl: String,
+        val altSources: List<DownloadSource>,
+        val expectedSha256: String?,
+    )
+
+    /**
+     * 为目标更新包生成下载源优先级：
+     * - 默认优先走 Cloudflare 边缘直链 `dl.yunl.us.ci`，回退 `cdn.gh-proxy.org` 与 GitHub 原链；
+     * - 当用户点击"使用镜像站下载"时优先 `cdn.gh-proxy.org`，保留边缘直链与 GitHub 原链回退。
+     */
+    fun buildDownloadPlan(
+        release: Release,
+        asset: Asset,
+        preferGhProxy: Boolean = false,
+    ): UpdateDownloadPlan {
+        val edge = edgeDownloadUrl(release.tagName, asset.name)
+        val ghProxy = asset.downloadUrl.takeIf { it.isNotBlank() }?.let { mirrorUrl(it) }.orEmpty()
+        val direct = asset.downloadUrl.trim()
+        val ordered = if (preferGhProxy) {
+            listOf(ghProxy, edge, direct)
+        } else {
+            listOf(edge, ghProxy, direct)
+        }.filter { it.isNotBlank() }.distinct()
+        return UpdateDownloadPlan(
+            primaryUrl = ordered.firstOrNull().orEmpty(),
+            fallbackUrl = ordered.getOrNull(1).orEmpty(),
+            altSources = ordered.drop(2).map { DownloadSource(it, emptyMap()) },
+            expectedSha256 = extractSha256(asset.sha256 ?: asset.digest),
+        )
+    }
+
     /**
      * Release 说明里「网盘下载」条目的匹配规则，形如：
      * `[网盘下载](https://pan.quark.cn/s/a7287ee935cb)`
@@ -70,10 +125,12 @@ object UpdateChecker {
     data class Asset(
         val name: String,
         val downloadUrl: String,
-        /** 资产大小（GitHub API 的 size，字节）；缺省 0 = 未知（旧调用点不传） */
+        /** 资产大小（GitHub API / releases.json 的 size，字节）；缺省 0 = 未知 */
         val size: Long = 0L,
-        /** 资产摘要，形如 `sha256:xxxx`；缺省空串 = 未知（GitHub 只在较新的响应里给） */
-        val digest: String = ""
+        /** 资产摘要，形如 `sha256:xxxx`；缺省空串 = 未知 */
+        val digest: String = "",
+        /** 规范化后的 64 位小写 SHA-256（来自 releases.json `sha256` 或 GitHub `digest`） */
+        val sha256: String? = extractSha256(digest),
     )
 
     data class Release(
@@ -83,23 +140,24 @@ object UpdateChecker {
         val publishedAt: String,
         /** 是否为预发布（测试版）。宿主可据此在提示里标明"测试版"。 */
         val prerelease: Boolean = false,
-        /** Release 页面地址（html_url），供「打开 GitHub 页面」跳浏览器；缺省空串 */
+        /** Release 页面地址（html_url / url），供「打开 GitHub 页面」跳浏览器；缺省空串 */
         val htmlUrl: String = "",
+        /** 发布标题（可选） */
+        val name: String = "",
     )
 
-    private val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    private val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86")
 
     /**
      * Pick the APK that the current device can actually install.
      *
-     * The first release after ABI splitting also keeps a universal APK as a
-     * bridge for older clients. New clients prefer an exact ABI and only use a
-     * compatible 32-bit fallback or the universal asset when needed.
+     * Even when only a single APK exists in the release, validate its ABI suffix so
+     * an x86_64 or armeabi-v7a-incompatible build is never offered to the wrong device;
+     * universal or non-ABI-suffixed legacy APKs are always accepted as fallback.
      */
     fun selectApk(release: Release, supportedAbis: List<String>): Asset? {
         val apks = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) && !it.name.contains("kernel", ignoreCase = true) }
         if (apks.isEmpty()) return null
-        if (apks.size == 1) return apks.first()
 
         val deviceAbis = supportedAbis.map { it.trim().lowercase() }.filter { it.isNotBlank() }
         for (abi in deviceAbis) {
@@ -213,69 +271,207 @@ object UpdateChecker {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "1.0"
 
+    /** 规范化 SHA-256 摘要（去除 `sha256:` 前缀并校验 64 位十六进制）；非法返回 null */
+    internal fun extractSha256(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim()
+            .removePrefix("sha256:")
+            .removePrefix("SHA256:")
+            .trim()
+            .lowercase()
+        return cleaned.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+    }
+
+    /** 校验已保存文件（File 路径或 content:// Uri）的 SHA-256 是否与预期摘要一致 */
+    suspend fun verifyFileSha256(
+        context: Context,
+        savePath: String,
+        expectedSha256: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val expected = extractSha256(expectedSha256) ?: return@withContext false
+        runCatching {
+            val stream = if (savePath.startsWith("content://")) {
+                context.contentResolver.openInputStream(Uri.parse(savePath))
+            } else {
+                val file = File(savePath)
+                if (!file.isFile) null else file.inputStream()
+            } ?: return@withContext false
+            stream.use { input ->
+                val md = MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) md.update(buf, 0, n)
+                }
+                val actual = md.digest().joinToString("") { "%02x".format(it) }
+                actual.equals(expected, ignoreCase = true)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun JSONObject.optNonNullString(key: String): String =
+        if (!has(key) || isNull(key)) "" else optString(key, "").trim()
+
     /**
-     * 请求 GitHub Release 列表，返回**版本号最高**的那个（含预发布）。
-     * 网络失败 / 仓库无 Release 返回 null。
+     * 获取最新 Release（按版本号取最大者）：
+     * - 检查本应用更新（`repo` 为空）时，优先请求官网 Cloudflare 镜像源
+     *   `https://yunget.yunl.us.ci/assets/releases.json`，失败/超时/无匹配时自动回退 GitHub API；
+     * - 请求 GitHub API 时若本地已配置 Token（[GitHubTokenStore]），自动附带 `Authorization: Bearer`。
      *
-     * @param includePrerelease 是否把预发布版纳入候选。默认 true ——
-     *   本项目的测试版就是预发布，用户需要能收到它们。
-     * @param repo 目标仓库（`owner/name`）。默认本项目仓库；
-     *   Gopeed 内核仓库（KernelProvisioner）等参数化调用走这里。
+     * @param includePrerelease 是否包含预发布版（默认 false，对应设置项 `acceptPrereleaseUpdate`）
+     * @param repo 目标仓库（`owner/name`）；为空时检查本应用自身更新
+     * @param context 用于读取加密存储的 GitHub Token；缺省回退 [HttpClients.appContext]
      */
     suspend fun fetchLatestRelease(
-        includePrerelease: Boolean = true,
+        includePrerelease: Boolean = false,
         repo: String? = null,
+        context: Context? = null,
     ): Release? = withContext(Dispatchers.IO) {
-        runCatching {
-            val client = HttpClients.apiClient()
-            val request = Request.Builder()
-                .url(if (repo.isNullOrBlank()) RELEASES_LIST_URL else releasesListUrl(repo))
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "YunGet")
-                .get()
-                .build()
-            val body = client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                resp.body?.string() ?: return@runCatching null
-            }
-            val arr = org.json.JSONArray(body)
-            val candidates = buildList {
+        if (repo.isNullOrBlank()) {
+            fetchFromMirror(includePrerelease)?.let { return@withContext it }
+        }
+        fetchFromGitHub(includePrerelease = includePrerelease, repo = repo, context = context)
+    }
+
+    private fun fetchFromMirror(includePrerelease: Boolean): Release? = runCatching {
+        val mirrorClient = HttpClients.apiClient().newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(RELEASES_MIRROR_URL)
+            .header("Accept", "application/json")
+            .header("User-Agent", "YunGet")
+            .get()
+            .build()
+        val body = mirrorClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            resp.body?.string() ?: return@runCatching null
+        }
+        parseReleasesManifest(body, includePrerelease)
+    }.getOrNull()
+
+    private fun fetchFromGitHub(
+        includePrerelease: Boolean,
+        repo: String?,
+        context: Context?,
+    ): Release? = runCatching {
+        val client = HttpClients.apiClient()
+        val builder = Request.Builder()
+            .url(if (repo.isNullOrBlank()) RELEASES_LIST_URL else releasesListUrl(repo))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "YunGet")
+            .get()
+        val effectiveContext = context ?: HttpClients.appContext
+        val token = effectiveContext?.let { ctx ->
+            runCatching { GitHubTokenStore.getToken(ctx) }.getOrNull()
+        }?.takeIf { it.isNotBlank() }
+        if (token != null) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        val body = client.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            resp.body?.string() ?: return@runCatching null
+        }
+        parseGitHubReleases(body, includePrerelease)
+    }.getOrNull()
+
+    /** 解析官网 `releases.json`（含 `releases` 数组与可选 `latest` 回退对象） */
+    internal fun parseReleasesManifest(body: String, includePrerelease: Boolean): Release? {
+        val root = JSONObject(body)
+        val arr = root.optJSONArray("releases")
+        val candidates = buildList {
+            if (arr != null && arr.length() > 0) {
                 for (i in 0 until arr.length()) {
-                    val json = arr.optJSONObject(i) ?: continue
-                    // 草稿一律跳过（未发布，不该提示用户）
-                    if (json.optBoolean("draft")) continue
-                    if (!includePrerelease && json.optBoolean("prerelease")) continue
-                    val tag = json.optString("tag_name")
-                    if (tag.isBlank()) continue
-                    val assets = buildList {
-                        json.optJSONArray("assets")?.let { a ->
-                            for (j in 0 until a.length()) {
-                                val obj = a.optJSONObject(j) ?: continue
-                                add(
-                                    Asset(
-                                        name = obj.optString("name"),
-                                        downloadUrl = obj.optString("browser_download_url"),
-                                        size = obj.optLong("size"),
-                                        digest = obj.optString("digest"),
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    parseMirrorRelease(arr.optJSONObject(i), includePrerelease)?.let(::add)
+                }
+            } else {
+                parseMirrorRelease(root.optJSONObject("latest"), includePrerelease)?.let(::add)
+            }
+        }
+        return candidates.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+    }
+
+    private fun parseMirrorRelease(json: JSONObject?, includePrerelease: Boolean): Release? {
+        if (json == null) return null
+        val isPrerelease = json.optBoolean("prerelease", false)
+        if (!includePrerelease && isPrerelease) return null
+        val tag = json.optNonNullString("tag")
+        if (tag.isBlank()) return null
+        val assets = buildList {
+            json.optJSONArray("assets")?.let { arr ->
+                for (j in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(j) ?: continue
+                    val rawSha = obj.optNonNullString("sha256")
+                    val normalizedSha = extractSha256(rawSha)
                     add(
-                        Release(
-                            tagName = tag,
-                            body = json.optString("body"),
-                            assets = assets,
-                            publishedAt = json.optString("published_at"),
-                            prerelease = json.optBoolean("prerelease"),
-                            htmlUrl = json.optString("html_url"),
+                        Asset(
+                            name = obj.optNonNullString("name"),
+                            downloadUrl = obj.optNonNullString("url"),
+                            size = obj.optLong("size"),
+                            digest = normalizedSha?.let { "sha256:$it" } ?: "",
+                            sha256 = normalizedSha,
                         )
                     )
                 }
             }
-            // 按**版本号**取最大（不用发布时间：补发/撤回会打乱时间线）
-            candidates.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
-        }.getOrNull()
+        }
+        return Release(
+            tagName = tag,
+            body = json.optNonNullString("summary"),
+            assets = assets,
+            publishedAt = json.optNonNullString("published"),
+            prerelease = isPrerelease,
+            htmlUrl = json.optNonNullString("url"),
+            name = json.optNonNullString("name"),
+        )
+    }
+
+    /** 解析 GitHub `/releases` 列表 JSON */
+    internal fun parseGitHubReleases(body: String, includePrerelease: Boolean): Release? {
+        val arr = JSONArray(body)
+        val candidates = buildList {
+            for (i in 0 until arr.length()) {
+                val json = arr.optJSONObject(i) ?: continue
+                // 草稿一律跳过（未发布，不该提示用户）
+                if (json.optBoolean("draft")) continue
+                val isPrerelease = json.optBoolean("prerelease")
+                if (!includePrerelease && isPrerelease) continue
+                val tag = json.optNonNullString("tag_name")
+                if (tag.isBlank()) continue
+                val assets = buildList {
+                    json.optJSONArray("assets")?.let { a ->
+                        for (j in 0 until a.length()) {
+                            val obj = a.optJSONObject(j) ?: continue
+                            val digest = obj.optNonNullString("digest")
+                            add(
+                                Asset(
+                                    name = obj.optNonNullString("name"),
+                                    downloadUrl = obj.optNonNullString("browser_download_url"),
+                                    size = obj.optLong("size"),
+                                    digest = digest,
+                                    sha256 = extractSha256(digest),
+                                )
+                            )
+                        }
+                    }
+                }
+                add(
+                    Release(
+                        tagName = tag,
+                        body = json.optNonNullString("body"),
+                        assets = assets,
+                        publishedAt = json.optNonNullString("published_at"),
+                        prerelease = isPrerelease,
+                        htmlUrl = json.optNonNullString("html_url"),
+                        name = json.optNonNullString("name"),
+                    )
+                )
+            }
+        }
+        // 按**版本号**取最大（不用发布时间：补发/撤回会打乱时间线）
+        return candidates.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
     }
 }

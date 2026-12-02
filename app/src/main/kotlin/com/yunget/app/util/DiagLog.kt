@@ -145,6 +145,12 @@ object DiagLog {
     /** 已写入的总行数（界面显示用，也是"有没有漏"的对照值）。 */
     private val totalLines = AtomicLong(0)
 
+    /** 线程局部复用的时间戳格式化器，避免每次日志分配 SimpleDateFormat */
+    private val timeFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    }
+
     /**
      * 落盘的最低级别。
      *
@@ -221,6 +227,8 @@ object DiagLog {
         message: String,
         error: Throwable? = null,
     ) {
+        if (level.ordinal < minLevel.ordinal) return
+
         val text = redact(buildString {
             append(message)
             if (error != null) {
@@ -230,7 +238,7 @@ object DiagLog {
             }
         })
 
-        // logcat 始终写：开发和现场调试都靠它，且它不受落盘级别限制
+        // logcat 始终写：开发和现场调试都靠它
         when (level) {
             Level.VERBOSE -> Log.v(TAG, "[${category.label}] $text")
             Level.DEBUG -> Log.d(TAG, "[${category.label}] $text")
@@ -242,16 +250,14 @@ object DiagLog {
         val line = format(level, category, text)
         pushToRing(line)
 
-        if (level.ordinal >= minLevel.ordinal) {
-            appendTo(context, category.fileName, line)
-            // 错误额外进汇总：用户说"有问题"时，最先要看的是这个文件
-            if (level == Level.ERROR) appendTo(context, ERROR_FILE, line)
-        }
+        appendTo(context, category.fileName, line)
+        // 错误额外进汇总：用户说"有问题"时，最先要看的是这个文件
+        if (level == Level.ERROR) appendTo(context, ERROR_FILE, line)
     }
 
     /** 一行的文件格式：`08-10 14:23:01.123 [I] [下载] 消息`。级别放在分类前，便于 grep。 */
     private fun format(level: Level, category: Category, message: String): String {
-        val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+        val ts = (timeFormat.get() ?: SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())).format(Date())
         return "$ts [${level.mark}] [${category.label}] $message"
     }
 
@@ -344,7 +350,7 @@ object DiagLog {
      */
     fun recordCrash(context: Context, crashText: String) {
         runCatching {
-            val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+            val ts = (timeFormat.get() ?: SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())).format(Date())
             val body = crashText.trim().lines().joinToString("\n") { line ->
                 if (line.isBlank()) "" else "$ts [E] [启动] $line"
             }

@@ -38,6 +38,23 @@ import kotlinx.coroutines.CancellationException
 private const val TAG = "YunGet-DL"
 
 /**
+ * 同名文件冲突策略：`RENAME` 自动重命名（默认）、`SKIP` 跳过保留原文件、`OVERWRITE` 直接覆盖。
+ */
+enum class FileConflictPolicy {
+    RENAME,
+    SKIP,
+    OVERWRITE;
+
+    companion object {
+        fun fromKey(raw: String?): FileConflictPolicy = when (raw?.trim()?.lowercase()) {
+            "skip" -> SKIP
+            "overwrite" -> OVERWRITE
+            else -> RENAME
+        }
+    }
+}
+
+/**
  * 保存目的地：**直接向最终位置流式写入**，不再经过私有缓存副本。
  *
  * 大文件下载由此把峰值存储占用从「分片 + 合并副本 + 公共副本」的 3 份降到 ≈ 1 份：
@@ -49,13 +66,17 @@ private const val TAG = "YunGet-DL"
  */
 class DownloadDestination internal constructor(
     /** 成功后返回上层、用于展示/删除的标识（MediaStore uri / SAF 文档 uri / 文件绝对路径） */
-    val path: String,
+    path: String,
     private val openStream: () -> OutputStream?,
     private val onCommit: () -> Unit,
-    private val onAbort: () -> Unit
+    private val onAbort: () -> Unit,
+    /** 冲突策略为 [FileConflictPolicy.SKIP] 且目标已存在时为 true，无需重新写入 */
+    val skipped: Boolean = false,
 ) {
-    /** 打开目标输出流；失败返回 null，由调用方按失败处理（此时应 abort） */
-    fun open(): OutputStream? = runCatching { openStream() }.getOrNull()
+    var path: String = path
+        internal set
+    /** 打开目标输出流；失败时透传原始异常（如 SecurityException / ENOSPC / FileNotFoundException） */
+    fun open(): OutputStream? = openStream()
 
     /**
      * 写入完成且大小校验通过后调用（MediaStore 置 IS_PENDING=0；其余实现为 no-op）。
@@ -102,7 +123,9 @@ object DownloadSaver {
     fun openDestination(
         context: Context,
         fileName: String,
-        targetDirUri: String? = null
+        targetDirUri: String? = null,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+        categorySubDir: String? = null,
     ): DownloadDestination? {
         val safePath = DownloadPathPolicy.sanitize(
             fileName,
@@ -112,17 +135,26 @@ object DownloadSaver {
             return null
         }
         val safeName = safePath.fileName
-        val safeDir = safePath.relativeDirectory
+        val safeDir = resolveEffectiveSubDir(safePath.relativeDirectory, categorySubDir)
         // 自定义 SAF 目录：优先走系统文档树（适配 Android 10/11+ 分区存储与 Android 9-，无需额外存储权限）
         if (!targetDirUri.isNullOrBlank()) {
-            return safDestination(context, safeName, safeDir, targetDirUri)
+            return safDestination(context, safeName, safeDir, targetDirUri, conflictPolicy)
         }
         // 默认目录：Android 10+ 优先 MediaStore；失败则回退传统文件路径（Android 9- 可用）
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            mediaStoreDestination(context, safeName, safeDir)?.let { return it }
+            mediaStoreDestination(context, safeName, safeDir, conflictPolicy)?.let { return it }
             Log.e(TAG, "MediaStore 目标创建失败，回退传统路径：$safeDir/$safeName")
         }
-        return legacyDestination(safeName, safeDir)
+        return legacyDestination(safeName, safeDir, conflictPolicy)
+    }
+
+    internal fun resolveEffectiveSubDir(safeDir: String, categorySubDir: String?): String {
+        val rawCategory = categorySubDir?.trim().orEmpty()
+        if (rawCategory.isEmpty() || safeDir.isNotBlank()) return safeDir
+        val sanitized = DownloadPathPolicy.sanitizeName(rawCategory)
+            .takeUnless { it == "." || it == ".." }
+            .orEmpty()
+        return sanitized
     }
 
     /**
@@ -136,9 +168,11 @@ object DownloadSaver {
         fileName: String,
         source: File,
         targetDirUri: String? = null,
-        shouldContinue: () -> Boolean = { true }
+        shouldContinue: () -> Boolean = { true },
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+        categorySubDir: String? = null,
     ): String? {
-        val dest = openDestination(context, fileName, targetDirUri) ?: return null
+        val dest = openDestination(context, fileName, targetDirUri, conflictPolicy, categorySubDir) ?: return null
         return saveToDestination(dest, source, shouldContinue) { e ->
             Log.e(TAG, "保存异常（$fileName）: ${e.message}")
         }
@@ -156,12 +190,29 @@ object DownloadSaver {
         targetDirUri: String? = null,
         shouldContinue: () -> Boolean = { true },
     ): String? {
-        val tree = Uri.parse(targetDirUri ?: throw SecurityException("BT 文件夹需要已授权的下载目录"))
-        val resolver = context.contentResolver
-        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val safeRoot = DownloadPathPolicy.sanitizeName(rootName)
             .takeUnless { it == "." || it == ".." }.orEmpty()
             .ifBlank { "download_${System.currentTimeMillis()}" }
+        val sourceRoot = source.canonicalFile
+        if (!targetDirUri.isNullOrBlank()) {
+            return saveDirectoryToSaf(context, safeRoot, sourceRoot, targetDirUri, shouldContinue)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return saveDirectoryToMediaStore(context, safeRoot, sourceRoot, shouldContinue)
+        }
+        return saveDirectoryToLegacy(safeRoot, sourceRoot, shouldContinue)
+    }
+
+    private fun saveDirectoryToSaf(
+        context: Context,
+        safeRoot: String,
+        sourceRoot: File,
+        targetDirUri: String,
+        shouldContinue: () -> Boolean,
+    ): String? {
+        val tree = Uri.parse(targetDirUri)
+        val resolver = context.contentResolver
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val root = DocumentsContract.createDocument(resolver, parent,
             DocumentsContract.Document.MIME_TYPE_DIR, safeRoot) ?: return null
         val buffer = ByteArray(COPY_BUFFER_SIZE)
@@ -192,12 +243,122 @@ object DownloadSaver {
         }
         var completed = false
         try {
-            copyChildren(source.canonicalFile, root)
+            copyChildren(sourceRoot, root)
             if (!shouldContinue()) throw CancellationException("保存已取消")
             completed = true
             return root.toString()
         } finally {
             if (!completed) delete(context, root.toString())
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun saveDirectoryToMediaStore(
+        context: Context,
+        safeRoot: String,
+        sourceRoot: File,
+        shouldContinue: () -> Boolean,
+    ): String {
+        val resolver = context.contentResolver
+        @Suppress("DEPRECATION")
+        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
+        val chosenRoot = nameCandidates(safeRoot).firstOrNull { candidate ->
+            !File(downloadsDir, candidate).exists() &&
+                !mediaStoreDirExists(resolver, "${Environment.DIRECTORY_DOWNLOADS}/$candidate")
+        } ?: timestampedName(safeRoot, 0)
+        val savedPaths = mutableListOf<String>()
+        fun copyChildren(directory: File, relDir: String) {
+            for (entry in directory.listFiles() ?: throw IOException("无法读取 BT 缓存目录")) {
+                if (entry.canonicalFile != entry.absoluteFile) throw IOException("BT 缓存中的符号链接不能保存")
+                if (!shouldContinue()) throw CancellationException("保存已取消")
+                val safeEntryName = DownloadPathPolicy.sanitizeName(entry.name)
+                    .takeUnless { it == "." || it == ".." }.orEmpty()
+                    .ifBlank { "file_${System.currentTimeMillis()}" }
+                if (entry.isDirectory) {
+                    val nextRel = if (relDir.isBlank()) safeEntryName else "$relDir/$safeEntryName"
+                    copyChildren(entry, nextRel)
+                } else {
+                    val subDir = if (relDir.isBlank()) chosenRoot else "$chosenRoot/$relDir"
+                    val dest = mediaStoreDestination(context, safeEntryName, subDir)
+                        ?: throw IOException("无法创建 BT 下载目标：$subDir/$safeEntryName")
+                    var failure: Exception? = null
+                    val savedPath = saveToDestination(dest, entry, shouldContinue) { err ->
+                        failure = err
+                        Log.e(TAG, "保存异常（$subDir/$safeEntryName）: ${err.message}")
+                    } ?: throw (failure ?: IOException("无法保存 BT 文件：$subDir/$safeEntryName"))
+                    savedPaths.add(savedPath)
+                }
+            }
+        }
+        var completed = false
+        try {
+            copyChildren(sourceRoot, "")
+            if (!shouldContinue()) throw CancellationException("保存已取消")
+            completed = true
+            return File(downloadsDir, chosenRoot).absolutePath
+        } finally {
+            if (!completed) {
+                savedPaths.forEach { delete(context, it) }
+            }
+        }
+    }
+
+    private fun saveDirectoryToLegacy(
+        safeRoot: String,
+        sourceRoot: File,
+        shouldContinue: () -> Boolean,
+    ): String {
+        @Suppress("DEPRECATION")
+        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
+        val chosenRoot = nameCandidates(safeRoot).firstOrNull { candidate ->
+            !File(downloadsDir, candidate).exists()
+        } ?: timestampedName(safeRoot, 0)
+        val destRoot = File(downloadsDir, chosenRoot).canonicalFile
+        if (!DownloadPathPolicy.isContained(downloadsDir, destRoot)) {
+            throw SecurityException("下载目录越界")
+        }
+        if (!destRoot.exists() && !destRoot.mkdirs()) {
+            throw IOException("无法创建 BT 下载目录：${destRoot.absolutePath}")
+        }
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
+        fun copyChildren(directory: File, targetDir: File) {
+            for (entry in directory.listFiles() ?: throw IOException("无法读取 BT 缓存目录")) {
+                if (entry.canonicalFile != entry.absoluteFile) throw IOException("BT 缓存中的符号链接不能保存")
+                if (!shouldContinue()) throw CancellationException("保存已取消")
+                val safeEntryName = DownloadPathPolicy.sanitizeName(entry.name)
+                    .takeUnless { it == "." || it == ".." }.orEmpty()
+                    .ifBlank { "file_${System.currentTimeMillis()}" }
+                val target = File(targetDir, safeEntryName).canonicalFile
+                if (!DownloadPathPolicy.isContained(destRoot, target)) {
+                    throw SecurityException("下载路径越界")
+                }
+                if (entry.isDirectory) {
+                    if (!target.exists() && !target.mkdirs()) {
+                        throw IOException("无法创建 BT 子目录：${target.absolutePath}")
+                    }
+                    copyChildren(entry, target)
+                } else {
+                    FileOutputStream(target).use { out ->
+                        entry.inputStream().use { input ->
+                            while (true) {
+                                if (!shouldContinue()) throw CancellationException("保存已取消")
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                out.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var completed = false
+        try {
+            copyChildren(sourceRoot, destRoot)
+            if (!shouldContinue()) throw CancellationException("保存已取消")
+            completed = true
+            return destRoot.absolutePath
+        } finally {
+            if (!completed) destRoot.deleteRecursively()
         }
     }
 
@@ -211,6 +372,7 @@ object DownloadSaver {
         shouldContinue: () -> Boolean = { true },
         onFailure: (Exception) -> Unit
     ): String? {
+        if (destination.skipped) return destination.path
         return try {
             val out = destination.open() ?: throw IllegalStateException("无法打开下载目标")
             out.use { o ->
@@ -246,7 +408,8 @@ object DownloadSaver {
         context: Context,
         fileName: String,
         subDir: String,
-        treeUriString: String
+        treeUriString: String,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
     ): DownloadDestination? = runCatching {
         val resolver = context.contentResolver
         val treeUri = Uri.parse(treeUriString)
@@ -260,7 +423,62 @@ object DownloadSaver {
                 dirUri = getOrCreateSafDir(resolver, treeUri, dirUri, part) ?: return@runCatching null
             }
         }
-        for (candidate in nameCandidates(fileName)) {
+        val existingUri = findSafChild(resolver, treeUri, dirUri, fileName)
+        when (conflictPolicy) {
+            FileConflictPolicy.SKIP -> if (existingUri != null) {
+                return@runCatching DownloadDestination(
+                    path = existingUri.toString(),
+                    openStream = { null },
+                    onCommit = {},
+                    onAbort = {},
+                    skipped = true,
+                )
+            }
+            FileConflictPolicy.OVERWRITE -> if (existingUri != null) {
+                val tempName = timestampedName(fileName, 0)
+                val tempUri = runCatching {
+                    DocumentsContract.createDocument(resolver, dirUri, mimeOf(fileName), tempName)
+                }.onFailure { Log.e(TAG, "SAF 创建临时覆盖文档失败（$tempName）: ${it.message}") }.getOrNull()
+                if (tempUri != null) {
+                    lateinit var destination: DownloadDestination
+                    destination = DownloadDestination(
+                        path = tempUri.toString(),
+                        openStream = { resolver.openOutputStream(tempUri) },
+                        onCommit = {
+                            val deletedRows = runCatching { resolver.delete(existingUri, null, null) }
+                                .onFailure { Log.w(TAG, "SAF 覆盖前删除旧文档失败: ${it.message}") }
+                                .getOrDefault(0)
+                            val canRename = deletedRows > 0 || findSafChild(resolver, treeUri, dirUri, fileName) == null
+                            if (canRename) {
+                                val renamed = runCatching {
+                                    DocumentsContract.renameDocument(resolver, tempUri, fileName)
+                                }.onFailure {
+                                    Log.w(TAG, "SAF 覆盖重命名失败，保留临时文件名: ${it.message}")
+                                }.getOrNull()
+                                if (renamed != null) {
+                                    destination.path = renamed.toString()
+                                }
+                            } else {
+                                Log.w(TAG, "SAF 旧文档仍在且无法删除，保留新文件：$tempName")
+                            }
+                        },
+                        onAbort = { runCatching { resolver.delete(tempUri, null, null) } },
+                    )
+                    return@runCatching destination
+                }
+                Log.w(TAG, "SAF 覆盖临时文档不可用，回退为重命名保存：$fileName")
+            }
+            FileConflictPolicy.RENAME -> Unit
+        }
+        val candidates = if (conflictPolicy == FileConflictPolicy.RENAME || (conflictPolicy == FileConflictPolicy.OVERWRITE && existingUri != null)) {
+            nameCandidates(fileName)
+        } else {
+            listOf(fileName)
+        }
+        for (candidate in candidates) {
+            if (candidate == fileName && existingUri != null) {
+                continue
+            }
             val docUri = runCatching {
                 DocumentsContract.createDocument(resolver, dirUri, mimeOf(candidate), candidate)
             }.onFailure { Log.e(TAG, "SAF 创建文档失败（$candidate）: ${it.message}") }.getOrNull() ?: continue
@@ -273,6 +491,33 @@ object DownloadSaver {
         }
         null
     }.onFailure { Log.e(TAG, "SAF 目标创建异常（$fileName）: ${it.message}") }.getOrNull()
+
+    private fun findSafChild(
+        resolver: ContentResolver,
+        treeUri: Uri,
+        parentDocUri: Uri,
+        displayName: String,
+    ): Uri? {
+        val parentDocId = DocumentsContract.getDocumentId(parentDocUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        resolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == displayName) {
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0))
+                }
+            }
+        }
+        return null
+    }
 
     /**
      * 在父文档树下查找/创建指定名称的子目录，返回其文档 uri。
@@ -331,7 +576,8 @@ object DownloadSaver {
     private fun mediaStoreDestination(
         context: Context,
         fileName: String,
-        subDir: String
+        subDir: String,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
     ): DownloadDestination? {
         val resolver = context.contentResolver
         val relativePath = if (subDir.isBlank()) {
@@ -339,9 +585,34 @@ object DownloadSaver {
         } else {
             "${Environment.DIRECTORY_DOWNLOADS}/$subDir"
         }
-        for (candidate in nameCandidates(fileName)) {
+        val existingUri = mediaStoreFindUri(resolver, fileName, relativePath)
+        var fallbackToRename = false
+        when (conflictPolicy) {
+            FileConflictPolicy.SKIP -> if (existingUri != null) {
+                return DownloadDestination(
+                    path = existingUri.toString(),
+                    openStream = { null },
+                    onCommit = {},
+                    onAbort = {},
+                    skipped = true,
+                )
+            }
+            FileConflictPolicy.OVERWRITE -> if (existingUri != null) {
+                val deletedRows = runCatching { resolver.delete(existingUri, null, null) }
+                    .onFailure { Log.w(TAG, "MediaStore 覆盖前清理旧记录失败: ${it.message}") }
+                    .getOrDefault(0)
+                if (deletedRows <= 0) {
+                    fallbackToRename = true
+                    Log.w(TAG, "MediaStore 无法删除既有文件（deleted=$deletedRows），回退为唯一重命名：$fileName")
+                }
+            }
+            FileConflictPolicy.RENAME -> Unit
+        }
+        val effectiveRename = conflictPolicy == FileConflictPolicy.RENAME || fallbackToRename
+        val candidates = if (effectiveRename) nameCandidates(fileName) else listOf(fileName)
+        for (candidate in candidates) {
             try {
-                if (mediaStoreNameExists(resolver, candidate, relativePath)) continue
+                if (effectiveRename && mediaStoreNameExists(resolver, candidate, relativePath)) continue
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, candidate)
                     put(MediaStore.Downloads.MIME_TYPE, mimeOf(candidate))
@@ -377,26 +648,66 @@ object DownloadSaver {
     }
 
     /** 传统文件路径目标（Android 9-）：createNewFile 原子占位，占用失败则换候选名 */
-    private fun legacyDestination(fileName: String, subDir: String): DownloadDestination? = runCatching {
+    private fun legacyDestination(
+        fileName: String,
+        subDir: String,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+    ): DownloadDestination? = runCatching {
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
-        val destDir = (if (subDir.isBlank()) dir else File(dir, subDir)).canonicalFile
-        if (destDir != dir && !DownloadPathPolicy.isContained(dir, destDir)) {
+        legacyDestinationInDir(dir, fileName, subDir, conflictPolicy)
+    }.onFailure { Log.e(TAG, "传统路径目标创建异常（$fileName）: ${it.message}") }.getOrNull()
+
+    internal fun legacyDestinationInDir(
+        rootDir: File,
+        fileName: String,
+        subDir: String,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+    ): DownloadDestination? {
+        val canonicalRoot = rootDir.canonicalFile
+        val destDir = (if (subDir.isBlank()) canonicalRoot else File(canonicalRoot, subDir)).canonicalFile
+        if (destDir != canonicalRoot && !DownloadPathPolicy.isContained(canonicalRoot, destDir)) {
             throw SecurityException("下载目录越界")
         }
         if (!destDir.exists()) destDir.mkdirs()
+        val primary = File(destDir, fileName).canonicalFile
+        if (!DownloadPathPolicy.isContained(canonicalRoot, primary)) {
+            throw SecurityException("下载路径越界")
+        }
+        when (conflictPolicy) {
+            FileConflictPolicy.SKIP -> if (primary.exists()) {
+                return DownloadDestination(
+                    path = primary.absolutePath,
+                    openStream = { null },
+                    onCommit = {},
+                    onAbort = {},
+                    skipped = true,
+                )
+            }
+            FileConflictPolicy.OVERWRITE -> {
+                val existedBefore = primary.exists()
+                if (!existedBefore && !primary.createNewFile()) return null
+                return DownloadDestination(
+                    path = primary.absolutePath,
+                    openStream = { FileOutputStream(primary, false) },
+                    onCommit = {},
+                    onAbort = { if (!existedBefore) primary.delete() },
+                )
+            }
+            FileConflictPolicy.RENAME -> Unit
+        }
         for (candidate in nameCandidates(fileName)) {
             val dest = File(destDir, candidate).canonicalFile
-            if (!DownloadPathPolicy.isContained(dir, dest) || dest.exists()) continue
+            if (!DownloadPathPolicy.isContained(canonicalRoot, dest) || dest.exists()) continue
             if (!dest.createNewFile()) continue
-            return@runCatching DownloadDestination(
+            return DownloadDestination(
                 path = dest.absolutePath,
                 openStream = { FileOutputStream(dest) },
                 onCommit = {},
                 onAbort = { dest.delete() }
             )
         }
-        null
-    }.onFailure { Log.e(TAG, "传统路径目标创建异常（$fileName）: ${it.message}") }.getOrNull()
+        return null
+    }
 
     /** 候选文件名：原名 → 时间戳防重名（base.apk → base_20260812165000.apk → base_..._2.apk） */
     private fun nameCandidates(fileName: String): List<String> = buildList {
@@ -413,6 +724,31 @@ object DownloadSaver {
         return if (attempt == 0) "${base}_$ts$ext" else "${base}_${ts}_${attempt + 1}$ext"
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun mediaStoreFindUri(
+        resolver: ContentResolver,
+        fileName: String,
+        relativePath: String,
+    ): Uri? = runCatching {
+        val normalized = relativePath.trimEnd('/')
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)"
+        val projection = arrayOf(MediaStore.Downloads._ID)
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            arrayOf(fileName, "$normalized/", normalized),
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+            } else {
+                null
+            }
+        }
+    }.onFailure { Log.e(TAG, "查询 MediaStore 同名 URI 失败: ${it.message}") }
+        .getOrNull()
+
     /** 同路径同名对象存在时换一个候选名，绝不删除既有内容。 */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun mediaStoreNameExists(
@@ -420,19 +756,37 @@ object DownloadSaver {
         fileName: String,
         relativePath: String
     ): Boolean = runCatching {
-            val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?"
+            val normalized = relativePath.trimEnd('/')
+            val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)"
             val projection = arrayOf(MediaStore.Downloads._ID)
             resolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
-                arrayOf(fileName, relativePath),
+                arrayOf(fileName, "$normalized/", normalized),
                 null
             )?.use { cursor ->
                 cursor.moveToFirst()
             } ?: false
         }.onFailure { Log.e(TAG, "查询 MediaStore 同名记录失败: ${it.message}") }
             .getOrDefault(true)
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun mediaStoreDirExists(
+        resolver: ContentResolver,
+        relativeDir: String
+    ): Boolean = runCatching {
+        val normalized = relativeDir.trimEnd('/')
+        val selection = "${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads._ID),
+            selection,
+            arrayOf("$normalized/", normalized, "$normalized/%"),
+            null
+        )?.use { cursor -> cursor.moveToFirst() } ?: false
+    }.onFailure { Log.e(TAG, "查询 MediaStore 目录失败: ${it.message}") }
+        .getOrDefault(true)
 
     /**
      * 清理本应用遗留的「未完成 MediaStore 记录」（IS_PENDING=1）。
@@ -496,7 +850,13 @@ object DownloadSaver {
                 // 目录分支：多文件任务落盘可能是**目录**（<下载目录>/<标题>/...），
                 // 而 File.delete() 对非空目录必然返回 false ⇒ 用户勾了「同时删除本地文件」
                 // 却什么都没删掉，且返回值 false 让调用方以为删除失败。
-                if (file.isDirectory) file.deleteRecursively() else file.delete()
+                val deletedFile = if (file.isDirectory) file.deleteRecursively() else file.delete()
+                val deletedMediaStore = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    deleteMediaStoreTreeIfUnderDownloads(context, file)
+                } else {
+                    false
+                }
+                deletedFile || deletedMediaStore
             }
         }.onFailure {
             Log.e(TAG, "删除本地文件失败: ${it.message}")
@@ -579,5 +939,36 @@ object DownloadSaver {
             "txt", "md", "log" -> "text/plain"
             else -> "application/octet-stream"
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun deleteMediaStoreTreeIfUnderDownloads(context: Context, target: File): Boolean {
+        @Suppress("DEPRECATION")
+        val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
+        val canonicalTarget = runCatching { target.canonicalFile }.getOrNull() ?: return false
+        if (!DownloadPathPolicy.isContained(downloadsRoot, canonicalTarget)) return false
+        val relSub = canonicalTarget.path.removePrefix(downloadsRoot.path).trimStart(File.separatorChar)
+            .replace(File.separatorChar, '/')
+        if (relSub.isBlank()) return false
+        val rel = "${Environment.DIRECTORY_DOWNLOADS}/$relSub"
+        val resolver = context.contentResolver
+        val selection = "${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+        val uris = mutableListOf<Uri>()
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads._ID),
+            selection,
+            arrayOf("$rel/", rel, "$rel/%"),
+            null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                uris.add(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0)))
+            }
+        }
+        var deleted = 0
+        uris.forEach { uri ->
+            deleted += runCatching { resolver.delete(uri, null, null) }.getOrDefault(0)
+        }
+        return deleted > 0
     }
 }

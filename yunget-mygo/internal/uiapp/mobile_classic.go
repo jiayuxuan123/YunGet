@@ -14,6 +14,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 // =========================================================================
@@ -244,55 +245,59 @@ func (a *App) renderMobileClassicDrive(c *ui.Context, s M3Scheme, cfg store.Sett
 				if hasAcc {
 					desc = acc.DisplayLabel()
 				}
-				card := mobile.Ink(ui.ButtonBase(c.Key("mcls-drv-"+kind.Key)).FillWidth().Padding(14).Radius(16).Background(s.SurfaceContainerLow).Clip()).Children(func() {
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-							RenderPlatformLogo(c, s, kind.Key, abbr, 40)
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, kind.DisplayName).FontSize(15).Bold().TextColor(s.OnSurface)
-								ui.Text(c, desc).FontSize(12).TextColor(s.OnSurfaceVariant)
-							})
-							if logged {
-								ui.Box(c).Padding(4, 10).Radius(10).Background(s.PrimaryContainer).Children(func() {
-									ui.Text(c, "已登录").FontSize(11).Bold().TextColor(s.OnPrimaryContainer)
+				ui.Row(c).FillWidth().Padding(8, 10).Gap(8).Radius(16).Background(s.SurfaceContainerLow).AlignItems(ui.Center).Children(func() {
+					card := mobile.Ink(ui.ButtonBase(c.Key("mcls-drv-"+kind.Key)).Grow(1).Padding(6, 4).Radius(12).Clip()).Children(func() {
+						ui.Column(c).FillWidth().Gap(8).Children(func() {
+							ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+								RenderPlatformLogo(c, s, kind.Key, abbr, 40)
+								ui.Column(c).Grow(1).Gap(2).Children(func() {
+									ui.Text(c, kind.DisplayName).FontSize(15).Bold().TextColor(s.OnSurface)
+									ui.Text(c, desc).FontSize(12).TextColor(s.OnSurfaceVariant)
 								})
-								more := mobile.Ink(ui.ButtonBase(c.Key("mcls-drv-m-"+kind.Key)).Width(36).Height(36).Radius(18).Clip().Center()).Children(func() {
-									ui.Icon(c, MatMoreVert).Size(20, 20).TextColor(s.OnSurfaceVariant)
-								})
-								if more.Clicked() {
-									a.openAccountDialogLocked(kind.Key)
-									a.pushMobilePage("account_login")
+								if logged {
+									ui.Box(c).Padding(4, 10).Radius(10).Background(s.PrimaryContainer).Children(func() {
+										ui.Text(c, "已登录").FontSize(11).Bold().TextColor(s.OnPrimaryContainer)
+									})
+								} else {
+									ui.Box(c).Padding(4, 10).Radius(10).Background(s.SurfaceContainerHigh).Children(func() {
+										ui.Text(c, "未登录").FontSize(11).TextColor(s.OnSurfaceVariant)
+									})
 								}
-							} else {
-								ui.Box(c).Padding(4, 10).Radius(10).Background(s.SurfaceContainerHigh).Children(func() {
-									ui.Text(c, "未登录").FontSize(11).TextColor(s.OnSurfaceVariant)
+							})
+							if logged && hasAcc && acc.TotalBytes > 0 {
+								ratio := float64(acc.UsedBytes) / float64(acc.TotalBytes)
+								ui.Column(c).FillWidth().Gap(4).Children(func() {
+									ui.Textf(c, "已用 %s / %s", FormatBytes(acc.UsedBytes), FormatBytes(acc.TotalBytes)).FontSize(12).TextColor(s.OnSurfaceVariant)
+									M3ProgressBar(c, s, ratio, s.Primary)
 								})
 							}
 						})
-						if logged && hasAcc && acc.TotalBytes > 0 {
-							ratio := float64(acc.UsedBytes) / float64(acc.TotalBytes)
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Textf(c, "已用 %s / %s", FormatBytes(acc.UsedBytes), FormatBytes(acc.TotalBytes)).FontSize(12).TextColor(s.OnSurfaceVariant)
-								M3ProgressBar(c, s, ratio, s.Primary)
-							})
-						}
 					})
-				})
-				if card.Clicked() {
-					if logged {
-						a.selectedWebDrive = ""
-						a.selectedDrive = kind.Key
-						a.driveFiles = nil
-						a.driveErr = ""
-						a.driveBreadcrumbs = nil
-						a.driveSelectedIDs = map[string]bool{}
-						a.loadDriveFilesLocked()
-						a.pushMobilePage("drive_browser")
-					} else {
-						a.openAccountDialogLocked(kind.Key)
-						a.pushMobilePage("account_login")
+					if card.Clicked() {
+						if logged {
+							a.selectedWebDrive = ""
+							a.selectedDrive = kind.Key
+							a.driveFiles = nil
+							a.driveErr = ""
+							a.driveBreadcrumbs = nil
+							a.driveSelectedIDs = map[string]bool{}
+							a.loadDriveFilesLocked()
+							a.pushMobilePage("drive_browser")
+						} else {
+							a.openAccountDialogLocked(kind.Key)
+							a.pushMobilePage("account_login")
+						}
 					}
-				}
+					if logged {
+						more := mobile.Ink(ui.ButtonBase(c.Key("mcls-drv-m-" + kind.Key)).Width(36).Height(36).Radius(18).Clip().Center()).Children(func() {
+							ui.Icon(c, MatMoreVert).Size(20, 20).TextColor(s.OnSurfaceVariant)
+						})
+						if more.Clicked() {
+							a.openAccountDialogLocked(kind.Key)
+							a.pushMobilePage("account_login")
+						}
+					}
+				})
 			}
 		})
 	}
@@ -327,7 +332,7 @@ func (a *App) renderMobileClassicDrive(c *ui.Context, s M3Scheme, cfg store.Sett
 				ui.Text(c, "官方网页网盘").FontSize(13).Bold().TextColor(s.OnSurfaceVariant)
 				for _, wd := range OfficialWebDrives {
 					w := wd
-					btn := mobile.Ink(ui.ButtonBase(c.Key("mcls-web-"+w.ID)).FillWidth().Padding(12).Radius(16).Background(s.SurfaceContainerLow).Clip()).Children(func() {
+					btn := mobile.Ink(ui.ButtonBase(c.Key("mcls-web-" + w.ID)).FillWidth().Padding(12).Radius(16).Background(s.SurfaceContainerLow).Clip()).Children(func() {
 						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 							RenderPlatformLogo(c, s, w.ID, "网", 36)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -362,7 +367,7 @@ func (a *App) renderMobileClassicDrive(c *ui.Context, s M3Scheme, cfg store.Sett
 						if ok {
 							sub = "已登录：" + acc.DisplayLabel()
 						}
-						btn := mobile.Ink(ui.ButtonBase(c.Key("mcls-aux-"+kind.Key)).FillWidth().Padding(12).Radius(16).Background(s.SurfaceContainerLow).Clip()).Children(func() {
+						btn := mobile.Ink(ui.ButtonBase(c.Key("mcls-aux-" + kind.Key)).FillWidth().Padding(12).Radius(16).Background(s.SurfaceContainerLow).Clip()).Children(func() {
 							ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 								RenderPlatformLogo(c, s, kind.Key, abbr, 36)
 								ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -479,7 +484,7 @@ func (a *App) renderMobileClassicDownloads(c *ui.Context, s M3Scheme, cfg store.
 					missing := isDone && t.SavePath != "" && func() bool { _, err := os.Stat(t.SavePath); return os.IsNotExist(err) }()
 					isAPK := isDone && !missing && strings.HasSuffix(strings.ToLower(t.FileName), ".apk")
 
-					ui.Column(c.Key("mcls-t-"+t.ID)).FillWidth().Padding(14).Gap(8).Radius(16).Background(s.SurfaceContainerLow).Children(func() {
+					ui.Column(c.Key("mcls-t-" + t.ID)).FillWidth().Padding(14).Gap(8).Radius(16).Background(s.SurfaceContainerLow).Children(func() {
 						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 							RenderPlatformLogo(c, s, t.Platform, "件", 32)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -523,7 +528,9 @@ func (a *App) renderMobileClassicDownloads(c *ui.Context, s M3Scheme, cfg store.
 								}
 							} else {
 								if M3PrimaryTonalBtn(c.Key("mcls-r-"+t.ID), s, MatPlayArrow, "继续").Clicked() {
-									_ = a.engine.Control(t.EngineTaskID, turbodl.CmdResume)
+									if idx := a.findTaskIndexByIDLocked(t.ID); idx >= 0 {
+										a.resumeTaskLocked(idx)
+									}
 								}
 							}
 							if M3TextBtn(c.Key("mcls-d-"+t.ID), s, MatDelete, "删除", nil).Clicked() {
@@ -628,7 +635,7 @@ func (a *App) renderMobileClassicSettings(c *ui.Context, s M3Scheme, cfg store.S
 			}
 			if ok, _ := clsItem("mc-conc", MatLayers, "最大同时下载任务数", "限制后台并发，避免占满带宽", fmt.Sprintf("%d 个任务", cfg.MaxConcurrentTasks)); ok {
 				next := cfg.MaxConcurrentTasks + 1
-				if next > 10 {
+				if next > 8 {
 					next = 1
 				}
 				_ = a.store.UpdateSettings(func(st *store.Settings) { st.MaxConcurrentTasks = next })
@@ -644,6 +651,12 @@ func (a *App) renderMobileClassicSettings(c *ui.Context, s M3Scheme, cfg store.S
 					}
 				}
 				_ = a.store.UpdateSettings(func(st *store.Settings) { st.SpeedLimitMBPerSec = next })
+				_ = a.engine.SetSpeedLimit(uint64(next * 1024 * 1024))
+				if next <= 0 {
+					a.setToastLocked("已取消全局限速")
+				} else {
+					a.setToastLocked(fmt.Sprintf("全局限速已设为 %.1f MB/s", next))
+				}
 			}
 			if ok, _ := clsItem("mc-ret", MatRefresh, "失败自动重试", "断点续传自动重试次数", retryVal); ok {
 				next := (cfg.RetryCount + 1) % 6
@@ -723,7 +736,7 @@ func (a *App) renderMobileClassicSettings(c *ui.Context, s M3Scheme, cfg store.S
 			if clsSwitch("mc-clip", MatContentPaste, "自动识别剪贴板", "复制分享链接后自动提示解析", &clip) {
 				_ = a.store.UpdateSettings(func(st *store.Settings) { st.ClipboardMonitor = clip })
 			}
-			if ok, _ := clsItem("mc-upd", MatSystemUpdate, "检查更新", "检查 GitHub 是否有新版本可用", "v3.0.0"); ok {
+			if ok, _ := clsItem("mc-upd", MatSystemUpdate, "检查更新", "检查 GitHub 是否有新版本可用", "v"+version.Current); ok {
 				a.pushMobilePage("update_page")
 				a.checkUpdateLocked()
 			}
@@ -773,7 +786,7 @@ func (a *App) renderMobileClassicSettings(c *ui.Context, s M3Scheme, cfg store.S
 			if ok, _ := clsItem("mc-sup", MatHeart, "支持作者", "项目维护不易，感谢你的支持", ""); ok {
 				a.pushMobilePage("support")
 			}
-			aboutClk, aboutLong := clsItem("mc-abt", MatInfo, "关于云取", "版本信息、开源协议（长按打开开发调试菜单）", "v3.0.0")
+			aboutClk, aboutLong := clsItem("mc-abt", MatInfo, "关于云取", "版本信息、开源协议（长按打开开发调试菜单）", "v"+version.Current)
 			if aboutLong {
 				a.showDevMenu = true
 				a.setToastLocked("已打开开发调试菜单")

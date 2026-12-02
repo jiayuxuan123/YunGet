@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Bolt
@@ -92,6 +94,7 @@ import com.yunget.app.data.backup.AuthBackupManager
 import com.yunget.app.data.backup.AuthCrypto
 import com.yunget.app.ui.components.WebDavBackupDialog
 import com.yunget.app.data.download.DownloadSaver
+import com.yunget.app.data.download.DownloadSource
 import com.yunget.app.data.download.ThreadCountAdvice
 import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.plugin.PluginRepository
@@ -138,8 +141,14 @@ fun SettingsScreen(
     onAboutClick: () -> Unit,
     onSupportClick: () -> Unit,
     backupManager: AuthBackupManager,
-    /** 用应用内置下载器下载更新 APK（URL + 文件名），由 MainScreen 注入 DownloadManager */
-    onDownloadUpdateApk: (url: String, fileName: String) -> Unit,
+    /** 用应用内置下载器下载更新 APK（主链接 + 文件名 + 回退源 + 可选 SHA-256），由 MainScreen 注入 DownloadManager */
+    onDownloadUpdateApk: (
+        url: String,
+        fileName: String,
+        fallbackUrl: String,
+        altSources: List<DownloadSource>,
+        expectedSha256: String?,
+    ) -> Unit,
     /**
      * 【开发诊断】连接数扫描。
      *  - [onConnectionDiagnose] 启动一次（约 1 分钟，内部会更新下面两个 provider 的值）
@@ -164,6 +173,8 @@ fun SettingsScreen(
     onLogViewClick: () -> Unit = {},
     /** 打开公告与社区页（仓库里的 announcements.json + 讨论区入口）。 */
     onAnnouncementClick: () -> Unit = {},
+    /** 备份或 WebDAV 恢复后回调（刷新外置网盘账号等主屏缓存）。 */
+    onAccountsRestored: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settingsScrollState = rememberScrollState()
@@ -241,6 +252,9 @@ fun SettingsScreen(
     var maxConcurrent by remember { mutableStateOf(settingsRepo.maxConcurrentDownloads) }
     var speedLimitBps by remember { mutableStateOf(settingsRepo.downloadSpeedLimit) }
     var retryCount by remember { mutableStateOf(settingsRepo.downloadRetryCount) }
+    var autoCategorize by remember { mutableStateOf(settingsRepo.autoCategorizeDownloads) }
+    var conflictPolicy by remember { mutableStateOf(settingsRepo.fileConflictPolicy) }
+    var autoResolveOnPaste by remember { mutableStateOf(settingsRepo.autoResolveOnPaste) }
     var dohUrl by remember { mutableStateOf(settingsRepo.dohUrl) }
     var warmUp by remember { mutableStateOf(settingsRepo.warmUpConnections) }
     var slowStartOn by remember { mutableStateOf(settingsRepo.slowStart) }
@@ -303,6 +317,7 @@ fun SettingsScreen(
                         SnackbarController.show("导入失败：${e.message}")
                         return@launch
                     }
+                    onAccountsRestored()
                     SnackbarController.show("已恢复 $count 个平台的认证信息")
                 }
             }
@@ -325,6 +340,16 @@ fun SettingsScreen(
                 onAnnouncementClick()
             }
         )
+        return
+    }
+
+    if (showPlugins) {
+        PluginsScreen(onBack = { showPlugins = false }, modifier = modifier)
+        return
+    }
+
+    if (showMarket) {
+        PluginMarketScreen(onBack = { showMarket = false }, modifier = modifier)
         return
     }
 
@@ -539,6 +564,55 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        SettingsItem(
+            icon = Icons.Outlined.FolderOpen,
+            title = "按类型自动分类保存",
+            description = if (autoCategorize) "已开启：按视频/音乐/压缩包/文档/安装包/图片自动建子目录" else "关闭：直接保存到当前下载目录",
+            onClick = {
+                autoCategorize = !autoCategorize
+                settingsRepo.autoCategorizeDownloads = autoCategorize
+            },
+            trailing = { Switch(checked = autoCategorize, onCheckedChange = null) }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val conflictLabel = when (conflictPolicy) {
+            "skip" -> "跳过保留原文件"
+            "overwrite" -> "直接覆盖"
+            else -> "自动重命名"
+        }
+        SettingsItem(
+            icon = Icons.Outlined.ContentCopy,
+            title = "重名文件处理",
+            valueText = conflictLabel,
+            description = "遇到同名文件时：$conflictLabel（点此切换）",
+            onClick = {
+                val next = when (conflictPolicy) {
+                    "rename" -> "skip"
+                    "skip" -> "overwrite"
+                    else -> "rename"
+                }
+                conflictPolicy = next
+                settingsRepo.fileConflictPolicy = next
+            }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.ContentPaste,
+            title = "粘贴 / 扫码后自动解析",
+            description = if (autoResolveOnPaste) "粘贴或扫码后立即开始解析" else "默认先填入输入框确认",
+            onClick = {
+                autoResolveOnPaste = !autoResolveOnPaste
+                settingsRepo.autoResolveOnPaste = autoResolveOnPaste
+            },
+            trailing = { Switch(checked = autoResolveOnPaste, onCheckedChange = null) }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
         // GitHub 镜像前缀：插件源、更新检查与**远程图片**都走它。
         // 暴露这一项是因为国内直连 raw.githubusercontent.com 基本取不到东西 ——
         // 此前只有插件源能单独配镜像，而支持页图片与 README 图片没有入口，
@@ -678,12 +752,38 @@ fun SettingsScreen(
 
         SettingsItem(
             icon = Icons.Outlined.SystemUpdate,
+            title = "接收预发布更新",
+            description = if (ThemeController.acceptPrereleaseUpdate) {
+                "检查更新时包含测试版（Pre-release）"
+            } else {
+                "仅检查正式稳定版本"
+            },
+            onClick = {
+                ThemeController.setAcceptPrereleaseUpdate(
+                    context,
+                    !ThemeController.acceptPrereleaseUpdate,
+                )
+            },
+            trailing = {
+                Switch(checked = ThemeController.acceptPrereleaseUpdate, onCheckedChange = null)
+            }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        SettingsItem(
+            icon = Icons.Outlined.SystemUpdate,
             title = "检查更新",
-            description = "检查 GitHub 是否有新版本可用",
+            description = "优先从官网镜像检查新版本，失败回退 GitHub",
             onClick = {
                 scope.launch {
                     SnackbarController.show("正在检查更新…")
-                    val release = runCatching { UpdateChecker.fetchLatestRelease() }.getOrNull()
+                    val release = runCatching {
+                        UpdateChecker.fetchLatestRelease(
+                            includePrerelease = ThemeController.acceptPrereleaseUpdate,
+                            context = context,
+                        )
+                    }.getOrNull()
                     val current = UpdateChecker.currentVersion(context)
                     if (release == null) {
                         SnackbarController.show("检查更新失败，请检查网络")
@@ -917,9 +1017,14 @@ fun SettingsScreen(
                             showDevMenu = false
                             // 调试用途：直接弹出更新弹窗（不判断是否已是最新版），预览弹窗 UI
                             scope.launch {
-                                val release = runCatching { UpdateChecker.fetchLatestRelease() }.getOrNull()
+                                val release = runCatching {
+                                    UpdateChecker.fetchLatestRelease(
+                                        includePrerelease = ThemeController.acceptPrereleaseUpdate,
+                                        context = context,
+                                    )
+                                }.getOrNull()
                                 updateRelease = release ?: UpdateChecker.Release(
-                                    tagName = "v1.2.4（预览）",
+                                    tagName = "v${UpdateChecker.currentVersion(context)}（预览）",
                                     body = "这是调试预览弹窗，用于查看更新弹窗 UI（含镜像站下载按钮）。",
                                     assets = emptyList(),
                                     publishedAt = ""
@@ -1092,20 +1197,24 @@ fun SettingsScreen(
                 updateRelease = null
                 val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                 if (apk != null) {
-                    onDownloadUpdateApk(apk.downloadUrl, apk.name)
+                    val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = false)
+                    onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
                     SnackbarController.show("已加入下载 ${apk.name}")
                 } else {
-                    SnackbarController.show("未找到 APK 下载链接")
+                    val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                    SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
                 }
             },
             onDownloadMirror = {
                 updateRelease = null
                 val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                 if (apk != null) {
-                    onDownloadUpdateApk(UpdateChecker.mirrorUrl(apk.downloadUrl), apk.name)
+                    val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = true)
+                    onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
                     SnackbarController.show("已通过镜像站加入下载 ${apk.name}")
                 } else {
-                    SnackbarController.show("未找到 APK 下载链接")
+                    val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                    SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
                 }
             },
             onLater = { updateRelease = null },
@@ -1217,7 +1326,33 @@ fun SettingsScreen(
                 com.yunget.app.data.backup.AndroidWebDavSync.exportSnapshot(backupManager, settingsRepo, bookmarkDao)
             },
             restoreSnapshot = { snapshot ->
-                com.yunget.app.data.backup.AndroidWebDavSync.restoreSnapshot(snapshot, backupManager, settingsRepo, bookmarkDao)
+                val restored = com.yunget.app.data.backup.AndroidWebDavSync.restoreSnapshot(
+                    snapshot, backupManager, settingsRepo, bookmarkDao
+                )
+                withContext(Dispatchers.Main) {
+                    threads = settingsRepo.downloadThreads
+                    onThreadsChange(settingsRepo.downloadThreads)
+                    providerSafeCapEnabled = settingsRepo.providerSafeCapEnabled
+                    providerThreadOverrides = settingsRepo.providerThreadOverrides
+                    downloadDirUri = settingsRepo.downloadDirUri
+                    ignoreSsl = settingsRepo.ignoreSslCert
+                    engineChoice = settingsRepo.downloadEngine
+                    mirrorDraft = settingsRepo.githubMirrorPrefix.orEmpty()
+                    com.yunget.app.ui.components.RemoteImageLoader.mirrorPrefix = settingsRepo.githubMirrorPrefix
+                    maxConcurrent = settingsRepo.maxConcurrentDownloads
+                    speedLimitBps = settingsRepo.downloadSpeedLimit
+                    retryCount = settingsRepo.downloadRetryCount
+                    autoCategorize = settingsRepo.autoCategorizeDownloads
+                    conflictPolicy = settingsRepo.fileConflictPolicy
+                    autoResolveOnPaste = settingsRepo.autoResolveOnPaste
+                    dohUrl = settingsRepo.dohUrl
+                    warmUp = settingsRepo.warmUpConnections
+                    slowStartOn = settingsRepo.slowStart
+                    keepLocked = settingsRepo.keepDownloadWhenLocked
+                    showSpeed = settingsRepo.notificationShowSpeed
+                    onAccountsRestored()
+                }
+                restored
             },
             initialUrl = settingsRepo.webdavUrl,
             initialUser = settingsRepo.webdavUser,
@@ -1279,6 +1414,7 @@ fun SettingsScreen(
                             SnackbarController.show("导入失败：${e.message}")
                             return@launch
                         }
+                        onAccountsRestored()
                         SnackbarController.show("已恢复 $count 个平台的认证信息")
                     }
                 }
@@ -1468,6 +1604,7 @@ fun SettingsScreen(
         )
         // -1 = 自定义档位哨兵；null = 未操作
         var tempPick by remember { mutableStateOf<Int?>(null) }
+        var dohError by remember { mutableStateOf<String?>(null) }
         var customUrl by remember {
             mutableStateOf(
                 if (dohUrl != null && presets.none { it.first == dohUrl }) dohUrl.orEmpty() else ""
@@ -1499,7 +1636,10 @@ fun SettingsScreen(
                                     tempPick != null -> tempPick == presets.indexOfFirst { it.first == url }
                                     else -> (dohUrl ?: "") == url && !isCustom
                                 },
-                                onClick = { tempPick = presets.indexOfFirst { it.first == url } }
+                                onClick = {
+                                    dohError = null
+                                    tempPick = presets.indexOfFirst { it.first == url }
+                                }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(label, style = MaterialTheme.typography.bodyMedium)
@@ -1514,18 +1654,34 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(selected = isCustom, onClick = { tempPick = -1 })
+                        RadioButton(
+                            selected = isCustom,
+                            onClick = {
+                                dohError = null
+                                tempPick = -1
+                            }
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         OutlinedTextField(
                             value = customUrl,
                             onValueChange = {
+                                dohError = null
                                 customUrl = it.trim()
                                 tempPick = -1
                             },
                             modifier = Modifier.weight(1f),
                             label = { Text("自定义 DoH URL") },
                             placeholder = { Text("https://…/dns-query") },
+                            isError = dohError != null,
                             singleLine = true
+                        )
+                    }
+                    dohError?.let { msg ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
                 }
@@ -1539,15 +1695,24 @@ fun SettingsScreen(
                             pick != null && pick >= 0 -> {
                                 dohUrl = presets[pick].first.ifBlank { null }
                                 settingsRepo.dohUrl = dohUrl
+                                showDohDialog = false
                             }
-                            // 自定义
-                            pick == -1 && customUrl.startsWith("https://") -> {
-                                dohUrl = customUrl
-                                settingsRepo.dohUrl = customUrl
+                            // 自定义（含已处于自定义态时点确定）
+                            pick == -1 || (pick == null && isCustom) -> {
+                                val trimmed = customUrl.trim()
+                                if (!trimmed.startsWith("https://", ignoreCase = true) || trimmed.length <= "https://".length) {
+                                    val msg = "自定义 DoH 地址必须以 https:// 开头"
+                                    dohError = msg
+                                    SnackbarController.show(msg)
+                                } else {
+                                    dohUrl = trimmed
+                                    settingsRepo.dohUrl = trimmed
+                                    showDohDialog = false
+                                }
                             }
                             // 未操作：保持现值
+                            else -> showDohDialog = false
                         }
-                        showDohDialog = false
                     }
                 ) { Text("确定") }
             },
@@ -1564,7 +1729,7 @@ fun SettingsScreen(
             title = { Text("保持后台下载") },
             text = {
                 Text(
-                    text = "为确保障屏后下载不中断，建议将云取加入「忽略电池优化」白名单。是否前往系统设置？",
+                    text = "为确保锁屏后下载不中断，建议将云取加入「忽略电池优化」白名单。是否前往系统设置？",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1589,18 +1754,6 @@ fun SettingsScreen(
         )
     }
 
-    // 插件页：独立全屏页（JS 脚本的导入/启停/运行状态/详情/卸载）。
-    // 副标题走的是仓库的 Flow，卸载与启停会自己反映到上面那一行，这里不必回读设置。
-    if (showPlugins) {
-        PluginsScreen(onBack = { showPlugins = false })
-    }
-
-    // 插件市场页：独立全屏页（插件源 / 检查更新 / 从源安装 / 详情）。
-    // 与插件页同理，装了什么由市场页自己的 Flow 反映，这里不必回读设置。
-    if (showMarket) {
-        PluginMarketScreen(onBack = { showMarket = false })
-    }
-
     // GitHub 镜像前缀编辑。与市场里的"按源配镜像"是两件事：这一项是**全局**的，
     // 作用于插件源、更新检查与远程图片（支持页赞赏码、README 图片）。
     if (showMirrorDialog) {
@@ -1618,7 +1771,9 @@ fun SettingsScreen(
                         return@GitHubMirrorDialog
                     }
                 }
-                settingsRepo.githubMirrorPrefix = trimmed.ifEmpty { null }
+                val normalized = trimmed.ifEmpty { null }
+                settingsRepo.githubMirrorPrefix = normalized
+                com.yunget.app.ui.components.RemoteImageLoader.mirrorPrefix = normalized
                 mirrorDraft = trimmed
                 showMirrorDialog = false
                 SnackbarController.show(

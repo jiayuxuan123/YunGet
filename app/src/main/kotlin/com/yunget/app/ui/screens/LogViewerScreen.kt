@@ -21,17 +21,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -101,6 +102,7 @@ fun LogViewerScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var minLevel by remember { mutableStateOf(DiagLog.Level.INFO) }
     var autoRefresh by remember { mutableStateOf(true) }
     var source by remember { mutableStateOf(Source.LIVE) }
+    var liveBaselineTotal by remember { mutableStateOf(0L) }
 
     // 系统返回键离开本页。2.7.5 漏了这条，在本页按返回会直接退出应用。
     androidx.activity.compose.BackHandler { onBack() }
@@ -108,9 +110,9 @@ fun LogViewerScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 自动刷新：日志是"边跑边看"的东西，不刷新就失去意义。
     // 用 1.2s 间隔 —— 更短会让长列表频繁重组（观感是闪），更长则跟不上操作节奏。
     // 落盘来源同样轮询：文件在应用继续运行时还会被写入（复现问题时切过来能看到增量）。
-    LaunchedEffect(minLevel, autoRefresh, source) {
+    LaunchedEffect(minLevel, autoRefresh, source, liveBaselineTotal) {
         while (true) {
-            lines = loadLines(context, source, minLevel)
+            lines = loadLines(context, source, minLevel, liveBaselineTotal)
             if (!autoRefresh) break
             delay(1200)
         }
@@ -132,7 +134,7 @@ fun LogViewerScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             autoRefresh = false
                         } else {
                             autoRefresh = true
-                            scope.launch { lines = loadLines(context, source, minLevel) }
+                            scope.launch { lines = loadLines(context, source, minLevel, liveBaselineTotal) }
                         }
                     }) {
                         Icon(
@@ -168,9 +170,23 @@ fun LogViewerScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     }
                     IconButton(onClick = {
                         scope.launch {
-                            withContext(Dispatchers.IO) { DiagLog.clear(context) }
-                            lines = DiagLog.recent(minLevel = minLevel, limit = 300)
-                            SnackbarController.show("已清空诊断日志（本次页面仍显示缓冲内容）")
+                            when (source) {
+                                Source.LIVE -> {
+                                    liveBaselineTotal = DiagLog.totalLines()
+                                    lines = emptyList()
+                                    SnackbarController.show("已清空实时日志视图（落盘日志保留）")
+                                }
+                                Source.ERRORS_FILE -> {
+                                    withContext(Dispatchers.IO) { DiagLog.errorFile(context).delete() }
+                                    lines = loadLines(context, source, minLevel, liveBaselineTotal)
+                                    SnackbarController.show("已清空落盘错误汇总")
+                                }
+                                Source.ALL_FILES -> {
+                                    withContext(Dispatchers.IO) { DiagLog.clear(context) }
+                                    lines = loadLines(context, source, minLevel, liveBaselineTotal)
+                                    SnackbarController.show("已清空全部落盘日志文件")
+                                }
+                            }
                         }
                     }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "清空")
@@ -259,19 +275,19 @@ fun LogViewerScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 520.dp)
+                        .weight(1f)
+                        .padding(bottom = 12.dp)
                         .background(
                             MaterialTheme.colorScheme.surfaceContainerLow,
                             RoundedCornerShape(12.dp),
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
+                        ),
+                    contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    for (line in lines) {
+                    itemsIndexed(lines, key = { index, line -> "$index:${line.hashCode()}" }) { _, line ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -306,9 +322,22 @@ private suspend fun loadLines(
     context: android.content.Context,
     source: Source,
     minLevel: DiagLog.Level,
+    liveBaselineTotal: Long = 0L,
 ): List<String> = withContext(Dispatchers.IO) {
+    if (source == Source.LIVE) {
+        if (liveBaselineTotal <= 0L) {
+            return@withContext DiagLog.recent(minLevel = minLevel, limit = 300)
+        }
+        val delta = (DiagLog.totalLines() - liveBaselineTotal).toInt().coerceAtLeast(0)
+        if (delta == 0) return@withContext emptyList()
+        val rawAll = DiagLog.recent(minLevel = null, limit = 400)
+        return@withContext rawAll
+            .takeLast(minOf(delta, rawAll.size))
+            .filter { passesLevel(it, minLevel) }
+            .takeLast(300)
+    }
     val raw = when (source) {
-        Source.LIVE -> DiagLog.recent(minLevel = minLevel, limit = 300)
+        Source.LIVE -> emptyList()
         Source.ERRORS_FILE -> (DiagLog.readErrors(context) ?: "").lines()
         Source.ALL_FILES -> (DiagLog.readAll(context) ?: "").lines()
     }

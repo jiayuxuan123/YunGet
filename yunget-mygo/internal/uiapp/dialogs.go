@@ -3,7 +3,6 @@ package uiapp
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -19,11 +18,186 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
 
+type webdavExtraState struct {
+	encPass string
+}
+
+var webdavExtraMap = map[*App]*webdavExtraState{}
+
+func (a *App) webdavExtra() *webdavExtraState {
+	st := webdavExtraMap[a]
+	if st == nil {
+		st = &webdavExtraState{}
+		webdavExtraMap[a] = st
+	}
+	return st
+}
+
+func (a *App) startWebDAVTransferLocked(upload bool) {
+	if a.webdavBusy {
+		return
+	}
+	urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
+	backupPass := a.webdavExtra().encPass
+	if backupPass == "" {
+		backupPass = pwd
+	}
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.WebDAVURL = urlStr
+		s.WebDAVUser = usr
+	})
+	a.webdavBusy = true
+	if upload {
+		a.webdavStatus = "正在以 YUNX_AUTH_V2 加密并上传到 WebDAV…"
+	} else {
+		a.webdavStatus = "正在从 WebDAV 拉取并解密恢复…"
+	}
+	go func() {
+		var err error
+		if upload {
+			err = a.store.UploadWebDAVEncrypted(urlStr, usr, pwd, backupPass)
+		} else {
+			err = a.store.RestoreWebDAVEncrypted(urlStr, usr, pwd, backupPass)
+		}
+		a.mu.Lock()
+		a.webdavBusy = false
+		if err != nil {
+			if upload {
+				a.webdavStatus = "上传失败：" + err.Error()
+			} else {
+				a.webdavStatus = "恢复失败：" + err.Error()
+			}
+		} else if upload {
+			a.webdavStatus = "WebDAV 加密备份上传成功"
+			a.setToastLocked("WebDAV 备份上传成功")
+		} else {
+			a.webdavStatus = "WebDAV 恢复成功"
+			a.setToastLocked("已从 WebDAV 恢复配置与账号")
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) sendSmsCodeLocked(kind DriveKind) {
+	if a.accSmsBusy || len(strings.TrimSpace(a.accSmsPhone)) < 6 {
+		return
+	}
+	a.accSmsBusy = true
+	a.accErr = ""
+	a.accSmsHint = "正在请求官方发送短信验证码…"
+	ph := strings.TrimSpace(a.accSmsPhone)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		ch, err := a.resolver.SendSmsCode(ctx, kind.Key, ph)
+		a.mu.Lock()
+		a.accSmsBusy = false
+		if err != nil {
+			a.accSmsHint = ""
+			a.accErr = err.Error()
+		} else {
+			a.accSmsChallenge = ch
+			a.accSmsHint = ch.Message
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) submitSmsLoginLocked(kind DriveKind) {
+	if a.accSmsBusy || a.accSmsChallenge == nil || len(strings.TrimSpace(a.accSmsCode)) < 4 {
+		return
+	}
+	a.accSmsBusy = true
+	a.accErr = ""
+	ch := a.accSmsChallenge
+	code := a.accSmsCode
+	rem := a.accRemarkInput
+	addNew := a.accAddAsNew
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		sec, nick, err := a.resolver.LoginWithSms(ctx, ch, code)
+		a.mu.Lock()
+		a.accSmsBusy = false
+		if err != nil {
+			a.accErr = err.Error()
+		} else {
+			_ = a.store.SaveAccountEx(kind.Key, nick, rem, sec, -1, -1, addNew)
+			a.accSmsCode = ""
+			a.accSmsChallenge = nil
+			a.accSmsHint = ""
+			a.accountDialogKey = ""
+			a.setToastLocked(kind.DisplayName + " 短信登录成功并已加密保存")
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) submitPasswordLoginLocked(kind DriveKind) {
+	if a.accPwdBusy || strings.TrimSpace(a.accUserInput) == "" || a.accPassInput == "" {
+		return
+	}
+	a.accPwdBusy = true
+	a.accErr = ""
+	u := a.accUserInput
+	pw := a.accPassInput
+	rem := a.accRemarkInput
+	addNew := a.accAddAsNew
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		sec, nick, err := a.resolver.LoginWithPassword(ctx, kind.Key, u, pw)
+		a.mu.Lock()
+		a.accPwdBusy = false
+		if err != nil {
+			a.accErr = err.Error()
+		} else {
+			_ = a.store.SaveAccountEx(kind.Key, nick, rem, sec, -1, -1, addNew)
+			a.accPassInput = ""
+			a.accountDialogKey = ""
+			a.setToastLocked(kind.DisplayName + " 密码登录成功并已加密保存")
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) submitNewDownloadLocked() {
+	rawURL := strings.TrimSpace(a.newDlURL)
+	if rawURL == "" {
+		return
+	}
+	a.enqueueItemWithSHALocked(parser.ResolvedItem{
+		URL:      rawURL,
+		Name:     strings.TrimSpace(a.newDlName),
+		Platform: "direct",
+	}, strings.TrimSpace(a.newDlSHA))
+	a.newDlURL = ""
+	a.newDlName = ""
+	a.newDlSHA = ""
+	a.showNewDownload = false
+	a.currentTab = TabDownload
+	a.dlFilter = DlFilterActive
+}
+
 func (a *App) openAccountDialogLocked(key string) {
 	a.accountDialogKey = key
 	a.accErr = ""
 	a.accAddAsNew = false
 	a.accMode = 0
+	a.accUserInput = ""
+	a.accPassInput = ""
+	a.accPwdBusy = false
+	a.accSmsPhone = ""
+	a.accSmsCode = ""
+	a.accSmsBusy = false
+	a.accSmsHint = ""
+	a.accSmsChallenge = nil
+	a.cdpBusy = false
+	a.cdpStatus = ""
 	if nick, sec, ok := a.store.AccountSecret(key); ok {
 		a.accNickInput = nick
 		a.accCredInput = sec
@@ -35,13 +209,33 @@ func (a *App) openAccountDialogLocked(key string) {
 }
 
 func (a *App) renderModalShell(c *ui.Context, p Palette, key string, maxW float32, title string, onClose func(), body func()) {
+	_, vh := c.Size()
+	maxH := float32(580)
+	if vh > 0 && vh-64 < maxH {
+		maxH = vh - 64
+		if maxH < 320 {
+			maxH = 320
+		}
+	}
 	scrim := ui.RGBA(0x01, 0x12, 0x28, 0x66)
-	ui.Box(c.Key("modal-"+key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(scrim).Center().Padding(24).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(maxW).MaxHeight(640).Padding(20).Gap(14).Radius(20).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+	modalBox := ui.Box(c.Key("modal-" + key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(scrim).Center().Padding(24).Modal().OnClick(func() {
+		if onClose != nil && !a.updateDownloading && !a.webdavBusy {
+			onClose()
+		}
+	})
+	if modalBox.OverlayShortcut(0, ui.KeyEscape) {
+		if onClose != nil && key != "conc-notice" && !a.updateDownloading && !a.webdavBusy {
+			onClose()
+		}
+	}
+	modalBox.Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(maxW).MaxHeight(maxH).Padding(20).Gap(14).Radius(20).Background(p.Surface).Border(1, p.OutlineVariant).OnClick(func() {}).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(18).Bold().TextColor(p.OnSurface).Grow(1)
 				if OutlinedBtn(c.Key("mclose-"+key), p, "关闭").Clicked() {
-					onClose()
+					if onClose != nil {
+						onClose()
+					}
 				}
 			})
 			HDivider(c, p)
@@ -53,11 +247,14 @@ func (a *App) renderModalShell(c *ui.Context, p Palette, key string, maxW float3
 }
 
 func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
-	// 0. 最高优先级：应用内嵌网页登录 & 应用内媒体预览弹窗
+	// 0. 最高优先级：应用内嵌网页登录、媒体预览与版本更新弹窗
 	if a.renderInAppWebLoginModal(c, p) {
 		return
 	}
 	if a.renderMediaPreviewModal(c, p) {
+		return
+	}
+	if a.renderUpdateModal(c, p, cfg) {
 		return
 	}
 
@@ -66,7 +263,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 		a.renderModalShell(c, p, "conc-notice", 560, "分网盘安全并发策略说明", func() {
 			_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConcurrencyNoticeSeenVer = policy.ConcurrencyNoticeVersion })
 		}, func() {
-			ui.Textf(c, "普通直链与 GitHub 继续放行至你的全局设定（当前 %d 线程，最高 512）；已知网盘已自动套用默认安全上限以减少 429/503 与账号风控（百度 4、迅雷 8、UC/115 16、123/139/光鸭/蓝奏/小飞机/城通 32、夸克 64）。", cfg.GlobalThreads).FontSize(13).TextColor(p.OnSurface)
+			ui.Textf(c, "普通直链与 GitHub 继续放行至你的全局设定（当前 %d 线程，最高 512）；已知网盘已自动套用默认安全上限以减少 429/503 与账号风控（百度 4、迅雷 8、UC/115 16、123/139/光鸭/蓝奏/小飞机/城通 32、夸克 128）。", cfg.GlobalThreads).FontSize(13).TextColor(p.OnSurface)
 			ui.Text(c, "这些上限全部是可编辑默认值：你可以随时针对单个网盘调高、调低、设为跟随全局，或一键关闭兜底。").FontSize(12).TextColor(p.OnSurfaceVariant)
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
 				if OutlinedBtn(c.Key("cn-ok"), p, "我知道了").Clicked() {
@@ -171,8 +368,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				if FilterChip(c.Key("am-web"), p, "网页登录", a.accMode == 1).Clicked() {
 					a.accMode = 1
 				}
-				if FilterChip(c.Key("am-pwd"), p, "账号密码登录", a.accMode == 2).Clicked() {
-					a.accMode = 2
+				if kind.SupportsPasswordLogin {
+					if FilterChip(c.Key("am-pwd"), p, "账号密码登录", a.accMode == 2).Clicked() {
+						a.accMode = 2
+					}
 				}
 				if kind.Key == "xunlei" || kind.Key == "guangya" {
 					if FilterChip(c.Key("am-sms"), p, "短信验证码登录", a.accMode == 3).Clicked() {
@@ -184,94 +383,34 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 			if a.accMode == 3 {
 				ui.Text(c, "直接通过手机号接收官方短信验证码登录迅雷 / 光鸭（令牌自动 AES-256-GCM 加密保存）。").FontSize(12).TextColor(p.OnSurfaceVariant)
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("acc-sms-phone"), &a.accSmsPhone).Placeholder("请输入手机号（如 13800138000）").Grow(1)
+					if ui.TextInput(c.Key("acc-sms-phone"), &a.accSmsPhone).Placeholder("请输入手机号（如 13800138000）").Grow(1).Submitted() {
+						a.sendSmsCodeLocked(kind)
+					}
 					if TonalButton(c.Key("acc-sms-send"), p, "发送验证码").Disabled(a.accSmsBusy || len(strings.TrimSpace(a.accSmsPhone)) < 6).Clicked() {
-						a.accSmsBusy = true
-						a.accErr = ""
-						a.accSmsHint = "正在请求官方发送短信验证码…"
-						k := kind
-						ph := strings.TrimSpace(a.accSmsPhone)
-						go func() {
-							ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-							defer cancel()
-							ch, err := a.resolver.SendSmsCode(ctx, k.Key, ph)
-							a.mu.Lock()
-							a.accSmsBusy = false
-							if err != nil {
-								a.accSmsHint = ""
-								a.accErr = err.Error()
-							} else {
-								a.accSmsChallenge = ch
-								a.accSmsHint = ch.Message
-							}
-							a.mu.Unlock()
-							a.invalidate()
-						}()
+						a.sendSmsCodeLocked(kind)
 					}
 				})
 				if a.accSmsHint != "" {
 					ui.Text(c, a.accSmsHint).FontSize(12).TextColor(p.Primary)
 				}
-				ui.TextInput(c.Key("acc-sms-code"), &a.accSmsCode).Placeholder("输入收到的短信验证码").FillWidth()
+				if ui.TextInput(c.Key("acc-sms-code"), &a.accSmsCode).Placeholder("输入收到的短信验证码").FillWidth().Submitted() {
+					a.submitSmsLoginLocked(kind)
+				}
 				if PrimaryBtn(c.Key("acc-sms-submit"), p, "短信登录并加密保存").Disabled(a.accSmsBusy || a.accSmsChallenge == nil || len(strings.TrimSpace(a.accSmsCode)) < 4).Clicked() {
-					a.accSmsBusy = true
-					a.accErr = ""
-					k := kind
-					ch := a.accSmsChallenge
-					code := a.accSmsCode
-					rem := a.accRemarkInput
-					addNew := a.accAddAsNew
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-						defer cancel()
-						sec, nick, err := a.resolver.LoginWithSms(ctx, ch, code)
-						a.mu.Lock()
-						a.accSmsBusy = false
-						if err != nil {
-							a.accErr = err.Error()
-						} else {
-							_ = a.store.SaveAccountEx(k.Key, nick, rem, sec, -1, -1, addNew)
-							a.accSmsCode = ""
-							a.accSmsChallenge = nil
-							a.accSmsHint = ""
-							a.accountDialogKey = ""
-							a.setToastLocked(k.DisplayName + " 短信登录成功并已加密保存")
-						}
-						a.mu.Unlock()
-						a.invalidate()
-					}()
+					a.submitSmsLoginLocked(kind)
 				}
 			}
 
 			if a.accMode == 2 {
 				ui.Text(c, "支持 123 云盘、小飞机、蓝奏优享、光鸭等平台直接使用账号密码登录（凭据自动 AES-256-GCM 加密保存）。").FontSize(12).TextColor(p.OnSurfaceVariant)
-				ui.TextInput(c.Key("acc-pwd-user"), &a.accUserInput).Placeholder("手机号 / 用户名 / 邮箱").FillWidth()
-				ui.TextInput(c.Key("acc-pwd-pass"), &a.accPassInput).Password().Placeholder("密码").FillWidth()
+				if ui.TextInput(c.Key("acc-pwd-user"), &a.accUserInput).Placeholder("手机号 / 用户名 / 邮箱").FillWidth().Submitted() {
+					a.submitPasswordLoginLocked(kind)
+				}
+				if ui.TextInput(c.Key("acc-pwd-pass"), &a.accPassInput).Password().Placeholder("密码").FillWidth().Submitted() {
+					a.submitPasswordLoginLocked(kind)
+				}
 				if PrimaryBtn(c.Key("acc-pwd-submit"), p, "登录并加密保存").Disabled(a.accPwdBusy || strings.TrimSpace(a.accUserInput) == "" || a.accPassInput == "").Clicked() {
-					a.accPwdBusy = true
-					a.accErr = ""
-					k := kind
-					u := a.accUserInput
-					pw := a.accPassInput
-					rem := a.accRemarkInput
-					addNew := a.accAddAsNew
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-						defer cancel()
-						sec, nick, err := a.resolver.LoginWithPassword(ctx, k.Key, u, pw)
-						a.mu.Lock()
-						a.accPwdBusy = false
-						if err != nil {
-							a.accErr = err.Error()
-						} else {
-							_ = a.store.SaveAccountEx(k.Key, nick, rem, sec, -1, -1, addNew)
-							a.accPassInput = ""
-							a.accountDialogKey = ""
-							a.setToastLocked(k.DisplayName + " 密码登录成功并已加密保存")
-						}
-						a.mu.Unlock()
-						a.invalidate()
-					}()
+					a.submitPasswordLoginLocked(kind)
 				}
 			}
 
@@ -281,42 +420,44 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 					if PrimaryBtn(c.Key("acc-inapp-wv"), p, "应用内嵌网页登录（推荐 · 自动捕获 Cookie）").Clicked() {
 						a.openInAppWebLoginLocked(kind)
 					}
-					if TonalButton(c.Key("acc-cdp-auto"), p, "外部浏览器自动登录 (CDP)").Disabled(a.cdpBusy).Clicked() {
-						a.cdpBusy = true
-						a.cdpStatus = "正在启动本机浏览器并监听登录态…"
-						a.accErr = ""
-						k := kind
-						addNew := a.accAddAsNew
-						rem := a.accRemarkInput
-						go func() {
-							ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-							defer cancel()
-							ck, nick, err := cdp.CaptureWebLoginCookiesVerified(ctx, k.Key, func(st string) {
+					if cdp.SpecForPlatform(kind.Key).LoginURL != "" {
+						if TonalButton(c.Key("acc-cdp-auto"), p, "外部浏览器自动登录 (CDP)").Disabled(a.cdpBusy).Clicked() {
+							a.cdpBusy = true
+							a.cdpStatus = "正在启动本机浏览器并监听登录态…"
+							a.accErr = ""
+							k := kind
+							addNew := a.accAddAsNew
+							rem := a.accRemarkInput
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+								defer cancel()
+								ck, nick, err := cdp.CaptureWebLoginCookiesVerified(ctx, k.Key, func(st string) {
+									a.mu.Lock()
+									a.cdpStatus = st
+									a.mu.Unlock()
+									a.invalidate()
+								}, func(vctx context.Context, cookie string) (string, bool) {
+									return a.resolver.VerifyLoginCookie(vctx, k.Key, cookie)
+								})
 								a.mu.Lock()
-								a.cdpStatus = st
+								a.cdpBusy = false
+								if err != nil {
+									a.cdpStatus = ""
+									a.accErr = err.Error()
+								} else {
+									if nick == "" {
+										nick = k.DisplayName + "账号"
+									}
+									a.accCredInput = ck
+									_ = a.store.SaveAccountEx(k.Key, nick, rem, ck, -1, -1, addNew)
+									a.cdpStatus = ""
+									a.accountDialogKey = ""
+									a.setToastLocked(k.DisplayName + " 登录成功（" + nick + "），已加密保存")
+								}
 								a.mu.Unlock()
 								a.invalidate()
-							}, func(vctx context.Context, cookie string) (string, bool) {
-								return a.resolver.VerifyLoginCookie(vctx, k.Key, cookie)
-							})
-							a.mu.Lock()
-							a.cdpBusy = false
-							if err != nil {
-								a.cdpStatus = ""
-								a.accErr = err.Error()
-							} else {
-								if nick == "" {
-									nick = k.DisplayName + "账号"
-								}
-								a.accCredInput = ck
-								_ = a.store.SaveAccountEx(k.Key, nick, rem, ck, -1, -1, addNew)
-								a.cdpStatus = ""
-								a.accountDialogKey = ""
-								a.setToastLocked(k.DisplayName + " 登录成功（" + nick + "），已加密保存")
-							}
-							a.mu.Unlock()
-							a.invalidate()
-						}()
+							}()
+						}
 					}
 					if OutlinedBtn(c.Key("acc-open-browser"), p, "外部浏览器打开").Clicked() {
 						_ = platform.OpenURL(kind.WebLoginURL)
@@ -365,78 +506,23 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 	// 4. 新建下载任务弹窗
 	if a.showNewDownload {
 		a.renderModalShell(c, p, "new-dl", 560, "新建下载任务", func() { a.showNewDownload = false }, func() {
-			ui.TextInput(c.Key("ndl-url"), &a.newDlURL).Placeholder("输入 HTTP/HTTPS 直链、HLS/DASH 或磁力链接…").FillWidth()
-			ui.TextInput(c.Key("ndl-name"), &a.newDlName).Placeholder("保存文件名（留空自动识别）").FillWidth()
-			ui.TextInput(c.Key("ndl-sha"), &a.newDlSHA).Placeholder("预期 SHA-256（可选，用于完整性校验）").FillWidth()
+			if ui.TextInput(c.Key("ndl-url"), &a.newDlURL).Placeholder("输入 HTTP/HTTPS 直链、HLS/DASH 或磁力链接…").FillWidth().Submitted() {
+				a.submitNewDownloadLocked()
+			}
+			if ui.TextInput(c.Key("ndl-name"), &a.newDlName).Placeholder("保存文件名（留空自动识别）").FillWidth().Submitted() {
+				a.submitNewDownloadLocked()
+			}
+			if ui.TextInput(c.Key("ndl-sha"), &a.newDlSHA).Placeholder("预期 SHA-256（可选，用于完整性校验）").FillWidth().Submitted() {
+				a.submitNewDownloadLocked()
+			}
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
 				if OutlinedBtn(c.Key("ndl-cancel"), p, "取消").Clicked() {
 					a.showNewDownload = false
 				}
 				if PrimaryBtn(c.Key("ndl-ok"), p, "立即开始下载").Disabled(strings.TrimSpace(a.newDlURL) == "").Clicked() {
-					a.enqueueItemWithSHALocked(parser.ResolvedItem{
-						URL:      strings.TrimSpace(a.newDlURL),
-						Name:     strings.TrimSpace(a.newDlName),
-						Platform: "direct",
-					}, strings.TrimSpace(a.newDlSHA))
-					a.newDlURL = ""
-					a.newDlName = ""
-					a.newDlSHA = ""
-					a.showNewDownload = false
-					a.currentTab = TabDownload
-					a.dlFilter = DlFilterActive
+					a.submitNewDownloadLocked()
 				}
 			})
-		})
-		return
-	}
-
-	// 5. Ctrl+K 命令面板（1:1 对齐 DesktopCommandPaletteDialog）
-	if a.showCommandPalette {
-		a.renderModalShell(c, p, "cmdk", 580, "命令面板 (Ctrl+K)", func() { a.showCommandPalette = false }, func() {
-			ui.TextInput(c.Key("cmdk-q"), &a.cmdQuery).Placeholder("输入关键词快速跳转页面、切换主题、管理账号或控制下载…").AutoFocus().FillWidth()
-			q := strings.ToLower(strings.TrimSpace(a.cmdQuery))
-			type cmdItem struct {
-				id, title, sub, shortcut, kw string
-				run                          func()
-			}
-			cmds := []cmdItem{
-				{"nav-0", "跳转到：智能解析", "解析网盘、视频、GitHub 与直链", "Ctrl+1", "resolve parse jiexi", func() { a.currentTab = TabResolve }},
-				{"nav-1", "跳转到：个人网盘", "浏览、搜索与管理 11 大网盘", "Ctrl+2", "drive cloud wangpan", func() { a.currentTab = TabDrive }},
-				{"nav-2", "跳转到：下载队列", "管理 TurboDL 多协议并发任务", "Ctrl+3", "download xiazai queue", func() { a.currentTab = TabDownload }},
-				{"nav-3", "跳转到：设置与运维", "引擎、代理、主题、插件与日志", "Ctrl+4", "settings shezhi", func() { a.currentTab = TabSettings }},
-				{"new-dl", "新建下载任务", "手动输入直链 / HLS / 磁力链接", "Ctrl+N", "new download", func() { a.showNewDownload = true }},
-				{"prov-c", "打开分网盘并发快捷调节", "按网盘独立调高/调低或关闭兜底", "", "concurrency threads", func() { a.showProviderConcurrency = true }},
-				{"pause-a", "暂停全部下载任务", "暂停所有活跃任务", "", "pause all", func() { a.pauseAllLocked() }},
-				{"resume-a", "继续全部下载任务", "恢复已暂停或失败任务", "", "resume all", func() { a.resumeAllLocked() }},
-				{"open-dir", "打开默认下载目录", cfg.DownloadDir, "", "folder explorer", func() { _ = platform.OpenFolder(cfg.DownloadDir) }},
-				{"logs", "打开运行日志查看器", "查看、过滤并复制诊断日志", "", "log debug", func() { a.showLogViewer = true }},
-				{"webdav", "打开 WebDAV 加密备份", "上传或恢复跨端配置与账号", "", "webdav backup", func() { a.showWebDAV = true }},
-				{"th-lt", "切换外观主题：浅色", "Astryx 浅色主题", "", "theme light", func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeLight }) }},
-				{"th-dk", "切换外观主题：深色", "Astryx 深色主题", "", "theme dark", func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeDark }) }},
-			}
-			for _, item := range cmds {
-				it := item
-				if q != "" && !strings.Contains(strings.ToLower(it.title+" "+it.sub+" "+it.kw), q) {
-					continue
-				}
-				btn := ui.ButtonBase(c.Key("cmd-"+it.id)).FillWidth().Padding(8, 12).Radius(10).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, it.title).FontSize(13).Bold().TextColor(p.OnSurface)
-							if it.sub != "" {
-								ui.Text(c, it.sub).FontSize(11).TextColor(p.OnSurfaceVariant)
-							}
-						})
-						if it.shortcut != "" {
-							DesktopPill(c, p, it.shortcut)
-						}
-					})
-				})
-				if btn.Clicked() {
-					a.showCommandPalette = false
-					it.run()
-				}
-			}
 		})
 		return
 	}
@@ -474,53 +560,24 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 
 	// 7. WebDAV 加密备份弹窗
 	if a.showWebDAV {
+		wdExtra := a.webdavExtra()
 		a.renderModalShell(c, p, "webdav", 540, "WebDAV 加密备份与恢复", func() { a.showWebDAV = false }, func() {
 			ui.TextInput(c.Key("wd-url"), &a.webdavURLIn).Placeholder("WebDAV HTTPS 文件地址（例如 https://dav.example.com/yunget.json）").FillWidth()
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				ui.TextInput(c.Key("wd-usr"), &a.webdavUserIn).Placeholder("用户名").Grow(1)
-				ui.TextInput(c.Key("wd-pwd"), &a.webdavPassIn).Password().Placeholder("应用密码").Grow(1)
+				ui.TextInput(c.Key("wd-pwd"), &a.webdavPassIn).Password().Placeholder("WebDAV 应用密码").Grow(1)
 			})
+			ui.TextInput(c.Key("wd-enc"), &wdExtra.encPass).Password().Placeholder("独立备份加密口令（留空默认同 WebDAV 密码）").FillWidth()
+			ui.Text(c, "端到端 AES-256-GCM 加密，与 Android 云取 YUNX_AUTH_V2 完全互通。").FontSize(11).TextColor(p.OnSurfaceVariant)
 			if a.webdavStatus != "" {
 				ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
 			}
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 				if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Disabled(a.webdavBusy).Clicked() {
-					urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = urlStr; s.WebDAVUser = usr })
-					a.webdavBusy = true
-					a.webdavStatus = "正在从 WebDAV 拉取并解密恢复…"
-					go func() {
-						err := a.store.RestoreWebDAV(urlStr, usr, pwd)
-						a.mu.Lock()
-						a.webdavBusy = false
-						if err != nil {
-							a.webdavStatus = "恢复失败：" + err.Error()
-						} else {
-							a.webdavStatus = "WebDAV 恢复成功"
-							a.setToastLocked("已从 WebDAV 恢复配置与账号")
-						}
-						a.mu.Unlock()
-						a.invalidate()
-					}()
+					a.startWebDAVTransferLocked(false)
 				}
 				if PrimaryBtn(c.Key("wd-push"), p, "上传备份").Disabled(a.webdavBusy).Clicked() {
-					urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = urlStr; s.WebDAVUser = usr })
-					a.webdavBusy = true
-					a.webdavStatus = "正在加密并上传配置到 WebDAV…"
-					go func() {
-						err := a.store.UploadWebDAV(urlStr, usr, pwd)
-						a.mu.Lock()
-						a.webdavBusy = false
-						if err != nil {
-							a.webdavStatus = "上传失败：" + err.Error()
-						} else {
-							a.webdavStatus = "WebDAV 上传成功"
-							a.setToastLocked("WebDAV 备份上传成功")
-						}
-						a.mu.Unlock()
-						a.invalidate()
-					}()
+					a.startWebDAVTransferLocked(true)
 				}
 			})
 		})
@@ -599,17 +656,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 						a.removeTaskID = ""
 					}
 					if PrimaryBtn(c.Key("rm-ok"), p, "移除").Clicked() {
-						if tk.EngineTaskID > 0 {
-							_ = a.engine.Control(tk.EngineTaskID, turbodl.CmdCancel)
-							_ = a.engine.Forget(tk.EngineTaskID)
-						}
-						if a.removeDeleteLocal && tk.SavePath != "" {
-							_ = os.Remove(tk.SavePath)
-						}
-						a.tasks = append(a.tasks[:idx], a.tasks[idx+1:]...)
-						_ = a.store.SaveTasks(a.tasks)
+						delLocal := a.removeDeleteLocal
+						a.removeTaskByIDLocked(tk.ID, delLocal)
 						a.removeTaskID = ""
-						a.setToastLocked("已移除任务：" + tk.FileName)
+						a.removeDeleteLocal = false
 					}
 				})
 			})
@@ -618,20 +668,31 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 	}
 
 	// 10. 自动关机 60 秒取消弹窗
-	if a.shutdownScheduled {
-		a.renderModalShell(c, p, "shutdown", 440, "全部下载已完成，即将关机", func() {}, func() {
-			ui.Text(c, "系统已计划在 60 秒后自动关机。如需继续使用电脑，请点击下方按钮立即取消。").FontSize(13).TextColor(p.OnSurface)
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if PrimaryBtn(c.Key("shut-cancel"), p, "取消关机").Clicked() {
-					_ = platform.CancelScheduledShutdown()
-					a.shutdownScheduled = false
-					a.setToastLocked("已取消自动关机")
-				}
-			})
-		})
+	if a.renderShutdownModal(c, p) {
 		return
 	}
 
 	// 11. Phase 2 弹窗（书签 / 官方公告 / 官方社区 / 插件市场与回滚中心）
 	a.renderPhase2Modals(c, p, cfg)
+}
+
+func (a *App) renderShutdownModal(c *ui.Context, p Palette) bool {
+	if !a.shutdownScheduled {
+		return false
+	}
+	a.renderModalShell(c, p, "shutdown", 440, "全部下载已完成，即将关机", func() {
+		_ = platform.CancelScheduledShutdown()
+		a.shutdownScheduled = false
+		a.setToastLocked("已取消自动关机")
+	}, func() {
+		ui.Text(c, "系统已计划在 60 秒后自动关机。如需继续使用电脑，请点击下方按钮立即取消。").FontSize(13).TextColor(p.OnSurface)
+		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+			if PrimaryBtn(c.Key("shut-cancel"), p, "取消关机").Clicked() {
+				_ = platform.CancelScheduledShutdown()
+				a.shutdownScheduled = false
+				a.setToastLocked("已取消自动关机")
+			}
+		})
+	})
+	return true
 }

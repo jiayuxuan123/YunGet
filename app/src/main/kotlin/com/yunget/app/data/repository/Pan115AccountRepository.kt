@@ -68,7 +68,7 @@ class Pan115AccountRepository(
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return      // 还有别的主账号，无需处理
         dao.demoteAll()
         dao.promoteLatest()
     }
@@ -78,17 +78,26 @@ class Pan115AccountRepository(
      * 保存网页登录 Cookie：先用 `/user/info` 确认登录态有效并取昵称（脱敏手机号），成功才落库。
      * @param cookie WebView 登录 115.com 后 CookieManager 取到的完整 Cookie
      */
-    suspend fun saveCookie(cookie: String): Boolean {
+    suspend fun saveCookie(cookie: String, addNew: Boolean = false): Boolean {
         val value = cookie.trim()
         if (!Pan115Constants.hasLoginCookie(value)) return false
         val nickname = api.fetchNickname(value) ?: return false
+        val isFirst = dao.count() == 0
+        val id = when {
+            isFirst -> "pan115"
+            addNew -> "pan115-${System.currentTimeMillis().toString(36)}"
+            else -> dao.getAccount()?.id ?: "pan115"
+        }
+        val primary = isFirst || !addNew
         dao.upsert(
             Pan115AccountEntity(
-                id = "pan115",
+                id = id,
                 cookie = value,
-                nickname = nickname.ifBlank { "115用户" }
+                nickname = nickname.ifBlank { "115用户" },
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         return true
     }
 
@@ -110,6 +119,19 @@ class Pan115AccountRepository(
             WebCookieCleaner.clearDomains(listOf("115.com", "my.115.com", "webapi.115.com", "passportapi.115.com", "115cdn.com"), clearStorage = true)
         }
         dao.clear()
+    }
+
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号，并清理 WebView 登录态。 */
+    suspend fun logout(id: String) {
+        val wasPrimary = dao.getById(id)?.isPrimary == true
+        dao.deleteById(id)
+        runCatching {
+            WebCookieCleaner.clearDomains(listOf("115.com", "my.115.com", "webapi.115.com", "passportapi.115.com", "115cdn.com"), clearStorage = true)
+        }
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
+        }
     }
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.cookie }
 }

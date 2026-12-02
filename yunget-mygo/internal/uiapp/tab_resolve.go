@@ -14,6 +14,195 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
+var resolveLastAutoRawMap = map[*App]string{}
+
+type linkExportFormat int
+
+const (
+	exportFormatURL linkExportFormat = iota
+	exportFormatCurl
+	exportFormatAria2
+)
+
+func resItemSelectKey(idx int, item parser.ResolvedItem) string {
+	if item.ID != "" {
+		return fmt.Sprintf("%d|%s", idx, item.ID)
+	}
+	return fmt.Sprintf("%d|%s", idx, item.Name)
+}
+
+func isDownloadableResolvedItem(it parser.ResolvedItem) bool {
+	return !it.IsDir && (strings.TrimSpace(it.URL) != "" || (it.Platform != "" && it.ID != ""))
+}
+
+func splitBatchResolveLines(text string) []string {
+	rawLines := strings.Split(text, "\n")
+	var linkLines []string
+	for _, raw := range rawLines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		hasURL := strings.Contains(low, "http://") || strings.Contains(low, "https://") || strings.HasPrefix(low, "magnet:?")
+		if p := parser.Detect(line); p != nil && (p.Kind != parser.KindDirect || hasURL) {
+			linkLines = append(linkLines, line)
+		}
+	}
+	if len(linkLines) >= 2 {
+		return linkLines
+	}
+	return nil
+}
+
+func formatResolvedExport(item parser.ResolvedItem, format linkExportFormat, aria2Conns int) (text, toast string) {
+	switch format {
+	case exportFormatCurl:
+		return export.ToCurlCommand(item.URL, item.Name, item.Headers), "已复制 curl 下载命令（含请求头）"
+	case exportFormatAria2:
+		if aria2Conns <= 0 {
+			aria2Conns = 16
+		}
+		return export.ToAria2Command(item.URL, item.Name, item.Headers, aria2Conns), "已复制 aria2c 下载命令（含请求头）"
+	default:
+		if len(item.Headers) > 0 {
+			return item.URL, "已复制直链（部分网盘需携带请求头，建议优先用内置引擎下载）"
+		}
+		return item.URL, "已复制高速直链到剪贴板"
+	}
+}
+
+func (a *App) copyResolvedItemExportLocked(item parser.ResolvedItem, format linkExportFormat, aria2Conns int, onResolved func(parser.ResolvedItem)) {
+	if strings.TrimSpace(item.URL) != "" {
+		txt, msg := formatResolvedExport(item, format, aria2Conns)
+		mygo.Clipboard.WriteText(txt)
+		a.setToastLocked(msg)
+		return
+	}
+	if item.Platform == "" || item.ID == "" {
+		a.setToastLocked("缺少有效下载链接")
+		return
+	}
+	a.setToastLocked("正在获取「" + item.Name + "」高速直链…")
+	go func(it parser.ResolvedItem) {
+		_, sec, _ := a.store.AccountSecret(it.Platform)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+		a.mu.Lock()
+		if err != nil {
+			a.setToastLocked("取链失败：" + err.Error())
+		} else {
+			it.URL = dl
+			if len(hdrs) > 0 {
+				it.Headers = hdrs
+			}
+			txt, msg := formatResolvedExport(it, format, aria2Conns)
+			mygo.Clipboard.WriteText(txt)
+			a.setToastLocked(msg)
+			if onResolved != nil {
+				onResolved(it)
+			}
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}(item)
+}
+
+func (a *App) resolveAndEnqueueLocked(item parser.ResolvedItem, switchToDownload bool, onSuccess func()) {
+	a.enqueueItemsAsyncLocked([]parser.ResolvedItem{item}, switchToDownload, onSuccess)
+}
+
+func (a *App) enqueueItemsAsyncLocked(items []parser.ResolvedItem, switchToDownload bool, onSuccess func()) {
+	var directItems []parser.ResolvedItem
+	var delayedItems []parser.ResolvedItem
+	for _, it := range items {
+		if !isDownloadableResolvedItem(it) {
+			continue
+		}
+		if strings.TrimSpace(it.URL) != "" {
+			directItems = append(directItems, it)
+		} else {
+			delayedItems = append(delayedItems, it)
+		}
+	}
+	if len(directItems) == 0 && len(delayedItems) == 0 {
+		a.setToastLocked("当前没有可下载的文件")
+		return
+	}
+	for _, it := range directItems {
+		a.enqueueItemLocked(it)
+	}
+	switched := false
+	if len(directItems) > 0 {
+		if switchToDownload {
+			a.currentTab = TabDownload
+			a.dlFilter = DlFilterActive
+		}
+		if onSuccess != nil {
+			onSuccess()
+		}
+		switched = true
+		if len(delayedItems) == 0 && len(directItems) > 1 {
+			a.setToastLocked(fmt.Sprintf("已提交 %d 个下载任务", len(directItems)))
+		}
+	}
+	if len(delayedItems) == 0 {
+		return
+	}
+	if len(delayedItems) == 1 {
+		a.setToastLocked("正在为「" + delayedItems[0].Name + "」获取高速直链…")
+	} else {
+		a.setToastLocked(fmt.Sprintf("正在为 %d 个网盘条目获取高速直链…", len(delayedItems)))
+	}
+	go func(list []parser.ResolvedItem, alreadySwitched bool) {
+		okCnt := 0
+		failCnt := 0
+		var lastErr error
+		didSwitch := alreadySwitched
+		for _, it := range list {
+			_, sec, _ := a.store.AccountSecret(it.Platform)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+			cancel()
+			a.mu.Lock()
+			if err != nil {
+				failCnt++
+				lastErr = err
+				a.store.AddLog("ERROR", "download", fmt.Sprintf("取链失败 [%s] %s: %v", it.Platform, it.Name, err))
+			} else {
+				okCnt++
+				it.URL = dl
+				if len(hdrs) > 0 {
+					it.Headers = hdrs
+				}
+				a.enqueueItemLocked(it)
+				if !didSwitch {
+					didSwitch = true
+					if switchToDownload {
+						a.currentTab = TabDownload
+						a.dlFilter = DlFilterActive
+					}
+					if onSuccess != nil {
+						onSuccess()
+					}
+				}
+			}
+			a.mu.Unlock()
+			a.invalidate()
+		}
+		if okCnt == 0 && lastErr != nil {
+			a.notify("取链失败：" + lastErr.Error())
+		} else if len(list) > 1 {
+			if failCnt > 0 {
+				a.notify(fmt.Sprintf("已提交 %d 个下载任务（%d 个取链失败）", okCnt, failCnt))
+			} else {
+				a.notify(fmt.Sprintf("已提交 %d 个下载任务", okCnt))
+			}
+		}
+	}(delayedItems, switched)
+}
+
 func (a *App) startResolve(input string) {
 	a.mu.Lock()
 	a.startResolveLocked(input)
@@ -41,6 +230,87 @@ func (a *App) startResolveLocked(inputOverride string) {
 	a.resolveFilter = ""
 
 	go func() {
+		batchLines := splitBatchResolveLines(text)
+		if len(batchLines) >= 2 {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			a.resolver.GitHubMirrorPrefix = a.store.Settings().GitHubMirrorPrefix
+			cookies := a.store.AllSecrets()
+			var allItems []parser.ResolvedItem
+			okCount := 0
+			failCount := 0
+			var lastErr error
+			lastPlat := ""
+			for li, line := range batchLines {
+				linePwd := pwd
+				if detected := parser.Detect(line); detected != nil && detected.Password != "" {
+					linePwd = detected.Password
+				}
+				if descs, pluginName, err := a.plugins.Parse(ctx, line); err == nil && len(descs) > 0 {
+					okCount++
+					lastPlat = pluginName
+					for ii, d := range descs {
+						fn := d.FileName
+						if fn == "" {
+							fn = parser.GuessFileName(d.URL)
+						}
+						allItems = append(allItems, parser.ResolvedItem{
+							ID:       fmt.Sprintf("batch-pl-%d-%d", li, ii),
+							Name:     fn,
+							Size:     d.Size,
+							URL:      d.URL,
+							Platform: d.Platform,
+							Headers:  d.Headers,
+						})
+					}
+					continue
+				}
+				parsed, items, _, err := a.resolver.Resolve(ctx, line, linePwd, cookies)
+				if err != nil {
+					failCount++
+					lastErr = err
+					a.store.AddLog("WARN", "resolve", fmt.Sprintf("批量解析第 %d 行失败：%v", li+1, err))
+					continue
+				}
+				okCount++
+				if parsed != nil && parsed.Platform != "" {
+					lastPlat = parsed.Platform
+				}
+				allItems = append(allItems, items...)
+			}
+			a.mu.Lock()
+			a.resolveBusy = false
+			if len(allItems) == 0 {
+				if lastErr != nil {
+					a.resolveErr = lastErr.Error()
+				} else {
+					a.resolveErr = "批量解析未获得有效条目"
+				}
+				a.resolveNotice = ""
+			} else {
+				a.resolvedItems = allItems
+				plat := fmt.Sprintf("批量 (%d)", okCount)
+				if okCount == 1 && lastPlat != "" {
+					plat = lastPlat
+				}
+				a.resolvedSource = plat
+				if failCount > 0 {
+					a.resolveNotice = fmt.Sprintf("批量解析完成：成功 %d 条，失败 %d 条，共 %d 项", okCount, failCount, len(allItems))
+				} else {
+					a.resolveNotice = fmt.Sprintf("批量解析完成：%d 条链接，共 %d 项", okCount, len(allItems))
+				}
+				title := allItems[0].Name
+				if title == "" {
+					title = text
+				}
+				a.store.RecordHistory(text, pwd, title, plat)
+				a.store.AddLog("INFO", "resolve", a.resolveNotice)
+			}
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
@@ -120,97 +390,127 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 
 	ui.Scroll(c).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
-			// Header 行（1:1 对齐 DesktopResolveTab.kt L299-351）
+			// Header 行（顶栏减负分组 + Wrap 防窄窗溢出）
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "智能链接解析").FontSize(24).Bold().TextColor(p.OnSurface)
-					ui.Text(c, "支持 12 大网盘及口令、主流视频/图集（抖音/快手/B站/小红书/微博/Pixiv/AcFun）、GitHub、HTTP/3、HLS/DASH 与 BT/磁力").FontSize(12).TextColor(p.OnSurfaceVariant)
+					ui.Text(c, "支持 17 大网盘及口令、主流视频/图集（抖音/快手/B站/小红书/微博/Pixiv/AcFun）、GitHub、HTTP/3、HLS/DASH 与 BT/磁力").FontSize(12).TextColor(p.OnSurfaceVariant)
 				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					clipLbl := "剪贴板监听：关"
-					if cfg.ClipboardMonitor {
-						clipLbl = "剪贴板监听：开"
-					}
-					if FilterChip(c.Key("res-clip-toggle"), p, clipLbl, cfg.ClipboardMonitor).Clicked() {
-						next := !cfg.ClipboardMonitor
-						_ = a.store.UpdateSettings(func(s *store.Settings) { s.ClipboardMonitor = next })
-						if next {
-							a.setToastLocked("已开启剪贴板监听")
-						} else {
-							a.setToastLocked("已关闭剪贴板监听")
-						}
-					}
-					if strings.TrimSpace(a.rawInput) != "" {
-						fav := a.store.IsFavorite(a.rawInput)
-						lbl := "收藏"
-						if fav {
-							lbl = "已收藏 ★"
-						}
-						if OutlinedBtn(c.Key("res-fav"), p, lbl).Clicked() {
-							added := a.store.ToggleFavorite(a.rawInput, a.passcode, a.resolvedSource, a.resolvedSource)
-							if added {
-								a.setToastLocked("已加入收藏夹")
+				ui.Column(c).Gap(6).AlignItems(ui.End).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						if PrimaryBtn(c.Key("res-paste"), p, "粘贴并解析").Clicked() {
+							clip := strings.TrimSpace(mygo.Clipboard.ReadText())
+							if clip == "" {
+								a.setToastLocked("剪贴板为空")
 							} else {
-								a.setToastLocked("已取消收藏")
+								a.rawInput = clip
+								resolveLastAutoRawMap[a] = clip
+								if detected := parser.Detect(clip); detected != nil && detected.Password != "" {
+									a.passcode = detected.Password
+								} else {
+									a.passcode = ""
+								}
+								a.startResolveLocked(clip)
 							}
 						}
-					}
-					if len(a.resolvedItems) > 0 {
-						if OutlinedBtn(c.Key("res-back-hist"), p, "历史 / 收藏").Clicked() {
-							a.resolvedItems = nil
-							a.resolveNotice = ""
-							a.resolveErr = ""
+						if TonalButton(c.Key("res-newdl"), p, "打开种子 / 新建").Clicked() {
+							a.showNewDownload = true
 						}
-					}
-					if OutlinedBtn(c.Key("res-paste"), p, "粘贴并解析").Clicked() {
-						clip := strings.TrimSpace(mygo.Clipboard.ReadText())
-						if clip == "" {
-							a.setToastLocked("剪贴板为空")
-						} else {
-							a.rawInput = clip
-							a.startResolveLocked(clip)
+						clipLbl := "剪贴板监听：关"
+						if cfg.ClipboardMonitor {
+							clipLbl = "剪贴板监听：开"
 						}
-					}
-					if OutlinedBtn(c.Key("res-bm"), p, "书签").Clicked() {
-						a.showBookmarks = true
-					}
-					if OutlinedBtn(c.Key("res-ann"), p, "公告").Clicked() {
-						a.showAnnouncements = true
-						if len(a.announcements) == 0 {
-							a.fetchAnnouncementsLocked()
+						if FilterChip(c.Key("res-clip-toggle"), p, clipLbl, cfg.ClipboardMonitor).Clicked() {
+							next := !cfg.ClipboardMonitor
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.ClipboardMonitor = next })
+							if next {
+								a.setToastLocked("已开启剪贴板监听")
+							} else {
+								a.setToastLocked("已关闭剪贴板监听")
+							}
 						}
-					}
-					if OutlinedBtn(c.Key("res-com"), p, "社区").Clicked() {
-						a.showCommunity = true
-						if len(a.communityPosts) == 0 {
-							a.fetchCommunityPostsLocked()
+					})
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						if strings.TrimSpace(a.rawInput) != "" {
+							fav := a.store.IsFavorite(a.rawInput)
+							lbl := "收藏"
+							if fav {
+								lbl = "已收藏 ★"
+							}
+							if OutlinedBtn(c.Key("res-fav"), p, lbl).Padding(5, 10).Clicked() {
+								favTitle := a.resolvedSource
+								if len(a.resolvedItems) > 0 && strings.TrimSpace(a.resolvedItems[0].Name) != "" {
+									favTitle = a.resolvedItems[0].Name
+								}
+								added := a.store.ToggleFavorite(a.rawInput, a.passcode, favTitle, a.resolvedSource)
+								if added {
+									a.setToastLocked("已加入收藏夹")
+								} else {
+									a.setToastLocked("已取消收藏")
+								}
+							}
 						}
-					}
-					if OutlinedBtn(c.Key("res-newdl"), p, "打开种子 / 直链").Clicked() {
-						a.showNewDownload = true
-					}
+						if len(a.resolvedItems) > 0 {
+							if OutlinedBtn(c.Key("res-back-hist"), p, "历史 / 收藏").Padding(5, 10).Clicked() {
+								a.resolvedItems = nil
+								a.selectedResIDs = map[string]bool{}
+								a.resolveNotice = ""
+								a.resolveErr = ""
+							}
+						}
+						if OutlinedBtn(c.Key("res-bm"), p, "书签").Padding(5, 10).Clicked() {
+							a.showBookmarks = true
+						}
+						if OutlinedBtn(c.Key("res-ann"), p, "公告").Padding(5, 10).Clicked() {
+							a.showAnnouncements = true
+							if len(a.announcements) == 0 {
+								a.fetchAnnouncementsLocked()
+							}
+						}
+						if OutlinedBtn(c.Key("res-com"), p, "社区").Padding(5, 10).Clicked() {
+							a.showCommunity = true
+							if len(a.communityPosts) == 0 {
+								a.fetchCommunityPostsLocked()
+							}
+						}
+					})
 				})
 			})
 
-			// Input Card（1:1 对齐 DesktopResolveTab.kt L354-431）
+			// Input Card（多行 TextArea + 自动回填提取码 + 批量解析）
 			CardSurface(c, p, 16, func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					if ui.TextInput(c.Key("res-url-in"), &a.rawInput).Placeholder("粘贴分享链接、口令、视频链接、GitHub 或直链…").Grow(1).Submitted() {
-						a.startResolveLocked("")
-					}
-					ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码").Width(120)
-					if PrimaryBtn(c.Key("res-submit"), p, "解析").Disabled(a.resolveBusy || strings.TrimSpace(a.rawInput) == "").Clicked() {
-						a.startResolveLocked("")
-					}
-					if strings.TrimSpace(a.rawInput) != "" {
-						if OutlinedBtn(c.Key("res-clear"), p, "清空").Clicked() {
-							a.rawInput = ""
-							a.passcode = ""
-							a.resolveErr = ""
-							a.resolveNotice = ""
-							a.resolvedItems = nil
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Wrap().Children(func() {
+					urlArea := ui.TextArea(c.Key("res-url-in"), &a.rawInput).Placeholder("粘贴分享链接、口令、视频链接、GitHub 或直链（支持多行批量链接，Ctrl+Enter 解析）…").Height(74).Grow(1)
+					if urlArea.Changed() || resolveLastAutoRawMap[a] != a.rawInput {
+						resolveLastAutoRawMap[a] = a.rawInput
+						if detected := parser.Detect(a.rawInput); detected != nil && detected.Password != "" {
+							a.passcode = detected.Password
 						}
 					}
+					if urlArea.Submitted() || urlArea.Shortcut(ui.Ctrl, ui.KeyEnter) {
+						a.startResolveLocked("")
+					}
+					ui.Column(c).Gap(8).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动提取）").Width(140).Submitted() {
+								a.startResolveLocked("")
+							}
+							if PrimaryBtn(c.Key("res-submit"), p, "解析").Disabled(a.resolveBusy || strings.TrimSpace(a.rawInput) == "").Clicked() {
+								a.startResolveLocked("")
+							}
+							if strings.TrimSpace(a.rawInput) != "" {
+								if OutlinedBtn(c.Key("res-clear"), p, "清空").Clicked() {
+									a.rawInput = ""
+									resolveLastAutoRawMap[a] = ""
+									a.passcode = ""
+									a.resolveErr = ""
+									a.resolveNotice = ""
+									a.resolvedItems = nil
+									a.selectedResIDs = map[string]bool{}
+								}
+							}
+						})
+					})
 				})
 
 				// 15 平台状态胶囊（点击直接打开账号弹窗，与原版 L402-429 完全一致！）
@@ -363,111 +663,173 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 					})
 				}
 			} else {
-				// 解析结果列表卡片（含搜索过滤、多选批量下载）
+				// 解析结果列表卡片（含搜索过滤、多选批量下载与导出直链）
 				CardSurface(c, p, 14, func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					var selectedItems []parser.ResolvedItem
+					for idx, it := range a.resolvedItems {
+						if isDownloadableResolvedItem(it) && a.selectedResIDs[resItemSelectKey(idx, it)] {
+							selectedItems = append(selectedItems, it)
+						}
+					}
+					selCount := len(selectedItems)
+
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 						DesktopPill(c, p, a.resolvedSource)
-						ui.Textf(c, "共 %d 项", len(a.resolvedItems)).FontSize(13).Bold().TextColor(p.OnSurface)
+						ui.Textf(c, "共 %d 项（已选 %d）", len(a.resolvedItems), selCount).FontSize(13).Bold().TextColor(p.OnSurface)
 						ui.Box(c).Grow(1)
-						ui.TextInput(c.Key("res-filter"), &a.resolveFilter).Placeholder("筛选结果文件名…").Width(200)
-						if PrimaryBtn(c.Key("res-dl-all"), p, "下载全部可下载项").Clicked() {
-							cnt := 0
-							for _, it := range a.resolvedItems {
-								if !it.IsDir && (it.URL != "" || (it.Platform != "" && it.ID != "")) {
-									a.enqueueItemLocked(it)
-									cnt++
+						ui.TextInput(c.Key("res-filter"), &a.resolveFilter).Placeholder("筛选结果文件名…").Width(180)
+						if OutlinedBtn(c.Key("res-sel-all"), p, "全选").Clicked() {
+							q := strings.ToLower(strings.TrimSpace(a.resolveFilter))
+							for idx, it := range a.resolvedItems {
+								if !isDownloadableResolvedItem(it) {
+									continue
+								}
+								if q != "" && !strings.Contains(strings.ToLower(it.Name), q) {
+									continue
+								}
+								a.selectedResIDs[resItemSelectKey(idx, it)] = true
+							}
+						}
+						if OutlinedBtn(c.Key("res-sel-none"), p, "取消全选").Disabled(selCount == 0).Clicked() {
+							a.selectedResIDs = map[string]bool{}
+						}
+						if PrimaryBtn(c.Key("res-dl-sel"), p, fmt.Sprintf("下载所选 (%d)", selCount)).Disabled(selCount == 0).Clicked() {
+							a.enqueueItemsAsyncLocked(selectedItems, true, nil)
+						}
+						if OutlinedBtn(c.Key("res-exp-sel"), p, "导出所选直链").Disabled(selCount == 0).Clicked() {
+							list := append([]parser.ResolvedItem(nil), selectedItems...)
+							var needResolve int
+							for _, it := range list {
+								if strings.TrimSpace(it.URL) == "" {
+									needResolve++
 								}
 							}
-							if cnt > 0 {
-								a.currentTab = TabDownload
-								a.dlFilter = DlFilterActive
-								a.setToastLocked(fmt.Sprintf("已提交 %d 个下载任务", cnt))
+							if needResolve == 0 {
+								urls := make([]string, 0, len(list))
+								for _, it := range list {
+									urls = append(urls, it.URL)
+								}
+								mygo.Clipboard.WriteText(strings.Join(urls, "\n"))
+								a.setToastLocked(fmt.Sprintf("已导出 %d 条直链到剪贴板", len(urls)))
 							} else {
-								a.setToastLocked("当前结果中没有可下载的文件")
+								a.setToastLocked(fmt.Sprintf("正在批量获取 %d 条直链…", len(list)))
+								go func() {
+									var urls []string
+									var fail int
+									for _, it := range list {
+										if strings.TrimSpace(it.URL) != "" {
+											urls = append(urls, it.URL)
+											continue
+										}
+										_, sec, _ := a.store.AccountSecret(it.Platform)
+										ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+										dl, _, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+										cancel()
+										if err != nil || strings.TrimSpace(dl) == "" {
+											fail++
+										} else {
+											urls = append(urls, dl)
+										}
+									}
+									a.mu.Lock()
+									if len(urls) > 0 {
+										mygo.Clipboard.WriteText(strings.Join(urls, "\n"))
+										if fail > 0 {
+											a.setToastLocked(fmt.Sprintf("已导出 %d 条直链（%d 条获取失败）", len(urls), fail))
+										} else {
+											a.setToastLocked(fmt.Sprintf("已导出 %d 条直链到剪贴板", len(urls)))
+										}
+									} else {
+										a.setToastLocked("导出直链失败，请先确认网盘账号已登录")
+									}
+									a.mu.Unlock()
+									a.invalidate()
+								}()
 							}
+						}
+						if TonalButton(c.Key("res-dl-all"), p, "下载全部").Clicked() {
+							a.enqueueItemsAsyncLocked(a.resolvedItems, true, nil)
 						}
 					})
 					HDivider(c, p)
 					q := strings.ToLower(strings.TrimSpace(a.resolveFilter))
 					for i, it := range a.resolvedItems {
+						idx := i
 						item := it
 						if q != "" && !strings.Contains(strings.ToLower(item.Name), q) {
 							continue
 						}
-						ui.Row(c.Key(fmt.Sprintf("ritem-%d", i))).FillWidth().Padding(8, 6).Gap(10).AlignItems(ui.Center).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+						selKey := resItemSelectKey(idx, item)
+						downloadable := isDownloadableResolvedItem(item)
+						checked := downloadable && a.selectedResIDs[selKey]
+						ui.Row(c.Key(fmt.Sprintf("ritem-%d", idx))).FillWidth().Padding(8, 6).Gap(10).AlignItems(ui.Center).Wrap().Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+							if downloadable {
+								if ui.Checkbox(c.Key(fmt.Sprintf("rchk-%d", idx)), &checked, "").Changed() {
+									if checked {
+										a.selectedResIDs[selKey] = true
+									} else {
+										delete(a.selectedResIDs, selKey)
+									}
+								}
+							}
 							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(18, 18).TextColor(p.Primary)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface)
 								ui.Textf(c, "大小：%s · 来源：%s", FormatBytes(item.Size), item.Platform).FontSize(11).TextColor(p.OnSurfaceVariant)
 							})
 							if !item.IsDir {
-								if isPreviewableImage(item.Name) {
-									if OutlinedBtn(c.Key(fmt.Sprintf("rprev-%d", i)), p, "预览").Clicked() {
-										a.openMediaPreviewLocked(item)
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+									if isPreviewableImage(item.Name) {
+										if OutlinedBtn(c.Key(fmt.Sprintf("rprev-%d", idx)), p, "预览").Clicked() {
+											a.openMediaPreviewLocked(item)
+										}
 									}
-								}
-								if PrimaryBtn(c.Key(fmt.Sprintf("rdl-%d", i)), p, "下载").Clicked() {
-									a.enqueueItemLocked(item)
-									a.currentTab = TabDownload
-									a.dlFilter = DlFilterActive
-								}
-								if item.ShareID != "" {
-									if OutlinedBtn(c.Key(fmt.Sprintf("rsave-%d", i)), p, "转存").Clicked() {
-										it := item
-										go func() {
-											_, sec, _ := a.store.AccountSecret(it.Platform)
-											ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-											defer cancel()
-											err := a.resolver.SaveShareToDrive(ctx, it.Platform, sec, it, "")
-											a.mu.Lock()
-											if err != nil {
-												a.setToastLocked("转存失败：" + err.Error())
-											} else {
-												a.setToastLocked("已转存到个人网盘根目录：" + it.Name)
-											}
-											a.mu.Unlock()
-											a.invalidate()
-										}()
+									if PrimaryBtn(c.Key(fmt.Sprintf("rdl-%d", idx)), p, "下载").Clicked() {
+										a.resolveAndEnqueueLocked(item, true, nil)
 									}
-								}
-								if item.URL != "" {
-									if OutlinedBtn(c.Key(fmt.Sprintf("rcopy-%d", i)), p, "直链").Clicked() {
-										mygo.Clipboard.WriteText(item.URL)
-										a.setToastLocked("已复制直链地址")
-									}
-									if OutlinedBtn(c.Key(fmt.Sprintf("rcurl-%d", i)), p, "curl").Clicked() {
-										mygo.Clipboard.WriteText(export.ToCurlCommand(item.URL, item.Name, item.Headers))
-										a.setToastLocked("已复制 curl 下载命令（含请求头）")
-									}
-									if OutlinedBtn(c.Key(fmt.Sprintf("raria-%d", i)), p, "aria2").Clicked() {
-										mygo.Clipboard.WriteText(export.ToAria2Command(item.URL, item.Name, item.Headers, 16))
-										a.setToastLocked("已复制 aria2c 下载命令（含请求头）")
-									}
-								} else if item.Platform != "" && item.ID != "" {
-									if OutlinedBtn(c.Key(fmt.Sprintf("rgetlink-%d", i)), p, "复制直链").Clicked() {
-										it := item
-										a.setToastLocked("正在获取「" + it.Name + "」高速直链…")
-										go func() {
-											_, sec, _ := a.store.AccountSecret(it.Platform)
-											ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-											defer cancel()
-											dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
-											a.mu.Lock()
-											if err != nil {
-												a.setToastLocked("取链失败：" + err.Error())
-											} else {
-												mygo.Clipboard.WriteText(dl)
-												if len(hdrs) > 0 {
-													a.setToastLocked("已复制直链（部分网盘需携带请求头，建议优先用内置引擎下载）")
+									if item.ShareID != "" {
+										if OutlinedBtn(c.Key(fmt.Sprintf("rsave-%d", idx)), p, "转存").Clicked() {
+											itCopy := item
+											go func() {
+												_, sec, _ := a.store.AccountSecret(itCopy.Platform)
+												ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+												defer cancel()
+												err := a.resolver.SaveShareToDrive(ctx, itCopy.Platform, sec, itCopy, "")
+												a.mu.Lock()
+												if err != nil {
+													a.setToastLocked("转存失败：" + err.Error())
 												} else {
-													a.setToastLocked("已复制高速直链到剪贴板")
+													a.setToastLocked("已转存到个人网盘根目录：" + itCopy.Name)
+												}
+												a.mu.Unlock()
+												a.invalidate()
+											}()
+										}
+									}
+									if item.URL != "" || (item.Platform != "" && item.ID != "") {
+										urlLbl := "直链"
+										if item.URL == "" {
+											urlLbl = "复制直链"
+										}
+										onResolved := func(updated parser.ResolvedItem) {
+											if idx >= 0 && idx < len(a.resolvedItems) {
+												a.resolvedItems[idx].URL = updated.URL
+												if len(updated.Headers) > 0 {
+													a.resolvedItems[idx].Headers = updated.Headers
 												}
 											}
-											a.mu.Unlock()
-											a.invalidate()
-										}()
+										}
+										if OutlinedBtn(c.Key(fmt.Sprintf("rcopy-%d", idx)), p, urlLbl).Clicked() {
+											a.copyResolvedItemExportLocked(item, exportFormatURL, cfg.GlobalThreads, onResolved)
+										}
+										if OutlinedBtn(c.Key(fmt.Sprintf("rcurl-%d", idx)), p, "curl").Clicked() {
+											a.copyResolvedItemExportLocked(item, exportFormatCurl, cfg.GlobalThreads, onResolved)
+										}
+										if OutlinedBtn(c.Key(fmt.Sprintf("raria-%d", idx)), p, "aria2").Clicked() {
+											a.copyResolvedItemExportLocked(item, exportFormatAria2, cfg.GlobalThreads, onResolved)
+										}
 									}
-								}
+								})
 							}
 						})
 					}

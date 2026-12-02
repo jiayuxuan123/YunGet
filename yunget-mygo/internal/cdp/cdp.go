@@ -111,6 +111,11 @@ func dialCDP(ctx context.Context, wsURL string) (*wsClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	handshakeDeadline := time.Now().Add(8 * time.Second)
+	if dline, ok := ctx.Deadline(); ok && dline.Before(handshakeDeadline) {
+		handshakeDeadline = dline
+	}
+	_ = conn.SetDeadline(handshakeDeadline)
 	keyBytes := make([]byte, 16)
 	_, _ = rand.Read(keyBytes)
 	secKey := base64.StdEncoding.EncodeToString(keyBytes)
@@ -150,6 +155,7 @@ func dialCDP(ctx context.Context, wsURL string) (*wsClient, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("CDP WebSocket Accept 校验失败")
 	}
+	_ = conn.SetDeadline(time.Time{})
 	c := &wsClient{
 		conn:   conn,
 		br:     br,
@@ -196,63 +202,98 @@ func (c *wsClient) writeFrame(opcode byte, payload []byte) error {
 	return err
 }
 
-func (c *wsClient) readFrame() (byte, []byte, error) {
+const maxWSMessageSize = 32 << 20
+
+func (c *wsClient) readFrame() (bool, byte, []byte, error) {
 	var b [2]byte
 	if _, err := io.ReadFull(c.br, b[:]); err != nil {
-		return 0, nil, err
+		return false, 0, nil, err
 	}
+	fin := (b[0] & 0x80) != 0
 	opcode := b[0] & 0x0f
 	masked := (b[1] & 0x80) != 0
 	length := uint64(b[1] & 0x7f)
 	if length == 126 {
 		var ext [2]byte
 		if _, err := io.ReadFull(c.br, ext[:]); err != nil {
-			return 0, nil, err
+			return false, 0, nil, err
 		}
 		length = uint64(binary.BigEndian.Uint16(ext[:]))
 	} else if length == 127 {
 		var ext [8]byte
 		if _, err := io.ReadFull(c.br, ext[:]); err != nil {
-			return 0, nil, err
+			return false, 0, nil, err
 		}
 		length = binary.BigEndian.Uint64(ext[:])
 	}
-	if length > 32<<20 {
-		return 0, nil, fmt.Errorf("frame too large")
+	if length > maxWSMessageSize {
+		return false, 0, nil, fmt.Errorf("frame too large")
 	}
 	var mask [4]byte
 	if masked {
 		if _, err := io.ReadFull(c.br, mask[:]); err != nil {
-			return 0, nil, err
+			return false, 0, nil, err
 		}
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(c.br, payload); err != nil {
-		return 0, nil, err
+		return false, 0, nil, err
 	}
 	if masked {
 		for i := range payload {
 			payload[i] ^= mask[i%4]
 		}
 	}
-	return opcode, payload, nil
+	return fin, opcode, payload, nil
 }
 
 func (c *wsClient) readLoop() {
 	defer close(c.closed)
+	var fragOpcode byte
+	var fragBuf []byte
 	for {
-		op, payload, err := c.readFrame()
+		fin, op, payload, err := c.readFrame()
 		if err != nil {
 			return
 		}
-		if op == 8 { // Close
-			return
-		}
-		if op == 9 { // Ping -> Pong
-			_ = c.writeFrame(10, payload)
+		// RFC 6455 允许控制帧穿插在分片数据帧中间，必须先处理且不能破坏 fragBuf
+		if op >= 8 {
+			switch op {
+			case 8: // Close
+				return
+			case 9: // Ping -> Pong
+				_ = c.writeFrame(10, payload)
+			}
 			continue
 		}
-		if op != 1 && op != 2 {
+		switch op {
+		case 1, 2:
+			if fragOpcode != 0 {
+				return
+			}
+			if !fin {
+				if len(payload) > maxWSMessageSize {
+					return
+				}
+				fragOpcode = op
+				fragBuf = append(fragBuf[:0], payload...)
+				continue
+			}
+		case 0:
+			if fragOpcode == 0 {
+				return
+			}
+			if len(fragBuf)+len(payload) > maxWSMessageSize {
+				return
+			}
+			fragBuf = append(fragBuf, payload...)
+			if !fin {
+				continue
+			}
+			payload = fragBuf
+			fragBuf = nil
+			fragOpcode = 0
+		default:
 			continue
 		}
 		var env struct {
@@ -278,6 +319,11 @@ func (c *wsClient) call(ctx context.Context, method string, params map[string]an
 	c.mu.Lock()
 	c.wait[id] = ch
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.wait, id)
+		c.mu.Unlock()
+	}()
 
 	if params == nil {
 		params = map[string]any{}
@@ -336,7 +382,13 @@ func waitForPageTarget(ctx context.Context, port int) (string, error) {
 				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return "", fmt.Errorf("等待本机浏览器 CDP 调试端口超时")
 }
@@ -397,7 +449,7 @@ func CaptureWebLoginCookiesVerified(ctx context.Context, platformKey string, onS
 	if err != nil {
 		return "", "", err
 	}
-	defer os.RemoveAll(tmpProfile)
+	defer removeAllWithRetry(tmpProfile)
 
 	args := []string{
 		fmt.Sprintf("--remote-debugging-port=%d", port),
@@ -411,7 +463,11 @@ func CaptureWebLoginCookiesVerified(ctx context.Context, platformKey string, onS
 	if err := cmd.Start(); err != nil {
 		return "", "", fmt.Errorf("启动浏览器失败: %w", err)
 	}
+	job := attachProcessJob(cmd.Process.Pid)
 	defer func() {
+		if job != nil {
+			job.Close()
+		}
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
@@ -431,14 +487,36 @@ func CaptureWebLoginCookiesVerified(ctx context.Context, platformKey string, onS
 	}
 	defer client.close()
 
-	ticker := time.NewTicker(1500 * time.Millisecond)
+	return pollVerifiedCookies(ctx, client, spec, verify, 1500*time.Millisecond, 10*time.Second, time.Now)
+}
+
+type cookieCallClient interface {
+	call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error)
+	closedCh() <-chan struct{}
+}
+
+func (c *wsClient) closedCh() <-chan struct{} {
+	return c.closed
+}
+
+func pollVerifiedCookies(
+	ctx context.Context,
+	client cookieCallClient,
+	spec LoginSpec,
+	verify func(ctx context.Context, cookie string) (string, bool),
+	pollInterval time.Duration,
+	retryCooldown time.Duration,
+	nowFn func() time.Time,
+) (string, string, error) {
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	lastCheckedHeader := ""
+	var lastFailedAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return "", "", fmt.Errorf("登录捕获已取消或超时")
-		case <-client.closed:
+		case <-client.closedCh():
 			return "", "", fmt.Errorf("浏览器窗口已关闭，未捕获到有效登录态")
 		case <-ticker.C:
 			raw, err := client.call(ctx, "Network.getAllCookies", nil)
@@ -474,15 +552,20 @@ func CaptureWebLoginCookiesVerified(ctx context.Context, platformKey string, onS
 				continue
 			}
 			header := FormatCookieHeader(res.Cookies, spec.Domains)
-			if header == "" || header == lastCheckedHeader {
+			if header == "" {
 				continue
 			}
-			lastCheckedHeader = header
+			now := nowFn()
+			if header == lastCheckedHeader && !lastFailedAt.IsZero() && now.Sub(lastFailedAt) < retryCooldown {
+				continue
+			}
 			if verify != nil {
 				vctx, vcancel := context.WithTimeout(ctx, 6*time.Second)
 				nick, ok := verify(vctx, header)
 				vcancel()
 				if !ok {
+					lastCheckedHeader = header
+					lastFailedAt = nowFn()
 					continue
 				}
 				return header, nick, nil
@@ -506,7 +589,7 @@ func ExtractPageHTML(ctx context.Context, targetURL string) (string, string, str
 	if err != nil {
 		return "", "", "", err
 	}
-	defer os.RemoveAll(tmpProfile)
+	defer removeAllWithRetry(tmpProfile)
 
 	args := []string{
 		"--headless=new",
@@ -520,7 +603,11 @@ func ExtractPageHTML(ctx context.Context, targetURL string) (string, string, str
 	if err := cmd.Start(); err != nil {
 		return "", "", "", err
 	}
+	job := attachProcessJob(cmd.Process.Pid)
 	defer func() {
+		if job != nil {
+			job.Close()
+		}
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
@@ -537,7 +624,16 @@ func ExtractPageHTML(ctx context.Context, targetURL string) (string, string, str
 	}
 	defer client.close()
 
-	time.Sleep(3500 * time.Millisecond)
+	timer := time.NewTimer(3500 * time.Millisecond)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return "", "", "", ctx.Err()
+	case <-client.closed:
+		timer.Stop()
+		return "", "", "", fmt.Errorf("CDP 连接已断开")
+	case <-timer.C:
+	}
 	evalRaw, err := client.call(ctx, "Runtime.evaluate", map[string]any{
 		"expression":    "JSON.stringify({html: document.documentElement.outerHTML, url: location.href})",
 		"returnByValue": true,
@@ -563,4 +659,16 @@ func ExtractPageHTML(ctx context.Context, targetURL string) (string, string, str
 	}
 	_ = json.Unmarshal(ckRaw, &ckRes)
 	return page.HTML, page.URL, FormatCookieHeader(ckRes.Cookies, nil), nil
+}
+
+func removeAllWithRetry(dir string) {
+	if dir == "" {
+		return
+	}
+	for i := 0; i < 6; i++ {
+		if err := os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
 }

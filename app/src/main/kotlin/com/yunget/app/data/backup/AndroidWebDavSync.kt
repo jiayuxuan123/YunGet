@@ -31,6 +31,8 @@ internal object AndroidWebDavSync {
                         .put("platform", b.platform)
                         .put("pwd", b.pwd)
                         .put("category", b.category)
+                        .put("homePinned", b.homePinned)
+                        .put("homeLabel", b.homeLabel)
                         .put("createdAt", b.createTime)
                 )
             }
@@ -45,6 +47,9 @@ internal object AndroidWebDavSync {
                 .put("httpPolicy", settingsRepo.engineHttpVersionPolicy)
                 .put("providerSafeCapEnabled", settingsRepo.providerSafeCapEnabled)
                 .put("providerThreadOverrides", com.yunget.app.data.download.ProviderDownloadPolicy.encodeOverrides(settingsRepo.providerThreadOverrides))
+                .put("autoCategorizeDownloads", settingsRepo.autoCategorizeDownloads)
+                .put("fileConflictPolicy", settingsRepo.fileConflictPolicy)
+                .put("autoResolveOnPaste", settingsRepo.autoResolveOnPaste)
         )
         root
     }
@@ -73,6 +78,24 @@ internal object AndroidWebDavSync {
                     settings.optString("providerThreadOverrides")
                 )
             }
+            if (settings.has("autoCategorizeDownloads")) {
+                settingsRepo.autoCategorizeDownloads = settings.optBoolean(
+                    "autoCategorizeDownloads",
+                    settingsRepo.autoCategorizeDownloads
+                )
+            }
+            if (settings.has("fileConflictPolicy")) {
+                settingsRepo.fileConflictPolicy = settings.optString(
+                    "fileConflictPolicy",
+                    settingsRepo.fileConflictPolicy
+                )
+            }
+            if (settings.has("autoResolveOnPaste")) {
+                settingsRepo.autoResolveOnPaste = settings.optBoolean(
+                    "autoResolveOnPaste",
+                    settingsRepo.autoResolveOnPaste
+                )
+            }
         }
         snapshot.optJSONArray("bookmarks")?.let { arr ->
             val existingLinks = runCatching { bookmarkDao.observeAll().first() }
@@ -89,6 +112,8 @@ internal object AndroidWebDavSync {
                         platform = obj.optString("platform"),
                         pwd = obj.optString("pwd"),
                         category = obj.optString("category").ifBlank { "默认" },
+                        homePinned = obj.optBoolean("homePinned", false),
+                        homeLabel = obj.optString("homeLabel", ""),
                         createTime = obj.optLong("createdAt", System.currentTimeMillis()),
                     )
                 )

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -17,7 +18,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,21 +37,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +73,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,8 +86,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.runtime.rememberCoroutineScope
 import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.download.DownloadStats
+import com.yunget.app.data.download.TaskTransferPolicies
+import com.yunget.app.ui.screens.installApk as installVerifiedApk
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.components.SpeedChart
 import com.yunget.app.ui.viewmodel.DownloadViewModel
@@ -94,6 +106,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -107,9 +121,11 @@ import androidx.compose.material3.TextButton
 fun DownloadScreen(
     scrollBehavior: TopAppBarScrollBehavior,
     viewModel: DownloadViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeTabRequest: Int = 0,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val tasks by viewModel.tasks.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val speedSeries by viewModel.speedSeries.collectAsState()
@@ -117,11 +133,45 @@ fun DownloadScreen(
         val (folders, roots) = tasks.partition { it.fileName.contains('/') }
         roots to folders.groupBy { it.fileName.substringBefore('/') }
     }
+    val listState = rememberLazyListState()
+    var handledActiveTabRequest by rememberSaveable { mutableStateOf(0) }
     var detailId by remember { mutableStateOf<Long?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<DownloadTaskEntity?>(null) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
     var showEmptyState by remember { mutableStateOf(false) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var showBatchDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var hashTarget by remember { mutableStateOf<DownloadTaskEntity?>(null) }
+    val selectedSet = remember(selectedIds) { selectedIds.toSet() }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptyList()
+    }
+
+    LaunchedEffect(activeTabRequest) {
+        if (shouldSwitchToActiveDownloadTab(activeTabRequest, handledActiveTabRequest)) {
+            handledActiveTabRequest = activeTabRequest
+            selectionMode = false
+            selectedIds = emptyList()
+            if (tasks.isNotEmpty()) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
+
+    LaunchedEffect(tasks) {
+        val valid = tasks.map { it.id }.toSet()
+        val pruned = selectedIds.filter { it in valid }
+        if (pruned.size != selectedIds.size) {
+            selectedIds = pruned
+        }
+        if (selectionMode && tasks.isEmpty()) {
+            selectionMode = false
+        }
+    }
 
     LaunchedEffect(tasks.isEmpty()) {
         if (tasks.isEmpty()) {
@@ -163,29 +213,71 @@ fun DownloadScreen(
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                // 批量操作栏：全部暂停 / 全部开始 / 删除全部（并发任务多时附带合计速度）
-                DownloadBatchBar(
-                    hasActive = tasks.any {
-                        it.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
-                            it.status == DownloadTaskEntity.STATUS_PENDING
-                    },
-                    hasResumable = tasks.any {
-                        it.status == DownloadTaskEntity.STATUS_PAUSED ||
-                            it.status == DownloadTaskEntity.STATUS_FAILED
-                    },
-                    // 合计速度：只在有任务真的在跑时有意义，否则显示"0 B/s"反而像卡住了
-                    totalSpeed = stats.values.sumOf { it.speed },
-                    activeCount = tasks.count { it.status == DownloadTaskEntity.STATUS_DOWNLOADING },
-                    onPauseAll = { viewModel.pauseAll() },
-                    onResumeAll = { viewModel.resumeAll() },
-                    onDeleteAll = { showDeleteAllConfirm = true }
-                )
+                if (selectionMode) {
+                    val allIds = tasks.map { it.id }
+                    val allSelected = allIds.isNotEmpty() && allIds.all { it in selectedSet }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedIds = emptyList()
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "退出多选")
+                        }
+                        Text(
+                            text = "已选 ${selectedIds.size} 项",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = allIds.isNotEmpty(),
+                            onClick = {
+                                selectedIds = if (allSelected) emptyList() else allIds
+                            },
+                        ) {
+                            Text(if (allSelected) "取消全选" else "全选")
+                        }
+                    }
+                } else {
+                    // 批量操作栏：全部暂停 / 全部开始 / 删除全部 / 多选（并发任务多时附带合计速度）
+                    DownloadBatchBar(
+                        hasActive = tasks.any {
+                            it.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
+                                it.status == DownloadTaskEntity.STATUS_PENDING
+                        },
+                        hasResumable = tasks.any {
+                            it.status == DownloadTaskEntity.STATUS_PAUSED ||
+                                it.status == DownloadTaskEntity.STATUS_FAILED
+                        },
+                        // 合计速度：只在有任务真的在跑时有意义，否则显示"0 B/s"反而像卡住了
+                        totalSpeed = stats.values.sumOf { it.speed },
+                        activeCount = tasks.count { it.status == DownloadTaskEntity.STATUS_DOWNLOADING },
+                        onPauseAll = { viewModel.pauseAll() },
+                        onResumeAll = { viewModel.resumeAll() },
+                        onDeleteAll = { showDeleteAllConfirm = true },
+                        onEnterMultiSelect = {
+                            selectionMode = true
+                            selectedIds = emptyList()
+                        },
+                    )
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = if (selectionMode) 24.dp else 96.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(rootTasks, key = { it.id }) { task ->
@@ -194,10 +286,24 @@ fun DownloadScreen(
                             task = task,
                             stats = stats[task.id],
                             speedSamples = speedSeries[task.id].orEmpty(),
+                            selectionMode = selectionMode,
+                            selected = task.id in selectedSet,
+                            onEnterSelection = {
+                                selectionMode = true
+                                if (task.id !in selectedIds) selectedIds = selectedIds + task.id
+                            },
+                            onToggleSelect = {
+                                selectedIds = if (task.id in selectedIds) {
+                                    selectedIds - task.id
+                                } else {
+                                    selectedIds + task.id
+                                }
+                            },
                             onPause = { viewModel.pause(task.id) },
                             onResume = { viewModel.resume(task.id) },
                             onRemove = { pendingDelete = task },
-                            onDetails = { detailId = task.id }
+                            onDetails = { detailId = task.id },
+                            onCheckHash = { hashTarget = task },
                         )
                         }
                     }
@@ -209,26 +315,69 @@ fun DownloadScreen(
                                 folder = folder,
                                 tasks = groupTasks,
                                 stats = stats,
+                                selectionMode = selectionMode,
+                                selectedIds = selectedSet,
+                                onEnterSelection = { id ->
+                                    selectionMode = true
+                                    if (id !in selectedIds) selectedIds = selectedIds + id
+                                },
+                                onToggleSelect = { id ->
+                                    selectedIds = if (id in selectedIds) {
+                                        selectedIds - id
+                                    } else {
+                                        selectedIds + id
+                                    }
+                                },
                                 onPause = { viewModel.pause(it) },
                                 onResume = { viewModel.resume(it) },
                                 onRemove = { pendingDelete = it },
-                                onDetails = { detailId = it }
+                                onDetails = { detailId = it },
+                                onCheckHash = { hashTarget = it },
                             )
                             }
                         }
                     }
                 }
+                AnimatedVisibility(
+                    visible = selectionMode,
+                    enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
+                    exit = fadeOut(effectsFast()) + shrinkVertically(spatialFast()),
+                ) {
+                    val selectedTasks = tasks.filter { it.id in selectedSet }
+                    val activeSelected = selectedTasks.filter {
+                        it.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
+                            it.status == DownloadTaskEntity.STATUS_PENDING
+                    }.map { it.id }
+                    val pausedSelected = selectedTasks.filter {
+                        it.status == DownloadTaskEntity.STATUS_PAUSED
+                    }.map { it.id }
+                    val failedSelected = selectedTasks.filter {
+                        it.status == DownloadTaskEntity.STATUS_FAILED
+                    }.map { it.id }
+                    DownloadMultiSelectBottomBar(
+                        selectedCount = selectedTasks.size,
+                        activeCount = activeSelected.size,
+                        pausedCount = pausedSelected.size,
+                        failedCount = failedSelected.size,
+                        onBatchPause = { activeSelected.forEach { viewModel.pause(it) } },
+                        onBatchResume = { pausedSelected.forEach { viewModel.resume(it) } },
+                        onBatchRetry = { failedSelected.forEach { viewModel.resume(it) } },
+                        onBatchDelete = { showBatchDeleteConfirm = true },
+                    )
+                }
             }
         }
 
-        // 手动添加下载：右下角常驻按钮（列表为空时引导文案也指向这里）
-        FloatingActionButton(
-            onClick = requestAddDownload,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "添加下载任务")
+        // 手动添加下载：右下角常驻按钮（多选态隐藏避免遮挡批量操作栏）
+        if (!selectionMode) {
+            FloatingActionButton(
+                onClick = requestAddDownload,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "添加下载任务")
+            }
         }
     }
 
@@ -238,7 +387,17 @@ fun DownloadScreen(
             onDismiss = { detailId = null }, onPause = { viewModel.pause(it) },
             onResume = { viewModel.resume(it) },
             onOpen = { taskId -> tasks.firstOrNull { it.id == taskId }?.let { openSavedFile(context, it.savePath, it.fileName) } },
-            onInstall = { taskId -> tasks.firstOrNull { it.id == taskId }?.let { installApk(context, it.savePath, it.fileName) } },
+            onInstall = { taskId ->
+                tasks.firstOrNull { it.id == taskId }?.let { task ->
+                    installVerifiedApk(
+                        context = context,
+                        scope = scope,
+                        savePath = task.savePath,
+                        fileName = task.fileName,
+                        expectedSha256 = TaskTransferPolicies.expectedSha256(task.transferPolicyJson),
+                    )
+                }
+            },
             onRemove = { taskId -> pendingDelete = tasks.firstOrNull { it.id == taskId }; detailId = null },
             onFinishRecording = viewModel::finishRecording,
         )
@@ -319,6 +478,30 @@ fun DownloadScreen(
             }
         )
     }
+    if (showBatchDeleteConfirm && selectedIds.isNotEmpty()) {
+        val selectedTasks = tasks.filter { it.id in selectedSet }
+        val hasCompletedFile = selectedTasks.any {
+            it.status == DownloadTaskEntity.STATUS_COMPLETED && it.savePath.isNotBlank()
+        }
+        BatchDeleteConfirmDialog(
+            count = selectedTasks.size,
+            hasCompletedFile = hasCompletedFile,
+            onDismiss = { showBatchDeleteConfirm = false },
+            onConfirm = { deleteLocal ->
+                showBatchDeleteConfirm = false
+                selectedIds.forEach { viewModel.remove(it, deleteLocal) }
+                selectionMode = false
+                selectedIds = emptyList()
+            },
+        )
+    }
+    hashTarget?.let { target ->
+        FileHashCheckDialog(
+            fileName = target.fileName,
+            savePath = target.savePath,
+            onDismiss = { hashTarget = null },
+        )
+    }
 }
 
 /**
@@ -336,7 +519,8 @@ private fun DownloadBatchBar(
     activeCount: Int,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
-    onDeleteAll: () -> Unit
+    onDeleteAll: () -> Unit,
+    onEnterMultiSelect: () -> Unit = {},
 ) {
     FlowRow(
         modifier = Modifier
@@ -382,6 +566,15 @@ private fun DownloadBatchBar(
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text("删除全部", color = MaterialTheme.colorScheme.error)
+        }
+        TextButton(onClick = onEnterMultiSelect) {
+            Icon(
+                imageVector = Icons.Outlined.Checklist,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("多选")
         }
     }
 }
@@ -506,10 +699,15 @@ private fun FolderDownloadGroup(
     folder: String,
     tasks: List<DownloadTaskEntity>,
     stats: Map<Long, DownloadStats>,
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onEnterSelection: (Long) -> Unit = {},
+    onToggleSelect: (Long) -> Unit = {},
     onPause: (Long) -> Unit,
     onResume: (Long) -> Unit,
     onRemove: (DownloadTaskEntity) -> Unit,
     onDetails: (Long) -> Unit = {},
+    onCheckHash: (DownloadTaskEntity) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(true) }
     val completed = tasks.count { it.status == DownloadTaskEntity.STATUS_COMPLETED }
@@ -630,10 +828,15 @@ private fun FolderDownloadGroup(
                             DownloadSubTaskRow(
                                 task = task,
                                 stats = stats[task.id],
+                                selectionMode = selectionMode,
+                                selected = task.id in selectedIds,
+                                onEnterSelection = { onEnterSelection(task.id) },
+                                onToggleSelect = { onToggleSelect(task.id) },
                                 onPause = { onPause(task.id) },
                                 onResume = { onResume(task.id) },
                                 onRemove = { onRemove(task) },
-                        onDetails = { onDetails(task.id) }
+                                onDetails = { onDetails(task.id) },
+                                onCheckHash = { onCheckHash(task) },
                             )
                         }
                     }
@@ -647,14 +850,20 @@ private fun FolderDownloadGroup(
  * 文件夹组内子任务紧凑行：相对路径 + 状态 + 进度条 + 操作按钮。
  * 相比独立任务卡更轻量，适合嵌套在文件夹组内。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadSubTaskRow(
     task: DownloadTaskEntity,
     stats: DownloadStats?,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onEnterSelection: () -> Unit = {},
+    onToggleSelect: () -> Unit = {},
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
     onDetails: () -> Unit = {},
+    onCheckHash: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isDownloading = task.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
@@ -670,12 +879,25 @@ private fun DownloadSubTaskRow(
     )
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() },
+                onLongClick = { if (!selectionMode) onEnterSelection() else onToggleSelect() },
+            ),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 // 文件小图标
                 Surface(
                     modifier = Modifier.size(32.dp),
@@ -697,7 +919,7 @@ private fun DownloadSubTaskRow(
                         text = displayName,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -714,46 +936,6 @@ private fun DownloadSubTaskRow(
                         }
                     )
                 }
-                // 主操作（暂停/继续/重试/打开）
-                when (task.status) {
-                    DownloadTaskEntity.STATUS_DOWNLOADING,
-                    DownloadTaskEntity.STATUS_PENDING -> IconButton(onClick = onPause) {
-                        Icon(
-                            Icons.Outlined.Pause, contentDescription = "暂停",
-                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DownloadTaskEntity.STATUS_PAUSED -> IconButton(onClick = onResume) {
-                        Icon(
-                            Icons.Outlined.PlayArrow, contentDescription = "继续",
-                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DownloadTaskEntity.STATUS_FAILED -> IconButton(onClick = onResume) {
-                        Icon(
-                            Icons.Outlined.Refresh, contentDescription = "重试",
-                            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DownloadTaskEntity.STATUS_COMPLETED -> {
-                        if (task.savePath.isNotBlank()) {
-                            IconButton(onClick = { openSavedFile(context, task.savePath, task.fileName) }) {
-                                Icon(
-                                    Icons.Outlined.OpenInNew, contentDescription = "打开",
-                                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                TextButton(onClick = onDetails) { Text("详情") }
-                // 删除
-                IconButton(onClick = onRemove) {
-                    Icon(
-                        Icons.Outlined.Delete, contentDescription = "删除",
-                        tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)
-                    )
-                }
             }
             // 细进度条
             LinearProgressIndicator(
@@ -762,7 +944,7 @@ private fun DownloadSubTaskRow(
                     .fillMaxWidth()
                     .padding(top = 6.dp)
                     .height(3.dp)
-                    .clip(RoundedCornerShape(1.5f)),
+                    .clip(RoundedCornerShape(1.5.dp)),
                 color = if (task.status == DownloadTaskEntity.STATUS_FAILED) {
                     MaterialTheme.colorScheme.error
                 } else {
@@ -770,21 +952,105 @@ private fun DownloadSubTaskRow(
                 },
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
+            if (!selectionMode) {
+                val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    when (task.status) {
+                        DownloadTaskEntity.STATUS_DOWNLOADING,
+                        DownloadTaskEntity.STATUS_PENDING -> TextButton(
+                            onClick = onPause,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("暂停", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_PAUSED -> TextButton(
+                            onClick = onResume,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("继续", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_FAILED -> TextButton(
+                            onClick = onResume,
+                            contentPadding = compactPadding,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("重试", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_COMPLETED -> {
+                            if (task.savePath.isNotBlank()) {
+                                TextButton(
+                                    onClick = { openSavedFile(context, task.savePath, task.fileName) },
+                                    contentPadding = compactPadding,
+                                ) {
+                                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("打开", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onDetails,
+                        contentPadding = compactPadding,
+                    ) {
+                        Text("详情", maxLines = 1, softWrap = false)
+                    }
+                    if (task.status == DownloadTaskEntity.STATUS_COMPLETED && task.savePath.isNotBlank()) {
+                        TextButton(
+                            onClick = onCheckHash,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("校验", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = onRemove,
+                        contentPadding = compactPadding,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("删除", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadTaskCard(
     task: DownloadTaskEntity,
     stats: DownloadStats?,
     speedSamples: List<Long>,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onEnterSelection: () -> Unit = {},
+    onToggleSelect: () -> Unit = {},
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
     onDetails: () -> Unit = {},
+    onCheckHash: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isDownloading = task.status == DownloadTaskEntity.STATUS_DOWNLOADING ||
         task.status == DownloadTaskEntity.STATUS_PENDING
     val isActive = task.status == DownloadTaskEntity.STATUS_DOWNLOADING
@@ -797,15 +1063,27 @@ private fun DownloadTaskCard(
     )
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() },
+                onLongClick = { if (!selectionMode) onEnterSelection() else onToggleSelect() },
+            ),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // ---- 标题行：图标 + 文件名 + 状态 + 主操作 ----
+            // ---- 标题行：勾选框(多选态) + 图标 + 完整宽度文件名与状态 ----
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelect() },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Surface(
                     modifier = Modifier.size(40.dp),
                     shape = CircleShape,
@@ -826,7 +1104,7 @@ private fun DownloadTaskCard(
                         text = task.fileName,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -839,43 +1117,6 @@ private fun DownloadTaskCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
-                }
-                // 主操作按钮
-                TextButton(onClick = onDetails) { Text("详情") }
-                when (task.status) {
-                    DownloadTaskEntity.STATUS_DOWNLOADING,
-                    DownloadTaskEntity.STATUS_PENDING -> IconButton(onClick = onPause) {
-                        Icon(Icons.Outlined.Pause, contentDescription = "暂停", tint = MaterialTheme.colorScheme.primary)
-                    }
-                    DownloadTaskEntity.STATUS_PAUSED -> IconButton(onClick = onResume) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = "继续", tint = MaterialTheme.colorScheme.primary)
-                    }
-                    DownloadTaskEntity.STATUS_FAILED -> IconButton(onClick = onResume) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "重试", tint = MaterialTheme.colorScheme.error)
-                    }
-                    DownloadTaskEntity.STATUS_COMPLETED -> {
-                        if (task.savePath.isNotBlank()) {
-                            Row {
-                                // APK 文件：额外显示「安装」按钮
-                                if (task.fileName.endsWith(".apk", true)) {
-                                    IconButton(onClick = { installApk(context, task.savePath, task.fileName) }) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.SystemUpdate,
-                                            contentDescription = "安装",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { openSavedFile(context, task.savePath, task.fileName) }) {
-                                    Icon(
-                                        Icons.Outlined.OpenInNew,
-                                        contentDescription = "打开",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -934,25 +1175,151 @@ private fun DownloadTaskCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = progressText(task),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onRemove) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+            Text(
+                text = progressText(task),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (!selectionMode) {
+                Spacer(modifier = Modifier.height(4.dp))
+                val isCompletedWithFile = task.status == DownloadTaskEntity.STATUS_COMPLETED && task.savePath.isNotBlank()
+                val isApk = isCompletedWithFile && task.fileName.endsWith(".apk", true)
+                var showMore by remember(task.id) { mutableStateOf(false) }
+                val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    when (task.status) {
+                        DownloadTaskEntity.STATUS_DOWNLOADING,
+                        DownloadTaskEntity.STATUS_PENDING -> TextButton(
+                            onClick = onPause,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("暂停", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_PAUSED -> TextButton(
+                            onClick = onResume,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("继续", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_FAILED -> TextButton(
+                            onClick = onResume,
+                            contentPadding = compactPadding,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("重试", maxLines = 1, softWrap = false)
+                        }
+                        DownloadTaskEntity.STATUS_COMPLETED -> if (isCompletedWithFile) {
+                            if (isApk) {
+                                TextButton(
+                                    onClick = {
+                                        installVerifiedApk(
+                                            context = context,
+                                            scope = scope,
+                                            savePath = task.savePath,
+                                            fileName = task.fileName,
+                                            expectedSha256 = TaskTransferPolicies.expectedSha256(task.transferPolicyJson),
+                                        )
+                                    },
+                                    contentPadding = compactPadding,
+                                ) {
+                                    Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("安装", maxLines = 1, softWrap = false)
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { openSavedFile(context, task.savePath, task.fileName) },
+                                    contentPadding = compactPadding,
+                                ) {
+                                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("打开", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onDetails,
+                        contentPadding = compactPadding,
+                    ) {
+                        Text("详情", maxLines = 1, softWrap = false)
+                    }
+                    if (isCompletedWithFile && !isApk) {
+                        TextButton(
+                            onClick = onCheckHash,
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("校验", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (isApk) {
+                        TextButton(
+                            onClick = { openSavedFile(context, task.savePath, task.fileName) },
+                            contentPadding = compactPadding,
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("打开", maxLines = 1, softWrap = false)
+                        }
+                        Box {
+                            IconButton(onClick = { showMore = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作", modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("校验文件哈希") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showMore = false
+                                        onCheckHash()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除任务", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMore = false
+                                        onRemove()
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onRemove,
+                            contentPadding = compactPadding,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
@@ -964,19 +1331,30 @@ private val CHART_AREA_HEIGHT = 48.dp
 
 private fun taskStatusLine(task: DownloadTaskEntity): String {
     val status = DownloadTaskEntity.statusText(task.status)
-    return if (task.totalSize > 0) {
-        // 显示值钳制到 total（防恢复竞态残留导致显示超总大小）
-        val shown = minOf(task.downloadedSize, task.totalSize)
-        "$status · ${classicDownloadSize(shown)} / ${classicDownloadSize(task.totalSize)}"
-    } else {
-        status
+    val downloaded = task.downloadedSize.coerceAtLeast(0)
+    return when {
+        task.totalSize > 0 -> {
+            // 显示值钳制到 total（防恢复竞态残留导致显示超总大小）
+            val shown = minOf(downloaded, task.totalSize)
+            "$status · ${classicDownloadSize(shown)} / ${classicDownloadSize(task.totalSize)}"
+        }
+        task.status == DownloadTaskEntity.STATUS_COMPLETED && downloaded > 0 ->
+            "$status · ${classicDownloadSize(downloaded)}"
+        else -> "$status · 已下载 ${classicDownloadSize(downloaded)} · 大小未知"
     }
 }
 
 private fun progressText(task: DownloadTaskEntity): String {
-    if (task.totalSize <= 0) return ""
+    val downloaded = task.downloadedSize.coerceAtLeast(0)
+    if (task.totalSize <= 0) {
+        return if (task.status == DownloadTaskEntity.STATUS_COMPLETED) {
+            "已下载 ${classicDownloadSize(downloaded)}"
+        } else {
+            "已下载 ${classicDownloadSize(downloaded)} · 大小未知"
+        }
+    }
     // 显示值钳制到 total（防恢复竞态残留导致显示超总大小）
-    val shown = minOf(task.downloadedSize, task.totalSize)
+    val shown = minOf(downloaded, task.totalSize)
     val percent = (shown * 100 / task.totalSize).toInt().coerceIn(0, 100)
     return "已下载 ${classicDownloadSize(shown)} / ${classicDownloadSize(task.totalSize)} · $percent%"
 }
@@ -1052,44 +1430,7 @@ private fun openSavedFile(context: android.content.Context, savePath: String, fi
     }
 }
 
-/** 安装 APK：检查「安装未知来源应用」权限（Android 8+），ACTION_VIEW 调起系统安装器 */
-private fun installApk(context: android.content.Context, savePath: String, fileName: String) {
-    if (savePath.isBlank()) {
-        SnackbarController.show("文件不存在")
-        return
-    }
-    // Android 8+：需先授予「安装未知来源应用」
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-        !context.packageManager.canRequestPackageInstalls()
-    ) {
-        SnackbarController.show("请先允许安装未知来源应用")
-        val intent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:${context.packageName}")
-        )
-        runCatching { context.startActivity(intent) }.onFailure {
-            SnackbarController.show("无法打开设置")
-        }
-        return
-    }
-    runCatching {
-        val uri = if (savePath.startsWith("content://")) {
-            Uri.parse(savePath)
-        } else {
-            val file = File(savePath)
-            check(file.isFile) { "文件不存在或已被删除" }
-            // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "安装应用"))
-    }.onFailure {
-        SnackbarController.show("无法打开安装器")
-    }
-}
+
 
 @Composable
 private fun AddDownloadDialog(
@@ -1150,13 +1491,13 @@ internal fun ClassicDownloadPreview() {
                     totalSize = 1_610_612_736, downloadedSize = 612_032_840,
                     status = DownloadTaskEntity.STATUS_DOWNLOADING, createTime = 0),
                 DownloadStats(speed = 12_582_912, remainMillis = 79_000, chunkCount = 8, connectionLimit = 16),
-                emptyList(), {}, {}, {},
+                emptyList(), false, false, {}, {}, {}, {}, {},
             )
             DownloadTaskCard(
                 DownloadTaskEntity(id = 2, url = "https://example.com/archive.zip", fileName = "设计资料与项目归档.zip",
                     totalSize = 268_435_456, downloadedSize = 134_217_728,
                     status = DownloadTaskEntity.STATUS_PAUSED, createTime = 0),
-                null, emptyList(), {}, {}, {},
+                null, emptyList(), false, false, {}, {}, {}, {}, {},
             )
         }
     }

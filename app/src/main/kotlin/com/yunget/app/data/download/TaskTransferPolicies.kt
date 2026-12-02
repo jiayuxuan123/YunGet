@@ -33,6 +33,31 @@ internal object TaskTransferPolicies {
     private const val FIELD_ADAPTIVE_CONCURRENCY_MODE = "adaptiveConcurrencyMode"
     private const val FIELD_MAX_CONNECTIONS_PER_HOST = "maxConnectionsPerHost"
     private const val FIELD_BACKPRESSURE_GROUP = "backpressureGroup"
+    private const val FIELD_EXPECTED_SHA256 = "expectedSha256"
+
+    private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    fun normalizeSha256(raw: String?): String? {
+        val cleaned = raw?.trim()?.removePrefix("sha256:")?.removePrefix("SHA256:")?.trim()?.lowercase()
+            ?: return null
+        return cleaned.takeIf { SHA256_REGEX.matches(it) }
+    }
+
+    fun withExpectedSha256(json: String, sha256: String?): String {
+        val normalized = normalizeSha256(sha256) ?: return json
+        val obj = runCatching { JSONObject(json.ifBlank { "{}" }) }.getOrElse { JSONObject() }
+        obj.put(FIELD_EXPECTED_SHA256, normalized)
+        return obj.toString()
+    }
+
+    fun expectedSha256(json: String): String? {
+        if (json.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(json)
+            if (!obj.has(FIELD_EXPECTED_SHA256) || obj.isNull(FIELD_EXPECTED_SHA256)) return null
+            normalizeSha256(obj.optString(FIELD_EXPECTED_SHA256))
+        }.getOrNull()
+    }
 
     /**
      * 把当前有效配置冻结为任务策略。

@@ -18,6 +18,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -42,9 +45,19 @@ class C139AccountViewModel(
             initialValue = null
         )
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     /** 保存 139 Cookie；返回是否保存成功 */
-    suspend fun saveC139Account(cookie: String): Boolean =
-        repository.saveC139Account(cookie)
+    suspend fun saveC139Account(cookie: String, addNew: Boolean = addAsNewAccount): Boolean {
+        val ok = repository.saveC139Account(cookie, addNew = addNew)
+        if (ok) addAsNewAccount = false
+        return ok
+    }
 
     /** 退出登录：清除本地 Cookie */
     fun logout() {

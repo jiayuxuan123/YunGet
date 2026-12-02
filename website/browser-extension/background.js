@@ -140,19 +140,32 @@ async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode =
     const cookie = await buildCookieHeader(url);
     if (cookie) safeHeaders["Cookie"] = cookie;
   }
-  const resp = await fetch(`http://127.0.0.1:${port}/enqueue`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url,
-      fileName,
-      headers: safeHeaders,
-      mode,
-      source: "extension"
-    })
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const resp = await fetch(`http://127.0.0.1:${port}/enqueue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        url,
+        fileName,
+        headers: safeHeaders,
+        mode,
+        source: "extension"
+      })
+    });
+    if (!resp.ok) {
+      const detail = (await resp.text().catch(() => "")).trim();
+      const err = new Error(detail ? `HTTP ${resp.status}: ${detail}` : `HTTP ${resp.status}`);
+      err.status = resp.status;
+      err.isHttpError = true;
+      throw err;
+    }
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function notify(title, message) {
@@ -210,8 +223,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       });
       await saveRecentHistory(targetUrl);
       notify("已发送到云取 PC 下载", baseFileName("", targetUrl));
-    } catch {
-      notify("未连接到云取 PC", "请先启动云取 Windows 桌面端（默认端口 17890）");
+    } catch (err) {
+      if (err?.isHttpError) {
+        notify("发送到云取 PC 失败", err.message);
+      } else {
+        notify("未连接到云取 PC", "请先启动云取 Windows 桌面端（默认端口 17890）");
+      }
     }
     return;
   }
@@ -226,8 +243,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       });
       await saveRecentHistory(targetUrl);
       notify("已发送到云取 PC 解析", targetUrl.slice(0, 80));
-    } catch {
-      notify("未连接到云取 PC", "请先启动云取 Windows 桌面端（默认端口 17890）");
+    } catch (err) {
+      if (err?.isHttpError) {
+        notify("发送到云取 PC 失败", err.message);
+      } else {
+        notify("未连接到云取 PC", "请先启动云取 Windows 桌面端（默认端口 17890）");
+      }
     }
   }
 });
@@ -281,12 +302,16 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         mode: "download"
       });
       await saveRecentHistory(url);
+      let cancelled = false;
       try {
         await chrome.downloads.cancel(downloadItem.id);
+        cancelled = true;
         await chrome.downloads.erase({ id: downloadItem.id });
       } catch {}
       notify("已拦截并交给云取 PC 下载", fileName);
-      suggest();
+      if (!cancelled) {
+        suggest();
+      }
     } catch {
       suggest();
     }
@@ -370,6 +395,11 @@ function classifySniffedResource(details) {
   return null;
 }
 
+const SNIFF_REQUEST_FILTER = {
+  urls: ["<all_urls>"],
+  types: ["media", "xmlhttprequest", "other", "object", "sub_frame"]
+};
+
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (details) => {
     if (details.tabId < 0) return;
@@ -379,6 +409,7 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       if (k === "referer") captured["Referer"] = h.value || "";
       else if (k === "origin") captured["Origin"] = h.value || "";
       else if (k === "user-agent") captured["User-Agent"] = h.value || "";
+      else if (k === "authorization") captured["Authorization"] = h.value || "";
     }
     if (Object.keys(captured).length > 0) {
       inflightHeaders.set(details.requestId, captured);
@@ -388,8 +419,22 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       }
     }
   },
-  { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object", "sub_frame"] },
+  SNIFF_REQUEST_FILTER,
   ["requestHeaders", "extraHeaders"]
+);
+
+chrome.webRequest.onBeforeRedirect.addListener(
+  (details) => {
+    inflightHeaders.delete(details.requestId);
+  },
+  SNIFF_REQUEST_FILTER
+);
+
+chrome.webRequest.onErrorOccurred.addListener(
+  (details) => {
+    inflightHeaders.delete(details.requestId);
+  },
+  SNIFF_REQUEST_FILTER
 );
 
 chrome.webRequest.onHeadersReceived.addListener(
@@ -423,18 +468,58 @@ chrome.webRequest.onHeadersReceived.addListener(
       await updateTabBadge(details.tabId, next.length);
     })();
   },
-  { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object", "sub_frame"] },
+  SNIFF_REQUEST_FILTER,
   ["responseHeaders"]
 );
 
+const tabOrigins = new Map();
+
+function originKey(tabId) {
+  return `origin_tab_${tabId}`;
+}
+
+function getOrigin(rawUrl) {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return "";
+  }
+}
+
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  await chrome.storage.session.remove(sniffKey(tabId));
+  tabOrigins.delete(tabId);
+  await chrome.storage.session.remove([sniffKey(tabId), originKey(tabId)]);
 });
 
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-  if (changeInfo.url) {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  const nextUrl = changeInfo.url || tab?.url || "";
+  const nextOrigin = nextUrl ? getOrigin(nextUrl) : "";
+
+  if (changeInfo.status === "loading") {
+    if (nextOrigin) {
+      tabOrigins.set(tabId, nextOrigin);
+      await chrome.storage.session.set({ [originKey(tabId)]: nextOrigin });
+    }
     await chrome.storage.session.remove(sniffKey(tabId));
     await updateTabBadge(tabId, 0);
+    return;
+  }
+
+  if (changeInfo.url) {
+    let prevOrigin = tabOrigins.get(tabId) || "";
+    if (!prevOrigin) {
+      const stored = await chrome.storage.session.get(originKey(tabId));
+      prevOrigin = stored[originKey(tabId)] || "";
+    }
+    if (nextOrigin) {
+      tabOrigins.set(tabId, nextOrigin);
+      await chrome.storage.session.set({ [originKey(tabId)]: nextOrigin });
+    }
+    // 同源 SPA pushState/replaceState 不清空当前标签页已嗅探到的媒体资源
+    if (prevOrigin && nextOrigin && prevOrigin !== nextOrigin) {
+      await chrome.storage.session.remove(sniffKey(tabId));
+      await updateTabBadge(tabId, 0);
+    }
   }
 });
 
@@ -472,7 +557,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       sendResponse({ ok: false, error: "unknown_message" });
     } catch (err) {
-      sendResponse({ ok: false, error: err?.message || "failed" });
+      sendResponse({
+        ok: false,
+        error: err?.message || "failed",
+        status: err?.status || 0,
+        isHttpError: Boolean(err?.isHttpError)
+      });
     }
   })();
   return true;

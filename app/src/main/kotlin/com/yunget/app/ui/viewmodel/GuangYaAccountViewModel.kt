@@ -19,6 +19,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -43,13 +46,27 @@ class GuangYaAccountViewModel(
             initialValue = null
         )
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     /** 账号密码登录；返回 (是否成功, 提示文案)。 */
-    suspend fun login(account: String, password: String): Pair<Boolean, String> = try {
+    suspend fun login(
+        account: String,
+        password: String,
+        addNew: Boolean = addAsNewAccount,
+    ): Pair<Boolean, String> = try {
         if (account.isBlank() || password.isBlank()) {
             false to "请输入光鸭账号和密码"
         } else {
-            repository.login(account, password).fold(
-                onSuccess = { true to "登录成功" },
+            repository.login(account, password, addNew = addNew).fold(
+                onSuccess = {
+                    addAsNewAccount = false
+                    true to "登录成功"
+                },
                 onFailure = { false to (it.message ?: "光鸭登录失败，请检查账号密码") },
             )
         }
@@ -80,7 +97,8 @@ class GuangYaAccountViewModel(
         phoneNumber: String,
         verificationId: String,
         code: String,
-        isUser: Boolean
+        isUser: Boolean,
+        addNew: Boolean = addAsNewAccount,
     ): Pair<Boolean, String> = try {
         if (phoneNumber.isBlank()) {
             false to "请输入手机号"
@@ -89,8 +107,11 @@ class GuangYaAccountViewModel(
         } else if (code.isBlank()) {
             false to "请输入验证码"
         } else {
-            repository.smsLogin(phoneNumber, verificationId, code, isUser).fold(
-                onSuccess = { true to "登录成功" },
+            repository.smsLogin(phoneNumber, verificationId, code, isUser, addNew = addNew).fold(
+                onSuccess = {
+                    addAsNewAccount = false
+                    true to "登录成功"
+                },
                 onFailure = { false to (it.message ?: "短信验证码错误或已过期，请重新获取") },
             )
         }

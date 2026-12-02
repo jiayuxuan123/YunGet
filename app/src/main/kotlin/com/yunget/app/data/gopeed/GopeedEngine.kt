@@ -42,7 +42,9 @@ import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipInputStream
+import kotlin.concurrent.withLock
 
 /**
  * Gopeed 内置下载引擎（进程内嵌 gomobile 编译出来的 libgojni.so）。
@@ -79,6 +81,9 @@ object GopeedEngine {
 
     /** 进程内调用请求号（引擎按此号回调结果，只用于配对，单调递增即可） */
     private val requestId = AtomicLong(1L)
+
+    /** 引擎生命周期互斥锁：保护 start/stop/installFromAar/uninstall/syncInstalledState 避免并发破坏 .so */
+    private val lifecycleLock = ReentrantLock()
 
     private val _state = MutableStateFlow(State.NOT_INSTALLED)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -144,11 +149,13 @@ object GopeedEngine {
      * 运行中的状态不动；只做一次 `stat`，很轻。
      */
     fun syncInstalledState(context: Context) {
-        if (_state.value == State.RUNNING) return
-        val next = if (isInstalled(context)) State.INSTALLED else State.NOT_INSTALLED
-        if (_state.value == next) return
-        Log.d(TAG, "状态同步：${_state.value} → $next")
-        _state.value = next
+        lifecycleLock.withLock {
+            if (_state.value == State.RUNNING) return
+            val next = if (isInstalled(context)) State.INSTALLED else State.NOT_INSTALLED
+            if (_state.value == next) return
+            Log.d(TAG, "状态同步：${_state.value} → $next")
+            _state.value = next
+        }
     }
 
     /**
@@ -265,7 +272,7 @@ object GopeedEngine {
      *
      * @return 解出的字节数
      */
-    fun installFromAar(context: Context, uri: Uri): Long {
+    fun installFromAar(context: Context, uri: Uri): Long = lifecycleLock.withLock {
         if (_state.value == State.RUNNING) throw IllegalStateException("请先停止引擎，再导入新的引擎文件")
         val abi = preferredAbi()
         val so = soFile(context)
@@ -335,15 +342,17 @@ object GopeedEngine {
         }
         _state.value = State.INSTALLED
         Log.d(TAG, "导入完成：写出 $written 字节，${describe(so)}")
-        return written
+        return@withLock written
     }
 
     /** 删除导入的引擎文件（本进程已加载的库仍然有效，直至进程结束） */
     fun uninstall(context: Context) {
-        if (_state.value == State.RUNNING) throw IllegalStateException("请先停止引擎")
-        val so = soFile(context)
-        if (so.exists() && !so.delete()) throw IllegalStateException("删除失败：${so.absolutePath}")
-        if (!loaded) _state.value = State.NOT_INSTALLED
+        lifecycleLock.withLock {
+            if (_state.value == State.RUNNING) throw IllegalStateException("请先停止引擎")
+            val so = soFile(context)
+            if (so.exists() && !so.delete()) throw IllegalStateException("删除失败：${so.absolutePath}")
+            if (!loaded) _state.value = State.NOT_INSTALLED
+        }
     }
 
     /**
@@ -352,8 +361,8 @@ object GopeedEngine {
      * @param downloadDir 下载保存目录。必须是真实文件系统路径——Gopeed 是原生进程内核心，
      *        写不了 SAF 的 content:// 目录，所以这里固定用应用外部私有目录（Android/data 下，免权限）。
      */
-    fun start(context: Context, downloadDir: File): Int {
-        if (_state.value == State.RUNNING) return port
+    fun start(context: Context, downloadDir: File): Int = lifecycleLock.withLock {
+        if (_state.value == State.RUNNING) return@withLock port
         val so = soFile(context)
         Log.d(TAG, "启动引擎：${describe(so)} loaded=$loaded 下载目录=${downloadDir.absolutePath}")
         if (!so.isFile) {
@@ -375,7 +384,7 @@ object GopeedEngine {
             // （失败时引擎用库里存着的旧上限，最多是并发数和设置里选的不一致）
             runCatching { applyRuntimeConfig(context) }
                 .onFailure { Log.w(TAG, "下发引擎运行配置失败（最大并发/不做种）：${it.message}") }
-            return port
+            return@withLock port
         } catch (e: Throwable) {
             lastError = e.message ?: e.toString()
             Log.e(TAG, "启动引擎失败：${e.javaClass.name}: ${e.message}\n$LOAD_HINT", e)
@@ -385,16 +394,18 @@ object GopeedEngine {
 
     /** 停止引擎（Go 侧内部上限 3 秒，超时未完成的任务会以错误回调收尾） */
     fun stop() {
-        if (_state.value != State.RUNNING) return
-        Log.d(TAG, "停止引擎")
-        try {
-            Libgopeed.stop()
-        } catch (e: Throwable) {
-            lastError = e.message ?: e.toString()
-            Log.e(TAG, "停止引擎失败：${e.javaClass.name}: ${e.message}", e)
+        lifecycleLock.withLock {
+            if (_state.value != State.RUNNING) return
+            Log.d(TAG, "停止引擎")
+            try {
+                Libgopeed.stop()
+            } catch (e: Throwable) {
+                lastError = e.message ?: e.toString()
+                Log.e(TAG, "停止引擎失败：${e.javaClass.name}: ${e.message}", e)
+            }
+            _state.value = State.INSTALLED
+            port = 0
         }
-        _state.value = State.INSTALLED
-        port = 0
     }
 
     /**
@@ -534,7 +545,8 @@ object GopeedEngine {
         val status: String,
         val downloaded: Long,
         val total: Long,
-        val speed: Long
+        val speed: Long,
+        val error: String = "",
     )
 
     /** 取单个任务的运行态（GET /api/v1/tasks/{id}/status） */
@@ -547,8 +559,29 @@ object GopeedEngine {
             status = data.optString("status"),
             downloaded = data.optLong("downloaded"),
             total = data.optLong("total"),
-            speed = data.optLong("speed")
+            speed = data.optLong("speed"),
+            error = extractTaskError(data),
         )
+    }
+
+    /** 读取引擎任务记录中的真实错误文本（GET /api/v1/tasks/{id}） */
+    fun taskError(id: String): String? {
+        val data = invoke("GET", "/api/v1/tasks/$id").optJSONObject("data") ?: return null
+        return extractTaskError(data).takeIf { it.isNotBlank() }
+    }
+
+    private fun extractTaskError(data: JSONObject): String {
+        fun nonBlank(obj: JSONObject?, key: String): String? {
+            if (obj == null || !obj.has(key) || obj.isNull(key)) return null
+            return obj.optString(key).trim().takeIf { it.isNotEmpty() }
+        }
+        return nonBlank(data, "err")
+            ?: nonBlank(data, "error")
+            ?: nonBlank(data, "msg")
+            ?: nonBlank(data.optJSONObject("progress"), "err")
+            ?: nonBlank(data.optJSONObject("progress"), "error")
+            ?: nonBlank(data.optJSONObject("meta"), "err")
+            ?: ""
     }
 
     /**

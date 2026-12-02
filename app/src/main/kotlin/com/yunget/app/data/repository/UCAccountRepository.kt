@@ -53,9 +53,14 @@ class UCAccountRepository(
         // 每次 API 响应若带 Set-Cookie（__puus/__pus），自动合并并落库，保持会话始终新鲜
         api.cookieSink = { merged, requestCookie ->
             sinkScope.launch {
-                dao.observeAll().first().firstOrNull { it.cookie == requestCookie }?.let { acc ->
-                    if (acc.cookie != merged) {
-                        dao.upsert(acc.copy(cookie = merged, updatedAt = System.currentTimeMillis()))
+                val target = dao.observeAll().first().firstOrNull { it.cookie == requestCookie }
+                    ?: return@launch
+                val lock = refreshLocks.computeIfAbsent(target.id) { kotlinx.coroutines.sync.Mutex() }
+                lock.lockAndRun {
+                    val current = dao.getById(target.id) ?: return@lockAndRun
+                    if (current.cookie != requestCookie) return@lockAndRun
+                    if (current.cookie != merged) {
+                        dao.upsert(current.copy(cookie = merged, updatedAt = System.currentTimeMillis()))
                     }
                 }
             }
@@ -81,8 +86,9 @@ class UCAccountRepository(
     suspend fun removeAccount(id: String) {
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
+        lastRefreshTsByAccount.remove(id)
         if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
+        if (dao.getAccount()?.isPrimary == true) return      // 还有别的主账号，无需处理
         dao.demoteAll()
         dao.promoteLatest()
     }
@@ -132,21 +138,47 @@ class UCAccountRepository(
                 WebCookieCleaner.clearDomains(listOf("drive.uc.cn", "fast.uc.cn", "pc-api.uc.cn", "uc.cn"))
             }
         }
+        lastRefreshTsByAccount.clear()
         dao.clear()
     }
 
-    suspend fun saveUCAccount(cookie: String): Boolean {
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号，并清理 WebView Cookie。 */
+    suspend fun logout(id: String) {
+        val wasPrimary = dao.getById(id)?.isPrimary == true
+        dao.deleteById(id)
+        lastRefreshTsByAccount.remove(id)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                WebCookieCleaner.clearDomains(listOf("drive.uc.cn", "fast.uc.cn", "pc-api.uc.cn", "uc.cn"))
+            }
+        }
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
+        }
+    }
+
+    suspend fun saveUCAccount(cookie: String, addNew: Boolean = false): Boolean {
         if (!UCConstants.isValidCookie(cookie)) return false
         val nickname = api.fetchNickname(cookie) ?: "UC用户"
+        val isFirst = dao.count() == 0
+        val id = when {
+            isFirst -> "uc"
+            addNew -> "uc-${System.currentTimeMillis().toString(36)}"
+            else -> dao.getAccount()?.id ?: "uc"
+        }
+        val primary = isFirst || !addNew
         dao.upsert(
             UCAccountEntity(
-                id = "uc",
+                id = id,
                 cookie = cookie,
-                nickname = nickname
+                nickname = nickname,
+                isPrimary = primary,
             )
         )
+        if (primary) dao.setPrimary(id)
         // 重置刷新计时：新登录的 __puus 是新鲜的，避免立刻触发一次无谓刷新
-        lastRefreshTsByAccount["uc"] = System.currentTimeMillis()
+        lastRefreshTsByAccount[id] = System.currentTimeMillis()
         return true
     }
     suspend fun refreshIfPrimary(credential: String): String =

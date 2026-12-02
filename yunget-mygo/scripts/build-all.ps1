@@ -39,6 +39,7 @@ if (-not $SkipWindows) {
     Write-Host "==> [2/5] Building Windows x64 binary (MyGo Native UI + TurboDL), portable zip & NSIS installer..."
     $winOut = Join-Path $Root "build\windows-x64"
     New-Item -ItemType Directory -Force -Path $winOut | Out-Null
+    Get-ChildItem -Path $winOut -Filter "*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
 
     # 编译 Windows PE 图标、DPI 清单与动态同步版本号到 .syso（自动嵌入 YunGet.exe）
     $verParts = ($Version -replace '[^0-9.]', '').Split('.')
@@ -101,6 +102,12 @@ if (-not $SkipWindows) {
         }
     }
 
+    # 校验核心原生 DLL 已随包复制
+    $coreDll = Join-Path $winOut "turbodl_engine.dll"
+    if (-not (Test-Path $coreDll)) {
+        throw "Missing core native DLL in ${winOut}: turbodl_engine.dll (check WinNativeDir: $WinNativeDir)"
+    }
+
     # Portable ZIP
     $portableZip = Join-Path $Root "build\YunGet-$Version-windows-x64-portable.zip"
     if (Test-Path $portableZip) { Remove-Item -Force $portableZip }
@@ -129,6 +136,24 @@ if (-not $SkipWindows) {
     if ($makensisExe) {
         $nsiPath = Join-Path $winOut "installer.nsi"
         $installerOut = Join-Path $Root "build\YunGet-$Version-x64-Setup.exe"
+        $winDlls = Get-ChildItem -Path $winOut -Filter "*.dll" -ErrorAction SilentlyContinue
+        $dllLockCleanupNsi = ($winDlls | ForEach-Object {
+            $name = $_.Name
+@"
+  Delete "`$INSTDIR\$name.old"
+  ClearErrors
+  Delete "`$INSTDIR\$name"
+  `${If} `${FileExists} "`$INSTDIR\$name"
+    Rename "`$INSTDIR\$name" "`$INSTDIR\$name.old"
+    Delete /REBOOTOK "`$INSTDIR\$name.old"
+  `${EndIf}
+"@
+        }) -join "`r`n"
+        $totalPayloadBytes = 0L
+        Get-ChildItem -Path $winOut -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne "installer.nsi" } |
+            ForEach-Object { $totalPayloadBytes += $_.Length }
+        $estimatedSizeKB = [int][math]::Max(1, [math]::Ceiling($totalPayloadBytes / 1024.0))
         $nsiContent = @"
 Unicode True
 ManifestDPIAware true
@@ -201,6 +226,7 @@ Section "主程序与高速引擎" SecMain
     Rename "`$INSTDIR\YunGet.exe" "`$INSTDIR\YunGet.exe.old"
     Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
   `${EndIf}
+$dllLockCleanupNsi
 
   DetailPrint "正在释放主程序与 TurboDL 原生高速引擎..."
   SetOutPath "`$INSTDIR"
@@ -230,6 +256,7 @@ Section "主程序与高速引擎" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "UninstallString" '"`$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "NoRepair" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet" "EstimatedSize" $estimatedSizeKB
   System::Call 'shell32.dll::SHChangeNotify(l, l, i, i) v (0x08000000, 0, 0, 0)'
 SectionEnd
 
@@ -254,9 +281,10 @@ Section "Uninstall"
   Delete "`$INSTDIR\resources\icon.png"
   Delete "`$INSTDIR\resources\icon.ico"
   RMDir "`$INSTDIR\resources"
-  Delete "`$INSTDIR\*.dll"
-  Delete "`$INSTDIR\YunGet.exe"
-  Delete "`$INSTDIR\YunGet.exe.old"
+  Delete /REBOOTOK "`$INSTDIR\*.dll"
+  Delete /REBOOTOK "`$INSTDIR\*.dll.old"
+  Delete /REBOOTOK "`$INSTDIR\YunGet.exe"
+  Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
   Delete "`$INSTDIR\uninstall.exe"
   RMDir "`$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet"

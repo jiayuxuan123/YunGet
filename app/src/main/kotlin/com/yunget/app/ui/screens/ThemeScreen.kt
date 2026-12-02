@@ -121,13 +121,20 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val switchAppIcon: (Int) -> Unit = { variant ->
         val pm = context.packageManager
         val main = ComponentName(context, "com.yunget.app.MainActivity")
+        val legacyIcon1 = ComponentName(context, "com.yunget.app.MainActivityIcon1")
         val alias = ComponentName(context, "com.yunget.app.MainActivityIcon2")
-        if (variant == 1) {
-            pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-            pm.setComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
-        } else {
-            pm.setComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-            pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        runCatching {
+            // 清理已下线但历史版本可能开启的 MainActivityIcon1，避免重复桌面入口或异常崩溃
+            pm.setComponentEnabledSetting(legacyIcon1, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        }
+        runCatching {
+            if (variant == 1) {
+                pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                pm.setComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            } else {
+                pm.setComponentEnabledSetting(main, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            }
         }
         settingsRepo.appIconVariant = variant
         appIconVariant = variant
@@ -525,7 +532,18 @@ private fun AppIconOption(iconRes: Int, name: String, selected: Boolean, onClick
         contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
     ) {
         Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Image(painterResource(iconRes), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+            Surface(
+                modifier = Modifier.size(64.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            ) {
+                Image(
+                    painterResource(iconRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                )
+            }
             Text(name, style = MaterialTheme.typography.bodyMedium)
             RadioButton(selected = selected, onClick = null, modifier = Modifier.size(24.dp))
         }

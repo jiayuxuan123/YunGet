@@ -38,3 +38,27 @@ func TestEffectiveConnectionsDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("xunlei backoff(2) expected 2, got %d", got)
 	}
 }
+
+func TestSourceKeyCloudDriveDomains(t *testing.T) {
+	cases := []struct {
+		rawURL string
+		want   string
+	}{
+		{"https://pc.woozooo.com/mydisk.php", "lanzou"},
+		{"https://wwz.lanzoux.com/iabc123", "lanzou"},
+		{"https://pan.lanzouv.com/b001", "lanzou"},
+		{"https://lanzou.com/abc", "lanzou"},
+		{"https://www.ilanzou.com/s/12345", "ilanzou"},
+		{"https://ilanzou.com/s/12345", "ilanzou"},
+		{"https://www.guangyapan.com/s/xyz", "guangya"},
+		{"https://www.feijipan.com/s/xyz", "feijipan"},
+		{"https://share.feijix.com/s/xyz", "feijipan"},
+		{"https://evillanzou.com/s/xyz", ""},
+		{"https://lanzou.evil.com/s/xyz", ""},
+	}
+	for _, tc := range cases {
+		if got := SourceKey("", tc.rawURL, ""); got != tc.want {
+			t.Fatalf("SourceKey(%q) = %q, want %q", tc.rawURL, got, tc.want)
+		}
+	}
+}

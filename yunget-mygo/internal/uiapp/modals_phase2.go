@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
+	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -89,32 +90,49 @@ func (a *App) fetchMarketSourceLocked(src plugin.PluginSource) {
 
 // renderPhase2Modals 渲染社区直览、官方公告、分类书签与插件市场/回滚中心弹窗。
 func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) bool {
+	_, vh := c.Size()
 	// A. 分类书签与主页快捷方式弹窗（1:1 对齐 BookmarkScreen）
 	if a.showBookmarks {
 		bms := a.store.Bookmarks()
+		saveBookmark := func() {
+			if strings.TrimSpace(a.bmLinkInput) == "" {
+				return
+			}
+			cat := a.bmCategoryFilter
+			if cat == "" || cat == "全部" {
+				cat = "未分类"
+			}
+			a.store.AddBookmark(a.bmLinkInput, a.bmTitleInput, "", a.bmPwdInput, cat, "", a.bmPinNew)
+			a.bmLinkInput = ""
+			a.bmTitleInput = ""
+			a.bmPwdInput = ""
+			a.setToastLocked("已保存书签")
+		}
+		bmListH := float32(240)
+		if vh > 0 && vh-340 < bmListH {
+			bmListH = max(160, vh-340)
+		}
 		a.renderModalShell(c, p, "bookmarks", 680, "网盘书签与主页快捷方式", func() { a.showBookmarks = false }, func() {
 			// 新增书签区
 			ui.Column(c).FillWidth().Padding(10).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
 				ui.Text(c, "添加书签").FontSize(13).Bold().TextColor(p.OnSurface)
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					ui.TextInput(c.Key("bm-link"), &a.bmLinkInput).Placeholder("分享链接 / 完整文案…").Grow(1)
-					ui.TextInput(c.Key("bm-pwd"), &a.bmPwdInput).Placeholder("提取码").Width(100)
+				ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+					if ui.TextInput(c.Key("bm-link"), &a.bmLinkInput).Placeholder("分享链接 / 完整文案…").Grow(1).Submitted() {
+						saveBookmark()
+					}
+					if ui.TextInput(c.Key("bm-pwd"), &a.bmPwdInput).Placeholder("提取码").Width(100).Submitted() {
+						saveBookmark()
+					}
 				})
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("bm-title"), &a.bmTitleInput).Placeholder("标题（可选）").Grow(1)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					if ui.TextInput(c.Key("bm-title"), &a.bmTitleInput).Placeholder("标题（可选）").Grow(1).Submitted() {
+						saveBookmark()
+					}
 					if FilterChip(c.Key("bm-pin-new"), p, "固定到解析主页", a.bmPinNew).Clicked() {
 						a.bmPinNew = !a.bmPinNew
 					}
 					if PrimaryBtn(c.Key("bm-add-btn"), p, "保存书签").Disabled(strings.TrimSpace(a.bmLinkInput) == "").Clicked() {
-						cat := a.bmCategoryFilter
-						if cat == "" || cat == "全部" {
-							cat = "未分类"
-						}
-						a.store.AddBookmark(a.bmLinkInput, a.bmTitleInput, "", a.bmPwdInput, cat, "", a.bmPinNew)
-						a.bmLinkInput = ""
-						a.bmTitleInput = ""
-						a.bmPwdInput = ""
-						a.setToastLocked("已保存书签")
+						saveBookmark()
 					}
 				})
 			})
@@ -132,7 +150,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 				}
 			})
 
-			ui.Scroll(c).FillWidth().Height(280).Children(func() {
+			ui.Scroll(c).FillWidth().Height(bmListH).Children(func() {
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					shown := 0
 					for i, b := range bms {
@@ -141,7 +159,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 							continue
 						}
 						shown++
-						ui.Row(c.Key(fmt.Sprintf("bmrow-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key(fmt.Sprintf("bmrow-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
 							DesktopPill(c, p, bm.Category)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, bm.Title).FontSize(13).Bold().TextColor(p.OnSurface)
@@ -177,8 +195,12 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 
 	// B. 官方公告弹窗（1:1 对齐 AnnouncementScreen）
 	if a.showAnnouncements {
+		annH := float32(320)
+		if vh > 0 && vh-260 < annH {
+			annH = max(180, vh-260)
+		}
 		a.renderModalShell(c, p, "announcements", 640, "云取官方公告", func() { a.showAnnouncements = false }, func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, "来源：community.yunget.yunl.us.ci（支持镜像与本机离线缓存）").FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
 				if OutlinedBtn(c.Key("ann-ref"), p, "刷新公告").Disabled(a.announceBusy).Clicked() {
 					a.fetchAnnouncementsLocked()
@@ -190,7 +212,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 			if a.announceErr != "" {
 				ui.Text(c, a.announceErr).FontSize(12).TextColor(p.Error)
 			}
-			ui.Scroll(c).FillWidth().Height(340).Children(func() {
+			ui.Scroll(c).FillWidth().Height(annH).Children(func() {
 				ui.Column(c).FillWidth().Gap(10).Children(func() {
 					if len(a.announcements) == 0 && !a.announceBusy {
 						ui.Text(c, "暂无公告内容，点击「刷新公告」拉取最新公告。").FontSize(12).TextColor(p.OnSurfaceVariant)
@@ -199,7 +221,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						an := item
 						read := a.store.IsAnnouncementRead(an.ID)
 						ui.Column(c.Key(fmt.Sprintf("ann-%d", i))).FillWidth().Padding(12).Gap(6).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 								if an.Pinned {
 									DesktopPillColors(c, "置顶", p.PrimaryContainer, p.OnPrimaryContainer)
 								}
@@ -248,6 +270,11 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						a.communityWebView.Page().Reload()
 					}
 				}
+				if OutlinedBtn(c.Key("com-copy-diag"), p, "复制脱敏诊断摘要").Clicked() {
+					summary := diagnostics.BuildCommunitySummary(a.store, a.engine)
+					mygo.Clipboard.WriteText(summary)
+					a.setToastLocked("已复制脱敏诊断摘要，可直接粘贴到社区反馈")
+				}
 				if PrimaryBtn(c.Key("com-open"), p, "外部浏览器打开").Clicked() {
 					_ = platform.OpenURL(community.BaseURL + "/")
 				}
@@ -266,11 +293,26 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						URL:  targetURL,
 						Page: mygo.PageOptions{Session: sess},
 					}); err == nil {
+						wv.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+							if strings.TrimSpace(req.URL) == "" {
+								return nil
+							}
+							return &mygo.WindowOptions{
+								Title:  "云取社区 · 授权登录",
+								Width:  640,
+								Height: 720,
+								Page:   mygo.PageOptions{Session: sess},
+							}
+						})
 						a.communityWebView = wv
 					}
 				}
 				if a.communityWebView != nil && !a.communityWebView.IsDestroyed() {
-					ui.Box(c.Key("dcom-wv-box")).FillWidth().Height(480).Radius(12).Border(1, p.OutlineVariant).Clip().Children(func() {
+					wvH := float32(430)
+					if vh > 0 && vh-230 < wvH {
+						wvH = max(220, vh-230)
+					}
+					ui.Box(c.Key("dcom-wv-box")).FillWidth().Height(wvH).Radius(12).Border(1, p.OutlineVariant).Clip().Children(func() {
 						ui.WebView(c.Key("dcom-wv"), a.communityWebView).Fill()
 					})
 				} else {
@@ -304,28 +346,40 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 			}
 
 			// 添加自定义插件源
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
+			addSource := func() {
+				if strings.TrimSpace(a.marketSrcURLInput) == "" {
+					return
+				}
+				if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
+					a.marketStatus = err.Error()
+				} else {
+					a.marketSrcNameInput = ""
+					a.marketSrcURLInput = ""
+					a.marketStatus = "已添加自定义插件源"
+				}
+			}
+			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				ui.TextInput(c.Key("mk-src-name"), &a.marketSrcNameInput).Placeholder("源名称（可选）").Width(140)
-				ui.TextInput(c.Key("mk-src-url"), &a.marketSrcURLInput).Placeholder("插件源 plugins.json 地址 (https://...)").Grow(1)
+				if ui.TextInput(c.Key("mk-src-url"), &a.marketSrcURLInput).Placeholder("插件源 plugins.json 地址 (https://...)").Grow(1).Submitted() {
+					addSource()
+				}
 				if TonalButton(c.Key("mk-src-add"), p, "添加源").Disabled(strings.TrimSpace(a.marketSrcURLInput) == "").Clicked() {
-					if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
-						a.marketStatus = err.Error()
-					} else {
-						a.marketSrcNameInput = ""
-						a.marketSrcURLInput = ""
-						a.marketStatus = "已添加自定义插件源"
-					}
+					addSource()
 				}
 			})
 
-			ui.Scroll(c).FillWidth().Height(360).Children(func() {
+			mkH := float32(320)
+			if vh > 0 && vh-280 < mkH {
+				mkH = max(180, vh-280)
+			}
+			ui.Scroll(c).FillWidth().Height(mkH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					ui.Textf(c, "插件源（%d 个）", len(sources)).FontSize(13).Bold().TextColor(p.OnSurface)
 					for i, s := range sources {
 						src := s
 						idx := a.marketIndexes[src.ID]
 						ui.Column(c.Key(fmt.Sprintf("mksrc-%d", i))).FillWidth().Padding(10).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 								ui.Column(c).Grow(1).Gap(2).Children(func() {
 									ui.Text(c, src.Name).FontSize(13).Bold().TextColor(p.OnSurface)
 									ui.Text(c, src.IndexURL).FontSize(11).TextColor(p.OnSurfaceVariant)
@@ -347,7 +401,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 										continue
 									}
 									cur, hasCur := instMap[pl.ID]
-									ui.Row(c.Key(fmt.Sprintf("mkp-%d-%d", i, pi))).FillWidth().Padding(8).Gap(8).Radius(8).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+									ui.Row(c.Key(fmt.Sprintf("mkp-%d-%d", i, pi))).FillWidth().Padding(8).Gap(8).Radius(8).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
 										ui.Column(c).Grow(1).Gap(2).Children(func() {
 											ui.Textf(c, "%s v%s (%s)", pl.Name, latest.Version, pl.ID).FontSize(13).Bold().TextColor(p.OnSurface)
 											ui.Text(c, pl.Description).FontSize(11).TextColor(p.OnSurfaceVariant)
@@ -393,7 +447,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 					for i, r := range installed {
 						rec := r
 						canRollback := a.pluginRepo.HasRollback(rec.ID)
-						ui.Row(c.Key(fmt.Sprintf("mkinsted-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key(fmt.Sprintf("mkinsted-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Textf(c, "%s v%s (%s)", rec.Name, rec.Version, rec.ID).FontSize(13).Bold().TextColor(p.OnSurface)
 								ui.Textf(c, "来源：%s · SHA-256: %s", rec.SourceKind, rec.ScriptSHA256[:min(12, len(rec.ScriptSHA256))]).FontSize(11).TextColor(p.OnSurfaceVariant)

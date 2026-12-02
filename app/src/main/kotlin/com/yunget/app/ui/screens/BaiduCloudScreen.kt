@@ -293,14 +293,18 @@ fun BaiduCloudScreen(
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Medium
                                                 )
+                                                val allSelected = displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size
                                                 Text(
-                                                    text = if (viewModel.selected.size == displayFiles.size) "已全选" else "点击选择更多文件",
+                                                    text = if (allSelected) "已全选" else "点击选择更多文件",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            TextButton(onClick = { viewModel.toggleSelectAll(displayFiles) }) {
-                                                Text(if (viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
+                                            TextButton(
+                                                onClick = { viewModel.toggleSelectAll(displayFiles) },
+                                                enabled = displayFiles.isNotEmpty()
+                                            ) {
+                                                Text(if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
                                             }
                                         } else {
                                             IconButton(onClick = onExit) {
@@ -406,7 +410,7 @@ fun BaiduCloudScreen(
                                 }
                             }
 
-                            itemsIndexed(displayFiles, key = { _, f -> f.fid }) { index, file ->
+                            itemsIndexed(displayFiles, key = { idx, f -> "${idx}_${f.fid}" }) { index, file ->
                                 ShareFileRow(
                                     file = file,
                                     shape = listGroupShape(index, displayFiles.size),
@@ -459,22 +463,33 @@ fun BaiduCloudScreen(
                         exit = slideOutVertically(spatialFast()) { it } + fadeOut(effectsFast()),
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
+                        val hasSelection = viewModel.selected.isNotEmpty()
+                        val primaryTint = if (hasSelection) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        }
+                        val errorTint = if (hasSelection) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        }
                         MultiSelectBar(
-                            busy = viewModel.isOperating,
+                            busy = viewModel.isOperating || !hasSelection,
                             count = viewModel.selected.size,
                             actions = listOf(
-                                MultiSelectAction("下载", Icons.Outlined.Download, MaterialTheme.colorScheme.primary) {
+                                MultiSelectAction("下载", Icons.Outlined.Download, primaryTint) {
                                     maybeShowBaiduLimit(viewModel.selected, "batch") { viewModel.downloadSelected() }
                                 },
-                                MultiSelectAction("分享", Icons.Outlined.Share, MaterialTheme.colorScheme.primary) {
+                                MultiSelectAction("分享", Icons.Outlined.Share, primaryTint) {
                                     batchInitial = BatchStep.SHARE
                                     showBatchActions = true
                                 },
-                                MultiSelectAction("移动", Icons.Outlined.DriveFileMove, MaterialTheme.colorScheme.primary) {
+                                MultiSelectAction("移动", Icons.Outlined.DriveFileMove, primaryTint) {
                                     batchInitial = BatchStep.MOVE
                                     showBatchActions = true
                                 },
-                                MultiSelectAction("删除", Icons.Outlined.Delete, MaterialTheme.colorScheme.error) {
+                                MultiSelectAction("删除", Icons.Outlined.Delete, errorTint) {
                                     showDeleteConfirm = true
                                 }
                             )
@@ -573,7 +588,8 @@ fun BaiduCloudScreen(
     viewModel.shareResult?.let { info ->
         ShareResultDialog(
             info = info,
-            onDismiss = { viewModel.dismissShareResult() }
+            onDismiss = { viewModel.dismissShareResult() },
+            platformName = "百度网盘"
         )
     }
 
@@ -707,7 +723,7 @@ Column(
                             // 目录列表同样拼成一组
                             verticalArrangement = Arrangement.spacedBy(ListGroupGap)
                         ) {
-                            itemsIndexed(dirs, key = { _, d -> d.fid }) { index, dir ->
+                            itemsIndexed(dirs, key = { idx, d -> "${idx}_${d.fid}" }) { index, dir ->
                                 ShareFileRow(
                                     file = dir,
                                     onClick = { viewModel.openMoveFolder(dir) },
@@ -727,6 +743,7 @@ Column(
                 if (viewModel.multiSelectMode) viewModel.moveSelected(to) else viewModel.moveFile(to)
                 onDone()
             },
+            enabled = moveState is BaiduCloudUiState.Loaded && !viewModel.isOperating,
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
             Icon(Icons.Outlined.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))

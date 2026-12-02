@@ -80,31 +80,46 @@ class GuangYaAccountRepository(
     suspend fun removeAccount(id: String) {
         val wasPrimary = dao.getById(id)?.isPrimary == true
         dao.deleteById(id)
-        if (!wasPrimary) return
-        if (dao.getAccount() != null) return      // 还有别的主账号，无需处理
-        dao.demoteAll()
-        dao.promoteLatest()
+        if (wasPrimary && dao.getAccount()?.isPrimary != true) {
+            dao.demoteAll()
+            dao.promoteLatest()
+        }
+        val next = dao.getAccount()
+        cachedDeviceId = next?.deviceId
+        if (next == null) accessExpiresAt = 0L
     }
+
+    /** 退出指定账号。若是主账号且还有其它账号，自动把最新那个升为主账号。 */
+    suspend fun logout(id: String) = removeAccount(id)
 
 
     /** 账号密码登录并落库；返回最终写入的实体。 */
-    suspend fun login(account: String, password: String): Result<GuangYaAccountEntity> = runCatching {
-        val existing = dao.getAccount()
+    suspend fun login(account: String, password: String, addNew: Boolean = false): Result<GuangYaAccountEntity> = runCatching {
+        val isFirst = dao.count() == 0
+        val existing = if (addNew) null else dao.getAccount()
         val device = deviceOf(existing)
         cachedDeviceId = device.deviceId
         val tokens = api.signIn(account, password, device)
         accessExpiresAt = expiryOf(tokens)
         val info = api.fetchAccountInfo(tokens.accessToken, device)
+        val id = when {
+            isFirst -> "guangya"
+            addNew -> "guangya-${System.currentTimeMillis().toString(36)}"
+            else -> existing?.id ?: "guangya"
+        }
+        val primary = isFirst || !addNew
         val entity = GuangYaAccountEntity(
-            id = "guangya",
+            id = id,
             accessToken = tokens.accessToken,
             refreshToken = tokens.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
             deviceId = device.deviceId,
             deviceSign = device.deviceSign,
             account = account.trim(),
-            nickname = info?.nickname.orEmpty().ifBlank { account.trim() }
+            nickname = info?.nickname.orEmpty().ifBlank { account.trim() },
+            isPrimary = primary,
         )
         dao.upsert(entity)
+        if (primary) dao.setPrimary(id)
         entity
     }
 
@@ -122,9 +137,11 @@ class GuangYaAccountRepository(
         phoneNumber: String,
         verificationId: String,
         code: String,
-        isUser: Boolean
+        isUser: Boolean,
+        addNew: Boolean = false,
     ): Result<GuangYaAccountEntity> = runCatching {
-        val existing = dao.getAccount()
+        val isFirst = dao.count() == 0
+        val existing = if (addNew) null else dao.getAccount()
         val device = deviceOf(existing)
         cachedDeviceId = device.deviceId
         val normalized = api.normalizeAccount(phoneNumber)
@@ -136,16 +153,24 @@ class GuangYaAccountRepository(
         }
         accessExpiresAt = expiryOf(tokens)
         val info = api.fetchAccountInfo(tokens.accessToken, device)
+        val id = when {
+            isFirst -> "guangya"
+            addNew -> "guangya-${System.currentTimeMillis().toString(36)}"
+            else -> existing?.id ?: "guangya"
+        }
+        val primary = isFirst || !addNew
         val entity = GuangYaAccountEntity(
-            id = "guangya",
+            id = id,
             accessToken = tokens.accessToken,
             refreshToken = tokens.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
             deviceId = device.deviceId,
             deviceSign = device.deviceSign,
             account = normalized,
-            nickname = info?.nickname.orEmpty().ifBlank { normalized }
+            nickname = info?.nickname.orEmpty().ifBlank { normalized },
+            isPrimary = primary,
         )
         dao.upsert(entity)
+        if (primary) dao.setPrimary(id)
         entity
     }
 

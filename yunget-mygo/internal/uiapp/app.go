@@ -1,7 +1,9 @@
 package uiapp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -26,14 +28,15 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 const (
-	TabResolve   = 0
-	TabDrive     = 1
-	TabDownload  = 2
-	TabSettings  = 3
+	TabResolve  = 0
+	TabDrive    = 1
+	TabDownload = 2
+	TabSettings = 3
 )
 
 const (
@@ -58,13 +61,13 @@ var AllDriveKinds = []DriveKind{
 	{Key: "quark", DisplayName: "夸克网盘", CredentialLabel: "Cookie", CredentialHint: "从 pan.quark.cn 请求头复制完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://pan.quark.cn"},
 	{Key: "baidu", DisplayName: "百度网盘", CredentialLabel: "Cookie", CredentialHint: "从 pan.baidu.com 复制含 BDUSS / STOKEN 的 Cookie（默认安全并发 4）", SupportsPersonalDrive: true, WebLoginURL: "https://pan.baidu.com"},
 	{Key: "uc", DisplayName: "UC 网盘", CredentialLabel: "Cookie", CredentialHint: "从 drive.uc.cn 请求头复制完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://drive.uc.cn"},
-	{Key: "xunlei", DisplayName: "迅雷云盘", CredentialLabel: "网页凭据 JSON / AccessToken", CredentialHint: "支持账号密码登录或粘贴 pan.xunlei.com localStorage 凭据 / access_token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pan.xunlei.com"},
+	{Key: "xunlei", DisplayName: "迅雷云盘", CredentialLabel: "网页凭据 JSON / AccessToken", CredentialHint: "支持网页登录、短信登录或粘贴 pan.xunlei.com localStorage 凭据 / access_token", SupportsPersonalDrive: true, SupportsPasswordLogin: false, WebLoginURL: "https://pan.xunlei.com"},
 	{Key: "c139", DisplayName: "移动云盘", CredentialLabel: "Cookie", CredentialHint: "从 yun.139.com 复制登录后的完整 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://yun.139.com"},
 	{Key: "pan123", DisplayName: "123 云盘", CredentialLabel: "Bearer Token", CredentialHint: "支持账号密码登录或粘贴 authorization Token", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://yun.123pan.cn/"},
 	{Key: "pan115", DisplayName: "115 网盘", CredentialLabel: "Cookie", CredentialHint: "从 115.com 复制含 UID / CID / SEID 的 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://115.com"},
 	{Key: "ilanzou", DisplayName: "蓝奏优享", CredentialLabel: "appToken", CredentialHint: "支持账号密码登录或粘贴 appToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.ilanzou.com"},
 	{Key: "guangya", DisplayName: "光鸭网盘", CredentialLabel: "AccessToken", CredentialHint: "支持账号密码/短信直登或粘贴 AccessToken", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.guangyapan.com"},
-	{Key: "lanzou", DisplayName: "蓝奏云", CredentialLabel: "Cookie", CredentialHint: "支持网页登录、账号密码或粘贴含 phpdisk_info 的 Cookie", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://pc.woozooo.com/account.php?action=login"},
+	{Key: "lanzou", DisplayName: "蓝奏云", CredentialLabel: "Cookie", CredentialHint: "支持网页登录或粘贴含 phpdisk_info 的 Cookie", SupportsPersonalDrive: true, SupportsPasswordLogin: false, WebLoginURL: "https://pc.woozooo.com/account.php?action=login"},
 	{Key: "feijipan", DisplayName: "小飞机网盘", CredentialLabel: "Token", CredentialHint: "支持账号密码直登或粘贴 Token JSON", SupportsPersonalDrive: true, SupportsPasswordLogin: true, WebLoginURL: "https://www.feijipan.com"},
 	{Key: "aliyun", DisplayName: "阿里云盘", CredentialLabel: "RefreshToken / Token JSON", CredentialHint: "从 alipan.com 复制 localStorage.token 或 refresh_token，原生目录直连高速下载", SupportsPersonalDrive: true, WebLoginURL: "https://www.alipan.com/drive"},
 	{Key: "tianyi", DisplayName: "天翼云盘", CredentialLabel: "Cookie", CredentialHint: "从 cloud.189.cn 复制登录后 Cookie，原生目录直连高速下载", SupportsPersonalDrive: true, WebLoginURL: "https://cloud.189.cn/web/login.html"},
@@ -125,7 +128,7 @@ plugin.registerParser({
 });`
 
 type App struct {
-	mu       sync.Mutex
+	mu         sync.Mutex
 	store      *store.Store
 	engine     turbodl.Engine
 	resolver   *parser.Resolver
@@ -204,11 +207,17 @@ type App struct {
 	tray            *mygo.Tray
 
 	// Downloads tab state
-	tasks        []store.DownloadRecord
-	speedHistory map[string][]uint64
-	dlFilter     int
-	dlSearch     string
-	prevActive   int
+	tasks                    []store.DownloadRecord
+	speedHistory             map[string][]uint64
+	pendingForget            map[uint64]*pendingForgetEntry
+	pendingDeleteLocal       map[string]string
+	dlFilter                 int
+	dlSearch                 string
+	prevActive               int
+	hadCompletionSinceActive bool
+	diagExportBusy           bool
+	stopCh                   chan struct{}
+	stopOnce                 sync.Once
 
 	// Settings input buffers
 	speedLimitInput string
@@ -250,14 +259,14 @@ type App struct {
 	showLogViewer bool
 	logFilter     string
 
-	showWebDAV     bool
-	webdavURLIn    string
-	webdavUserIn   string
-	webdavPassIn   string
-	webdavStatus   string
-	webdavBusy     bool
-	autoRefreshed  map[string]int
-	driveAutoInit  bool
+	showWebDAV    bool
+	webdavURLIn   string
+	webdavUserIn  string
+	webdavPassIn  string
+	webdavStatus  string
+	webdavBusy    bool
+	autoRefreshed map[string]int
+	driveAutoInit bool
 
 	detailTaskID      string
 	removeTaskID      string
@@ -275,9 +284,17 @@ type App struct {
 	previewBusy     bool
 	previewErr      string
 
-	shutdownScheduled bool
-	checkingUpdate    bool
-	updateStatus      string
+	shutdownScheduled    bool
+	quitting             bool
+	checkingUpdate       bool
+	updateStatus         string
+	showUpdateDialog     bool
+	updateResult         *updater.CheckResult
+	updateDownloading    bool
+	updateProgress       updater.DownloadProgress
+	updateDownloadErr    string
+	updateDownloadedPath string
+	updateCancel         context.CancelFunc
 
 	// Phase 2 modals: bookmarks / announcements / community / plugin market
 	showBookmarks      bool
@@ -324,6 +341,40 @@ type App struct {
 	colorPickerHexIn      string
 	dynamicColorsCache    map[string]string
 	dynamicColorsFetched  bool
+
+	// Wave 5B: 多选批量操作、哈希校验、快捷限速、定时队列与自动化
+	dlMultiSelect        bool
+	dlSelectedIDs        map[string]bool
+	showBatchDeleteModal bool
+	batchDeleteLocal     bool
+
+	hashVerifyTaskID   string
+	hashVerifyPath     string
+	hashVerifyName     string
+	hashVerifyBusy     bool
+	hashVerifyErr      string
+	hashVerifyMD5      string
+	hashVerifySHA1     string
+	hashVerifySHA256   string
+	hashVerifyExpected string
+	hashVerifySeq      uint64
+
+	showWave5Automation bool
+	preThrottleLimitMB  float64
+	lastScheduleStart   string
+	lastScheduleEnd     string
+	extractedZipIDs     map[string]bool
+	lastTaskbarState    platform.TaskbarState
+	lastTaskbarDone     uint64
+	lastTaskbarTotal    uint64
+}
+
+type pendingForgetEntry struct {
+	RecordID    string
+	SavePath    string
+	CreatedAt   time.Time
+	NextRetryAt time.Time
+	Attempts    int
 }
 
 func NewApp() *App {
@@ -370,36 +421,41 @@ func NewApp() *App {
 	}
 
 	a := &App{
-		store:             st,
-		engine:            eng,
-		resolver:          parser.NewResolver(),
-		plugins:           pm,
-		pluginRepo:        prepo,
-		analytics:         anCl,
-		mobileRouter:      ui.NewRouter("/"),
-		selectedResIDs:    map[string]bool{},
-		selectedDrive:     "quark",
-		driveSelectedIDs:  map[string]bool{},
-		marketIndexes:     map[string]*plugin.MarketIndex{},
-		tasks:             loadedTasks,
-		speedHistory:      map[string][]uint64{},
-		autoRefreshed:     map[string]int{},
-		speedLimitInput:   speedText,
-		proxyInput:        cfg.ProxyURL,
-		dohInput:          cfg.DoHURL,
-		mirrorInput:       cfg.GitHubMirrorPrefix,
-		sftpUserInput:     cfg.SFTPUsername,
-		sftpPassInput:     cfg.SFTPPassword,
-		sftpKnownInput:    cfg.SFTPKnownHosts,
-		sftpPubInput:      cfg.SFTPPublicKey,
-		sftpPrivInput:     cfg.SFTPPrivateKey,
-		relayPortInput:    fmt.Sprintf("%d", cfg.RelayPort),
-		dlDirInput:        cfg.DownloadDir,
-		webdavURLIn:       cfg.WebDAVURL,
-		webdavUserIn:      cfg.WebDAVUser,
-		pluginIDInput:     "parser.custom.demo",
-		pluginScriptInput: sampleMoeJSPlugin,
-		pluginTestInput:   "custom://example.com/demo.bin",
+		store:              st,
+		engine:             eng,
+		resolver:           parser.NewResolver(),
+		plugins:            pm,
+		pluginRepo:         prepo,
+		analytics:          anCl,
+		mobileRouter:       ui.NewRouter("/"),
+		selectedResIDs:     map[string]bool{},
+		selectedDrive:      "quark",
+		driveSelectedIDs:   map[string]bool{},
+		marketIndexes:      map[string]*plugin.MarketIndex{},
+		tasks:              loadedTasks,
+		speedHistory:       map[string][]uint64{},
+		pendingForget:      map[uint64]*pendingForgetEntry{},
+		pendingDeleteLocal: map[string]string{},
+		autoRefreshed:      map[string]int{},
+		dlSelectedIDs:      map[string]bool{},
+		extractedZipIDs:    map[string]bool{},
+		stopCh:             make(chan struct{}),
+		speedLimitInput:    speedText,
+		proxyInput:         cfg.ProxyURL,
+		dohInput:           cfg.DoHURL,
+		mirrorInput:        cfg.GitHubMirrorPrefix,
+		sftpUserInput:      cfg.SFTPUsername,
+		sftpPassInput:      cfg.SFTPPassword,
+		sftpKnownInput:     cfg.SFTPKnownHosts,
+		sftpPubInput:       cfg.SFTPPublicKey,
+		sftpPrivInput:      cfg.SFTPPrivateKey,
+		relayPortInput:     fmt.Sprintf("%d", cfg.RelayPort),
+		dlDirInput:         cfg.DownloadDir,
+		webdavURLIn:        cfg.WebDAVURL,
+		webdavUserIn:       cfg.WebDAVUser,
+		pluginIDInput:      "parser.custom.demo",
+		pluginScriptInput:  sampleMoeJSPlugin,
+		pluginTestInput:    "custom://example.com/demo.bin",
 	}
 
 	if runtime.GOOS == "windows" {
@@ -407,6 +463,15 @@ func NewApp() *App {
 	}
 	st.AddLog("INFO", "engine", fmt.Sprintf("下载引擎已就绪：%s (native=%v)", eng.BackendName(), eng.NativeLoaded()))
 	a.syncRelayServer(cfg)
+
+	if runtime.GOOS == "windows" && cfg.AutoCheckUpdate {
+		go func() {
+			time.Sleep(3 * time.Second)
+			a.mu.Lock()
+			a.checkUpdateInternalLocked(false)
+			a.mu.Unlock()
+		}()
+	}
 
 	go a.pollLoop()
 	return a
@@ -422,14 +487,47 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 	}
 	a.relaySrv = relay.NewServerWithLAN(cfg.RelayPort, cfg.RelayAllowLan, cfg.RelayToken, func(in relay.IncomingLink) {
 		a.mu.Lock()
-		a.rawInput = in.URL
-		a.currentTab = TabResolve
-		a.setToastLocked("已接收来自「云取链接助手」扩展的链接")
-		a.mu.Unlock()
-		a.store.AddLog("INFO", "relay", "收到扩展推送链接："+in.URL)
-		a.startResolve(in.URL)
+		srcTitle := "浏览器扩展"
+		if strings.Contains(strings.ToLower(in.Source), "android") || strings.Contains(strings.ToLower(in.Source), "mobile") {
+			srcTitle = "手机端云取"
+		}
+		isDirectDownload := strings.EqualFold(strings.TrimSpace(in.Mode), "download") && strings.TrimSpace(in.URL) != ""
+		if isDirectDownload {
+			name := strings.TrimSpace(in.FileName)
+			if name == "" {
+				name = strings.TrimSpace(in.Title)
+			}
+			a.currentTab = TabDownload
+			a.enqueueItemWithSHALocked(parser.ResolvedItem{
+				Name:     name,
+				URL:      strings.TrimSpace(in.URL),
+				Platform: "direct",
+				Headers:  in.Headers,
+			}, "")
+			a.setToastLocked("已接收来自" + srcTitle + "的直链并加入下载队列")
+			a.mu.Unlock()
+			a.store.AddLog("INFO", "relay", "收到推送直链并入队："+in.URL)
+		} else {
+			a.rawInput = in.URL
+			if strings.TrimSpace(in.Passcode) != "" {
+				a.passcode = strings.TrimSpace(in.Passcode)
+			}
+			a.currentTab = TabResolve
+			a.setToastLocked("已接收来自" + srcTitle + "的链接，正在解析…")
+			a.mu.Unlock()
+			a.store.AddLog("INFO", "relay", "收到推送链接："+in.URL)
+			a.startResolve(in.URL)
+		}
+		if a.win != nil {
+			a.win.Show()
+			a.win.Focus()
+		}
+		a.invalidate()
 	})
-	_ = a.relaySrv.Start()
+	if err := a.relaySrv.Start(); err != nil {
+		a.store.AddLog("ERROR", "relay", fmt.Sprintf("中继服务启动失败（端口 %d）：%v", cfg.RelayPort, err))
+		a.notify(fmt.Sprintf("扩展/手机推送监听端口 %d 启动失败：%v", cfg.RelayPort, err))
+	}
 }
 
 func (a *App) invalidate() {
@@ -450,16 +548,55 @@ func (a *App) notify(msg string) {
 	a.invalidate()
 }
 
+func (a *App) stopPollLoop() {
+	a.stopOnce.Do(func() {
+		if a.stopCh != nil {
+			close(a.stopCh)
+		}
+	})
+}
+
+func isTerminalState(st uint32) bool {
+	return st == turbodl.StateCompleted || st == turbodl.StateFailed || st == turbodl.StateCancelled
+}
+
+func removeLocalFileWithRetry(path string) {
+	if path == "" {
+		return
+	}
+	err := os.Remove(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	go func(p string) {
+		for i := 0; i < 6; i++ {
+			time.Sleep(120 * time.Millisecond)
+			if rerr := os.Remove(p); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
+				return
+			}
+		}
+	}(path)
+}
+
 func (a *App) pollLoop() {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	lastBytes := map[uint64]uint64{}
 	lastTick := time.Now()
 	var lastFGUpdate time.Time
+	var lastScheduleCheck time.Time
 	var fgNotif *mygo.Notification
-	for range ticker.C {
+	for {
+		var now time.Time
+		select {
+		case <-a.stopCh:
+			return
+		case now = <-ticker.C:
+		}
+		if a.engine == nil {
+			continue
+		}
 		events, _ := a.engine.Poll(64)
-		now := time.Now()
 		dt := now.Sub(lastTick).Seconds()
 		if dt < 0.05 {
 			dt = 0.4
@@ -480,13 +617,23 @@ func (a *App) pollLoop() {
 		var autoRefreshIdx []int
 		for _, tid := range taskOrder {
 			snap := latestByTask[tid]
+			if pf, pending := a.pendingForget[tid]; pending && isTerminalState(snap.State) {
+				if err := a.engine.Forget(tid); err == nil {
+					delete(a.pendingForget, tid)
+					delete(lastBytes, tid)
+					if delPath, ok := a.pendingDeleteLocal[pf.RecordID]; ok {
+						delete(a.pendingDeleteLocal, pf.RecordID)
+						removeLocalFileWithRetry(delPath)
+					}
+				}
+			}
 			for i := range a.tasks {
 				if a.tasks[i].EngineTaskID != tid {
 					continue
 				}
-				prev := lastBytes[tid]
+				prev, seen := lastBytes[tid]
 				var spd uint64
-				if snap.DownloadedBytes >= prev && snap.State == turbodl.StateTransferring {
+				if seen && snap.DownloadedBytes >= prev && snap.State == turbodl.StateTransferring {
 					spd = uint64(float64(snap.DownloadedBytes-prev) / dt)
 				}
 				lastBytes[tid] = snap.DownloadedBytes
@@ -503,9 +650,17 @@ func (a *App) pollLoop() {
 				} else if snap.Message != "" {
 					a.tasks[i].ErrorMessage = snap.Message
 				}
-				if snap.State == turbodl.StateCompleted {
+				if isTerminalState(snap.State) {
 					delete(lastBytes, tid)
-					_ = a.engine.Forget(tid)
+					if snap.State == turbodl.StateCompleted {
+						if prevState != turbodl.StateCompleted {
+							a.hadCompletionSinceActive = true
+							if a.store.Settings().AutoExtractZip {
+								a.maybeAutoExtractZipLocked(a.tasks[i])
+							}
+						}
+						_ = a.engine.Forget(tid)
+					}
 				}
 				// 过期直链（HTTP 401/403/410）自动触发一次换链续传
 				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
@@ -538,12 +693,55 @@ func (a *App) pollLoop() {
 				changed = true
 			}
 		}
+		for tid, pf := range a.pendingForget {
+			if now.Before(pf.NextRetryAt) {
+				continue
+			}
+			snap, qerr := a.engine.Query(tid)
+			shouldForget := qerr != nil || isTerminalState(snap.State) || now.Sub(pf.CreatedAt) >= 3*time.Second
+			if !shouldForget {
+				pf.NextRetryAt = now.Add(250 * time.Millisecond)
+				continue
+			}
+			if err := a.engine.Forget(tid); err == nil {
+				delete(a.pendingForget, tid)
+				delete(lastBytes, tid)
+				if delPath, ok := a.pendingDeleteLocal[pf.RecordID]; ok {
+					delete(a.pendingDeleteLocal, pf.RecordID)
+					removeLocalFileWithRetry(delPath)
+				}
+			} else {
+				pf.Attempts++
+				if pf.Attempts >= 20 {
+					delete(a.pendingForget, tid)
+					delete(lastBytes, tid)
+					if delPath, ok := a.pendingDeleteLocal[pf.RecordID]; ok {
+						delete(a.pendingDeleteLocal, pf.RecordID)
+						removeLocalFileWithRetry(delPath)
+					}
+				} else {
+					pf.NextRetryAt = now.Add(300 * time.Millisecond)
+				}
+			}
+		}
 		for _, idx := range autoRefreshIdx {
 			a.refreshAndResumeTaskLocked(idx)
 		}
 
 		active, _, _, totalSpd := a.activeStatsLocked()
 		cfg := a.store.Settings()
+		a.syncTaskbarProgressLocked()
+		schedulePaused := false
+		if now.Sub(lastScheduleCheck) >= 30*time.Second {
+			lastScheduleCheck = now
+			act, trig := a.checkScheduledQueueActionLocked(now, cfg)
+			if trig {
+				changed = true
+			}
+			if act == "end" {
+				schedulePaused = true
+			}
+		}
 		if runtime.GOOS == "android" {
 			if active > 0 && time.Since(lastFGUpdate) >= 2*time.Second {
 				lastFGUpdate = now
@@ -565,28 +763,9 @@ func (a *App) pollLoop() {
 		} else {
 			platform.SetPreventSleep(false)
 		}
-		if a.prevActive > 0 && active == 0 {
-			switch cfg.PostDownloadAction {
-			case store.PostActionOpenFolder:
-				_ = platform.OpenFolder(cfg.DownloadDir)
-				a.setToastLocked("全部下载已完成，已打开下载目录")
-				changed = true
-			case store.PostActionShutdownPC:
-				if err := platform.ScheduleShutdown60s(); err == nil {
-					a.shutdownScheduled = true
-					changed = true
-				}
-			}
-			if cfg.SystemNotifications && mygo.NotificationsSupported() {
-				go func() {
-					_ = mygo.NewNotification(mygo.NotificationOptions{
-						Title: "云取下载完成",
-						Body:  "全部下载任务已完成，可前往下载目录查看。",
-					}).Show()
-				}()
-			}
+		if a.handlePostDownloadCompletionLocked(active, schedulePaused, cfg) {
+			changed = true
 		}
-		a.prevActive = active
 
 		if changed {
 			_ = a.store.SaveTasks(a.tasks)
@@ -601,6 +780,68 @@ func (a *App) pollLoop() {
 			a.invalidate()
 		}
 	}
+}
+
+func (a *App) handlePostDownloadCompletionLocked(active int, schedulePaused bool, cfg store.Settings) bool {
+	if schedulePaused {
+		a.hadCompletionSinceActive = false
+	}
+	changed := false
+	if (a.prevActive > 0 || a.hadCompletionSinceActive) && active == 0 {
+		if a.hadCompletionSinceActive && !schedulePaused {
+			switch cfg.PostDownloadAction {
+			case store.PostActionOpenFolder:
+				_ = platform.OpenFolder(cfg.DownloadDir)
+				a.setToastLocked("全部下载已完成，已打开下载目录")
+				changed = true
+			case store.PostActionSleep:
+				a.setToastLocked("全部下载已完成，系统即将进入睡眠")
+				a.store.AddLog("INFO", "power", "全部下载完成，执行系统睡眠")
+				changed = true
+				go func() {
+					time.Sleep(1200 * time.Millisecond)
+					if err := platform.SleepSystem(); err != nil {
+						a.store.AddLog("ERROR", "power", "睡眠失败："+err.Error())
+					}
+				}()
+			case store.PostActionHibernate:
+				a.setToastLocked("全部下载已完成，系统即将进入休眠")
+				a.store.AddLog("INFO", "power", "全部下载完成，执行系统休眠")
+				changed = true
+				go func() {
+					time.Sleep(1200 * time.Millisecond)
+					if err := platform.HibernateSystem(); err != nil {
+						a.store.AddLog("ERROR", "power", "休眠失败："+err.Error())
+					}
+				}()
+			case store.PostActionShutdownPC:
+				if err := platform.ScheduleShutdown60s(); err == nil {
+					a.shutdownScheduled = true
+					changed = true
+				}
+			case store.PostActionQuit:
+				a.setToastLocked("全部下载已完成，云取即将自动退出")
+				a.store.AddLog("INFO", "power", "全部下载完成，自动退出云取")
+				a.quitting = true
+				changed = true
+				go func() {
+					time.Sleep(1200 * time.Millisecond)
+					mygo.App.Quit()
+				}()
+			}
+			if cfg.SystemNotifications && mygo.NotificationsSupported() {
+				go func() {
+					_ = mygo.NewNotification(mygo.NotificationOptions{
+						Title: "云取下载完成",
+						Body:  "全部下载任务已完成，可前往下载目录查看。",
+					}).Show()
+				}()
+			}
+		}
+		a.hadCompletionSinceActive = false
+	}
+	a.prevActive = active
+	return changed
 }
 
 // triggerClipboardCheckAsync 异步防抖检测剪贴板：彻底替代原先 1.2s 轮询（消除 Android 主线程 JNI 阻塞与粘贴气泡）。
@@ -630,7 +871,7 @@ func (a *App) triggerClipboardCheckAsync(force bool) {
 		}
 		a.lastClipboardSeen = clip
 		parsed := parser.Detect(clip)
-		if parsed != nil && parsed.Kind != parser.KindDirect {
+		if parsed != nil && (parsed.Kind != parser.KindDirect || cfg.AutoCaptureDirectLinks) {
 			a.clipboardCandidate = clip
 			a.mu.Unlock()
 			a.invalidate()
@@ -695,17 +936,49 @@ func (a *App) activeStatsLocked() (active int, done int, issues int, totalSpeed 
 	return
 }
 
+func (a *App) cancelAndScheduleCleanupLocked(row store.DownloadRecord, deleteLocal bool) {
+	delete(a.speedHistory, row.ID)
+	delete(a.autoRefreshed, row.ID)
+	delete(a.dlSelectedIDs, row.ID)
+	delete(a.extractedZipIDs, row.ID)
+	if row.EngineTaskID == 0 {
+		if deleteLocal && row.SavePath != "" {
+			removeLocalFileWithRetry(row.SavePath)
+		}
+		return
+	}
+	if isTerminalState(row.State) {
+		if err := a.engine.Forget(row.EngineTaskID); err == nil {
+			if deleteLocal && row.SavePath != "" {
+				removeLocalFileWithRetry(row.SavePath)
+			}
+			return
+		}
+	}
+	_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
+	now := time.Now()
+	if a.pendingForget == nil {
+		a.pendingForget = map[uint64]*pendingForgetEntry{}
+	}
+	a.pendingForget[row.EngineTaskID] = &pendingForgetEntry{
+		RecordID:    row.ID,
+		SavePath:    row.SavePath,
+		CreatedAt:   now,
+		NextRetryAt: now.Add(250 * time.Millisecond),
+	}
+	if deleteLocal && row.SavePath != "" {
+		if a.pendingDeleteLocal == nil {
+			a.pendingDeleteLocal = map[string]string{}
+		}
+		a.pendingDeleteLocal[row.ID] = row.SavePath
+	}
+}
+
 func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 	for i := range a.tasks {
 		if a.tasks[i].ID == id {
 			row := a.tasks[i]
-			if row.EngineTaskID > 0 {
-				_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
-				_ = a.engine.Forget(row.EngineTaskID)
-			}
-			if deleteLocal && row.SavePath != "" {
-				_ = os.Remove(row.SavePath)
-			}
+			a.cancelAndScheduleCleanupLocked(row, deleteLocal)
 			a.tasks = append(a.tasks[:i], a.tasks[i+1:]...)
 			_ = a.store.SaveTasks(a.tasks)
 			a.setToastLocked("已删除任务：" + row.FileName)
@@ -717,13 +990,7 @@ func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 func (a *App) removeAllTasksLocked(deleteLocal bool) {
 	n := len(a.tasks)
 	for _, row := range a.tasks {
-		if row.EngineTaskID > 0 {
-			_ = a.engine.Control(row.EngineTaskID, turbodl.CmdCancel)
-			_ = a.engine.Forget(row.EngineTaskID)
-		}
-		if deleteLocal && row.State == turbodl.StateCompleted && row.SavePath != "" {
-			_ = os.Remove(row.SavePath)
-		}
+		a.cancelAndScheduleCleanupLocked(row, deleteLocal && row.State == turbodl.StateCompleted)
 	}
 	a.tasks = nil
 	_ = a.store.SaveTasks(a.tasks)
@@ -750,7 +1017,7 @@ func (a *App) view(c *ui.Context) {
 	}
 
 	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..4 / Ctrl+N / Esc
-	if c.Shortcut(ui.Ctrl, ui.KeyK) {
+	if c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
 		a.showCommandPalette = !a.showCommandPalette
 		a.cmdQuery = ""
 	}
@@ -770,17 +1037,59 @@ func (a *App) view(c *ui.Context) {
 		a.showNewDownload = true
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
-		if a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()) {
+		switch {
+		case a.webLoginKind != "":
+			a.closeInAppWebLoginLocked()
+		case a.previewItem != nil:
+			a.previewItem = nil
+			a.previewImg = nil
+			a.previewErr = ""
+		case a.showUpdateDialog:
+			if !a.updateDownloading {
+				a.showUpdateDialog = false
+			}
+		case cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency:
+			// 被分网盘安全并发提示弹窗遮挡时，优先忽略 Esc 避免误关下层弹窗
+		case a.showCommandPalette:
+			a.showCommandPalette = false
+		case a.hashVerifyTaskID != "":
+			a.hashVerifyTaskID = ""
+		case a.showBatchDeleteModal:
+			a.showBatchDeleteModal = false
+		case a.showWave5Automation:
+			a.showWave5Automation = false
+		case a.showProviderConcurrency:
+			a.showProviderConcurrency = false
+		case a.accountDialogKey != "":
+			a.accountDialogKey = ""
+		case a.showNewDownload:
+			a.showNewDownload = false
+		case a.showLogViewer:
+			a.showLogViewer = false
+		case a.showWebDAV:
+			if !a.webdavBusy {
+				a.showWebDAV = false
+			}
+		case a.detailTaskID != "":
+			a.detailTaskID = ""
+		case a.removeTaskID != "":
+			a.removeTaskID = ""
+		case a.showBookmarks:
+			a.showBookmarks = false
+		case a.showAnnouncements:
+			a.showAnnouncements = false
+		case a.showCommunity:
+			a.showCommunity = false
+			if a.communityWebView != nil {
+				wv := a.communityWebView
+				a.communityWebView = nil
+				go wv.Destroy()
+			}
+		case a.showPluginMarket:
+			a.showPluginMarket = false
+		case a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()):
 			a.popMobilePage()
 		}
-		a.showCommandPalette = false
-		a.showProviderConcurrency = false
-		a.accountDialogKey = ""
-		a.showNewDownload = false
-		a.showLogViewer = false
-		a.showWebDAV = false
-		a.detailTaskID = ""
-		a.removeTaskID = ""
 	}
 
 	activeCount, _, _, totalSpeed := a.activeStatsLocked()
@@ -808,6 +1117,7 @@ func (a *App) view(c *ui.Context) {
 					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: 214})
 				}
 				pane.Children(func() {
+					a.renderUpdateBanner(c, p, cfg)
 					a.renderClipboardBanner(c, p)
 					ui.Box(c).Grow(1).FillWidth().Children(func() {
 						a.renderTabBody(c, p, cfg)
@@ -816,6 +1126,7 @@ func (a *App) view(c *ui.Context) {
 			})
 		} else {
 			ui.Column(c).Fill().Children(func() {
+				a.renderUpdateBanner(c, p, cfg)
 				a.renderClipboardBanner(c, p)
 				ui.Box(c).Grow(1).FillWidth().Padding(0, 0, 72, 0).Children(func() {
 					a.renderTabBody(c, p, cfg)
@@ -838,8 +1149,11 @@ func (a *App) view(c *ui.Context) {
 			}
 		}
 
-		// 全部原版弹窗覆盖层
-		a.renderModals(c, p, cfg)
+		// Wave 5B 弹窗与增强命令面板
+		if !a.renderWave5Modals(c, p, cfg) {
+			// 全部原版弹窗覆盖层
+			a.renderModals(c, p, cfg)
+		}
 	})
 }
 
@@ -853,14 +1167,17 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 		rail.Background(p.Surface)
 	}
 	rail.Children(func() {
-		// 原版 Header：云取 + Windows
-		ui.Column(c).Padding(6, 0, 10, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "云取").FontSize(16).Bold().TextColor(p.Primary)
+		// 原版 Header：统一品牌图标 + 云取 + Windows
+		cfgNow := a.store.Settings()
+		hasUpd := a.hasUnreadUpdateLocked(cfgNow)
+		ui.Column(c).Padding(4, 0, 10, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+			RenderAppMark(c, ResolveMobileScheme(cfgNow, p.Dark), 36)
+			ui.Text(c, "云取").FontSize(15).Bold().TextColor(p.Primary)
 			osTag := "Windows"
 			if runtime.GOOS == "android" {
 				osTag = "Android"
 			}
-			ui.Text(c, osTag).FontSize(11).TextColor(p.OnSurfaceVariant)
+			ui.Text(c, osTag).FontSize(10).TextColor(p.OnSurfaceVariant)
 		})
 
 		tabs := []struct {
@@ -892,6 +1209,8 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 							ui.Box(c).Padding(1, 5).Radius(8).Background(p.Error).Children(func() {
 								ui.Textf(c, "%d", activeCount).FontSize(10).Bold().TextColor(p.OnPrimary)
 							})
+						} else if tb.id == TabSettings && hasUpd {
+							ui.Box(c).Width(8).Height(8).Radius(4).Background(p.Error)
 						}
 					})
 					lbl := ui.Text(c, tb.title).FontSize(12)
@@ -909,7 +1228,26 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 
 		ui.Box(c).Grow(1)
 
-		// 底部 Ctrl+K 按钮与活跃速度（1:1 复刻 DesktopNavRail）
+		// 底部快捷限速切换胶囊 + Ctrl+K 按钮与活跃速度
+		qmb := cfgNow.QuickThrottleMB
+		if qmb <= 0 {
+			qmb = 2.0
+		}
+		throttleLbl := "全速"
+		if cfgNow.QuickThrottleActive {
+			if qmb == float64(int(qmb)) {
+				throttleLbl = fmt.Sprintf("限速%.0fM", qmb)
+			} else {
+				throttleLbl = fmt.Sprintf("限速%.1fM", qmb)
+			}
+			if TonalButton(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 8).Clicked() {
+				a.toggleQuickThrottleLocked()
+			}
+		} else {
+			if OutlinedBtn(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 10).Clicked() {
+				a.toggleQuickThrottleLocked()
+			}
+		}
 		if OutlinedBtn(c.Key("rail-cmdk"), p, "Ctrl+K").Padding(5, 10).Clicked() {
 			a.showCommandPalette = true
 			a.cmdQuery = ""
@@ -1080,7 +1418,27 @@ func Run() {
 			app.pushMobilePage("resolve_result")
 		}
 		app.mu.Unlock()
+		if app.win != nil {
+			app.win.Show()
+			app.win.Focus()
+		}
 		app.invalidate()
+	})
+	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		app.mu.Lock()
+		app.quitting = true
+		app.closeInAppWebLoginLocked()
+		if app.communityWebView != nil {
+			app.communityWebView.Destroy()
+			app.communityWebView = nil
+		}
+		for k, wv := range app.webDriveViews {
+			if wv != nil {
+				wv.Destroy()
+			}
+			delete(app.webDriveViews, k)
+		}
+		app.mu.Unlock()
 	})
 	mygo.App.WhenReady(func() {
 		initVib := vibrancyFor(cfg)
@@ -1114,8 +1472,38 @@ func Run() {
 			}
 		})
 		if runtime.GOOS == "windows" {
+			app.win.OnClose(func(e *mygo.CloseEvent) {
+				app.mu.Lock()
+				quitting := app.quitting
+				app.mu.Unlock()
+				if !quitting && app.store.Settings().MinimizeToTray && app.tray != nil {
+					e.PreventDefault()
+					app.win.Hide()
+				}
+			})
+			var resizeMu sync.Mutex
+			var resizeTimer *time.Timer
+			app.win.OnResize(func() {
+				w, h := app.win.Size()
+				if w < 420 || h < 360 {
+					return
+				}
+				resizeMu.Lock()
+				if resizeTimer != nil {
+					resizeTimer.Stop()
+				}
+				resizeTimer = time.AfterFunc(600*time.Millisecond, func() {
+					_ = app.store.UpdateSettings(func(s *store.Settings) {
+						s.WindowWidth = w
+						s.WindowHeight = h
+					})
+				})
+				resizeMu.Unlock()
+			})
 			var iconBytes []byte
-			if exe, err := os.Executable(); err == nil {
+			if raw, err := mobileAssetFS.ReadFile("assets/yunget_mark_approved.png"); err == nil && len(raw) > 0 {
+				iconBytes = raw
+			} else if exe, err := os.Executable(); err == nil {
 				for _, cand := range []string{
 					filepath.Join(filepath.Dir(exe), "resources", "icon.png"),
 					filepath.Join("resources", "icon.png"),
@@ -1165,6 +1553,9 @@ func Run() {
 				{
 					Label: "退出云取",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						app.mu.Lock()
+						app.quitting = true
+						app.mu.Unlock()
 						mygo.App.Quit()
 					},
 				},
@@ -1175,11 +1566,19 @@ func Run() {
 				Icon:    iconBytes,
 				Menu:    trayMenu,
 			}); err == nil {
+				tr.OnClick(func() {
+					if app.win != nil {
+						app.win.Show()
+						app.win.Focus()
+					}
+				})
 				app.tray = tr
 			}
 		}
 	})
 	defer func() {
+		app.stopPollLoop()
+		platform.SetTaskbarProgress(platform.TaskbarNone, 0, 0)
 		if app.clipWatchOff != nil {
 			app.clipWatchOff()
 		}

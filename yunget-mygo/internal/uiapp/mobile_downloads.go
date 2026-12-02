@@ -12,10 +12,11 @@ import (
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
-	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
+
+var mobileDlLastFilterMap = map[*App]int{}
 
 // renderMobileDownloadsTab 1:1 对齐 2.7.48 DownloadScreen.kt（DownloadTabs + 打开文件夹 + '+' + mobile.PageView 左右滑页 + MoreVert + 文件夹分组 + 二次确认删除）。
 func (a *App) renderMobileDownloadsTab(c *ui.Context, s M3Scheme, cfg store.Settings) {
@@ -34,10 +35,13 @@ func (a *App) renderMobileDownloadsTab(c *ui.Context, s M3Scheme, cfg store.Sett
 			failed++
 		}
 	}
-	if a.dlFilter == DlFilterDone {
-		a.dlPageState.Page = 1
-	} else {
-		a.dlPageState.Page = 0
+	if lastF, seen := mobileDlLastFilterMap[a]; !seen || lastF != a.dlFilter {
+		mobileDlLastFilterMap[a] = a.dlFilter
+		if a.dlFilter == DlFilterDone {
+			a.dlPageState.Page = 1
+		} else {
+			a.dlPageState.Page = 0
+		}
 	}
 
 	ui.Column(c).Fill().Children(func() {
@@ -49,11 +53,6 @@ func (a *App) renderMobileDownloadsTab(c *ui.Context, s M3Scheme, cfg store.Sett
 					fmt.Sprintf("已完成  %d", doneCnt),
 				}, a.dlPageState.Page, a.dlPageState.Progress(), func(idx int) {
 					a.dlPageState.Page = idx
-					if idx == 1 {
-						a.dlFilter = DlFilterDone
-					} else {
-						a.dlFilter = DlFilterAll
-					}
 				})
 			})
 			folderBtn := mobile.Ink(ui.ButtonBase(c.Key("mdl-dir")).Width(48).Height(48).Radius(12).Background(s.SecondaryContainer).Clip().Center()).Children(func() {
@@ -78,13 +77,6 @@ func (a *App) renderMobileDownloadsTab(c *ui.Context, s M3Scheme, cfg store.Sett
 		mobile.PageView(c.Key("mdl-pager"), &a.dlPageState, 2, func(pageIdx int) {
 			a.renderMobileDownloadPage(c, s, cfg, pageIdx, doneCnt, downloading, pending, paused, failed, totalSpeed)
 		}).Grow(1).FillWidth()
-
-		// 反向同步手势滑页结果到 dlFilter
-		if a.dlPageState.Page == 1 {
-			a.dlFilter = DlFilterDone
-		} else {
-			a.dlFilter = DlFilterAll
-		}
 	})
 
 	// 批量操作底部菜单 Sheet（无条件调用以保留平滑开关动画 + 同步主题背景）
@@ -358,11 +350,7 @@ func (a *App) renderMobileTaskCard(c *ui.Context, s M3Scheme, cfg store.Settings
 					ic = MatRefresh
 				}
 				if M3PrimaryTonalBtn(c.Key("mres-"+row.ID), s, ic, lbl).Clicked() {
-					a.tasks[idx].Connections = policy.EffectiveConnections(
-						row.Platform, row.URL, cfg.GlobalThreads, 0,
-						cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
-					)
-					_ = a.engine.Control(row.EngineTaskID, turbodl.CmdResume)
+					a.resumeTaskLocked(idx)
 				}
 			}
 			if mobile.Ink(ui.ButtonBase(c.Key("mdet-"+row.ID)).Padding(6, 6).Radius(8).Clip()).Children(func() {
@@ -371,7 +359,7 @@ func (a *App) renderMobileTaskCard(c *ui.Context, s M3Scheme, cfg store.Settings
 				a.detailTaskID = row.ID
 				a.pushMobilePage("task_detail")
 			}
-			if mobile.Ink(ui.ButtonBase(c.Key("mdel-"+row.ID)).Width(36).Height(36).Radius(18).Clip().Center()).Children(func() {
+			if mobile.Ink(ui.ButtonBase(c.Key("mdel-" + row.ID)).Width(36).Height(36).Radius(18).Clip().Center()).Children(func() {
 				ui.Icon(c, MatDelete).Size(19, 19).TextColor(s.OnSurfaceVariant)
 			}).Clicked() {
 				a.dlDeleteLocalFiles = false
@@ -383,11 +371,9 @@ func (a *App) renderMobileTaskCard(c *ui.Context, s M3Scheme, cfg store.Settings
 
 func (a *App) renderMobileTaskDetailPage(c *ui.Context, p Palette, dark bool) {
 	var tk *store.DownloadRecord
-	idx := -1
 	for i := range a.tasks {
 		if a.tasks[i].ID == a.detailTaskID {
 			tk = &a.tasks[i]
-			idx = i
 			break
 		}
 	}
@@ -460,15 +446,7 @@ func (a *App) renderMobileTaskDetailPage(c *ui.Context, p Palette, dark bool) {
 						}
 					}
 					if MobileSubtlePillBtn(c.Key("mtd-rmfile"), p, dark, "移除并删本地文件").Clicked() {
-						_ = a.engine.Control(tk.EngineTaskID, turbodl.CmdCancel)
-						if tk.SavePath != "" {
-							_ = os.Remove(tk.SavePath)
-						}
-						if idx >= 0 && idx < len(a.tasks) {
-							a.tasks = append(a.tasks[:idx], a.tasks[idx+1:]...)
-							_ = a.store.SaveTasks(a.tasks)
-						}
-						a.setToastLocked("已移除任务并删除本地文件")
+						a.removeTaskByIDLocked(tk.ID, true)
 						a.popMobilePage()
 					}
 				})
@@ -502,9 +480,9 @@ func (a *App) renderMobileAddDownloadPage(c *ui.Context, p Palette, dark bool) {
 						})
 						a.newDlURL = ""
 						a.newDlName = ""
-						a.mobileStack = nil
+						a.dlPageState.Page = 0
+						a.pushMobilePage("")
 						a.currentTab = TabDownload
-						a.dlFilter = DlFilterAll
 					}
 				})
 			})

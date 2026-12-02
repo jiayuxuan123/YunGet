@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Icon
@@ -103,6 +105,7 @@ internal fun GuangYaSaveContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 32.dp)
         ) {
             Spacer(modifier = Modifier.height(16.dp))
@@ -166,7 +169,7 @@ internal fun GuangYaSaveContent(
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
                                 verticalArrangement = Arrangement.spacedBy(ListGroupGap)
                             ) {
-                                itemsIndexed(dirs, key = { _, d -> d.fid }) { index, dir ->
+                                itemsIndexed(dirs, key = { idx, d -> "${idx}_${d.fid}" }) { index, dir ->
                                     ShareFileRow(
                                         file = dir,
                                         shape = listGroupShape(index, dirs.size),
@@ -187,7 +190,7 @@ internal fun GuangYaSaveContent(
                     val dirId = (cloudState as? GuangYaCloudUiState.Loaded)?.dirId ?: ""
                     resolveViewModel.saveToCloud(dirId)
                 },
-                enabled = !saving,
+                enabled = cloudState is GuangYaCloudUiState.Loaded && !saving,
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 if (saving) {

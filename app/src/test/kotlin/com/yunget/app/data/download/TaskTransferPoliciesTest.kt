@@ -115,4 +115,15 @@ class TaskTransferPoliciesTest {
             ),
         )
     }
+
+    @Test
+    fun `expectedSha256 round trips without breaking policy decode`() {
+        val validSha = "349546B350FBF5E25C4F439BB55EAEFE3D5F4B4E510573DCEB12907EF6A665C8"
+        val base = TaskTransferPolicies.encode(config(), "quark", "")
+        val enriched = TaskTransferPolicies.withExpectedSha256(base, "sha256:$validSha")
+
+        assertEquals(validSha.lowercase(), TaskTransferPolicies.expectedSha256(enriched))
+        assertEquals(512L * 1024, TaskTransferPolicies.decode(enriched)?.minSegmentSize)
+        assertNull(TaskTransferPolicies.expectedSha256(TaskTransferPolicies.withExpectedSha256(base, "not-a-sha")))
+    }
 }

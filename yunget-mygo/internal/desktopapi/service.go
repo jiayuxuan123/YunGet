@@ -2,16 +2,14 @@ package desktopapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,6 +25,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
@@ -110,10 +109,20 @@ type TasksSnapshotDTO struct {
 	Stats TaskStatsDTO  `json:"stats"`
 }
 
+type ResolvedItemDTO struct {
+	parser.ResolvedItem
+	Kind        string            `json:"kind,omitempty"`
+	AudioURL    string            `json:"audioUrl,omitempty"`
+	Destination string            `json:"destination,omitempty"`
+	Connections int               `json:"connections,omitempty"`
+	StableKey   string            `json:"stableKey,omitempty"`
+	Tags        map[string]string `json:"tags,omitempty"`
+}
+
 type ResolveResultDTO struct {
-	Parsed *parser.ParsedLink    `json:"parsed,omitempty"`
-	Items  []parser.ResolvedItem `json:"items"`
-	Notice string                `json:"notice,omitempty"`
+	Parsed *parser.ParsedLink `json:"parsed,omitempty"`
+	Items  []ResolvedItemDTO  `json:"items"`
+	Notice string             `json:"notice,omitempty"`
 }
 
 type ExportLinkDTO struct {
@@ -198,22 +207,40 @@ plugin.registerParser({
 });
 `
 
+var desktopTaskSeq atomic.Uint64
+
+func nextDesktopTaskKey() string {
+	seq := desktopTaskSeq.Add(1)
+	return fmt.Sprintf("ygd-%d-%d", time.Now().UnixMilli(), seq)
+}
+
+type desktopPendingForget struct {
+	RecordID    string
+	CreatedAt   time.Time
+	NextRetryAt time.Time
+	Attempts    int
+}
+
 type Service struct {
-	mu           sync.Mutex
-	store        *store.Store
-	engine       turbodl.Engine
-	resolver     *parser.Resolver
-	plugins      *plugin.Manager
-	pluginRepo   *plugin.Repository
-	analytics    *analytics.Client
-	relaySrv     *relay.Server
-	relayPort    int
-	mainWin      *mygo.Window
-	tasks        []store.DownloadRecord
-	smsPending   map[string]*parser.SmsChallenge
-	stopCh       chan struct{}
-	closed       bool
-	lastRelayMsg string
+	mu                 sync.Mutex
+	store              *store.Store
+	engine             turbodl.Engine
+	resolver           *parser.Resolver
+	plugins            *plugin.Manager
+	pluginRepo         *plugin.Repository
+	analytics          *analytics.Client
+	relaySrv           *relay.Server
+	relayPort          int
+	relayAllowLan      bool
+	relayToken         string
+	mainWin            *mygo.Window
+	tasks              []store.DownloadRecord
+	pendingForget      map[uint64]*desktopPendingForget
+	pendingDeleteLocal map[string]string
+	smsPending         map[string]*parser.SmsChallenge
+	stopCh             chan struct{}
+	closed             bool
+	lastRelayMsg       string
 }
 
 func NewService(dataDir string) (*Service, error) {
@@ -230,6 +257,7 @@ func NewService(dataDir string) (*Service, error) {
 		GlobalSpeedLimitBytes: uint64(cfg.SpeedLimitMBPerSec * 1024 * 1024),
 	})
 	pm := plugin.NewManager()
+	pm.SetStorageDir(filepath.Join(st.DataDir(), "plugins", "storage"))
 	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", samplePluginScript)
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
 	anCl := analytics.NewClient(cfg.InstallID, AppVersion, cfg.AnonymousAnalyticsEnabled)
@@ -240,16 +268,36 @@ func NewService(dataDir string) (*Service, error) {
 	if runtime.GOOS == "windows" {
 		res.BrowserExtractor = cdp.ExtractPageHTML
 	}
+	loadedTasks := st.Tasks()
+	tasksSanitized := false
+	for i := range loadedTasks {
+		if loadedTasks[i].EngineTaskID != 0 || loadedTasks[i].SpeedBytesSec != 0 || loadedTasks[i].ActiveConns != 0 {
+			loadedTasks[i].EngineTaskID = 0
+			loadedTasks[i].SpeedBytesSec = 0
+			loadedTasks[i].ActiveConns = 0
+			tasksSanitized = true
+		}
+		switch loadedTasks[i].State {
+		case turbodl.StateQueued, turbodl.StateProbing, turbodl.StateTransferring, turbodl.StatePausing, turbodl.StateVerifying:
+			loadedTasks[i].State = turbodl.StatePaused
+			tasksSanitized = true
+		}
+	}
+	if tasksSanitized {
+		_ = st.SaveTasks(loadedTasks)
+	}
 	s := &Service{
-		store:      st,
-		engine:     eng,
-		resolver:   res,
-		plugins:    pm,
-		pluginRepo: prepo,
-		analytics:  anCl,
-		tasks:      st.Tasks(),
-		smsPending: map[string]*parser.SmsChallenge{},
-		stopCh:     make(chan struct{}),
+		store:              st,
+		engine:             eng,
+		resolver:           res,
+		plugins:            pm,
+		pluginRepo:         prepo,
+		analytics:          anCl,
+		tasks:              loadedTasks,
+		pendingForget:      map[uint64]*desktopPendingForget{},
+		pendingDeleteLocal: map[string]string{},
+		smsPending:         map[string]*parser.SmsChallenge{},
+		stopCh:             make(chan struct{}),
 	}
 	st.AddLog("INFO", "desktop", fmt.Sprintf("YunGet %s Astryx 桌面端启动：%s (native=%v)", AppVersion, eng.BackendName(), eng.NativeLoaded()))
 	s.syncRelayLocked(cfg)
@@ -288,19 +336,24 @@ func (s *Service) syncRelayLocked(cfg store.Settings) {
 			s.relaySrv.Stop()
 			s.relaySrv = nil
 			s.relayPort = 0
+			s.relayAllowLan = false
+			s.relayToken = ""
 		}
 		return
 	}
 	port := cfg.RelayPort
-	if port <= 0 {
-		port = 18799
+	if port < 1024 || port > 65535 {
+		port = 17890
 	}
-	if s.relaySrv != nil && s.relayPort == port {
+	if s.relaySrv != nil && s.relayPort == port && s.relayAllowLan == cfg.RelayAllowLan && s.relayToken == cfg.RelayToken {
 		return
 	}
 	if s.relaySrv != nil {
 		s.relaySrv.Stop()
 		s.relaySrv = nil
+		s.relayPort = 0
+		s.relayAllowLan = false
+		s.relayToken = ""
 	}
 	srv := relay.NewServerWithLAN(port, cfg.RelayAllowLan, cfg.RelayToken, func(inc relay.IncomingLink) {
 		s.mu.Lock()
@@ -322,6 +375,30 @@ func (s *Service) syncRelayLocked(cfg store.Settings) {
 	}
 	s.relaySrv = srv
 	s.relayPort = port
+	s.relayAllowLan = cfg.RelayAllowLan
+	s.relayToken = cfg.RelayToken
+}
+
+func isDesktopTerminalState(st uint32) bool {
+	return st == turbodl.StateCompleted || st == turbodl.StateFailed || st == turbodl.StateCancelled
+}
+
+func removeDesktopFileWithRetry(path string) {
+	if path == "" {
+		return
+	}
+	err := os.Remove(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	go func(p string) {
+		for i := 0; i < 6; i++ {
+			time.Sleep(120 * time.Millisecond)
+			if rerr := os.Remove(p); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
+				return
+			}
+		}
+	}(path)
 }
 
 func (s *Service) pollLoop() {
@@ -343,22 +420,30 @@ func (s *Service) pollLoop() {
 				dt = 0.35
 			}
 			lastTick = now
-			if len(events) == 0 {
-				continue
-			}
 			s.mu.Lock()
 			changed := false
 			for _, ev := range events {
+				tid := ev.Snapshot.TaskID
+				if pf, pending := s.pendingForget[tid]; pending && isDesktopTerminalState(ev.Snapshot.State) {
+					if err := s.engine.Forget(tid); err == nil {
+						delete(s.pendingForget, tid)
+						delete(lastBytes, tid)
+						if delPath, ok := s.pendingDeleteLocal[pf.RecordID]; ok {
+							delete(s.pendingDeleteLocal, pf.RecordID)
+							removeDesktopFileWithRetry(delPath)
+						}
+					}
+				}
 				for i := range s.tasks {
-					if s.tasks[i].EngineTaskID != ev.Snapshot.TaskID {
+					if s.tasks[i].EngineTaskID != tid {
 						continue
 					}
-					prev := lastBytes[ev.Snapshot.TaskID]
+					prev, seen := lastBytes[tid]
 					var spd uint64
-					if ev.Snapshot.DownloadedBytes >= prev && ev.Snapshot.State == turbodl.StateTransferring {
+					if seen && ev.Snapshot.DownloadedBytes >= prev && ev.Snapshot.State == turbodl.StateTransferring {
 						spd = uint64(float64(ev.Snapshot.DownloadedBytes-prev) / dt)
 					}
-					lastBytes[ev.Snapshot.TaskID] = ev.Snapshot.DownloadedBytes
+					lastBytes[tid] = ev.Snapshot.DownloadedBytes
 					s.tasks[i].SpeedBytesSec = spd
 					s.tasks[i].Downloaded = ev.Snapshot.DownloadedBytes
 					s.tasks[i].ActiveConns = ev.Snapshot.ActiveRequests
@@ -366,10 +451,50 @@ func (s *Service) pollLoop() {
 						s.tasks[i].TotalBytes = ev.Snapshot.TotalBytes
 					}
 					s.tasks[i].State = ev.Snapshot.State
-					if ev.Snapshot.Message != "" {
+					if ev.Snapshot.State == turbodl.StateTransferring || ev.Snapshot.State == turbodl.StateCompleted {
+						s.tasks[i].ErrorMessage = ""
+					} else if ev.Snapshot.Message != "" {
 						s.tasks[i].ErrorMessage = ev.Snapshot.Message
 					}
+					if isDesktopTerminalState(ev.Snapshot.State) {
+						delete(lastBytes, tid)
+						_ = s.engine.Forget(tid)
+						s.tasks[i].EngineTaskID = 0
+						s.tasks[i].SpeedBytesSec = 0
+						s.tasks[i].ActiveConns = 0
+					}
 					changed = true
+				}
+			}
+			for tid, pf := range s.pendingForget {
+				if now.Before(pf.NextRetryAt) {
+					continue
+				}
+				snap, qerr := s.engine.Query(tid)
+				shouldForget := qerr != nil || isDesktopTerminalState(snap.State) || now.Sub(pf.CreatedAt) >= 3*time.Second
+				if !shouldForget {
+					pf.NextRetryAt = now.Add(250 * time.Millisecond)
+					continue
+				}
+				if err := s.engine.Forget(tid); err == nil {
+					delete(s.pendingForget, tid)
+					delete(lastBytes, tid)
+					if delPath, ok := s.pendingDeleteLocal[pf.RecordID]; ok {
+						delete(s.pendingDeleteLocal, pf.RecordID)
+						removeDesktopFileWithRetry(delPath)
+					}
+				} else {
+					pf.Attempts++
+					if pf.Attempts >= 20 {
+						delete(s.pendingForget, tid)
+						delete(lastBytes, tid)
+						if delPath, ok := s.pendingDeleteLocal[pf.RecordID]; ok {
+							delete(s.pendingDeleteLocal, pf.RecordID)
+							removeDesktopFileWithRetry(delPath)
+						}
+					} else {
+						pf.NextRetryAt = now.Add(300 * time.Millisecond)
+					}
 				}
 			}
 			if changed {
@@ -533,8 +658,13 @@ func (s *Service) Resolve(text, passcode string) (*ResolveResultDTO, error) {
 
 	// 1. 先尝试已启用的 moejs 插件解析器
 	if s.plugins != nil {
-		if items, pluginName, err := s.plugins.Parse(ctx, raw); err == nil && len(items) > 0 {
-			out := make([]parser.ResolvedItem, 0, len(items))
+		items, pluginName, perr := s.plugins.Parse(ctx, raw)
+		if perr != nil {
+			s.store.AddLog("ERROR", "resolve", perr.Error())
+			return nil, perr
+		}
+		if len(items) > 0 {
+			out := make([]ResolvedItemDTO, 0, len(items))
 			for idx, it := range items {
 				name := strings.TrimSpace(it.FileName)
 				if name == "" {
@@ -547,22 +677,39 @@ func (s *Service) Resolve(text, passcode string) (*ResolveResultDTO, error) {
 				if plat == "" {
 					plat = "plugin"
 				}
-				out = append(out, parser.ResolvedItem{
-					ID:       fmt.Sprintf("plugin-%d", idx),
-					Name:     name,
-					Size:     it.Size,
-					URL:      it.URL,
-					Headers:  it.Headers,
-					Platform: plat,
-					Quality:  it.Quality,
+				out = append(out, ResolvedItemDTO{
+					ResolvedItem: parser.ResolvedItem{
+						ID:       fmt.Sprintf("plugin-%d", idx),
+						Name:     name,
+						Size:     it.EffectiveSize(),
+						URL:      it.URL,
+						Headers:  it.Headers,
+						Platform: plat,
+						Quality:  it.Quality,
+						IsHLS:    strings.Contains(strings.ToLower(strings.TrimSpace(it.URL)), ".m3u8"),
+					},
+					Kind:        strings.TrimSpace(it.Kind),
+					AudioURL:    strings.TrimSpace(it.AudioURL),
+					Destination: strings.TrimSpace(it.Destination),
+					Connections: it.Connections,
+					StableKey:   strings.TrimSpace(it.StableKey),
+					Tags:        it.Tags,
 				})
 			}
 			label := "插件解析"
 			if pluginName != "" {
 				label = "插件: " + pluginName
 			}
+			var parsedLink *parser.ParsedLink
+			if out[0].Kind != "" {
+				parsedLink = &parser.ParsedLink{
+					Kind:     parser.LinkKind(out[0].Kind),
+					Platform: out[0].Platform,
+					RawURL:   raw,
+				}
+			}
 			s.store.RecordHistory(raw, passcode, out[0].Name, label)
-			return &ResolveResultDTO{Items: out, Notice: "由 moejs 插件解析完成"}, nil
+			return &ResolveResultDTO{Parsed: parsedLink, Items: out, Notice: "由 moejs 插件解析完成"}, nil
 		}
 	}
 
@@ -575,8 +722,19 @@ func (s *Service) Resolve(text, passcode string) (*ResolveResultDTO, error) {
 	}
 	title := raw
 	platLabel := "直链"
-	if parsed != nil && parsed.Platform != "" {
-		platLabel = platformDisplayName(parsed.Platform)
+	var parsedKind string
+	if parsed != nil {
+		parsedKind = string(parsed.Kind)
+		if parsed.Platform != "" {
+			platLabel = platformDisplayName(parsed.Platform)
+		}
+	}
+	out := make([]ResolvedItemDTO, 0, len(items))
+	for _, it := range items {
+		out = append(out, ResolvedItemDTO{
+			ResolvedItem: it,
+			Kind:         parsedKind,
+		})
 	}
 	if len(items) > 0 && items[0].Name != "" {
 		title = items[0].Name
@@ -586,10 +744,10 @@ func (s *Service) Resolve(text, passcode string) (*ResolveResultDTO, error) {
 	}
 	s.store.RecordHistory(raw, passcode, title, platLabel)
 	s.store.AddLog("INFO", "resolve", fmt.Sprintf("解析成功：%s（%d 项）", title, len(items)))
-	return &ResolveResultDTO{Parsed: parsed, Items: items, Notice: notice}, nil
+	return &ResolveResultDTO{Parsed: parsed, Items: out, Notice: notice}, nil
 }
 
-func (s *Service) EnqueueItems(items []parser.ResolvedItem, destDir string) (int, error) {
+func (s *Service) EnqueueItems(items []ResolvedItemDTO, destDir string) (int, error) {
 	if len(items) == 0 {
 		return 0, errors.New("请至少选择一个文件")
 	}
@@ -611,7 +769,7 @@ func (s *Service) EnqueueItems(items []parser.ResolvedItem, destDir string) (int
 		hdrs := it.Headers
 		if dlURL == "" || it.Platform == "quark" || it.Platform == "uc" || it.Platform == "baidu" || it.Platform == "pan115" || it.Platform == "pan123" || it.Platform == "xunlei" || it.Platform == "c139" {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			u, h, err := s.resolver.ResolveDownloadLink(ctx, sec, it)
+			u, h, err := s.resolver.ResolveDownloadLink(ctx, sec, it.ResolvedItem)
 			cancel()
 			if err != nil {
 				lastErr = err
@@ -622,10 +780,20 @@ func (s *Service) EnqueueItems(items []parser.ResolvedItem, destDir string) (int
 				hdrs = h
 			}
 		}
-		if err := s.submitDownloadTask(dlURL, it.Name, it.Platform, platformDisplayName(it.Platform), it.Size, hdrs, destDir, map[string]string{
+		meta := map[string]string{
 			"id":       it.ID,
 			"platform": it.Platform,
-		}); err != nil {
+		}
+		if strings.TrimSpace(it.Kind) != "" {
+			meta["kind"] = strings.TrimSpace(it.Kind)
+		}
+		if strings.TrimSpace(it.AudioURL) != "" {
+			meta["audioUrl"] = strings.TrimSpace(it.AudioURL)
+		}
+		if strings.TrimSpace(it.StableKey) != "" {
+			meta["stableKey"] = strings.TrimSpace(it.StableKey)
+		}
+		if err := s.submitDownloadTask(dlURL, it.Name, it.Platform, platformDisplayName(it.Platform), it.Size, hdrs, destDir, meta); err != nil {
 			lastErr = err
 			continue
 		}
@@ -657,17 +825,22 @@ func (s *Service) AddDirectDownload(rawURL, fileName, destDir string) error {
 		if name == "" {
 			name = "BT/磁力任务"
 		}
-		tid, err := s.engine.SubmitTorrent(context.Background(), rawURL, destDir, fmt.Sprintf("bt-%d", time.Now().UnixNano()), 64)
+		stableKey := "bt-" + nextDesktopTaskKey()
+		btDir := filepath.Join(destDir, stableKey)
+		if err := os.MkdirAll(btDir, 0o755); err != nil {
+			return err
+		}
+		tid, err := s.engine.SubmitTorrent(context.Background(), rawURL, btDir, stableKey, 64)
 		if err != nil {
 			return err
 		}
 		s.mu.Lock()
 		s.tasks = append([]store.DownloadRecord{{
-			ID:           fmt.Sprintf("t-%d", time.Now().UnixNano()),
+			ID:           stableKey,
 			EngineTaskID: tid,
 			FileName:     name,
 			URL:          rawURL,
-			SavePath:     destDir,
+			SavePath:     btDir,
 			Platform:     "torrent",
 			SourceLabel:  "磁力 / BT",
 			State:        turbodl.StateQueued,
@@ -687,31 +860,221 @@ func (s *Service) AddDirectDownload(rawURL, fileName, destDir string) error {
 	return s.submitDownloadTask(rawURL, fileName, "direct", "直链下载", 0, nil, destDir, nil)
 }
 
+func sanitizeDesktopFileName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimRight(strings.TrimSpace(b.String()), ". ")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	const maxNameRunes = 255
+	if runes := []rune(out); len(runes) > maxNameRunes {
+		ext := filepath.Ext(out)
+		extRunes := []rune(ext)
+		if len(extRunes) > 0 && len(extRunes) < 64 && ext != out {
+			baseRunes := []rune(strings.TrimSuffix(out, ext))
+			maxBase := maxNameRunes - len(extRunes)
+			if maxBase < 1 {
+				maxBase = 1
+			}
+			if len(baseRunes) > maxBase {
+				baseRunes = baseRunes[:maxBase]
+			}
+			trimmedBase := strings.TrimRight(string(baseRunes), ". ")
+			if trimmedBase != "" {
+				out = trimmedBase + ext
+			}
+		}
+		if r := []rune(out); len(r) > maxNameRunes {
+			out = strings.TrimRight(string(r[:maxNameRunes]), ". ")
+		}
+		if out == "" || out == "." || out == ".." {
+			return ""
+		}
+	}
+	upper := strings.ToUpper(strings.TrimSuffix(out, filepath.Ext(out)))
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		out = "_" + out
+	}
+	return out
+}
+
+func normalizeDesktopPathKey(p string) string {
+	c := filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(c)
+	}
+	return c
+}
+
+func (s *Service) occupiedPathsLocked() map[string]struct{} {
+	occupied := make(map[string]struct{}, len(s.tasks))
+	for _, t := range s.tasks {
+		if t.SavePath == "" {
+			continue
+		}
+		if isDesktopTerminalState(t.State) {
+			continue
+		}
+		occupied[normalizeDesktopPathKey(t.SavePath)] = struct{}{}
+	}
+	return occupied
+}
+
+func isDesktopPathFree(path string, occupied map[string]struct{}) (bool, error) {
+	if occupied != nil {
+		if _, ok := occupied[normalizeDesktopPathKey(path)]; ok {
+			return false, nil
+		}
+	}
+	_, err := os.Stat(path)
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+func uniqueDesktopFilePath(path string, occupied map[string]struct{}) (string, error) {
+	free, err := isDesktopPathFree(path, occupied)
+	if err != nil {
+		return "", err
+	}
+	if free {
+		return path, nil
+	}
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	for i := 1; i < 999; i++ {
+		cand := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		free, err = isDesktopPathFree(cand, occupied)
+		if err != nil {
+			return "", err
+		}
+		if free {
+			return cand, nil
+		}
+	}
+	return fmt.Sprintf("%s (%d)%s", base, time.Now().UnixNano(), ext), nil
+}
+
+func buildDesktopTaskOptions(cfg store.Settings, dlURL, dst, stableKey, cooldownGroup string, headers map[string]string, conns int) turbodl.TaskOptions {
+	retry := uint32(cfg.RetryCount)
+	if retry == 0 {
+		retry = 3
+	}
+	httpVer := uint32(cfg.HTTPPolicy)
+	if httpVer == 0 && conns > 1 {
+		httpVer = 1
+	}
+	return turbodl.TaskOptions{
+		URL:                dlURL,
+		Destination:        dst,
+		StableKey:          stableKey,
+		Headers:            headers,
+		Connections:        uint32(conns),
+		RequestWindowBytes: 4 << 20,
+		CooldownGroup:      cooldownGroup,
+		RetryCount:         retry,
+		ConnectTimeout:     uint32(cfg.ConnectTimeoutSec) * 1000,
+		ReadTimeout:        uint32(cfg.ReadTimeoutSec) * 1000,
+		ProxyURL:           cfg.ProxyURL,
+		DoHURL:             cfg.DoHURL,
+		HTTPVersion:        httpVer,
+		SFTPUsername:       cfg.SFTPUsername,
+		SFTPPassword:       cfg.SFTPPassword,
+		SFTPKnownHosts:     cfg.SFTPKnownHosts,
+		SFTPPublicKey:      cfg.SFTPPublicKey,
+		SFTPPrivateKey:     cfg.SFTPPrivateKey,
+	}
+}
+
 func (s *Service) submitDownloadTask(dlURL, fileName, plat, sourceLabel string, totalBytes int64, headers map[string]string, destDir string, meta map[string]string) error {
 	if s.engine == nil {
 		return errors.New("TurboDL 引擎未初始化")
 	}
 	cfg := s.store.Settings()
+	if strings.TrimSpace(destDir) == "" {
+		destDir = cfg.DownloadDir
+	}
+	absDestDir, err := filepath.Abs(destDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(absDestDir, 0o755); err != nil {
+		return err
+	}
 	conns := policy.EffectiveConnections(plat, dlURL, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
-	cleanName := strings.TrimSpace(fileName)
+	cleanName := sanitizeDesktopFileName(fileName)
+	if cleanName == "" {
+		cleanName = sanitizeDesktopFileName(filepath.Base(strings.SplitN(dlURL, "?", 2)[0]))
+	}
 	if cleanName == "" {
 		cleanName = fmt.Sprintf("file-%d.bin", time.Now().Unix())
 	}
-	savePath := filepath.Join(destDir, filepath.FromSlash(cleanName))
-	if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
+	savePath := filepath.Join(absDestDir, cleanName)
+	absSavePath, err := filepath.Abs(savePath)
+	if err != nil {
 		return err
 	}
-	tid, err := s.engine.Submit(context.Background(), turbodl.TaskOptions{
-		URL:            dlURL,
-		Destination:    savePath,
-		StableKey:      fmt.Sprintf("%s:%s", plat, cleanName),
-		Headers:        headers,
-		Connections:    uint32(conns),
-		CooldownGroup:  policy.SourceKey(plat, dlURL, sourceLabel),
-		RetryCount:     uint32(cfg.RetryCount),
-		ConnectTimeout: uint32(cfg.ConnectTimeoutSec),
-		ReadTimeout:    uint32(cfg.ReadTimeoutSec),
-	})
+	rel, relErr := filepath.Rel(absDestDir, absSavePath)
+	if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return errors.New("非法目标文件名：路径越界")
+	}
+
+	s.mu.Lock()
+	occupied := s.occupiedPathsLocked()
+	if cfg.ConflictPolicy == store.ConflictKeepExisting {
+		free, statErr := isDesktopPathFree(absSavePath, occupied)
+		if statErr != nil {
+			s.mu.Unlock()
+			return statErr
+		}
+		if !free {
+			s.store.AddLog("INFO", "download", "已跳过已存在文件："+absSavePath)
+			s.mu.Unlock()
+			return errors.New("已跳过已存在文件：" + cleanName)
+		}
+	} else {
+		resolved, pathErr := uniqueDesktopFilePath(absSavePath, occupied)
+		if pathErr != nil {
+			s.mu.Unlock()
+			return pathErr
+		}
+		absSavePath = resolved
+		cleanName = filepath.Base(absSavePath)
+	}
+	s.mu.Unlock()
+
+	stableKey := nextDesktopTaskKey()
+	cg := policy.SourceKey(plat, dlURL, sourceLabel)
+	opts := buildDesktopTaskOptions(cfg, dlURL, absSavePath, stableKey, cg, headers, conns)
+	var tid uint64
+	if strings.Contains(strings.ToLower(strings.TrimSpace(dlURL)), ".m3u8") {
+		tid, err = s.engine.SubmitMedia(context.Background(), opts, turbodl.MediaHLS, 4)
+	} else {
+		tid, err = s.engine.Submit(context.Background(), opts)
+	}
 	if err != nil {
 		return err
 	}
@@ -719,19 +1082,19 @@ func (s *Service) submitDownloadTask(dlURL, fileName, plat, sourceLabel string, 
 		sourceLabel = plat
 	}
 	rec := store.DownloadRecord{
-		ID:          fmt.Sprintf("t-%d", time.Now().UnixNano()),
+		ID:           stableKey,
 		EngineTaskID: tid,
-		FileName:    cleanName,
-		URL:         dlURL,
-		SavePath:    savePath,
-		Platform:    plat,
-		SourceLabel: sourceLabel,
-		TotalBytes:  totalBytes,
-		Connections: conns,
-		State:       turbodl.StateQueued,
-		Headers:     headers,
-		SourceMeta:  meta,
-		CreatedAt:   time.Now().UnixMilli(),
+		FileName:     cleanName,
+		URL:          dlURL,
+		SavePath:     absSavePath,
+		Platform:     plat,
+		SourceLabel:  sourceLabel,
+		TotalBytes:   totalBytes,
+		Connections:  conns,
+		State:        turbodl.StateQueued,
+		Headers:      headers,
+		SourceMeta:   meta,
+		CreatedAt:    time.Now().UnixMilli(),
 	}
 	s.mu.Lock()
 	s.tasks = append([]store.DownloadRecord{rec}, s.tasks...)
@@ -791,16 +1154,57 @@ func (s *Service) PauseTask(id string) error {
 	return nil
 }
 
+func (s *Service) resumeTaskLocked(i int) error {
+	if s.engine == nil {
+		return errors.New("TurboDL 引擎未初始化")
+	}
+	t := &s.tasks[i]
+	if t.EngineTaskID != 0 {
+		if err := s.engine.Control(t.EngineTaskID, turbodl.CmdResume); err == nil {
+			t.State = turbodl.StateQueued
+			t.ErrorMessage = ""
+			return nil
+		}
+		_ = s.engine.Forget(t.EngineTaskID)
+		t.EngineTaskID = 0
+	}
+	cfg := s.store.Settings()
+	conns := policy.EffectiveConnections(t.Platform, t.URL, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
+	t.Connections = conns
+	t.ErrorMessage = ""
+	lowURL := strings.ToLower(strings.TrimSpace(t.URL))
+	cg := policy.SourceKey(t.Platform, t.URL, t.SourceLabel)
+	var (
+		newID uint64
+		err   error
+	)
+	switch {
+	case t.Platform == "torrent" || t.Platform == "magnet" || strings.HasPrefix(lowURL, "magnet:") || strings.HasSuffix(lowURL, ".torrent"):
+		_ = os.MkdirAll(t.SavePath, 0o755)
+		newID, err = s.engine.SubmitTorrent(context.Background(), t.URL, t.SavePath, t.ID, 64)
+	case strings.Contains(lowURL, ".m3u8"):
+		newID, err = s.engine.SubmitMedia(context.Background(), buildDesktopTaskOptions(cfg, t.URL, t.SavePath, t.ID, cg, t.Headers, conns), turbodl.MediaHLS, 4)
+	default:
+		newID, err = s.engine.Submit(context.Background(), buildDesktopTaskOptions(cfg, t.URL, t.SavePath, t.ID, cg, t.Headers, conns))
+	}
+	if err != nil {
+		t.State = turbodl.StateFailed
+		t.ErrorMessage = err.Error()
+		return err
+	}
+	t.EngineTaskID = newID
+	t.State = turbodl.StateQueued
+	return nil
+}
+
 func (s *Service) ResumeTask(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.tasks {
 		if s.tasks[i].ID == id {
-			if s.engine != nil && s.tasks[i].EngineTaskID != 0 {
-				_ = s.engine.Control(s.tasks[i].EngineTaskID, turbodl.CmdResume)
-			}
-			s.tasks[i].State = turbodl.StateQueued
-			return s.store.SaveTasks(s.tasks)
+			err := s.resumeTaskLocked(i)
+			_ = s.store.SaveTasks(s.tasks)
+			return err
 		}
 	}
 	return nil
@@ -826,13 +1230,43 @@ func (s *Service) ResumeAll() {
 	defer s.mu.Unlock()
 	for i := range s.tasks {
 		if s.tasks[i].State == turbodl.StatePaused || s.tasks[i].State == turbodl.StateFailed {
-			if s.engine != nil && s.tasks[i].EngineTaskID != 0 {
-				_ = s.engine.Control(s.tasks[i].EngineTaskID, turbodl.CmdResume)
-			}
-			s.tasks[i].State = turbodl.StateQueued
+			_ = s.resumeTaskLocked(i)
 		}
 	}
 	_ = s.store.SaveTasks(s.tasks)
+}
+
+func (s *Service) cancelAndScheduleForgetLocked(t store.DownloadRecord, deleteLocal bool) {
+	if s.engine == nil || t.EngineTaskID == 0 {
+		if deleteLocal && t.SavePath != "" {
+			removeDesktopFileWithRetry(t.SavePath)
+		}
+		return
+	}
+	if isDesktopTerminalState(t.State) {
+		if err := s.engine.Forget(t.EngineTaskID); err == nil {
+			if deleteLocal && t.SavePath != "" {
+				removeDesktopFileWithRetry(t.SavePath)
+			}
+			return
+		}
+	}
+	_ = s.engine.Control(t.EngineTaskID, turbodl.CmdCancel)
+	now := time.Now()
+	if s.pendingForget == nil {
+		s.pendingForget = map[uint64]*desktopPendingForget{}
+	}
+	s.pendingForget[t.EngineTaskID] = &desktopPendingForget{
+		RecordID:    t.ID,
+		CreatedAt:   now,
+		NextRetryAt: now.Add(200 * time.Millisecond),
+	}
+	if deleteLocal && t.SavePath != "" {
+		if s.pendingDeleteLocal == nil {
+			s.pendingDeleteLocal = map[string]string{}
+		}
+		s.pendingDeleteLocal[t.ID] = t.SavePath
+	}
 }
 
 func (s *Service) RemoveTask(id string, deleteLocal bool) {
@@ -841,12 +1275,7 @@ func (s *Service) RemoveTask(id string, deleteLocal bool) {
 	kept := s.tasks[:0]
 	for _, t := range s.tasks {
 		if t.ID == id {
-			if s.engine != nil && t.EngineTaskID != 0 {
-				_ = s.engine.Control(t.EngineTaskID, turbodl.CmdCancel)
-			}
-			if deleteLocal && t.SavePath != "" {
-				_ = os.Remove(t.SavePath)
-			}
+			s.cancelAndScheduleForgetLocked(t, deleteLocal)
 			continue
 		}
 		kept = append(kept, t)
@@ -859,12 +1288,7 @@ func (s *Service) RemoveAllTasks(deleteLocal bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.tasks {
-		if s.engine != nil && t.EngineTaskID != 0 {
-			_ = s.engine.Control(t.EngineTaskID, turbodl.CmdCancel)
-		}
-		if deleteLocal && t.SavePath != "" {
-			_ = os.Remove(t.SavePath)
-		}
+		s.cancelAndScheduleForgetLocked(t, deleteLocal)
 	}
 	s.tasks = nil
 	_ = s.store.SaveTasks(s.tasks)
@@ -1045,7 +1469,7 @@ func (s *Service) SaveAccountCookie(plat, nickname, remark, secret string, addAs
 	if nick == "" {
 		nick = plat + " 账号"
 	}
-	if err := s.store.SaveAccountEx(plat, nick, strings.TrimSpace(remark), secret, 0, 0, addAsNew); err != nil {
+	if err := s.store.SaveAccountEx(plat, nick, strings.TrimSpace(remark), secret, -1, -1, addAsNew); err != nil {
 		return "", err
 	}
 	s.store.AddLog("INFO", "account", fmt.Sprintf("已保存 %s 账号：%s", plat, nick))
@@ -1062,7 +1486,7 @@ func (s *Service) LoginWithPassword(plat, username, password string) (string, er
 	if nick == "" {
 		nick = strings.TrimSpace(username)
 	}
-	if err := s.store.SaveAccountEx(plat, nick, "", sec, 0, 0, false); err != nil {
+	if err := s.store.SaveAccountEx(plat, nick, "", sec, -1, -1, false); err != nil {
 		return "", err
 	}
 	return nick, nil
@@ -1094,7 +1518,7 @@ func (s *Service) LoginWithSms(plat, code string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.store.SaveAccountEx(plat, nick, "", sec, 0, 0, false); err != nil {
+	if err := s.store.SaveAccountEx(plat, nick, "", sec, -1, -1, false); err != nil {
 		return "", err
 	}
 	return nick, nil
@@ -1162,7 +1586,7 @@ func (s *Service) OpenWebLoginWindow(plat string) error {
 			if nick == "" {
 				nick = target.DisplayName + "账号"
 			}
-			_ = s.store.SaveAccountEx(plat, nick, "", ckStr, 0, 0, false)
+			_ = s.store.SaveAccountEx(plat, nick, "", ckStr, -1, -1, false)
 			s.store.AddLog("INFO", "account", fmt.Sprintf("内置浏览器已自动捕获 %s 登录态：%s", target.DisplayName, nick))
 			s.mu.Lock()
 			win := s.mainWin
@@ -1291,6 +1715,14 @@ func (s *Service) RestoreWebDAV(webdavURL, user, password string) error {
 	return s.store.RestoreWebDAV(strings.TrimSpace(webdavURL), strings.TrimSpace(user), password)
 }
 
+func (s *Service) UploadWebDAVEncrypted(webdavURL, user, serverPassword, backupPassword string) error {
+	return s.store.UploadWebDAVEncrypted(strings.TrimSpace(webdavURL), strings.TrimSpace(user), serverPassword, backupPassword)
+}
+
+func (s *Service) RestoreWebDAVEncrypted(webdavURL, user, serverPassword, backupPassword string) error {
+	return s.store.RestoreWebDAVEncrypted(strings.TrimSpace(webdavURL), strings.TrimSpace(user), serverPassword, backupPassword)
+}
+
 // Plugins & Market
 
 func (s *Service) ListPlugins() []plugin.InstalledRecord {
@@ -1356,6 +1788,81 @@ func (s *Service) FetchPluginMarket(sourceID string) (*plugin.MarketIndex, error
 	return nil, errors.New("未找到插件源")
 }
 
+func (s *Service) InstallFromMarket(sourceURL, pluginID, version string) (plugin.InstalledRecord, error) {
+	if s.pluginRepo == nil {
+		return plugin.InstalledRecord{}, errors.New("插件仓库未初始化")
+	}
+	sourceURL = strings.TrimSpace(sourceURL)
+	pluginID = strings.TrimSpace(pluginID)
+	version = strings.TrimSpace(version)
+	if sourceURL == "" || pluginID == "" {
+		return plugin.InstalledRecord{}, errors.New("插件源地址与插件 ID 不能为空")
+	}
+	var src plugin.PluginSource
+	found := false
+	for _, item := range s.pluginRepo.ListSources() {
+		if item.IndexURL == sourceURL || item.ID == sourceURL {
+			src = item
+			found = true
+			break
+		}
+	}
+	if !found {
+		if !strings.HasPrefix(sourceURL, "http://") && !strings.HasPrefix(sourceURL, "https://") {
+			return plugin.InstalledRecord{}, errors.New("无效的插件源地址")
+		}
+		src = plugin.PluginSource{
+			ID:         "market",
+			Name:       sourceURL,
+			IndexURL:   sourceURL,
+			TrustLevel: "community",
+			Enabled:    true,
+		}
+	}
+	cfg := s.store.Settings()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	idx, _, err := s.pluginRepo.FetchSourceIndex(ctx, src, cfg.GitHubMirrorPrefix)
+	if err != nil {
+		return plugin.InstalledRecord{}, err
+	}
+	var targetPlugin *plugin.MarketPlugin
+	for i := range idx.Plugins {
+		if idx.Plugins[i].ID == pluginID {
+			targetPlugin = &idx.Plugins[i]
+			break
+		}
+	}
+	if targetPlugin == nil {
+		return plugin.InstalledRecord{}, fmt.Errorf("插件源中未找到插件：%s", pluginID)
+	}
+	var targetVer *plugin.MarketVersion
+	if version == "" {
+		targetVer = targetPlugin.Latest()
+	} else {
+		for i := range targetPlugin.Versions {
+			if targetPlugin.Versions[i].Version == version {
+				targetVer = &targetPlugin.Versions[i]
+				break
+			}
+		}
+	}
+	if targetVer == nil {
+		return plugin.InstalledRecord{}, fmt.Errorf("未找到插件版本：%s", version)
+	}
+	trustLevel := strings.TrimSpace(idx.TrustLevel)
+	if trustLevel == "" {
+		trustLevel = src.TrustLevel
+	}
+	rec, err := s.pluginRepo.InstallFromMarketWithPublicKey(ctx, *targetPlugin, *targetVer, cfg.GitHubMirrorPrefix, src.MirrorPrefix, trustLevel, idx.PublicKey)
+	if err != nil {
+		s.store.AddLog("ERROR", "plugin", fmt.Sprintf("市场安装插件失败（%s）：%s", pluginID, err.Error()))
+		return plugin.InstalledRecord{}, err
+	}
+	s.store.AddLog("INFO", "plugin", fmt.Sprintf("已从插件市场安装 %s v%s", rec.Name, rec.Version))
+	return rec, nil
+}
+
 // Announcements, Logs & Updates
 
 func (s *Service) FetchAnnouncements() ([]community.Announcement, error) {
@@ -1390,33 +1897,25 @@ func (s *Service) ExportLogsToClipboard() int {
 }
 
 func (s *Service) CheckUpdate() (*UpdateInfoDTO, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	cfg := s.store.Settings()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/jiayuxuan123/YunGet/releases/latest", nil)
-	if err != nil {
-		return nil, err
+	res := updater.Check(ctx, updater.CheckOptions{
+		CurrentVersion:     AppVersion,
+		ProxyURL:           cfg.ProxyURL,
+		GitHubMirrorPrefix: cfg.GitHubMirrorPrefix,
+	})
+	if res.Error != "" {
+		return nil, errors.New(res.Error)
 	}
-	req.Header.Set("User-Agent", "YunGet-Desktop/"+AppVersion)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
+	dto := &UpdateInfoDTO{
+		CurrentVersion: res.CurrentVersion,
+		HasUpdate:      res.HasUpdate,
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var rel struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
-		Body    string `json:"body"`
+	if res.Latest != nil {
+		dto.LatestVersion = res.Latest.Version
+		dto.ReleaseURL = res.Latest.PageURL
+		dto.Notes = res.Latest.Summary
 	}
-	if err := json.Unmarshal(body, &rel); err != nil {
-		return nil, err
-	}
-	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
-	return &UpdateInfoDTO{
-		CurrentVersion: AppVersion,
-		LatestVersion:  latest,
-		HasUpdate:      latest != "" && latest != AppVersion,
-		ReleaseURL:     rel.HTMLURL,
-		Notes:          rel.Body,
-	}, nil
+	return dto, nil
 }

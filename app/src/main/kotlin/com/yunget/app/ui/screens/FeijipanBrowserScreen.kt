@@ -3,18 +3,22 @@ package com.yunget.app.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +79,7 @@ fun FeijipanBrowserScreen(
     var title by remember { mutableStateOf(nickname) }
     var files by remember { mutableStateOf<List<ShareFile>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
     var downloading by remember { mutableStateOf<String?>(null) }
 
@@ -84,9 +90,14 @@ fun FeijipanBrowserScreen(
             return@LaunchedEffect
         }
         loading = true
+        errorMsg = null
         runCatching { api.personalFiles(token, uuid, currentFolder) }
             .onSuccess { files = it }
-            .onFailure { SnackbarController.show(it.message ?: "读取小飞机文件失败") }
+            .onFailure {
+                val msg = it.message ?: "读取小飞机文件失败"
+                errorMsg = msg
+                SnackbarController.show(msg)
+            }
         loading = false
     }
 
@@ -127,10 +138,30 @@ fun FeijipanBrowserScreen(
         ) {
             if (loading) {
                 item { Text("正在读取目录…", modifier = Modifier.padding(20.dp)) }
+            } else if (errorMsg != null) {
+                item {
+                    Box(
+                        modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Button(onClick = { reload++ }) {
+                                Text("重试")
+                            }
+                        }
+                    }
+                }
             } else if (files.isEmpty()) {
                 item { Text("这个目录是空的", modifier = Modifier.padding(20.dp)) }
             } else {
-                items(files, key = { it.fid }) { file ->
+                itemsIndexed(files, key = { idx, f -> "${idx}_${f.fid}" }) { _, file ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .clickable(enabled = downloading == null) {

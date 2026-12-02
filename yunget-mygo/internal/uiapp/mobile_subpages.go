@@ -16,6 +16,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 // renderMobileSubPage 路由全屏推入式 Android 原版二级页面（自动隐藏底部导航栏，左上角 ← 返回）。
@@ -85,7 +86,7 @@ func (a *App) renderMobileSubPage(c *ui.Context, p Palette, cfg store.Settings, 
 // =========================================================================
 
 func (a *App) renderMobileThemePage(c *ui.Context, p Palette, cfg store.Settings, dark bool) {
-	s := ResolveMobileScheme(cfg, c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(cfg, c.Theme().Dark, a.dynamicColorsCache)
 	showDesc := cfg.ShowSettingHints
 	renderThemePanel := func(title, desc string, body func()) {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
@@ -334,7 +335,7 @@ func (a *App) renderMobileThemePage(c *ui.Context, p Palette, cfg store.Settings
 // =========================================================================
 
 func (a *App) renderMobileEnginePage(c *ui.Context, p Palette, cfg store.Settings, dark bool) {
-	s := ResolveMobileScheme(cfg, c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(cfg, c.Theme().Dark, a.dynamicColorsCache)
 	curImpl := cfg.EngineImpl
 	if curImpl == "" {
 		curImpl = "turbodl"
@@ -402,12 +403,12 @@ func (a *App) renderMobileEnginePage(c *ui.Context, p Palette, cfg store.Setting
 						})
 
 						ui.Text(c, "项目自带的下载器：分片并发、断点续传，保存位置走系统 SAF / MediaStore（Android 10+ 无需存储权限）。").FontSize(12).TextColor(s.OnSurfaceVariant)
-						ui.Text(c, "TurboDL 3.0.0 · C++20 原生多线程稳定路径").FontSize(12).Bold().TextColor(s.Primary)
+						ui.Text(c, "TurboDL · C++20 原生多线程稳定路径 (v"+version.Current+")").FontSize(12).Bold().TextColor(s.Primary)
 
 						// 左对齐「查看更新公告」
 						ui.Row(c).FillWidth().Children(func() {
 							if ui.ButtonBase(c.Key("meng-ann")).Padding(2, 8).Children(func() {
-								ui.Text(c, "查看 3.0.0 更新公告").FontSize(13).TextColor(s.Primary)
+								ui.Text(c, "查看 v"+version.Current+" 更新公告").FontSize(13).TextColor(s.Primary)
 							}).Clicked() {
 								a.pushMobilePage("announcements")
 							}
@@ -479,7 +480,7 @@ func (a *App) renderMobileEnginePage(c *ui.Context, p Palette, cfg store.Setting
 						})
 					} else {
 						ui.Text(c, "Gopeed 可选内核").FontSize(17).TextColor(s.OnSurface)
-						ui.Text(c, "当前 YunGet v3.0.0 已由内置 TurboDL C++20 原生引擎直接覆盖 HTTP/2·3、BitTorrent/磁力、HLS/DASH 与 SFTP 全部协议，无需单独导入外部 Gopeed 内核。").FontSize(13).TextColor(s.OnSurfaceVariant)
+						ui.Text(c, "当前 YunGet v"+version.Current+" 已由内置 TurboDL C++20 原生引擎直接覆盖 HTTP/2·3、BitTorrent/磁力、HLS/DASH 与 SFTP 全部协议，无需单独导入外部 Gopeed 内核。").FontSize(13).TextColor(s.OnSurfaceVariant)
 						if M3PrimaryTonalBtn(c.Key("meng-back-builtin"), s, MatCheck, "返回内置 TurboDL 引擎").Clicked() {
 							a.enginePane = 0
 						}
@@ -495,7 +496,7 @@ func (a *App) renderMobileEnginePage(c *ui.Context, p Palette, cfg store.Setting
 // =========================================================================
 
 func (a *App) renderMobileAccountManagerPage(c *ui.Context, p Palette, dark bool) {
-	s := ResolveMobileScheme(a.store.Settings(), c.Theme().Dark)
+	s := ResolveMobileSchemeWithDynamic(a.store.Settings(), c.Theme().Dark, a.dynamicColorsCache)
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "账号管理", nil, nil)
 		ui.Scroll(c).Grow(1).FillWidth().Padding(8, 16, 28, 16).Children(func() {
@@ -602,33 +603,32 @@ func (a *App) renderMobileAccountLoginPage(c *ui.Context, p Palette, dark bool) 
 					})
 				}
 
-				// 登录方式切换胶囊（网页登录 / 账号密码 / 短信验证码 / 手动凭证）
-				modes := []struct {
+				// 登录方式切换胶囊（按平台能力显隐 网页登录 / 账号密码 / 短信验证码 / 手动凭证）
+				type accModeOpt struct {
 					mode  int
 					label string
-				}{
+				}
+				modes := []accModeOpt{
 					{1, "网页登录"},
-					{2, "账号密码"},
-					{0, "手动凭证"},
 				}
 				if kind.Key == "xunlei" || kind.Key == "guangya" {
-					modes = []struct {
-						mode  int
-						label string
-					}{
-						{1, "网页登录"},
-						{3, "短信登录"},
-						{2, "账号密码"},
-						{0, "手动凭证"},
-					}
+					modes = append(modes, accModeOpt{3, "短信登录"})
 				}
+				if kind.SupportsPasswordLogin {
+					modes = append(modes, accModeOpt{2, "账号密码"})
+				}
+				modes = append(modes, accModeOpt{0, "手动凭证"})
 				labels := make([]string, len(modes))
-				selIdx := 0
+				selIdx := -1
 				for i, m := range modes {
 					labels[i] = m.label
 					if a.accMode == m.mode {
 						selIdx = i
 					}
+				}
+				if selIdx < 0 {
+					selIdx = 0
+					a.accMode = modes[0].mode
 				}
 				MobileSegmentedPill(c, p, dark, "macc-mode", labels, selIdx, func(idx int) {
 					a.accMode = modes[idx].mode
@@ -650,7 +650,7 @@ func (a *App) renderMobileAccountLoginPage(c *ui.Context, p Palette, dark bool) 
 						if MobileFullPillCTA(c.Key("macc-wv-btn"), p, "打开应用内网页登录").Clicked() {
 							a.openInAppWebLoginLocked(kind)
 						}
-						if runtime.GOOS != "android" {
+						if runtime.GOOS != "android" && cdp.SpecForPlatform(kind.Key).LoginURL != "" {
 							if MobileSubtlePillBtn(c.Key("macc-cdp-btn"), p, dark, "使用系统浏览器自动登录 (CDP)").Disabled(a.cdpBusy).Clicked() {
 								a.cdpBusy = true
 								a.cdpStatus = "正在拉起系统浏览器监听登录态…"
@@ -910,12 +910,11 @@ func (a *App) renderMobileMediaPreviewPage(c *ui.Context, p Palette, dark bool) 
 				}
 			}
 			if MobileTonalPillBtn(c.Key("mprev-dl"), p, "高速下载").Clicked() {
-				a.enqueueItemLocked(it)
-				a.previewItem = nil
-				a.previewImg = nil
-				a.mobileStack = nil
-				a.currentTab = TabDownload
-				a.dlFilter = DlFilterActive
+				a.resolveAndEnqueueLocked(it, true, func() {
+					a.previewItem = nil
+					a.previewImg = nil
+					a.pushMobilePage("")
+				})
 			}
 		})
 	})
@@ -1328,34 +1327,27 @@ func (a *App) renderMobilePluginsPage(c *ui.Context, p Palette, cfg store.Settin
 }
 
 func (a *App) renderMobileWebDAVPage(c *ui.Context, p Palette, dark bool) {
+	wdExtra := a.webdavExtra()
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "WebDAV 加密备份", nil, nil)
 		ui.Scroll(c).Grow(1).FillWidth().Padding(4, 16, 24, 16).Children(func() {
 			MobileTonalCard(c, p, dark, 22, 16, func() {
-				ui.Text(c, "支持将配置、书签与加密网盘账号跨设备同步（AES-256-GCM 端到端加密）。").FontSize(12).TextColor(p.OnSurfaceVariant)
+				ui.Text(c, "支持将配置、书签与加密网盘账号跨设备同步（AES-256-GCM 端到端加密，与 Android 云取 YUNX_AUTH_V2 完全互通）。").FontSize(12).TextColor(p.OnSurfaceVariant)
 				ui.TextInput(c.Key("mwd-url"), &a.webdavURLIn).Placeholder("WebDAV HTTPS 地址（如 https://dav.example.com/yunget.json）").FillWidth()
 				ui.TextInput(c.Key("mwd-usr"), &a.webdavUserIn).Placeholder("用户名").FillWidth()
-				ui.TextInput(c.Key("mwd-pwd"), &a.webdavPassIn).Password().Placeholder("应用密码").FillWidth()
+				ui.TextInput(c.Key("mwd-pwd"), &a.webdavPassIn).Password().Placeholder("WebDAV 应用密码").FillWidth()
+				ui.TextInput(c.Key("mwd-enc"), &wdExtra.encPass).Password().Placeholder("独立备份加密口令（留空默认同 WebDAV 密码）").FillWidth()
+				if a.webdavBusy {
+					ui.Progress(c, -1).Label("正在同步 WebDAV 加密备份")
+				}
 				if a.webdavStatus != "" {
 					ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
 				}
-				if MobileFullPillCTA(c.Key("mwd-push"), p, "上传加密备份到云端").Clicked() {
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = a.webdavURLIn; s.WebDAVUser = a.webdavUserIn })
-					if err := a.store.UploadWebDAV(a.webdavURLIn, a.webdavUserIn, a.webdavPassIn); err != nil {
-						a.webdavStatus = err.Error()
-					} else {
-						a.webdavStatus = "WebDAV 上传成功"
-						a.setToastLocked("WebDAV 备份上传成功")
-					}
+				if MobileFullPillCTA(c.Key("mwd-push"), p, "上传加密备份到云端").Disabled(a.webdavBusy).Clicked() {
+					a.startWebDAVTransferLocked(true)
 				}
-				if MobileSubtlePillBtn(c.Key("mwd-pull"), p, dark, "从云端恢复备份").FillWidth().Height(44).Clicked() {
-					_ = a.store.UpdateSettings(func(s *store.Settings) { s.WebDAVURL = a.webdavURLIn; s.WebDAVUser = a.webdavUserIn })
-					if err := a.store.RestoreWebDAV(a.webdavURLIn, a.webdavUserIn, a.webdavPassIn); err != nil {
-						a.webdavStatus = err.Error()
-					} else {
-						a.webdavStatus = "WebDAV 恢复成功"
-						a.setToastLocked("已从 WebDAV 恢复配置与账号")
-					}
+				if MobileSubtlePillBtn(c.Key("mwd-pull"), p, dark, "从云端恢复备份").FillWidth().Height(44).Disabled(a.webdavBusy).Clicked() {
+					a.startWebDAVTransferLocked(false)
 				}
 			})
 		})

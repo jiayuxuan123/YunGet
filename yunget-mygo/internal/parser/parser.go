@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,11 +17,12 @@ import (
 type LinkKind string
 
 const (
-	KindShare  LinkKind = "share"
-	KindVideo  LinkKind = "video"
-	KindGitHub LinkKind = "github"
-	KindDirect LinkKind = "direct"
-	KindMagnet LinkKind = "magnet"
+	KindShare   LinkKind = "share"
+	KindVideo   LinkKind = "video"
+	KindGitHub  LinkKind = "github"
+	KindDirect  LinkKind = "direct"
+	KindMagnet  LinkKind = "magnet"
+	KindCommand LinkKind = "command"
 )
 
 type ParsedLink struct {
@@ -48,6 +50,10 @@ type ResolvedItem struct {
 	ShareToken string            `json:"shareToken,omitempty"`
 	UserID     string            `json:"userId,omitempty"`
 	ParentID   string            `json:"parentId,omitempty"`
+	CoverURL   string            `json:"coverUrl,omitempty"`
+	Author     string            `json:"author,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	AudioURL   string            `json:"audioUrl,omitempty"`
 }
 
 var (
@@ -74,12 +80,13 @@ var (
 	rePwdFragment  = regexp.MustCompile(`#([A-Za-z0-9]{4,6})$`)
 	rePwdText      = regexp.MustCompile(`(?:提取码|访问码|密码)[：:\s]*([A-Za-z0-9]{4,8})`)
 	reGHRepo       = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/?#]+)(?:/releases(?:/tag/([^/?#]+))?)?/?$`)
-	reDouyin       = regexp.MustCompile(`(?i)(?:v\.douyin\.com|www\.douyin\.com|iesdouyin\.com)`)
-	reBilibili     = regexp.MustCompile(`(?i)(?:bilibili\.com/video/|b23\.tv/)`)
-	reXHS          = regexp.MustCompile(`(?i)(?:xiaohongshu\.com|xhslink\.com)`)
+	reDouyin       = regexp.MustCompile(`(?i)(?:(?:v|jx|www|m|jingxuan)\.)?douyin\.com|iesdouyin\.com`)
+	reBilibili     = regexp.MustCompile(`(?i)(?:bilibili\.com/video/|b23\.tv/|bili2233\.cn/)`)
+	reXHS          = regexp.MustCompile(`(?i)(?:xiaohongshu\.com|xhslink\.(?:com|cn))`)
 	reKuaishou     = regexp.MustCompile(`(?i)(?:kuaishou\.com|v\.kuaishou\.com)`)
-	reWeibo        = regexp.MustCompile(`(?i)(?:weibo\.com|weibo\.cn)`)
-	reAcFun        = regexp.MustCompile(`(?i)acfun\.cn`)
+	reWeibo        = regexp.MustCompile(`(?i)(?:weibo\.com/tv/show/\d{4}:\d+|video\.weibo\.com/show\?[^\s]*fid=\d+:\d+|(?:m\.)?weibo\.cn/(?:status|statuses|detail)/[0-9A-Za-z]+|weibo\.com/\d+/[0-9A-Za-z]{6,})`)
+	reWeiboProfile = regexp.MustCompile(`(?i)weibo\.com/\d+/(?:profile|follow|fans|photos|videos)(?:[/?#]|$)`)
+	reAcFun        = regexp.MustCompile(`(?i)acfun\.cn/[^\s]*(?:ac=|/ac)\d+`)
 	rePixiv        = regexp.MustCompile(`(?i)pixiv\.net`)
 )
 
@@ -111,7 +118,7 @@ func Detect(text string) *ParsedLink {
 		}
 	}
 	if raw == "" {
-		return nil
+		return DetectKouling(trimmed)
 	}
 	if idx := strings.Index(raw, "]("); idx > 0 {
 		raw = raw[:idx]
@@ -180,12 +187,15 @@ func Detect(text string) *ParsedLink {
 		{rePixiv, "pixiv"},
 	}
 	for _, vc := range videoChecks {
+		if vc.platform == "weibo" && reWeiboProfile.MatchString(raw) {
+			continue
+		}
 		if vc.re.MatchString(raw) {
 			return &ParsedLink{Kind: KindVideo, Platform: vc.platform, RawURL: raw}
 		}
 	}
 
-	if reGHTree.MatchString(raw) || reGHBlob.MatchString(raw) || reGHRepo.MatchString(raw) {
+	if isGitHubURL(raw) {
 		return &ParsedLink{Kind: KindGitHub, Platform: "github", RawURL: raw}
 	}
 	return &ParsedLink{Kind: KindDirect, Platform: "direct", RawURL: raw}
@@ -233,6 +243,9 @@ func (r *Resolver) Resolve(ctx context.Context, text, manualPwd string, cookies 
 		parsed.Password = strings.TrimSpace(manualPwd)
 	}
 	switch parsed.Kind {
+	case KindCommand:
+		items, note, err := r.resolveKouling(ctx, parsed, manualPwd, cookies)
+		return parsed, items, note, err
 	case KindGitHub:
 		items, note, err := r.resolveGitHubFull(ctx, parsed.RawURL, cookies["github"], r.GitHubMirrorPrefix)
 		return parsed, items, note, err
@@ -284,9 +297,8 @@ func (r *Resolver) Resolve(ctx context.Context, text, manualPwd string, cookies 
 		ck := cookies[parsed.Platform]
 		switch parsed.Platform {
 		case "bilibili":
-			if items, bnote, err := r.resolveBilibiliMeta(ctx, parsed.RawURL, ck); err == nil && len(items) > 0 {
-				return parsed, items, bnote, nil
-			}
+			items, bnote, err := r.resolveBilibiliMeta(ctx, parsed.RawURL, ck)
+			return parsed, items, bnote, err
 		case "acfun":
 			items, note, err := r.resolveAcFun(ctx, parsed.RawURL, ck)
 			return parsed, items, note, err
@@ -455,54 +467,84 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 		sekey = vr.Randsk
 	}
 
-	listURL := fmt.Sprintf("https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=%s&page=1&num=100&root=1&dir=%%2F", url.QueryEscape(parsed.ShareID))
-	if sekey != "" {
-		listURL += "&sekey=" + sekey
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36")
-	req.Header.Set("Referer", "https://pan.baidu.com/s/1"+parsed.ShareID)
-	authCookie := replaceCookieKey(cookie, "BDCLND", sekey)
-	if authCookie != "" {
-		req.Header.Set("Cookie", authCookie)
-	}
-	resp, err := r.Client.Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	var lr struct {
-		Errno int `json:"errno"`
-		List  []struct {
-			FsID           json.Number `json:"fs_id"`
-			ServerFilename string      `json:"server_filename"`
-			Size           json.Number `json:"size"`
-			IsDir          json.Number `json:"isdir"`
-			Path           string      `json:"path"`
-		} `json:"list"`
-	}
-	if err := json.Unmarshal(body, &lr); err != nil {
-		return nil, "", err
-	}
-	if lr.Errno != 0 {
-		hint := BaiduErrnoHint(lr.Errno)
-		if hint != "" {
-			return nil, "", fmt.Errorf("百度分享列表失败（errno=%d，%s）", lr.Errno, hint)
+	jsonRawStr := func(raw json.RawMessage) string {
+		s := strings.TrimSpace(string(raw))
+		if s == "" || s == "null" {
+			return ""
 		}
-		return nil, "", fmt.Errorf("百度分享列表失败（errno=%d）", lr.Errno)
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			return strings.TrimSpace(str)
+		}
+		return strings.Trim(s, `"`)
 	}
-	items := make([]ResolvedItem, 0, len(lr.List))
-	for _, f := range lr.List {
-		sz, _ := f.Size.Int64()
-		items = append(items, ResolvedItem{
-			ID:       f.FsID.String(),
-			Name:     f.ServerFilename,
-			Size:     sz,
-			IsDir:    f.IsDir.String() == "1",
-			Path:     f.Path,
-			Platform: "baidu",
-		})
+
+	var items []ResolvedItem
+	for page := 1; page <= 20; page++ {
+		listURL := fmt.Sprintf("https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=%s&page=%d&num=100&root=1&dir=%%2F",
+			url.QueryEscape(parsed.ShareID), page)
+		if sekey != "" {
+			listURL += "&sekey=" + sekey
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36")
+		req.Header.Set("Referer", "https://pan.baidu.com/s/1"+parsed.ShareID)
+		authCookie := replaceCookieKey(cookie, "BDCLND", sekey)
+		if authCookie != "" {
+			req.Header.Set("Cookie", authCookie)
+		}
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		var lr struct {
+			Errno   int             `json:"errno"`
+			ShareID json.RawMessage `json:"share_id"`
+			Uk      json.RawMessage `json:"uk"`
+			List    []struct {
+				FsID           json.Number `json:"fs_id"`
+				ServerFilename string      `json:"server_filename"`
+				Size           json.Number `json:"size"`
+				IsDir          json.Number `json:"isdir"`
+				Path           string      `json:"path"`
+			} `json:"list"`
+		}
+		if err := json.Unmarshal(body, &lr); err != nil {
+			return nil, "", err
+		}
+		if lr.Errno != 0 {
+			hint := BaiduErrnoHint(lr.Errno)
+			if hint != "" {
+				return nil, "", fmt.Errorf("百度分享列表失败（errno=%d，%s）", lr.Errno, hint)
+			}
+			return nil, "", fmt.Errorf("百度分享列表失败（errno=%d）", lr.Errno)
+		}
+		shareIDStr := jsonRawStr(lr.ShareID)
+		if shareIDStr == "" {
+			shareIDStr = parsed.ShareID
+		}
+		ukStr := jsonRawStr(lr.Uk)
+		for _, f := range lr.List {
+			sz, _ := f.Size.Int64()
+			fsID := f.FsID.String()
+			items = append(items, ResolvedItem{
+				ID:         fsID,
+				Name:       f.ServerFilename,
+				Size:       sz,
+				IsDir:      f.IsDir.String() == "1",
+				Path:       f.Path,
+				Platform:   "baidu",
+				FIDToken:   fsID,
+				ShareID:    shareIDStr,
+				ShareToken: sekey,
+				UserID:     ukStr,
+			})
+		}
+		if len(lr.List) < 100 {
+			break
+		}
 	}
 	return items, fmt.Sprintf("百度网盘分享解析成功，共 %d 项（已默认套用百度安全并发上限 4）", len(items)), nil
 }
@@ -582,13 +624,63 @@ func (r *Resolver) SearchDriveFiles(ctx context.Context, platform, cookie, keywo
 	return r.ListDriveDir(ctx, platform, cookie, "", keyword)
 }
 
-func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie string) ([]ResolvedItem, string, error) {
-	reBV := regexp.MustCompile(`BV[0-9A-Za-z]{10}`)
-	bv := reBV.FindString(rawURL)
-	if bv == "" {
-		return nil, "", fmt.Errorf("no bvid")
+func bilibiliQualityLabel(qn int) string {
+	switch qn {
+	case 6, 7:
+		return "240P"
+	case 16:
+		return "360P"
+	case 32:
+		return "480P"
+	case 64:
+		return "720P"
+	case 74:
+		return "720P60"
+	case 80:
+		return "1080P"
+	case 112:
+		return "1080P+"
+	case 116:
+		return "1080P60"
+	case 120:
+		return "4K"
+	case 125:
+		return "HDR"
+	case 126:
+		return "杜比视界"
+	case 127:
+		return "8K"
+	default:
+		if qn > 0 {
+			return fmt.Sprintf("画质 %d", qn)
+		}
+		return "直链 MP4"
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.bilibili.com/x/web-interface/view?bvid="+bv, nil)
+}
+
+func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie string) ([]ResolvedItem, string, error) {
+	targetURL := rawURL
+	low := strings.ToLower(rawURL)
+	if strings.Contains(low, "b23.tv") || strings.Contains(low, "bili2233.cn") {
+		targetURL = r.expandRedirect(ctx, rawURL, map[string]string{"User-Agent": uaChromeDesktop})
+	}
+	reBV := regexp.MustCompile(`BV[0-9A-Za-z]{10}`)
+	reAV := regexp.MustCompile(`(?i)\bav(\d+)`)
+	bv := reBV.FindString(targetURL)
+	av := ""
+	if bv == "" {
+		if am := reAV.FindStringSubmatch(targetURL); len(am) > 1 {
+			av = am[1]
+		}
+	}
+	if bv == "" && av == "" {
+		return nil, "", fmt.Errorf("未识别到 B 站视频 BV/AV 号")
+	}
+	viewURL := "https://api.bilibili.com/x/web-interface/view?bvid=" + bv
+	if bv == "" {
+		viewURL = "https://api.bilibili.com/x/web-interface/view?aid=" + av
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, viewURL, nil)
 	req.Header.Set("User-Agent", uaChromeDesktop)
 	req.Header.Set("Referer", "https://www.bilibili.com")
 	if cookie != "" {
@@ -601,10 +693,18 @@ func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie strin
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	var vr struct {
-		Code int `json:"code"`
-		Data struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			Bvid  string `json:"bvid"`
+			Aid   int64  `json:"aid"`
 			Title string `json:"title"`
+			Desc  string `json:"desc"`
+			Pic   string `json:"pic"`
 			Cid   int64  `json:"cid"`
+			Owner struct {
+				Name string `json:"name"`
+			} `json:"owner"`
 			Pages []struct {
 				Page int    `json:"page"`
 				Cid  int64  `json:"cid"`
@@ -612,9 +712,21 @@ func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie strin
 			} `json:"pages"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &vr); err != nil || vr.Code != 0 || vr.Data.Cid == 0 {
-		return nil, "", fmt.Errorf("bili view err")
+	if err := json.Unmarshal(body, &vr); err != nil {
+		return nil, "", fmt.Errorf("B 站视频信息解析失败: %w", err)
 	}
+	if vr.Code != 0 || vr.Data.Cid == 0 {
+		return nil, "", fmt.Errorf("B 站视频信息获取失败（code=%d %s）", vr.Code, vr.Message)
+	}
+	if vr.Data.Bvid != "" {
+		bv = vr.Data.Bvid
+	} else if bv == "" {
+		bv = "av" + strconv.FormatInt(vr.Data.Aid, 10)
+	}
+	coverURL := ensureHTTPS(vr.Data.Pic)
+	author := strings.TrimSpace(vr.Data.Owner.Name)
+	summary := strings.TrimSpace(vr.Data.Desc)
+
 	type ep struct {
 		cid  int64
 		name string
@@ -636,10 +748,53 @@ func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie strin
 		eps = append(eps, ep{cid: vr.Data.Cid, name: sanitizeName(vr.Data.Title)})
 	}
 	hdrs := videoHeaders("bilibili", "https://www.bilibili.com/video/"+bv, cookie)
-	var items []ResolvedItem
-	for idx, e := range eps {
-		// 优先请求 fnval=16（支持 1080P+ DASH 视频流），回退 fnval=1 单文件 durl
-		playURL := fmt.Sprintf("https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%d&qn=80&fnval=16&fourk=1", bv, e.cid)
+
+	fetchPlay := func(cid int64, fnval int, extra string) (struct {
+		Quality int `json:"quality"`
+		Durl    []struct {
+			URL  string `json:"url"`
+			Size int64  `json:"size"`
+		} `json:"durl"`
+		Dash *struct {
+			Video []struct {
+				BaseURL      string `json:"baseUrl"`
+				BaseURLSnake string `json:"base_url"`
+				ID           int    `json:"id"`
+				Bandwidth    int64  `json:"bandwidth"`
+			} `json:"video"`
+			Audio []struct {
+				BaseURL      string `json:"baseUrl"`
+				BaseURLSnake string `json:"base_url"`
+				ID           int    `json:"id"`
+				Bandwidth    int64  `json:"bandwidth"`
+			} `json:"audio"`
+		} `json:"dash"`
+	}, error) {
+		var out struct {
+			Code int `json:"code"`
+			Data struct {
+				Quality int `json:"quality"`
+				Durl    []struct {
+					URL  string `json:"url"`
+					Size int64  `json:"size"`
+				} `json:"durl"`
+				Dash *struct {
+					Video []struct {
+						BaseURL      string `json:"baseUrl"`
+						BaseURLSnake string `json:"base_url"`
+						ID           int    `json:"id"`
+						Bandwidth    int64  `json:"bandwidth"`
+					} `json:"video"`
+					Audio []struct {
+						BaseURL      string `json:"baseUrl"`
+						BaseURLSnake string `json:"base_url"`
+						ID           int    `json:"id"`
+						Bandwidth    int64  `json:"bandwidth"`
+					} `json:"audio"`
+				} `json:"dash"`
+			} `json:"data"`
+		}
+		playURL := fmt.Sprintf("https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%d&qn=120&fnval=%d&fnver=0&fourk=1%s", bv, cid, fnval, extra)
 		req2, _ := http.NewRequestWithContext(ctx, http.MethodGet, playURL, nil)
 		req2.Header.Set("User-Agent", uaChromeDesktop)
 		req2.Header.Set("Referer", "https://www.bilibili.com/video/"+bv)
@@ -648,59 +803,105 @@ func (r *Resolver) resolveBilibiliMeta(ctx context.Context, rawURL, cookie strin
 		}
 		resp2, err := r.Client.Do(req2)
 		if err != nil {
-			continue
+			return out.Data, err
 		}
-		body2, _ := io.ReadAll(io.LimitReader(resp2.Body, 2<<20))
-		resp2.Body.Close()
-		var pr struct {
-			Data struct {
-				Durl []struct {
-					URL  string `json:"url"`
-					Size int64  `json:"size"`
-				} `json:"durl"`
-				Dash *struct {
-					Video []struct {
-						BaseURL string `json:"baseUrl"`
-						ID      int    `json:"id"`
-					} `json:"video"`
-					Audio []struct {
-						BaseURL string `json:"baseUrl"`
-					} `json:"audio"`
-				} `json:"dash"`
-			} `json:"data"`
+		defer resp2.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp2.Body, 2<<20))
+		if err := json.Unmarshal(b, &out); err != nil {
+			return out.Data, err
 		}
-		if json.Unmarshal(body2, &pr) != nil {
-			continue
+		return out.Data, nil
+	}
+
+	var items []ResolvedItem
+	for idx, e := range eps {
+		// 优先请求高码率 DASH（qn=120, fnval=4048），失败或无流再回退 fnval=1 单文件 durl
+		pdata, err := fetchPlay(e.cid, 4048, "")
+		if err == nil && pdata.Dash != nil && len(pdata.Dash.Video) > 0 {
+			bestV := pdata.Dash.Video[0]
+			bestVURL := ensureHTTPS(bestV.BaseURL)
+			if bestVURL == "" {
+				bestVURL = ensureHTTPS(bestV.BaseURLSnake)
+			}
+			for _, v := range pdata.Dash.Video {
+				u := ensureHTTPS(v.BaseURL)
+				if u == "" {
+					u = ensureHTTPS(v.BaseURLSnake)
+				}
+				if u == "" {
+					continue
+				}
+				if bestVURL == "" || v.ID > bestV.ID || (v.ID == bestV.ID && v.Bandwidth > bestV.Bandwidth) {
+					bestV = v
+					bestVURL = u
+				}
+			}
+			bestAURL := ""
+			bestAID := -1
+			var bestABW int64 = -1
+			for _, a := range pdata.Dash.Audio {
+				u := ensureHTTPS(a.BaseURL)
+				if u == "" {
+					u = ensureHTTPS(a.BaseURLSnake)
+				}
+				if u == "" {
+					continue
+				}
+				if bestAURL == "" || a.ID > bestAID || (a.ID == bestAID && a.Bandwidth > bestABW) {
+					bestAID = a.ID
+					bestABW = a.Bandwidth
+					bestAURL = u
+				}
+			}
+			if bestVURL != "" {
+				items = append(items, ResolvedItem{
+					ID:       fmt.Sprintf("%s_p%d_v", bv, idx+1),
+					Name:     e.name + "_video.m4s",
+					URL:      bestVURL,
+					AudioURL: bestAURL,
+					CoverURL: coverURL,
+					Author:   author,
+					Summary:  summary,
+					Platform: "bilibili",
+					Quality:  bilibiliQualityLabel(bestV.ID),
+					Headers:  hdrs,
+				})
+				if bestAURL != "" {
+					items = append(items, ResolvedItem{
+						ID:       fmt.Sprintf("%s_p%d_a", bv, idx+1),
+						Name:     e.name + "_audio.m4s",
+						URL:      bestAURL,
+						CoverURL: coverURL,
+						Author:   author,
+						Summary:  summary,
+						Platform: "bilibili",
+						Quality:  "DASH 音频",
+						Headers:  hdrs,
+					})
+				}
+				continue
+			}
 		}
-		if len(pr.Data.Durl) > 0 && pr.Data.Durl[0].URL != "" {
+
+		// 回退 fnval=1 单文件 durl
+		if err != nil || len(pdata.Durl) == 0 {
+			if p2, err2 := fetchPlay(e.cid, 1, "&platform=html5&high_quality=1"); err2 == nil {
+				pdata = p2
+			}
+		}
+		if len(pdata.Durl) > 0 && pdata.Durl[0].URL != "" {
 			items = append(items, ResolvedItem{
 				ID:       fmt.Sprintf("%s_p%d", bv, idx+1),
 				Name:     e.name + ".mp4",
-				Size:     pr.Data.Durl[0].Size,
-				URL:      pr.Data.Durl[0].URL,
+				Size:     pdata.Durl[0].Size,
+				URL:      ensureHTTPS(pdata.Durl[0].URL),
+				CoverURL: coverURL,
+				Author:   author,
+				Summary:  summary,
 				Platform: "bilibili",
-				Quality:  "直链 MP4",
+				Quality:  bilibiliQualityLabel(pdata.Quality),
 				Headers:  hdrs,
 			})
-		} else if pr.Data.Dash != nil && len(pr.Data.Dash.Video) > 0 && pr.Data.Dash.Video[0].BaseURL != "" {
-			items = append(items, ResolvedItem{
-				ID:       fmt.Sprintf("%s_p%d_v", bv, idx+1),
-				Name:     e.name + "_video.m4s",
-				URL:      pr.Data.Dash.Video[0].BaseURL,
-				Platform: "bilibili",
-				Quality:  fmt.Sprintf("DASH QN%d", pr.Data.Dash.Video[0].ID),
-				Headers:  hdrs,
-			})
-			if len(pr.Data.Dash.Audio) > 0 && pr.Data.Dash.Audio[0].BaseURL != "" {
-				items = append(items, ResolvedItem{
-					ID:       fmt.Sprintf("%s_p%d_a", bv, idx+1),
-					Name:     e.name + "_audio.m4s",
-					URL:      pr.Data.Dash.Audio[0].BaseURL,
-					Platform: "bilibili",
-					Quality:  "DASH 音频",
-					Headers:  hdrs,
-				})
-			}
 		}
 	}
 	if len(items) == 0 {

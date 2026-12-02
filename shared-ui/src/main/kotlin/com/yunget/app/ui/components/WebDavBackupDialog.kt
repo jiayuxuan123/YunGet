@@ -58,10 +58,8 @@ internal fun WebDavBackupDialog(
                 result = "无法连接 WebDAV，请检查地址、网络和证书"
             } catch (_: org.json.JSONException) {
                 result = "无法读取该备份内容"
-            } catch (failure: IllegalArgumentException) {
-                result = failure.message ?: "备份参数无效"
-            } catch (failure: IllegalStateException) {
-                result = failure.message ?: "备份操作失败"
+            } catch (failure: Exception) {
+                result = failure.message ?: "备份操作失败：${failure.javaClass.simpleName}"
             } finally {
                 active = false
             }
@@ -79,23 +77,35 @@ internal fun WebDavBackupDialog(
             if (snapshot.optJSONObject("downloadSettings") != null) add("下载与引擎设置")
         }.joinToString("、")
         AlertDialog(
-            onDismissRequest = { pendingRestore = null },
+            onDismissRequest = { if (!active) pendingRestore = null },
             title = { Text("恢复 WebDAV 备份") },
-            text = { Text("检测到 $summaryParts。确认后将合并/更新到本机。") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("检测到 $summaryParts。确认后将合并/更新到本机。")
+                    if (result.isNotBlank() && (active || result != "备份已解密，请确认恢复")) {
+                        Text(result)
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingRestore = null
-                    run {
-                        val restoredAccounts = restoreSnapshot(snapshot)
-                        if (bookmarkCount > 0) {
-                            "已恢复 $restoredAccounts 个账号、$bookmarkCount 条收藏及下载设置"
-                        } else {
-                            "已恢复 $restoredAccounts 个网盘账号及备份中的下载设置"
+                TextButton(
+                    enabled = !active,
+                    onClick = {
+                        run {
+                            val restoredAccounts = restoreSnapshot(snapshot)
+                            pendingRestore = null
+                            if (bookmarkCount > 0) {
+                                "已恢复 $restoredAccounts 个账号、$bookmarkCount 条收藏及下载设置"
+                            } else {
+                                "已恢复 $restoredAccounts 个网盘账号及备份中的下载设置"
+                            }
                         }
                     }
-                }) { Text("确认恢复") }
+                ) { Text(if (active) "恢复中…" else "确认恢复") }
             },
-            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("取消") } },
+            dismissButton = {
+                TextButton(enabled = !active, onClick = { pendingRestore = null }) { Text("取消") }
+            },
         )
     } else {
         AlertDialog(

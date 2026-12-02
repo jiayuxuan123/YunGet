@@ -398,6 +398,7 @@ class PluginRuntime(private val context: Context) {
                 // 装载成功才登记支持条目（P7）：失败时不登记，
                 // 否则设置页会出现一个"条目在、插件却没跑"的错位状态。
                 syncSupportEntries(host, p)
+                repo.recordLoadErrorBlocking(p.id, "")
                 null
             }
         }.getOrElse { t ->

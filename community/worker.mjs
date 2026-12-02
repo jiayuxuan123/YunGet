@@ -56,7 +56,7 @@ async function readJson(request) {
     const {done, value} = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > 16384) { await reader.cancel(); fail(413, '提交内容过大'); }
+    if (total > 32768) { await reader.cancel(); fail(413, '提交内容过大'); }
     chunks.push(value);
   }
   try {

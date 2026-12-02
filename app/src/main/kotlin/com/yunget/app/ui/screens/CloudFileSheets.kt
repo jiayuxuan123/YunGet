@@ -158,7 +158,7 @@ internal fun FileActionSheet(
      * 否则十个云盘页要各抄一份扩展名判断，改规则时必漏。
      */
     onPreview: (() -> Unit)? = null,
-    onShare: (withPassword: Boolean, passcode: String, expiredType: Int) -> Unit,
+    onShare: ((withPassword: Boolean, passcode: String, expiredType: Int) -> Unit)? = null,
     onRename: (String) -> Unit,
     /** 确认删除后执行（页面的 deleteFile()）：确认步骤在本弹窗内部完成 */
     onConfirmDelete: () -> Unit,
@@ -180,70 +180,75 @@ internal fun FileActionSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        // 步骤切换统一带过渡（六平台一致）
-        AnimatedContent(
-            targetState = step,
-            transitionSpec = { fadeIn(effectsDefault()) togetherWith fadeOut(effectsFast()) },
-            label = "fileActionStep"
-        ) { current ->
-            when (current) {
-                ActionStep.MENU -> ActionMenu(
-                    file = file,
-                    onDownload = {
-                        onDownload()
-                        onDismiss()
-                    },
-                    onDownloadFolder = if (file.isdir) {
-                        {
-                            onDownloadFolder()
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            // 步骤切换统一带过渡（六平台一致）
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = { fadeIn(effectsDefault()) togetherWith fadeOut(effectsFast()) },
+                label = "fileActionStep"
+            ) { current ->
+                when (current) {
+                    ActionStep.MENU -> ActionMenu(
+                        file = file,
+                        onDownload = {
+                            onDownload()
+                            onDismiss()
+                        },
+                        onDownloadFolder = if (file.isdir) {
+                            {
+                                onDownloadFolder()
+                                onDismiss()
+                            }
+                        } else {
+                            null
+                        },
+                        onShare = if (onShare != null) ({ step = ActionStep.SHARE }) else null,
+                        onMove = { step = ActionStep.MOVE },
+                        onRename = { step = ActionStep.RENAME },
+                        // 在线预览：点开即关弹窗（取链成功后 ViewModel 会清空 actionFile，弹窗随之消失）；
+                        // 取链失败时弹窗留在原地，错误经 cloudMessage 走 Snackbar，用户可以直接重试
+                        onPreview = if (onPreview != null && CloudPreview.canPreview(file)) onPreview else null,
+                        // 删除是弹窗内的第二级步骤：这样过渡与分享/重命名完全一致，也不会像另开底部弹窗那样
+                        // 让本弹窗瞬间消失（页面的确认目标是从 actionFile 推导的，关掉它会把 actionFile 清空）
+                        onDelete = { step = ActionStep.DELETE }
+                    )
+
+                    ActionStep.MOVE -> moveStep({ step = ActionStep.MENU }, onDismiss)
+
+                    ActionStep.SHARE -> ShareStep(
+                        title = "分享文件",
+                        subtitle = file.fname,
+                        operating = operating,
+                        passcodeMode = passcodeMode,
+                        expireOptions = expireOptions,
+                        onBack = { step = ActionStep.MENU },
+                        onCreateShare = { withPwd, pwd, exp ->
+                            onShare?.invoke(withPwd, pwd, exp)
+                        }
+                    )
+
+                    ActionStep.RENAME -> RenameStep(
+                        file = file,
+                        operating = operating,
+                        onBack = { step = ActionStep.MENU },
+                        onDone = onDismiss,
+                        onRename = onRename
+                    )
+
+                    // 删除确认：与批量删除共用同一份确认 UI，取消则退回菜单
+                    ActionStep.DELETE -> ConfirmDeleteContent(
+                        target = "「${file.fname}」",
+                        operating = operating,
+                        onCancel = { step = ActionStep.MENU },
+                        onConfirm = {
+                            onConfirmDelete()
                             onDismiss()
                         }
-                    } else {
-                        null
-                    },
-                    onShare = { step = ActionStep.SHARE },
-                    onMove = { step = ActionStep.MOVE },
-                    onRename = { step = ActionStep.RENAME },
-                    // 在线预览：点开即关弹窗（取链成功后 ViewModel 会清空 actionFile，弹窗随之消失）；
-                    // 取链失败时弹窗留在原地，错误经 cloudMessage 走 Snackbar，用户可以直接重试
-                    onPreview = if (onPreview != null && CloudPreview.canPreview(file)) onPreview else null,
-                    // 删除是弹窗内的第二级步骤：这样过渡与分享/重命名完全一致，也不会像另开底部弹窗那样
-                    // 让本弹窗瞬间消失（页面的确认目标是从 actionFile 推导的，关掉它会把 actionFile 清空）
-                    onDelete = { step = ActionStep.DELETE }
-                )
-
-                ActionStep.MOVE -> moveStep({ step = ActionStep.MENU }, onDismiss)
-
-                ActionStep.SHARE -> ShareStep(
-                    title = "分享文件",
-                    subtitle = file.fname,
-                    operating = operating,
-                    passcodeMode = passcodeMode,
-                    expireOptions = expireOptions,
-                    onBack = { step = ActionStep.MENU },
-                    onCreateShare = onShare
-                )
-
-                ActionStep.RENAME -> RenameStep(
-                    file = file,
-                    operating = operating,
-                    onBack = { step = ActionStep.MENU },
-                    onDone = onDismiss,
-                    onRename = onRename
-                )
-
-                // 删除确认：与批量删除共用同一份确认 UI，取消则退回菜单
-                ActionStep.DELETE -> ConfirmDeleteContent(
-                    target = "「${file.fname}」",
-                    operating = operating,
-                    onCancel = { step = ActionStep.MENU },
-                    onConfirm = {
-                        onConfirmDelete()
-                        onDismiss()
-                    }
-                )
+                    )
+                }
             }
         }
+        SnackbarHost(hostState = rememberGlobalSnackbarHostState())
     }
 }
 
@@ -409,7 +414,7 @@ private fun ActionMenu(
     onDownloadFolder: (() -> Unit)? = null,
     /** 非空时在「下载」之后显示「在线预览」（已由 [FileActionSheet] 按 [CloudPreview.canPreview] 过滤） */
     onPreview: (() -> Unit)? = null,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
@@ -454,13 +459,15 @@ private fun ActionMenu(
                 onClick = onPreview
             )
         }
-        ActionItem(
-            icon = Icons.Outlined.Share,
-            title = "分享",
-            desc = "生成分享链接（可设提取码/有效期）",
-            tint = MaterialTheme.colorScheme.primary,
-            onClick = onShare
-        )
+        if (onShare != null) {
+            ActionItem(
+                icon = Icons.Outlined.Share,
+                title = "分享",
+                desc = "生成分享链接（可设提取码/有效期）",
+                tint = MaterialTheme.colorScheme.primary,
+                onClick = onShare
+            )
+        }
         ActionItem(
             icon = Icons.Outlined.DriveFileMove,
             title = "移动到",
@@ -602,7 +609,7 @@ internal fun QuarkMoveStep(
                         // 目录列表同样拼成一组
                         verticalArrangement = Arrangement.spacedBy(ListGroupGap)
                     ) {
-                        itemsIndexed(dirs, key = { _, d -> d.fid }) { index, dir ->
+                        itemsIndexed(dirs, key = { idx, d -> "${idx}_${d.fid}" }) { index, dir ->
                             ShareFileRow(
                                 file = dir,
                                 onClick = { viewModel.openMoveFolder(dir) },
@@ -620,10 +627,10 @@ internal fun QuarkMoveStep(
         Button(
             onClick = {
                 val to = (moveState as? QuarkCloudUiState.Loaded)?.dirFid ?: "0"
-                viewModel.moveFile(to)
+                if (viewModel.multiSelectMode) viewModel.moveSelected(to) else viewModel.moveFile(to)
                 onDone()
             },
-            enabled = !operating,
+            enabled = moveState is QuarkCloudUiState.Loaded && !operating,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
@@ -785,7 +792,7 @@ private fun ShareStep(
                     PasscodeMode.SERVER_GENERATED -> false
                     else -> true
                 }
-                onCreateShare(withPwd, passcode, expiredType)
+                onCreateShare(withPwd, if (withPwd) passcode else "", expiredType)
                 // 不在此关闭：保留弹窗，等 shareResult 弹出分享结果
             },
             enabled = !operating && when (passcodeMode) {
@@ -894,7 +901,7 @@ private fun ConfirmDeleteContent(
         Text("删除文件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "确定要删除$target 吗？",
+            text = "确定要删除${target}吗？",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -966,23 +973,38 @@ internal fun ConfirmDeleteSheet(
 @Composable
 internal fun ShareResultDialog(
     info: com.yunget.app.data.network.model.ShareInfo,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    platformName: String? = null,
 ) {
     val context = LocalContext.current
     // Dialog 内提示宿主（AlertDialog 为独立窗口）
     val snackbarHostState = rememberGlobalSnackbarHostState()
-    // 拼接分享文案（按平台区分：139 / 123 / UC / 迅雷 / 百度 / 115 / 夸克）
-    val platformName = when {
-        info.shareUrl.contains("139.com") -> "139网盘"
-        info.shareUrl.contains("123pan") || info.shareUrl.contains("123865") -> "123云盘"
-        info.shareUrl.contains("uc.cn") -> "UC网盘"
-        info.shareUrl.contains("xunlei.com") -> "迅雷网盘"
-        info.shareUrl.contains("baidu.com") -> "百度网盘"
-        info.shareUrl.contains("115") -> "115网盘"
-        else -> "夸克网盘"
+    // 拼接分享文案（优先使用传入平台名，否则按链接域名识别）
+    val resolvedPlatformName = platformName?.takeIf { it.isNotBlank() } ?: run {
+        val url = info.shareUrl.lowercase()
+        when {
+            "139.com" in url -> "139网盘"
+            "123pan" in url || "123865" in url -> "123云盘"
+            "uc.cn" in url -> "UC网盘"
+            "xunlei.com" in url -> "迅雷网盘"
+            "baidu.com" in url -> "百度网盘"
+            "115" in url -> "115网盘"
+            "ilanzou" in url -> "蓝奏云优享版"
+            "lanzou" in url || "woozooo" in url -> "蓝奏云"
+            "guangyapan" in url -> "光鸭云盘"
+            "feijipan" in url || "feijix" in url -> "小飞机网盘"
+            "alipan" in url || "aliyundrive" in url -> "阿里云盘"
+            "189.cn" in url -> "天翼云盘"
+            "mypikpak" in url -> "PikPak"
+            "weiyun" in url -> "腾讯微云"
+            "wo.cn" in url -> "联通云盘"
+            "ctfile" in url -> "城通网盘"
+            "quark" in url -> "夸克网盘"
+            else -> "网盘"
+        }
     }
     val shareText = buildString {
-        append("我用${platformName}分享了「${info.title}」\n")
+        append("我用${resolvedPlatformName}分享了「${info.title}」\n")
         append("链接：${info.shareUrl}")
         if (info.passcode.isNotBlank()) {
             append("\n提取码：${info.passcode}")
@@ -1135,7 +1157,7 @@ internal fun BatchActionSheet(
     count: Int,
     operating: Boolean,
     onDownload: () -> Unit,
-    onShare: (withPassword: Boolean, passcode: String, expiredType: Int) -> Unit,
+    onShare: ((withPassword: Boolean, passcode: String, expiredType: Int) -> Unit)? = null,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     /** 提取码规则（各平台不同，见 [PasscodeMode]） */
@@ -1156,40 +1178,45 @@ internal fun BatchActionSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        // 步骤切换带过渡：与单文件弹窗一致
-        AnimatedContent(
-            targetState = step,
-            transitionSpec = { fadeIn(effectsDefault()) togetherWith fadeOut(effectsFast()) },
-            label = "batchActionStep"
-        ) { current ->
-            when (current) {
-                BatchStep.MENU -> BatchMenu(
-                    count = count,
-                    onDownload = {
-                        onDownload()
-                        onDismiss()
-                    },
-                    onShare = { step = BatchStep.SHARE },
-                    onMove = { step = BatchStep.MOVE },
-                    onDelete = {
-                        onDelete()
-                        onDismiss()
-                    }
-                )
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            // 步骤切换带过渡：与单文件弹窗一致
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = { fadeIn(effectsDefault()) togetherWith fadeOut(effectsFast()) },
+                label = "batchActionStep"
+            ) { current ->
+                when (current) {
+                    BatchStep.MENU -> BatchMenu(
+                        count = count,
+                        onDownload = {
+                            onDownload()
+                            onDismiss()
+                        },
+                        onShare = if (onShare != null) ({ step = BatchStep.SHARE }) else null,
+                        onMove = { step = BatchStep.MOVE },
+                        onDelete = {
+                            onDelete()
+                            onDismiss()
+                        }
+                    )
 
-                BatchStep.SHARE -> ShareStep(
-                    title = "分享文件",
-                    subtitle = "已选 $count 项",
-                    operating = operating,
-                    passcodeMode = passcodeMode,
-                    expireOptions = expireOptions,
-                    onBack = { step = BatchStep.MENU },
-                    onCreateShare = onShare
-                )
+                    BatchStep.SHARE -> ShareStep(
+                        title = "分享文件",
+                        subtitle = "已选 $count 项",
+                        operating = operating,
+                        passcodeMode = passcodeMode,
+                        expireOptions = expireOptions,
+                        onBack = { step = BatchStep.MENU },
+                        onCreateShare = { withPwd, pwd, exp ->
+                            onShare?.invoke(withPwd, pwd, exp)
+                        }
+                    )
 
-                BatchStep.MOVE -> moveStep({ step = BatchStep.MENU }, onDismiss)
+                    BatchStep.MOVE -> moveStep({ step = BatchStep.MENU }, onDismiss)
+                }
             }
         }
+        SnackbarHost(hostState = rememberGlobalSnackbarHostState())
     }
 }
 
@@ -1198,7 +1225,7 @@ internal fun BatchActionSheet(
 private fun BatchMenu(
     count: Int,
     onDownload: () -> Unit,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onMove: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1248,13 +1275,15 @@ private fun BatchMenu(
             tint = MaterialTheme.colorScheme.primary,
             onClick = onDownload
         )
-        ActionItem(
-            icon = Icons.Outlined.Share,
-            title = "分享",
-            desc = "将选中项创建为一个分享链接",
-            tint = MaterialTheme.colorScheme.primary,
-            onClick = onShare
-        )
+        if (onShare != null) {
+            ActionItem(
+                icon = Icons.Outlined.Share,
+                title = "分享",
+                desc = "将选中项创建为一个分享链接",
+                tint = MaterialTheme.colorScheme.primary,
+                onClick = onShare
+            )
+        }
         ActionItem(
             icon = Icons.Outlined.DriveFileMove,
             title = "移动到",

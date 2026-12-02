@@ -98,14 +98,14 @@ func extractJWTClaim(tok, claim string) string {
 // 纯 Go secp256k1 + RFC6979 low-s ECDSA（阿里云盘设备签名）
 // =========================================================================
 var (
-	secpP, _     = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F", 16)
-	secpN, _     = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
-	secpHalfN    = new(big.Int).Rsh(secpN, 1)
-	secpGX, _    = new(big.Int).SetString("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798", 16)
-	secpGY, _    = new(big.Int).SetString("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", 16)
-	secpTwo      = big.NewInt(2)
-	secpThree    = big.NewInt(3)
-	aliyunAppID  = "5dde4e1bdf9e4966b387ba58f4b3fdc3"
+	secpP, _    = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F", 16)
+	secpN, _    = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
+	secpHalfN   = new(big.Int).Rsh(secpN, 1)
+	secpGX, _   = new(big.Int).SetString("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798", 16)
+	secpGY, _   = new(big.Int).SetString("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", 16)
+	secpTwo     = big.NewInt(2)
+	secpThree   = big.NewInt(3)
+	aliyunAppID = "5dde4e1bdf9e4966b387ba58f4b3fdc3"
 )
 
 type secpPoint struct{ x, y *big.Int }
@@ -964,11 +964,13 @@ func weiyunTokenInfo(cookie string) map[string]any {
 func (r *Resolver) weiyunCall(ctx context.Context, protocol, name string, cmd int, body map[string]any, cookie string) (map[string]any, error) {
 	info := weiyunTokenInfo(cookie)
 	gtk := weiyunGtk(cookie)
+	wxOpenID, _ := info["openid"].(string)
+	qqOpenID, _ := info["qq_openid"].(string)
 	reqHeaderBytes, _ := json.Marshal(map[string]any{
 		"seq":           time.Now().Unix(),
 		"cmd":           cmd,
-		"wx_openid":     info["openid"],
-		"qq_openid":     info["qq_openid"],
+		"wx_openid":     wxOpenID,
+		"qq_openid":     qqOpenID,
 		"user_flag":     info["token_type"],
 		"type":          1,
 		"appid":         30013,
@@ -997,7 +999,11 @@ func (r *Resolver) weiyunCall(ctx context.Context, protocol, name string, cmd in
 	req.Header.Set("User-Agent", uaChromeDesktop)
 	req.Header.Set("Origin", "https://www.weiyun.com")
 	req.Header.Set("Referer", "https://www.weiyun.com/disk")
-	resp, err := r.Client.Do(req)
+	cl := r.Client
+	if cl == nil {
+		cl = http.DefaultClient
+	}
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
 	}

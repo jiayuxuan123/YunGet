@@ -1,28 +1,63 @@
 package relay
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
+const (
+	defaultRelayPort = 17890
+	maxRelayBodySize = 1 << 20
+	maxRelayURLLen   = 16384
+)
+
+var (
+	allowedSchemes = []string{
+		"http://",
+		"https://",
+		"magnet:",
+		"ed2k://",
+		"ftp://",
+		"ftps://",
+		"sftp://",
+	}
+	dangerousSchemeRe = regexp.MustCompile(`(?i)\b(?:file|javascript|cmd|vbscript|data|ms-msdt|shell):`)
+	shareURLRe        = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
+	shareDomainRe     = regexp.MustCompile(`(?i)(?:pan\.baidu\.com|pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|123pan\.com|123684\.com|123865\.com|115\.com|115cdn\.com|alipan\.com|aliyundrive\.com|cloud\.189\.cn|caiyun\.139\.com|yun\.139\.com|lanzou[a-z0-9-]*\.com|ilanzou\.com|woozooo\.com|feijipan\.com|feijix\.com|guangyapan\.com|ctfile\.com|mypikpak\.com|pikpak\.com|weiyun\.com|pan\.wo\.cn)`)
+	shareKeywordRe    = regexp.MustCompile(`(?:提取码|访问码|密码|口令|链接|分享|网盘|夸克|百度|迅雷|阿里|天翼|微云|蓝奏|城通)`)
+)
+
+// IncomingLink 表示来自浏览器扩展或移动端推送的下载/解析请求。
 type IncomingLink struct {
-	URL      string `json:"url"`
-	Title    string `json:"title,omitempty"`
-	FileName string `json:"fileName,omitempty"`
-	Source   string `json:"source,omitempty"`
+	URL      string            `json:"url"`
+	Title    string            `json:"title,omitempty"`
+	FileName string            `json:"fileName,omitempty"`
+	Passcode string            `json:"passcode,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Mode     string            `json:"mode,omitempty"`
+	Source   string            `json:"source,omitempty"`
+	Token    string            `json:"token,omitempty"`
 }
 
-// Server 兼容「云取链接助手 v2.1.0」浏览器扩展的本机 HTTP 中继（默认 127.0.0.1:17890），
-// 同时支持开启局域网推送时的 Token 鉴权（0.0.0.0:<port>）。
+// Server 兼容浏览器扩展与移动端的本机/局域网 HTTP 中继服务。
 type Server struct {
 	mu         sync.Mutex
 	srv        *http.Server
+	ln         net.Listener
 	port       int
 	lanEnabled bool
 	lanToken   string
@@ -36,7 +71,7 @@ func NewServer(port int, onLink func(IncomingLink)) *Server {
 
 func NewServerWithLAN(port int, lanEnabled bool, lanToken string, onLink func(IncomingLink)) *Server {
 	if port <= 0 {
-		port = 17890
+		port = defaultRelayPort
 	}
 	return &Server{
 		port:       port,
@@ -55,29 +90,193 @@ func isLoopbackRemote(remoteAddr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *Server) Start() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.running {
-		return nil
+func isAllowedOrigin(origin string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return true
 	}
-	mux := http.NewServeMux()
-	withCORS := func(w http.ResponseWriter) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+	if hasControlChar(origin) {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "chrome-extension", "moz-extension", "edge-extension", "safari-extension":
+		return u.Host != ""
+	case "http":
+		host := strings.ToLower(u.Hostname())
+		return host == "127.0.0.1" || host == "localhost"
+	default:
+		return false
+	}
+}
+
+func applyCORS(w http.ResponseWriter, r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if !isAllowedOrigin(origin) {
+		return false
+	}
+	if origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-YunGet-Token, Authorization")
 	}
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		withCORS(w)
+	return true
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUnsafeControlCharAllowNewline(s string) bool {
+	for _, r := range s {
+		if r == '\n' || r == '\r' || r == '\t' {
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isNetdiskShareText(s string) bool {
+	if dangerousSchemeRe.MatchString(s) {
+		return false
+	}
+	hasDomain := shareDomainRe.MatchString(s)
+	hasURL := shareURLRe.MatchString(s)
+	hasKeyword := shareKeywordRe.MatchString(s)
+	return (hasDomain && (hasURL || hasKeyword)) || (hasURL && hasKeyword)
+}
+
+func validateIncomingURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("missing url")
+	}
+	if len(trimmed) > maxRelayURLLen {
+		return "", errors.New("url too long")
+	}
+	// 纯链接严禁任何控制字符；多行网盘分享文本仅允许 \r/\n/\t 且不得含危险协议
+	if hasControlChar(trimmed) {
+		if hasUnsafeControlCharAllowNewline(trimmed) || !isNetdiskShareText(trimmed) {
+			return "", errors.New("url contains control characters")
+		}
+		return trimmed, nil
+	}
+
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range allowedSchemes {
+		if strings.HasPrefix(lower, prefix) {
+			if prefix == "magnet:" {
+				if len(trimmed) <= len("magnet:") {
+					return "", errors.New("invalid magnet url")
+				}
+				return trimmed, nil
+			}
+			if prefix == "ed2k://" {
+				if len(trimmed) <= len("ed2k://") {
+					return "", errors.New("invalid ed2k url")
+				}
+				return trimmed, nil
+			}
+			// 若是 http(s) 开头但后跟网盘分享口令文本，校验第一段 URL 后放行
+			firstToken := strings.Fields(trimmed)[0]
+			u, err := url.Parse(firstToken)
+			if err != nil || u.Host == "" {
+				return "", errors.New("invalid url host")
+			}
+			if len(firstToken) < len(trimmed) && !isNetdiskShareText(trimmed) {
+				return "", errors.New("invalid url whitespace")
+			}
+			return trimmed, nil
+		}
+	}
+
+	if isNetdiskShareText(trimmed) {
+		return trimmed, nil
+	}
+	return "", errors.New("unsupported url scheme")
+}
+
+func extractHeaderToken(r *http.Request) string {
+	if got := strings.TrimSpace(r.Header.Get("X-YunGet-Token")); got != "" {
+		return got
+	}
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return ""
+}
+
+func constantTimeTokenEqual(got, expected string) bool {
+	if expected == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+}
+
+func sanitizeHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		cleanK := strings.TrimSpace(k)
+		if cleanK == "" || hasControlChar(cleanK) || hasControlChar(v) {
+			continue
+		}
+		out[cleanK] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (s *Server) handler() http.Handler {
+	mux := http.NewServeMux()
+	handleHealth := func(w http.ResponseWriter, r *http.Request) {
+		if !applyCORS(w, r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"app":"yunget","version":"3.0.0"}`))
-	})
-	mux.HandleFunc("/relay", func(w http.ResponseWriter, r *http.Request) {
-		withCORS(w)
+		_ = json.NewEncoder(w).Encode(struct {
+			OK      bool   `json:"ok"`
+			App     string `json:"app"`
+			Version string `json:"version"`
+		}{
+			OK:      true,
+			App:     "YunGet",
+			Version: version.Current,
+		})
+	}
+
+	handlePush := func(w http.ResponseWriter, r *http.Request) {
+		if !applyCORS(w, r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -86,54 +285,110 @@ func (s *Server) Start() error {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		// 非本机回环请求走局域网 Token 校验
-		if !isLoopbackRemote(r.RemoteAddr) {
-			if !s.lanEnabled || s.lanToken == "" {
-				http.Error(w, "lan relay disabled", http.StatusForbidden)
+
+		loopback := isLoopbackRemote(r.RemoteAddr)
+		if !loopback && (!s.lanEnabled || s.lanToken == "") {
+			http.Error(w, "lan relay disabled", http.StatusForbidden)
+			return
+		}
+
+		bodyBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRelayBodySize))
+		if err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		var req IncomingLink
+		if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&req); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+
+		gotToken := extractHeaderToken(r)
+		if gotToken == "" {
+			gotToken = strings.TrimSpace(req.Token)
+		}
+		if !loopback {
+			if !constantTimeTokenEqual(gotToken, s.lanToken) {
+				http.Error(w, "invalid lan token", http.StatusUnauthorized)
 				return
 			}
-			got := strings.TrimSpace(r.Header.Get("X-YunGet-Token"))
-			if got == "" {
-				auth := strings.TrimSpace(r.Header.Get("Authorization"))
-				if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-					got = strings.TrimSpace(auth[7:])
-				}
-			}
-			if got != s.lanToken {
+		} else if gotToken != "" && s.lanToken != "" {
+			// 本机请求若显式附带了 Token，也必须与配置匹配
+			if !constantTimeTokenEqual(gotToken, s.lanToken) {
 				http.Error(w, "invalid lan token", http.StatusUnauthorized)
 				return
 			}
 		}
-		var req IncomingLink
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+
+		validURL, err := validateIncomingURL(req.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.URL = strings.TrimSpace(req.URL)
-		if req.URL == "" {
-			http.Error(w, "missing url", http.StatusBadRequest)
+		req.URL = validURL
+		req.Title = strings.TrimSpace(req.Title)
+		req.FileName = strings.TrimSpace(req.FileName)
+		req.Passcode = strings.TrimSpace(req.Passcode)
+		req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+		if req.Mode != "" && req.Mode != "download" && req.Mode != "resolve" {
+			http.Error(w, "invalid mode", http.StatusBadRequest)
 			return
 		}
+		req.Source = strings.TrimSpace(req.Source)
+		req.Token = strings.TrimSpace(req.Token)
+		req.Headers = sanitizeHeaders(req.Headers)
+
 		if s.onLink != nil {
 			s.onLink(req)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})
+	}
+
+	mux.HandleFunc("/ping", handleHealth)
+	mux.HandleFunc("/health", handleHealth)
+	mux.HandleFunc("/enqueue", handlePush)
+	mux.HandleFunc("/api/push", handlePush)
+	mux.HandleFunc("/relay", handlePush)
+	return mux
+}
+
+func (s *Server) Start() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running {
+		return nil
+	}
 
 	bindHost := "127.0.0.1"
 	if s.lanEnabled {
 		bindHost = "0.0.0.0"
 	}
-	s.srv = &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", bindHost, s.port),
-		Handler:           mux,
+	addr := fmt.Sprintf("%s:%d", bindHost, s.port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	s.ln = ln
+	s.srv = srv
 	s.running = true
-	go func(srv *http.Server) {
-		_ = srv.ListenAndServe()
-	}(s.srv)
+
+	go func(server *http.Server, listener net.Listener) {
+		_ = server.Serve(listener)
+		s.mu.Lock()
+		if s.srv == server {
+			s.running = false
+			s.srv = nil
+			s.ln = nil
+		}
+		s.mu.Unlock()
+	}(srv, ln)
 	return nil
 }
 
@@ -142,6 +397,7 @@ func (s *Server) Stop() {
 	srv := s.srv
 	s.running = false
 	s.srv = nil
+	s.ln = nil
 	s.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

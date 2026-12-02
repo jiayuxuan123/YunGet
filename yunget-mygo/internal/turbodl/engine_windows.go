@@ -199,10 +199,6 @@ func findWindowsDLL() (string, error) {
 			filepath.Join(wd, "native", "windows-x86_64", "turbodl_engine.dll"),
 		)
 	}
-	candidates = append(candidates,
-		`D:\CodexResearch\turbodl-rebuild-20261116\05011-release-inputs\shared\windows-x86_64\turbodl_engine.dll`,
-		`D:\CodexResearch\turbodl-rebuild-20261116\05010-release-inputs\shared\windows-x86_64\turbodl_engine.dll`,
-	)
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p, nil
@@ -216,12 +212,15 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 将 DLL 所在目录加入依赖搜索路径（libcurl-x64.dll / libtorrent-rasterbar.dll / av*.dll 同目录）
+	// 仅在加载原生 DLL 期间将所在目录加入搜索路径（libcurl-x64.dll / libtorrent-rasterbar.dll / av*.dll 同目录），用后立即恢复。
 	dllDir := filepath.Dir(dllPath)
 	k32 := syscall.NewLazyDLL("kernel32.dll")
 	if setDllDir := k32.NewProc("SetDllDirectoryW"); setDllDir.Find() == nil {
 		if p, e := syscall.UTF16PtrFromString(dllDir); e == nil {
 			_, _, _ = setDllDir.Call(uintptr(unsafe.Pointer(p)))
+			defer func() {
+				_, _, _ = setDllDir.Call(0)
+			}()
 		}
 	}
 
@@ -337,7 +336,9 @@ func (e *windowsNativeEngine) BackendName() string {
 func (e *windowsNativeEngine) NativeLoaded() bool { return true }
 
 func (e *windowsNativeEngine) Capabilities() string {
-	if e.caps == nil {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.caps == nil || e.dll == nil {
 		return "{}"
 	}
 	ptr, _, _ := e.caps.Call()
@@ -347,70 +348,8 @@ func (e *windowsNativeEngine) Capabilities() string {
 	return readCStringPtr(ptr, 8192)
 }
 
-func normalizeWindowBytes(w uint64) uint64 {
-	const (
-		minWindow     = 8192
-		defaultWindow = 4 << 20 // 4 MiB
-		maxWindow     = 67108864
-	)
-	if w == 0 {
-		return defaultWindow
-	}
-	if w < minWindow {
-		return minWindow
-	}
-	if w > maxWindow {
-		return maxWindow
-	}
-	return w
-}
-
-func normalizeTimeoutMs(v uint32) uint32 {
-	if v == 0 {
-		return 0
-	}
-	if v < 1000 {
-		return v * 1000
-	}
-	return v
-}
-
-func normalizeConnections(n, def uint32) uint32 {
-	if n == 0 {
-		n = def
-	}
-	if n < 1 {
-		n = 1
-	}
-	if n > 512 {
-		n = 512
-	}
-	return n
-}
-
-func sanitizeHeaderEntry(rawKey, rawVal string) (string, string, bool) {
-	k := strings.TrimSpace(rawKey)
-	if k == "" {
-		return "", "", false
-	}
-	for i := 0; i < len(k); i++ {
-		ch := k[i]
-		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'
-		if !ok {
-			return "", "", false
-		}
-	}
-	switch strings.ToLower(k) {
-	case "range", "if-range", "host", "content-length", "accept-encoding":
-		return "", "", false
-	}
-	v := strings.ReplaceAll(strings.ReplaceAll(rawVal, "\r", ""), "\n", "")
-	v = strings.TrimSpace(v)
-	return k, v, true
-}
-
 func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][]byte, []cHeader, *cNetworkOptions, *cTransferPolicy) {
-	cleanURL := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(opts.URL, "\r", ""), "\n", ""))
+	cleanURL := sanitizeCleanURL(opts.URL)
 	cleanDst := strings.TrimSpace(opts.Destination)
 	if cleanDst != "" {
 		if abs, err := filepath.Abs(cleanDst); err == nil {
@@ -427,20 +366,10 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 	keepAlive := [][]byte{urlB, dstB, keyB}
 
 	var shaPtr *byte
-	if sha := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256)); len(sha) == 64 {
-		validHex := true
-		for i := 0; i < len(sha); i++ {
-			ch := sha[i]
-			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
-				validHex = false
-				break
-			}
-		}
-		if validHex {
-			shaB := cstr(sha)
-			keepAlive = append(keepAlive, shaB)
-			shaPtr = &shaB[0]
-		}
+	if sha := sanitizeExpectedSHA256(opts.ExpectedSHA256); sha != "" {
+		shaB := cstr(sha)
+		keepAlive = append(keepAlive, shaB)
+		shaPtr = &shaB[0]
 	}
 
 	var headers []cHeader
@@ -637,27 +566,24 @@ func (e *windowsNativeEngine) SubmitTorrent(_ context.Context, torrentOrMagnet, 
 	return taskID, nil
 }
 
-func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, headers map[string]string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handle == 0 {
-		return errors.New("engine closed")
+func buildCSourceOptions(newURL string, headers map[string]string) (cSourceOptions, [][]byte, []cHeader, error) {
+	cleanURL := sanitizeCleanURL(newURL)
+	if cleanURL == "" {
+		return cSourceOptions{}, nil, nil, errors.New("replace source: empty url")
 	}
-	if e.taskReplace == nil {
-		return errors.New("td_task_replace_source unavailable in loaded DLL")
-	}
-	urlB := cstr(newURL)
+	urlB := cstr(cleanURL)
 	keepAlive := [][]byte{urlB}
 	var cHdrs []cHeader
 	for k, v := range headers {
 		if len(cHdrs) >= 64 {
 			break
 		}
-		if strings.TrimSpace(k) == "" {
+		ck, cv, ok := sanitizeHeaderEntry(k, v)
+		if !ok {
 			continue
 		}
-		kb := cstr(k)
-		vb := cstr(v)
+		kb := cstr(ck)
+		vb := cstr(cv)
 		keepAlive = append(keepAlive, kb, vb)
 		cHdrs = append(cHdrs, cHeader{Name: &kb[0], Value: &vb[0]})
 	}
@@ -671,6 +597,22 @@ func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, header
 		URL:         &urlB[0],
 		Headers:     hdrPtr,
 		HeaderCount: uint32(len(cHdrs)),
+	}
+	return cSrc, keepAlive, cHdrs, nil
+}
+
+func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, headers map[string]string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return errors.New("engine closed")
+	}
+	if e.taskReplace == nil {
+		return errors.New("td_task_replace_source unavailable in loaded DLL")
+	}
+	cSrc, keepAlive, cHdrs, err := buildCSourceOptions(newURL, headers)
+	if err != nil {
+		return err
 	}
 	rc, _, _ := e.taskReplace.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&cSrc)))
 	runtime.KeepAlive(keepAlive)

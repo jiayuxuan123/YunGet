@@ -12,6 +12,7 @@ import (
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 // renderMobileSettingsTab 1:1 对齐 2.7.48 SettingsScreen.kt（SettingsOverview + 2 列快捷瓷砖 + 精确 9 分组 + 长按「关于云取」开发菜单）。
@@ -97,7 +98,7 @@ func (a *App) renderMobileSettingsTab(c *ui.Context, s M3Scheme, cfg store.Setti
 				M3Divider(c, s, 50, 16)
 				if M3SettingsItem(c, s, "ms-tasks", MatLayers, "最大同时下载任务数", fmt.Sprintf("同时下载 %d 个任务（限制后台并发，避免占满带宽）", cfg.MaxConcurrentTasks), fmt.Sprintf("%d 个任务", cfg.MaxConcurrentTasks), showDesc) {
 					next := cfg.MaxConcurrentTasks + 1
-					if next > 10 {
+					if next > 8 {
 						next = 1
 					}
 					_ = a.store.UpdateSettings(func(st *store.Settings) { st.MaxConcurrentTasks = next })
@@ -282,7 +283,7 @@ func (a *App) renderMobileSettingsTab(c *ui.Context, s M3Scheme, cfg store.Setti
 					}
 				}
 				M3Divider(c, s, 50, 16)
-				updVal := "v3.0.0"
+				updVal := "v" + version.Current
 				if a.checkingUpdate {
 					updVal = "检查中…"
 				}
@@ -323,7 +324,11 @@ func (a *App) renderMobileNetworkPage(c *ui.Context, p Palette, dark bool) {
 							s.DoHURL = strings.TrimSpace(a.dohInput)
 							s.GitHubMirrorPrefix = strings.TrimSpace(a.mirrorInput)
 						})
-						a.setToastLocked("网络设置已保存")
+						if err := a.syncResolverNetworkLocked(a.store.Settings()); err != nil {
+							a.setToastLocked("网络设置已保存，但" + err.Error())
+						} else {
+							a.setToastLocked("网络设置已保存并立即生效")
+						}
 					}
 				})
 				MobileTonalCard(c, p, dark, 20, 16, func() {

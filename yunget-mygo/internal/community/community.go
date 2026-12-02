@@ -164,6 +164,11 @@ func FetchRecentPosts(ctx context.Context) ([]Post, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseRecentPostsJSON(body), nil
+}
+
+// ParseRecentPostsJSON 解析社区 /api/posts 返回的 JSON（兼容后端返回 body 而非 title 的结构）。
+func ParseRecentPostsJSON(body []byte) []Post {
 	var rawList []map[string]any
 	trimmed := strings.TrimSpace(string(body))
 	if strings.HasPrefix(trimmed, "[") {
@@ -183,6 +188,9 @@ func FetchRecentPosts(ctx context.Context) ([]Post, error) {
 		id := strField(m, "id")
 		title := strField(m, "title")
 		if title == "" {
+			title = extractPostSummaryTitle(strField(m, "body", "content"))
+		}
+		if title == "" {
 			continue
 		}
 		author := strField(m, "author_name", "authorName", "author", "nickname")
@@ -191,7 +199,7 @@ func FetchRecentPosts(ctx context.Context) ([]Post, error) {
 		replies := intField(m, "reply_count", "replyCount", "comments_count", "commentCount")
 		postURL := BaseURL
 		if id != "" {
-			postURL = BaseURL + "/post/" + id
+			postURL = BaseURL + "/#post/" + id
 		}
 		posts = append(posts, Post{
 			ID:         id,
@@ -203,7 +211,22 @@ func FetchRecentPosts(ctx context.Context) ([]Post, error) {
 			URL:        postURL,
 		})
 	}
-	return posts, nil
+	return posts
+}
+
+func extractPostSummaryTitle(body string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" {
+			continue
+		}
+		rs := []rune(s)
+		if len(rs) > 60 {
+			return string(rs[:60]) + "…"
+		}
+		return s
+	}
+	return ""
 }
 
 func strField(m map[string]any, keys ...string) string {

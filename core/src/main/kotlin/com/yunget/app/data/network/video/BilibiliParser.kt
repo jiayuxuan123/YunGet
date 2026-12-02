@@ -18,6 +18,11 @@
 
 package com.yunget.app.data.network.video
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 
 /**
@@ -44,6 +49,10 @@ object BilibiliParser : VideoParser {
     private const val VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
     private const val PLAY_URL = "https://api.bilibili.com/x/player/playurl"
     private const val NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
+    private const val MAX_MULTI_PAGES = 50
+    private val PAGE_PARAM_REGEX = Regex("""[?&]p=(\d+)""", RegexOption.IGNORE_CASE)
+
+    private data class BiliPage(val pageNum: Int, val cid: Long, val partTitle: String)
 
     /** 页面/接口请求头：Referer 必须是 bilibili.com，否则会被风控挡 */
     private fun apiHeaders(cookie: String): Map<String, String> = buildMap {
@@ -97,37 +106,157 @@ object BilibiliParser : VideoParser {
             ?: throw VideoParseException(VideoParseErrorKind.UNKNOWN, "B站视频信息缺少 data 字段")
 
         val bvid = data.optString("bvid")
-        val cid = data.optJSONArray("pages")?.optJSONObject(0)?.optLong("cid") ?: data.optLong("cid")
-        if (bvid.isBlank() || cid <= 0L) {
+        if (bvid.isBlank()) {
             throw VideoParseException(VideoParseErrorKind.UNKNOWN, "B站视频信息缺少 bvid/cid")
         }
 
+        val pagesJson = data.optJSONArray("pages")
+        val allPages = if (pagesJson != null && pagesJson.length() > 0) {
+            (0 until pagesJson.length()).mapNotNull { idx ->
+                val obj = pagesJson.optJSONObject(idx) ?: return@mapNotNull null
+                val cid = obj.optLong("cid")
+                if (cid <= 0L) return@mapNotNull null
+                BiliPage(
+                    pageNum = obj.optInt("page", idx + 1),
+                    cid = cid,
+                    partTitle = obj.optString("part").trim(),
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val requestedPage = PAGE_PARAM_REGEX.find(link.url)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
         val title = data.optString("title")
         val fileBase = fileNameBase(title, "bilibili_$bvid")
+
+        if (allPages.isEmpty()) {
+            val cid = data.optLong("cid")
+            if (cid <= 0L) {
+                throw VideoParseException(VideoParseErrorKind.UNKNOWN, "B站视频信息缺少 bvid/cid")
+            }
+            val media = parsePageMedia(bvid, BiliPage(1, cid, ""), fileBase, cookie, multiPage = false)
+            return buildResult(
+                data = data,
+                bvid = bvid,
+                medias = listOf(media),
+                pageUrl = "https://www.bilibili.com/video/$bvid",
+            )
+        }
+
+        if (requestedPage != null || allPages.size == 1) {
+            val selected = if (requestedPage != null) {
+                allPages.firstOrNull { it.pageNum == requestedPage }
+                    ?: allPages.getOrNull(requestedPage - 1)
+                    ?: allPages.first()
+            } else {
+                allPages.first()
+            }
+            val media = parsePageMedia(
+                bvid = bvid,
+                page = selected,
+                fileBase = fileBase,
+                cookie = cookie,
+                multiPage = allPages.size > 1,
+            )
+            val pageUrl = if (requestedPage != null && allPages.size > 1) {
+                "https://www.bilibili.com/video/$bvid?p=${selected.pageNum}"
+            } else {
+                "https://www.bilibili.com/video/$bvid"
+            }
+            return buildResult(
+                data = data,
+                bvid = bvid,
+                medias = listOf(media),
+                pageUrl = pageUrl,
+            )
+        }
+
+        // 未指定 ?p= 且存在多个分 P：展开最多 50 P 作为多个可下载条目返回
+        val targetPages = allPages.take(MAX_MULTI_PAGES)
+        val semaphore = Semaphore(4)
+        val results = coroutineScope {
+            targetPages.map { page ->
+                async {
+                    semaphore.withPermit {
+                        runCatching {
+                            parsePageMedia(
+                                bvid = bvid,
+                                page = page,
+                                fileBase = fileBase,
+                                cookie = cookie,
+                                multiPage = true,
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val medias = results.mapNotNull { it.getOrNull() }
+        if (medias.isEmpty()) {
+            val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+            if (firstError is VideoParseException) throw firstError
+            throw VideoParseException(
+                VideoParseErrorKind.UNSUPPORTED,
+                firstError?.message ?: "B站多 P 视频解析失败"
+            )
+        }
+        val notice = buildString {
+            if (allPages.size > MAX_MULTI_PAGES) {
+                append("该视频共 ${allPages.size} 个分 P，已解析前 $MAX_MULTI_PAGES 个分 P")
+            }
+            if (medias.size < targetPages.size) {
+                if (isNotEmpty()) append("；")
+                append("其中 ${targetPages.size - medias.size} 个分 P 暂不可用已跳过")
+            }
+        }
+        return buildResult(
+            data = data,
+            bvid = bvid,
+            medias = medias,
+            pageUrl = "https://www.bilibili.com/video/$bvid",
+            notice = notice,
+        )
+    }
+
+    private suspend fun parsePageMedia(
+        bvid: String,
+        page: BiliPage,
+        fileBase: String,
+        cookie: String,
+        multiPage: Boolean,
+    ): VideoMedia {
+        val partFileName = if (multiPage) {
+            partFileName(fileBase, page.pageNum, page.partTitle)
+        } else {
+            "$fileBase.mp4"
+        }
+        val partPrefix = if (multiPage) {
+            if (page.partTitle.isNotBlank()) "P${page.pageNum} ${page.partTitle} · " else "P${page.pageNum} · "
+        } else {
+            ""
+        }
 
         // ① 已登录才试 DASH 高清：音视频分离的两路流，下载时由 DashMuxer 合轨。
         //    ★ 未登录不试：匿名拿到的 DASH 往往也是最低清，不值得为它引入更长、更易失败的合轨链路。
         if (cookie.isNotBlank()) {
-            dashQuality(bvid, cid, cookie)?.let { dash ->
-                return buildResult(
-                    data = data,
-                    bvid = bvid,
-                    media = VideoMedia(
-                        url = dash.videoUrl,
-                        kind = VideoMediaKind.VIDEO,
-                        fileName = "$fileBase.mp4",
-                        headers = mediaHeaders(cookie),
-                        quality = "${qualityLabel(dash.quality)}（分轨，下载后合轨）",
-                        audioUrl = dash.audioUrl,
-                        audioHeaders = mediaHeaders(cookie)
-                    )
+            dashQuality(bvid, page.cid, cookie)?.let { dash ->
+                return VideoMedia(
+                    url = dash.videoUrl,
+                    kind = VideoMediaKind.VIDEO,
+                    fileName = partFileName,
+                    headers = mediaHeaders(cookie),
+                    quality = "$partPrefix${qualityLabel(dash.quality)}（分轨，下载后合轨）",
+                    audioUrl = dash.audioUrl,
+                    audioHeaders = mediaHeaders(cookie)
                 )
             }
         }
 
         // ② 退回单文件 durl（未登录 / DASH 不可用）：能直接下载播放，代价是清晰度偏低
         val play = VideoHttp.getJson(
-            "$PLAY_URL?bvid=$bvid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1&platform=html5&high_quality=1",
+            "$PLAY_URL?bvid=$bvid&cid=${page.cid}&qn=80&fnval=1&fnver=0&fourk=1&platform=html5&high_quality=1",
             apiHeaders(cookie),
             "B站取直链"
         )
@@ -147,22 +276,24 @@ object BilibiliParser : VideoParser {
             throw VideoParseException(VideoParseErrorKind.BLOCKED, "B站直链为空（可能需要登录或已被风控）")
         }
 
-        return buildResult(
-            data = data,
-            bvid = bvid,
-            media = VideoMedia(
-                url = httpsUrl(url),
-                kind = VideoMediaKind.VIDEO,
-                fileName = "$fileBase.mp4",
-                size = first.optLong("size", -1L),
-                headers = mediaHeaders(cookie),
-                quality = qualityLabel(playData.optInt("quality"))
-            )
+        return VideoMedia(
+            url = httpsUrl(url),
+            kind = VideoMediaKind.VIDEO,
+            fileName = partFileName,
+            size = first.optLong("size", -1L),
+            headers = mediaHeaders(cookie),
+            quality = "$partPrefix${qualityLabel(playData.optInt("quality"))}".trimEnd(' ', '·')
         )
     }
 
-    /** 组装解析结果（DASH 与单文件两条路径共用，避免字段各写一遍） */
-    private fun buildResult(data: JSONObject, bvid: String, media: VideoMedia): VideoParseResult =
+    /** 组装解析结果（单 P 与多 P 两条路径共用，避免字段各写一遍） */
+    private fun buildResult(
+        data: JSONObject,
+        bvid: String,
+        medias: List<VideoMedia>,
+        pageUrl: String = "https://www.bilibili.com/video/$bvid",
+        notice: String = "",
+    ): VideoParseResult =
         VideoParseResult(
             platform = platform,
             title = data.optString("title"),
@@ -171,9 +302,17 @@ object BilibiliParser : VideoParser {
             cover = httpsUrl(data.optString("pic")),
             text = data.optString("desc"),
             timestampSeconds = data.optLong("pubdate"),
-            url = "https://www.bilibili.com/video/$bvid",
-            medias = listOf(media)
+            url = pageUrl,
+            medias = medias,
+            notice = notice,
         )
+
+    private fun partFileName(fileBase: String, pageNum: Int, partTitle: String): String {
+        val partClean = VideoHttp.sanitizeFileName(partTitle).take(40)
+        val prefix = "${fileBase.take(50)}_P$pageNum"
+        val raw = if (partClean.isNotBlank()) "${prefix}_$partClean" else prefix
+        return VideoHttp.sanitizeFileName(raw).take(110) + ".mp4"
+    }
 
     /** DASH 分轨直链（视频轨 + 音轨 + 清晰度编号） */
     private data class DashStream(val videoUrl: String, val audioUrl: String, val quality: Int)

@@ -206,6 +206,8 @@ class PluginRepository(context: Context) {
                     id = id,
                     name = displayName,
                     version = PluginIds.stringField(meta, "version") ?: "",
+                    sourceUri = sourceUri.orEmpty(),
+                    sourceKind = sourceKind,
                     // 重复导入保持原级别：升级前的行可能留着 `native`，一次文本重导不该
                     // 悄悄把它洗成别的值（这一列现在唯一的合法取值是 `js`，但旧数据仍在）。
                     level = previous?.level ?: "",

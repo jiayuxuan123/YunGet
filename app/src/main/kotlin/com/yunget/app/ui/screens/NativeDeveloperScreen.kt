@@ -19,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,17 +43,21 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -84,6 +90,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,6 +109,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.yunget.app.data.community.AdminAnalyticsReport
 import com.yunget.app.data.community.AdminAnnouncementItem
 import com.yunget.app.data.community.AdminAuthRequiredException
@@ -114,8 +125,12 @@ import com.yunget.app.data.community.CommunityPost
 import com.yunget.app.data.community.NativeCommunityClient
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.rememberGlobalSnackbarHostState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -182,6 +197,9 @@ fun NativeDeveloperScreen(
     var activePost by remember { mutableStateOf<CommunityPost?>(null) }
     var activeComments by remember { mutableStateOf<List<CommunityComment>>(emptyList()) }
     var commentsLoading by remember { mutableStateOf(false) }
+    var votingPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteConfirmPost by remember { mutableStateOf<CommunityPost?>(null) }
+    var deletingPost by remember { mutableStateOf(false) }
 
     // 工单管理
     var feedbackList by remember { mutableStateOf<List<CommunityFeedbackItem>>(emptyList()) }
@@ -309,7 +327,13 @@ fun NativeDeveloperScreen(
     LaunchedEffect(activePost?.id) {
         val post = activePost ?: return@LaunchedEffect
         commentsLoading = true
-        runCatching { api.adminFetchComments(post.id) }
+        val postDeferred = async { runCatching { api.adminFetchPostById(post.id) } }
+        val commentsDeferred = async { runCatching { api.adminFetchComments(post.id) } }
+        postDeferred.await().onSuccess { refreshed ->
+            if (activePost?.id == refreshed.id) activePost = refreshed
+            posts = posts.map { if (it.id == refreshed.id) refreshed else it }
+        }
+        commentsDeferred.await()
             .onSuccess { activeComments = it }
             .onFailure(::handleAdminError)
         commentsLoading = false
@@ -419,22 +443,43 @@ fun NativeDeveloperScreen(
         return
     }
 
-    // 4. 子页面：开发者帖子详情（官方回帖 + 传图 + 置顶/锁定/隐藏/改状态）
+    // 4. 子页面：开发者帖子详情（官方回帖 + 传图 + 置顶/锁定/隐藏/改状态/删帖/投票）
     activePost?.let { post ->
         DeveloperPostDetailPage(
             api = api,
             post = post,
             comments = activeComments,
             loadingComments = commentsLoading,
+            voting = post.id in votingPostIds,
             snackbarHostState = snackbarHostState,
             onBack = { activePost = null },
             onRefreshComments = {
                 scope.launch {
                     commentsLoading = true
-                    runCatching { api.adminFetchComments(post.id) }
+                    val postDeferred = async { runCatching { api.adminFetchPostById(post.id) } }
+                    val commentsDeferred = async { runCatching { api.adminFetchComments(post.id) } }
+                    postDeferred.await().onSuccess { refreshed ->
+                        if (activePost?.id == refreshed.id) activePost = refreshed
+                        posts = posts.map { if (it.id == refreshed.id) refreshed else it }
+                    }
+                    commentsDeferred.await()
                         .onSuccess { activeComments = it }
                         .onFailure(::handleAdminError)
                     commentsLoading = false
+                }
+            },
+            onVote = { optionId ->
+                if (post.id in votingPostIds) return@DeveloperPostDetailPage
+                votingPostIds = votingPostIds + post.id
+                scope.launch {
+                    runCatching { api.adminVotePoll(post.id, optionId) }
+                        .onSuccess { updated ->
+                            if (activePost?.id == updated.id) activePost = updated
+                            posts = posts.map { if (it.id == updated.id) updated else it }
+                            SnackbarController.show("投票已记录")
+                        }
+                        .onFailure(::handleAdminError)
+                    votingPostIds = votingPostIds - post.id
                 }
             },
             onModerate = { pinned, hidden, locked, status ->
@@ -453,14 +498,39 @@ fun NativeDeveloperScreen(
                         }.onFailure(::handleAdminError)
                 }
             },
+            onDeleteRequest = { deleteConfirmPost = post },
             onSendReply = { text, imageIds ->
                 scope.launch {
                     runCatching { api.adminCreateComment(post.id, text, null, imageIds) }
                         .onSuccess {
                             activeComments = runCatching { api.adminFetchComments(post.id) }.getOrDefault(activeComments)
+                            val updated = post.copy(commentCount = post.commentCount + 1)
+                            if (activePost?.id == post.id) activePost = updated
+                            posts = posts.map { if (it.id == post.id) updated else it }
                             loadPosts()
                             SnackbarController.show("开发者回复已发送")
                         }.onFailure(::handleAdminError)
+                }
+            },
+        )
+        DeveloperDeletePostDialog(
+            post = deleteConfirmPost,
+            deleting = deletingPost,
+            onDismiss = { if (!deletingPost) deleteConfirmPost = null },
+            onConfirm = {
+                val target = deleteConfirmPost ?: return@DeveloperDeletePostDialog
+                if (deletingPost) return@DeveloperDeletePostDialog
+                deletingPost = true
+                scope.launch {
+                    runCatching { api.adminDeletePost(target.id) }
+                        .onSuccess {
+                            posts = posts.filterNot { it.id == target.id }
+                            if (activePost?.id == target.id) activePost = null
+                            deleteConfirmPost = null
+                            SnackbarController.show("帖子已删除")
+                        }
+                        .onFailure(::handleAdminError)
+                    deletingPost = false
                 }
             },
         )
@@ -521,6 +591,27 @@ fun NativeDeveloperScreen(
                             onUnreadChanged()
                             SnackbarController.show("开发者通知已全部标为已读")
                         }.onFailure(::handleAdminError)
+                }
+            },
+            onOpenPost = { postId ->
+                scope.launch {
+                    runCatching { api.adminFetchPostById(postId) }
+                        .onSuccess { p ->
+                            showInboxPage = false
+                            activePost = p
+                        }
+                        .onFailure(::handleAdminError)
+                }
+            },
+            onOpenFeedback = { fbId ->
+                scope.launch {
+                    runCatching { api.adminFetchFeedbackDetail(fbId) }
+                        .onSuccess { (detail, replies) ->
+                            showInboxPage = false
+                            activeFeedback = detail
+                            activeFeedbackReplies = replies
+                        }
+                        .onFailure(::handleAdminError)
                 }
             },
         )
@@ -655,6 +746,7 @@ fun NativeDeveloperScreen(
                                 .onFailure(::handleAdminError)
                         }
                     },
+                    onRequestDelete = { p -> deleteConfirmPost = p },
                 )
 
                 DevTab.Feedback -> DeveloperFeedbackTab(
@@ -698,6 +790,28 @@ fun NativeDeveloperScreen(
             }
         }
     }
+
+    DeveloperDeletePostDialog(
+        post = deleteConfirmPost,
+        deleting = deletingPost,
+        onDismiss = { if (!deletingPost) deleteConfirmPost = null },
+        onConfirm = {
+            val target = deleteConfirmPost ?: return@DeveloperDeletePostDialog
+            if (deletingPost) return@DeveloperDeletePostDialog
+            deletingPost = true
+            scope.launch {
+                runCatching { api.adminDeletePost(target.id) }
+                    .onSuccess {
+                        posts = posts.filterNot { it.id == target.id }
+                        if (activePost?.id == target.id) activePost = null
+                        deleteConfirmPost = null
+                        SnackbarController.show("帖子已删除")
+                    }
+                    .onFailure(::handleAdminError)
+                deletingPost = false
+            }
+        },
+    )
 }
 
 // =========================================================================
@@ -1002,6 +1116,7 @@ private fun MetricCard(title: String, value: String, subtitle: String, modifier:
 // =========================================================================
 // Tab 2: 开发者动态列表
 // =========================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DeveloperPostsTab(
     posts: List<CommunityPost>,
@@ -1011,6 +1126,7 @@ private fun DeveloperPostsTab(
     onOpenPost: (CommunityPost) -> Unit,
     onQuickTogglePin: (CommunityPost) -> Unit,
     onQuickToggleHidden: (CommunityPost) -> Unit,
+    onRequestDelete: (CommunityPost) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1025,6 +1141,14 @@ private fun DeveloperPostsTab(
         }
         if (loading && posts.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        } else if (!loading && posts.isEmpty()) {
+            item {
+                DeveloperTabEmptyState(
+                    icon = Icons.Outlined.Forum,
+                    title = "暂无社区动态",
+                    subtitle = if (showHidden) "当前还没有任何帖子" else "当前没有公开帖子，可切换「显示已隐藏帖子」查看",
+                )
+            }
         }
         items(posts, key = { it.id }) { post ->
             Card(
@@ -1034,29 +1158,63 @@ private fun DeveloperPostsTab(
                 ),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(post.author.nickname, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                post.author.nickname,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             if (post.developer) DevBadge("开发者")
                             if (post.pinned) DevBadge("置顶")
                             if (post.hidden) DevBadge("已隐藏", error = true)
                             if (post.locked) DevBadge("已锁定")
+                            if (post.poll != null) DevBadge("含投票")
                         }
-                        Text(devTimeLabel(post.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            devTimeLabel(post.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                     Text(post.body, maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             "${post.category} · ${devStatusLabel(post.status)} · 评 ${post.commentCount} · 图 ${post.images.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { onQuickTogglePin(post) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(if (post.pinned) "取消置顶" else "置顶", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            TextButton(onClick = { onQuickTogglePin(post) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text(if (post.pinned) "取消置顶" else "置顶", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                             }
-                            TextButton(onClick = { onQuickToggleHidden(post) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(if (post.hidden) "恢复" else "隐藏", style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = { onQuickToggleHidden(post) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text(if (post.hidden) "恢复" else "隐藏", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                            }
+                            TextButton(onClick = { onRequestDelete(post) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text("删除", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -1093,6 +1251,14 @@ private fun DeveloperFeedbackTab(
         }
         if (loading && items.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        } else if (!loading && items.isEmpty()) {
+            item {
+                DeveloperTabEmptyState(
+                    icon = Icons.Outlined.ReportProblem,
+                    title = "暂无反馈工单",
+                    subtitle = if (statusFilter == null) "当前没有收到用户反馈工单" else "该状态下暂无反馈工单，试试切换筛选条件",
+                )
+            }
         }
         items(items, key = { it.id }) { fb ->
             Card(
@@ -1137,6 +1303,14 @@ private fun DeveloperAnnouncementsTab(
     ) {
         if (loading && items.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        } else if (!loading && items.isEmpty()) {
+            item {
+                DeveloperTabEmptyState(
+                    icon = Icons.Outlined.Campaign,
+                    title = "暂无官方公告",
+                    subtitle = "点击右下角按钮即可新建并发布公告",
+                )
+            }
         }
         items(items, key = { it.id }) { ann ->
             Card(
@@ -1177,6 +1351,14 @@ private fun DeveloperChatTab(
     ) {
         if (loading && items.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        } else if (!loading && items.isEmpty()) {
+            item {
+                DeveloperTabEmptyState(
+                    icon = Icons.Outlined.Shield,
+                    title = "暂无聊天室消息",
+                    subtitle = "聊天室目前还没有消息记录",
+                )
+            }
         }
         items(items, key = { it.id }) { m ->
             Card(
@@ -1188,8 +1370,15 @@ private fun DeveloperChatTab(
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(m.nickname, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                            Text(devTimeLabel(m.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                m.nickname,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(devTimeLabel(m.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             if (m.hidden) DevBadge("已隐藏", error = true)
                         }
                         Text(m.body, style = MaterialTheme.typography.bodyMedium)
@@ -1204,9 +1393,9 @@ private fun DeveloperChatTab(
 }
 
 // =========================================================================
-// 子页：开发者官方发帖（支持传图）
+// 子页：开发者官方发帖（支持传图 + 发起投票）
 // =========================================================================
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DeveloperPostComposerPage(
     api: NativeCommunityClient,
@@ -1222,6 +1411,27 @@ private fun DeveloperPostComposerPage(
     var uploaded by remember { mutableStateOf<List<Pair<CommunityImage, ImageBitmap?>>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
     var publishing by remember { mutableStateOf(false) }
+    var enablePoll by remember { mutableStateOf(false) }
+    val pollOptions = remember { mutableStateListOf("", "") }
+    var pollHours by remember { mutableIntStateOf(168) }
+
+    fun cleanupUploaded(ids: List<String>) {
+        if (ids.isEmpty()) return
+        scope.launch {
+            withContext(NonCancellable) {
+                ids.forEach { api.adminDeleteUnusedImage(it) }
+            }
+        }
+    }
+
+    BackHandler {
+        if (publishing || uploading) {
+            SnackbarController.show("正在处理，请稍候…")
+        } else {
+            cleanupUploaded(uploaded.map { it.first.id })
+            onClose()
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -1229,9 +1439,9 @@ private fun DeveloperPostComposerPage(
         scope.launch {
             uploading = true
             for (u in uris.take(remain)) {
-                val preview = runCatching {
-                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
-                }.getOrNull()
+                val preview = withContext(Dispatchers.IO) {
+                    decodeSampledDevPreview(context, u, maxDim = 640)
+                }
                 runCatching { api.adminUploadImage(u) }
                     .onSuccess { img -> uploaded = uploaded + (img to preview) }
                     .onFailure(onError)
@@ -1240,22 +1450,45 @@ private fun DeveloperPostComposerPage(
         }
     }
 
+    val trimmedPollOptions = if (enablePoll) pollOptions.map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
+    val validPollOptions = trimmedPollOptions.distinct()
+    val hasDuplicatePollOptions = enablePoll && trimmedPollOptions.size != validPollOptions.size
+    val pollReasons = if (!enablePoll) emptyList() else buildList {
+        if (body.trim().length < 2) add("请填写至少 2 字正文")
+        if (hasDuplicatePollOptions) add("投票选项不能重复")
+        if (validPollOptions.size < 2) add("至少填写 2 个不重复的投票选项")
+    }
+    val pollDisabledReason = pollReasons.distinct().joinToString("；").takeIf { it.isNotEmpty() }
+    val canSubmit = body.trim().length >= 2 && !publishing && !uploading && (!enablePoll || pollDisabledReason == null)
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("以「开发者」身份发布") },
                 navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
+                    IconButton(
+                        enabled = !publishing && !uploading,
+                        onClick = {
+                            cleanupUploaded(uploaded.map { it.first.id })
+                            onClose()
+                        },
+                    ) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
                 },
                 actions = {
                     Button(
-                        enabled = body.trim().length >= 2 && !publishing && !uploading,
+                        enabled = canSubmit,
                         onClick = {
                             scope.launch {
                                 publishing = true
                                 runCatching {
-                                    api.adminCreatePost(body = body, category = category, imageIds = uploaded.map { it.first.id })
+                                    api.adminCreatePost(
+                                        body = body,
+                                        category = category,
+                                        imageIds = uploaded.map { it.first.id },
+                                        pollOptions = if (enablePoll) validPollOptions else emptyList(),
+                                        pollDurationHours = pollHours,
+                                    )
                                 }.onSuccess { onPublished() }.onFailure(onError)
                                 publishing = false
                             }
@@ -1272,25 +1505,43 @@ private fun DeveloperPostComposerPage(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 listOf("discussion" to "公告/讨论", "bug" to "修复通报", "idea" to "功能预告", "question" to "答疑").forEach { (k, l) ->
-                    FilterChip(selected = category == k, onClick = { category = k }, label = { Text(l) })
+                    FilterChip(
+                        selected = category == k,
+                        onClick = { category = k },
+                        label = { Text(l, maxLines = 1, softWrap = false) },
+                    )
                 }
             }
             OutlinedTextField(
                 value = body,
                 onValueChange = { if (it.length <= 3000) body = it },
                 placeholder = { Text("输入官方动态正文…") },
-                modifier = Modifier.fillMaxWidth().height(220.dp),
+                modifier = Modifier.fillMaxWidth().height(200.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 OutlinedButton(
-                    enabled = uploaded.size < 4 && !uploading,
+                    enabled = uploaded.size < 4 && !uploading && !publishing,
                     onClick = { picker.launch("image/*") },
                 ) {
                     Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (uploading) "上传中…" else "添加图片 (${uploaded.size}/4)")
+                    Text(if (uploading) "上传中…" else "添加图片 (${uploaded.size}/4)", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    enabled = !publishing,
+                    onClick = { enablePoll = !enablePoll },
+                ) {
+                    Icon(Icons.Outlined.Poll, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (enablePoll) "收起投票" else "发起投票", maxLines = 1, softWrap = false)
                 }
             }
             if (uploaded.isNotEmpty()) {
@@ -1299,11 +1550,76 @@ private fun DeveloperPostComposerPage(
                         Box(Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                             if (bmp != null) Image(bmp, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             IconButton(
-                                onClick = { uploaded = uploaded.filterNot { it.first.id == img.id } },
+                                onClick = {
+                                    uploaded = uploaded.filterNot { it.first.id == img.id }
+                                    cleanupUploaded(listOf(img.id))
+                                },
                                 modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f), CircleShape),
                             ) {
                                 Icon(Icons.Outlined.Close, contentDescription = "移除", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
                             }
+                        }
+                    }
+                }
+            }
+            if (enablePoll) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("投票设置（2–6 个选项）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            listOf(
+                                24 to "1天(24h)",
+                                72 to "3天(72h)",
+                                168 to "7天(168h)",
+                                336 to "14天(336h)",
+                                720 to "30天(720h)",
+                            ).forEach { (h, label) ->
+                                FilterChip(
+                                    selected = pollHours == h,
+                                    onClick = { pollHours = h },
+                                    label = { Text(label, maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+                        pollOptions.forEachIndexed { idx, value ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = value,
+                                    onValueChange = { if (it.length <= 60) pollOptions[idx] = it },
+                                    placeholder = { Text("选项 ${idx + 1}") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (pollOptions.size > 2) {
+                                    IconButton(onClick = { pollOptions.removeAt(idx) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除选项")
+                                    }
+                                }
+                            }
+                        }
+                        if (pollOptions.size < 6) {
+                            TextButton(onClick = { pollOptions.add("") }) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("添加选项")
+                            }
+                        }
+                        pollDisabledReason?.let { reason ->
+                            Text(
+                                text = "暂不可发布：$reason",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 }
@@ -1322,16 +1638,20 @@ private fun DeveloperPostDetailPage(
     post: CommunityPost,
     comments: List<CommunityComment>,
     loadingComments: Boolean,
+    voting: Boolean,
     snackbarHostState: androidx.compose.material3.SnackbarHostState,
     onBack: () -> Unit,
     onRefreshComments: () -> Unit,
+    onVote: (String) -> Unit,
     onModerate: (pinned: Boolean?, hidden: Boolean?, locked: Boolean?, status: String?) -> Unit,
+    onDeleteRequest: () -> Unit,
     onSendReply: (body: String, imageIds: List<String>) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var replyText by remember { mutableStateOf("") }
     var replyImages by remember { mutableStateOf<List<CommunityImage>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
+    var previewImageUrl by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -1355,6 +1675,9 @@ private fun DeveloperPostDetailPage(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
                 actions = {
+                    IconButton(onClick = onDeleteRequest) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除帖子", tint = MaterialTheme.colorScheme.error)
+                    }
                     IconButton(onClick = onRefreshComments) { Icon(Icons.Outlined.Refresh, contentDescription = "刷新") }
                 },
             )
@@ -1401,11 +1724,108 @@ private fun DeveloperPostDetailPage(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(post.author.nickname, fontWeight = FontWeight.SemiBold)
-                            Text(devTimeLabel(post.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    post.author.nickname,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (post.developer || post.author.developer) DevBadge("开发者")
+                            }
+                            Text(devTimeLabel(post.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
-                        Text(post.body, style = MaterialTheme.typography.bodyMedium)
+                        if (post.body.isNotBlank()) {
+                            Text(post.body, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (post.images.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                post.images.forEach { img ->
+                                    DevRemoteImage(
+                                        img = img,
+                                        api = api,
+                                        modifier = Modifier
+                                            .size(120.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { previewImageUrl = img.url },
+                                    )
+                                }
+                            }
+                        }
+                        post.poll?.let { poll ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    poll.options.forEach { opt ->
+                                        val ratio = if (poll.total > 0) opt.votes.toFloat() / poll.total.toFloat() else 0f
+                                        val picked = poll.yourVote == opt.id
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(enabled = !poll.closed && !voting) { onVote(opt.id) }
+                                                .padding(vertical = 4.dp),
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    (if (picked) "✓ " else "") + opt.label,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    "${opt.votes} 票",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { ratio },
+                                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp).clip(RoundedCornerShape(4.dp)),
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (voting) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                                        Text(
+                                            when {
+                                                voting -> "正在提交投票…"
+                                                poll.closed -> "投票已结束 · 共 ${poll.total} 票"
+                                                else -> "点击选项参与投票 · 共 ${poll.total} 票"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         HorizontalDivider()
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             FilterChip(
@@ -1447,20 +1867,56 @@ private fun DeveloperPostDetailPage(
             }
             items(comments, key = { it.id }) { c ->
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(c.author.nickname, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    c.author.nickname,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
                                 if (c.developer) DevBadge("开发者")
                             }
-                            Text(devTimeLabel(c.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(devTimeLabel(c.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
-                        Text(c.body, style = MaterialTheme.typography.bodyMedium)
+                        if (c.body.isNotBlank()) {
+                            Text(c.body, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (c.images.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                c.images.forEach { img ->
+                                    DevRemoteImage(
+                                        img = img,
+                                        api = api,
+                                        modifier = Modifier
+                                            .size(96.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { previewImageUrl = img.url },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+
+    DevImageLightbox(url = previewImageUrl, api = api, onDismiss = { previewImageUrl = null })
 }
 
 // =========================================================================
@@ -1539,12 +1995,27 @@ private fun DeveloperFeedbackDetailPage(
             items(replies, key = { it.id }) { r ->
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(r.nickname, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    r.nickname,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
                                 if (r.developer) DevBadge("开发者")
                             }
-                            Text(devTimeLabel(r.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(devTimeLabel(r.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         Text(r.body, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -1625,6 +2096,8 @@ private fun DeveloperInboxPage(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onMarkAllRead: () -> Unit,
+    onOpenPost: (String) -> Unit,
+    onOpenFeedback: (String) -> Unit,
 ) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -1655,14 +2128,33 @@ private fun DeveloperInboxPage(
                 item { Text("暂无开发者未读消息。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(items, key = { it.id }) { n ->
+                val canNavigate = n.postId != null || n.feedbackId != null
                 Card(
-                    Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = canNavigate) {
+                            when {
+                                n.postId != null -> onOpenPost(n.postId)
+                                n.feedbackId != null -> onOpenFeedback(n.feedbackId)
+                            }
+                        },
                     border = if (!n.read) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(n.actorNickname ?: "社区成员", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                            Text(devTimeLabel(n.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                n.actorNickname ?: "社区成员",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(devTimeLabel(n.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         Text(n.preview.ifBlank { n.kind }, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -1671,6 +2163,158 @@ private fun DeveloperInboxPage(
         }
     }
 }
+
+@Composable
+private fun DeveloperDeletePostDialog(
+    post: CommunityPost?,
+    deleting: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (post == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("删除帖子") },
+        text = { Text("确认删除这条帖子吗？删除后将不再公开显示。") },
+        confirmButton = {
+            TextButton(enabled = !deleting, onClick = onConfirm) {
+                Text(if (deleting) "删除中…" else "确认删除", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !deleting, onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
+}
+
+@Composable
+private fun DevRemoteImage(
+    img: CommunityImage,
+    api: NativeCommunityClient,
+    modifier: Modifier = Modifier,
+) {
+    var bmp by remember(img.url) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(img.url) { mutableStateOf(false) }
+    LaunchedEffect(img.url) {
+        if (bmp == null) {
+            failed = false
+            val bytes = api.downloadMediaBytes(img.url)
+            val decoded = if (bytes != null) {
+                withContext(Dispatchers.IO) { decodeSampledDevBytes(bytes, maxDim = 960) }
+            } else {
+                null
+            }
+            if (decoded != null) bmp = decoded else failed = true
+        }
+    }
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bmp
+        when {
+            loaded != null -> Image(loaded, contentDescription = "附图", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            failed -> Icon(Icons.Outlined.ErrorOutline, contentDescription = "加载失败", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+@Composable
+private fun DevImageLightbox(
+    url: String?,
+    api: NativeCommunityClient,
+    onDismiss: () -> Unit,
+) {
+    if (url == null) return
+    var bmp by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        failed = false
+        bmp = null
+        val bytes = api.downloadMediaBytes(url)
+        val decoded = if (bytes != null) {
+            withContext(Dispatchers.IO) { decodeSampledDevBytes(bytes, maxDim = 1920) }
+        } else {
+            null
+        }
+        if (decoded != null) bmp = decoded else failed = true
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)).clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            val loaded = bmp
+            when {
+                loaded != null -> Image(loaded, contentDescription = "大图预览", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(16.dp))
+                failed -> Text("图片加载失败，轻触关闭", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                else -> CircularProgressIndicator(color = Color.White)
+            }
+        }
+    }
+}
+
+private fun decodeSampledDevBytes(bytes: ByteArray, maxDim: Int): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+}.getOrNull()
+
+@Composable
+private fun DeveloperTabEmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(36.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun decodeSampledDevPreview(
+    context: android.content.Context,
+    uri: Uri,
+    maxDim: Int,
+): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }?.asImageBitmap()
+}.getOrNull()
 
 @Composable
 private fun DevBadge(text: String, error: Boolean = false) {
