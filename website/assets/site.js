@@ -34,7 +34,7 @@
       button.setAttribute("aria-pressed", dark ? "true" : "false");
       button.setAttribute("aria-label", dark ? "切换到浅色主题" : "切换到深色主题");
     });
-    var value = dark ? "#0B1120" : "#F5F9FF";
+    var value = dark ? "#121212" : "#FFFFFF";
     Array.prototype.forEach.call(
       document.querySelectorAll('meta[name="theme-color"]'),
       function (meta) {
@@ -47,11 +47,16 @@
   themeButtons.forEach(function (button) {
     button.addEventListener("click", function () {
       var next = effectiveDark() ? "light" : "dark";
+      root.classList.add("theme-switching");
       root.setAttribute("data-theme", next);
       try {
         localStorage.setItem("theme", next);
       } catch (_) {}
       syncTheme();
+      void root.offsetHeight;
+      window.requestAnimationFrame(function () {
+        root.classList.remove("theme-switching");
+      });
     });
   });
 
@@ -76,15 +81,31 @@
   Array.prototype.forEach.call(document.querySelectorAll("[data-preview-root]"), function (box) {
     var tabs = Array.prototype.slice.call(box.querySelectorAll("[data-preview-tab]"));
     var panels = Array.prototype.slice.call(box.querySelectorAll("[data-preview-panel]"));
-    tabs.forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        var idx = tab.getAttribute("data-preview-tab");
-        tabs.forEach(function (t) {
-          t.setAttribute("aria-selected", t.getAttribute("data-preview-tab") === idx ? "true" : "false");
-        });
-        panels.forEach(function (p) {
-          p.hidden = p.getAttribute("data-preview-panel") !== idx;
-        });
+    function activate(target, moveFocus) {
+      var idx = target.getAttribute("data-preview-tab");
+      tabs.forEach(function (t) {
+        var on = t.getAttribute("data-preview-tab") === idx;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.setAttribute("tabindex", on ? "0" : "-1");
+      });
+      panels.forEach(function (p) {
+        p.hidden = p.getAttribute("data-preview-panel") !== idx;
+      });
+      if (moveFocus) target.focus();
+    }
+    tabs.forEach(function (tab, i) {
+      tab.setAttribute("tabindex", tab.getAttribute("aria-selected") === "true" ? "0" : "-1");
+      tab.addEventListener("click", function () { activate(tab, false); });
+      tab.addEventListener("keydown", function (event) {
+        var next = -1;
+        if (event.key === "ArrowRight") next = (i + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabs.length - 1;
+        if (next >= 0) {
+          event.preventDefault();
+          activate(tabs[next], true);
+        }
       });
     });
   });
@@ -273,6 +294,13 @@
         navigator.clipboard.writeText(text).then(function () { done("已复制"); }, function () { done("失败"); });
       }
     });
-    pre.appendChild(button);
+    var box = pre.parentElement;
+    var cap = box && box.classList && box.classList.contains("code") ? box.querySelector(".code-cap") : null;
+    if (cap) {
+      cap.appendChild(button);
+    } else {
+      pre.style.paddingRight = "4.2rem";
+      pre.appendChild(button);
+    }
   });
 })();
