@@ -159,7 +159,7 @@ suspend fun listShare(surl: String, sekey: String, dir: String, cookie: String, 
             .url(url)
             .header("Cookie", authCookie)
             .header("User-Agent", BaiduConstants.UA_WEB)
-            .header("Referer", "https://pan.baidu.com/s/$surl")
+            .header("Referer", "https://pan.baidu.com/s/1$surl")
             .get()
             .build()
         val json = executeJson(request)

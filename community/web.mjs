@@ -1,5 +1,20 @@
-export {style} from './style.mjs';
+import {style as baseStyle} from './style.mjs';
 export {script} from './client.mjs';
+export const style = baseStyle + String.raw`
+.policy-panel { grid-column: 1 / -1; }
+.policy-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-4); border-radius: var(--control-radius); background: var(--wash); }
+.policy-toolbar.is-kill-active { background: var(--danger-soft); border: 1px solid var(--danger); }
+.policy-toolbar-copy strong { display: block; font-size: 15px; }
+.policy-toolbar-copy .form-note { margin-top: 2px; }
+.policy-sim { display: grid; grid-template-columns: 140px minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; margin-bottom: var(--space-4); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--control-radius); }
+.policy-sim-result { margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--control-radius); background: var(--wash); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.policy-badges, .policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.policy-actions { margin-top: var(--space-3); }
+.policy-section-title { margin-top: var(--space-4); margin-bottom: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--muted); }
+.status-warn { color: #9a5b00; background: #fff4df; }
+.status-restrict, .status-block, .status-retire { color: var(--danger); background: var(--danger-soft); }
+@media (max-width: 760px) { .policy-sim { grid-template-columns: 1fr; } }
+`;
 export const html = String.raw`<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
@@ -8,8 +23,8 @@ export const html = String.raw`<!doctype html>
 <meta name="description" content="云取社区：讨论、提问、图片、投票与产品反馈。">
 <title>云取社区</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23275fba'/%3E%3Cpath d='M9 13h14M8 17h16M12 21h8' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/app.css?v=20261112-social9"><link rel="stylesheet" href="/verification/altcha-3.5.0.css">
-<script type="module" src="/app.js?v=20261112-social9"></script>
+<link rel="stylesheet" href="/app.css?v=20261202-policy1"><link rel="stylesheet" href="/verification/altcha-3.5.0.css">
+<script type="module" src="/app.js?v=20261202-policy1"></script>
 </head><body class="social-community">
 <a class="skip-link" href="#app">跳到内容</a>
 <header class="site-head"><div class="head-inner">

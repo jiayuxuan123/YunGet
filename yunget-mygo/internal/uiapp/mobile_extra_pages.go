@@ -421,10 +421,17 @@ func (a *App) renderMobileEngineAdvancedPage(c *ui.Context, p Palette, cfg store
 func (a *App) renderMobilePluginEditorPage(c *ui.Context, p Palette, dark bool) {
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "插件脚本编辑器", nil, func() {
-			if MobileSubtlePillBtn(c.Key("mpe-mkt"), p, dark, "插件市场").Clicked() {
+			if MobileSubtlePillBtn(c.Key("mpe-mkt"), p, dark, "插件市场").Disabled(a.isPluginMarketDisabledLocked()).Clicked() {
 				a.pushMobilePage("plugins")
 			}
 		})
+		if a.isPluginMarketDisabledLocked() {
+			ui.Column(c).FillWidth().Padding(20).Gap(10).Children(func() {
+				ui.Text(c, "当前版本处于安全受限状态，插件扩展入口已暂停使用。").FontSize(14).Bold().TextColor(p.Error)
+				ui.Text(c, "核心下载、已有网盘与配置导出保持正常，建议尽快完成安全修复升级。").FontSize(12).TextColor(p.OnSurfaceVariant)
+			})
+			return
+		}
 		ui.Scroll(c).Grow(1).FillWidth().Padding(4, 16, 28, 16).Children(func() {
 			ui.Column(c).FillWidth().Gap(14).Children(func() {
 				MobileTonalCard(c, p, dark, 22, 16, func() {

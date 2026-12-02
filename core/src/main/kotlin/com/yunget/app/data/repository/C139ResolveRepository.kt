@@ -84,7 +84,7 @@ class C139ResolveRepository(private val api: C139Api) : ShareResolveRepository {
 
             ?: return Result.failure(IllegalArgumentException("无法识别分享链接"))
 
-        if (C139Constants.extractAccountFull(cookie).isNullOrBlank()) {
+        if (cookie.isNotBlank() && C139Constants.extractAccountFull(cookie).isNullOrBlank()) {
 
             return Result.failure(IllegalStateException("登录态缺少账号信息，请重新登录"))
 

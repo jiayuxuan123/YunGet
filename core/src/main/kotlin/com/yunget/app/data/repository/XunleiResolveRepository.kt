@@ -52,14 +52,18 @@ class XunleiResolveRepository(
         return t
     }
 
-    /** token 即将过期（<60s）或已过期时，用 refresh_token 自动刷新（导入恢复后旧 token 过期也适用） */
+    /** token 即将过期（<60s）、已过期或无法解析 exp（exp==0L）时，用 refresh_token 自动刷新兜底 */
     private suspend fun ensureFreshToken() {
         val acc = accountProvider() ?: return
         val exp = api.jwtExp(acc)
-        if (exp == 0L || exp - System.currentTimeMillis() / 1000 > 60) return
-        // refreshProvider 内部负责读取 refreshToken、刷新并持久化新 token
-        // 刷新失败（refresh_token 被轮换/过期）→ 抛明确错误引导重新登录，而不是继续发无效请求
-        if (refreshProvider?.invoke(acc) == null) {
+        if (exp > 0L && exp - System.currentTimeMillis() / 1000 > 60) return
+        if (refreshProvider != null) {
+            // refreshProvider 内部负责读取 refreshToken、刷新并持久化新 token
+            // 刷新失败（refresh_token 被轮换/过期）→ 抛明确错误引导重新登录，而不是继续发无效请求
+            if (refreshProvider.invoke(acc) == null) {
+                throw IllegalStateException("迅雷登录已过期，请重新登录")
+            }
+        } else if (exp > 0L) {
             throw IllegalStateException("迅雷登录已过期，请重新登录")
         }
     }
@@ -161,7 +165,7 @@ class XunleiResolveRepository(
         onFailure = { Result.failure(it) }
     )
 
-    /** 迅雷取直链：转存 → 取详情直链 → 删除临时转存文件（直链自带签名，删除不影响下载） */
+    /** 迅雷取直链：转存 → 取详情直链；暂不立刻删除云端转存文件，交由下载完成/取消弹窗时清理，保证中途 403/断点过期可换链 */
     override suspend fun getShareDownloadLink(
         session: ShareSession,
         file: ShareFile,
@@ -171,11 +175,14 @@ class XunleiResolveRepository(
         val savedFid = transferFile(session, file, dirFid, cookie).getOrThrow()
         val link = api.getFileDetail(savedFid, access(), deviceId(), captcha())
             ?: throw IllegalStateException("获取下载链接失败")
-        // 拿到直链后立即删除临时转存的文件（对齐官方 batchDelete；失败不阻断下载）
-        runCatching { api.batchDelete(listOf(savedFid), access(), deviceId(), captcha()) }
-        link
+        link.copy(cleanupDirFid = savedFid)
     }.fold(
         onSuccess = { Result.success(it) },
         onFailure = { Result.failure(it) }
     )
+
+    override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
+        if (dirFid.isBlank()) return
+        runCatching { api.batchDelete(listOf(dirFid), access(), deviceId(), captcha()) }
+    }
 }

@@ -198,6 +198,9 @@ fun SettingsScreen(
     onAnnouncementClick: () -> Unit = {},
     /** 备份或 WebDAV 恢复后回调（刷新外置网盘账号等主屏缓存）。 */
     onAccountsRestored: () -> Unit = {},
+    /** 版本策略处于 RESTRICT 受限模式时拦截插件市场等在线功能入口。 */
+    restrictOnlineFeatures: Boolean = false,
+    onRestrictedFeatureClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -218,6 +221,8 @@ fun SettingsScreen(
             onLogViewClick = onLogViewClick,
             onAnnouncementClick = onAnnouncementClick,
             onAccountsRestored = onAccountsRestored,
+            restrictOnlineFeatures = restrictOnlineFeatures,
+            onRestrictedFeatureClick = onRestrictedFeatureClick,
             modifier = modifier,
         )
         return
@@ -262,6 +267,7 @@ fun SettingsScreen(
     var showPlugins by remember { mutableStateOf(false) }
     // 插件市场页（插件源管理 / 检查更新 / 从源安装）：与插件页并列的独立全屏页
     var showMarket by remember { mutableStateOf(false) }
+    var showRestrictMarketDialog by remember { mutableStateOf(false) }
     // GitHub 镜像前缀：市场里插件源、更新检查与远程图片（支持页赞赏码等）共用。
     // 存草稿而不是直接读设置，是为了让"编辑中"与"已保存"分离 —— 取消不该已经改掉。
     var mirrorDraft by remember { mutableStateOf(settingsRepo.githubMirrorPrefix.orEmpty()) }
@@ -635,8 +641,22 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Storefront,
                         title = "插件市场",
-                        description = "从插件源浏览并安装 · 检查插件更新",
-                        onClick = { showMarket = true }
+                        description = if (restrictOnlineFeatures) {
+                            "当前版本存在已知安全风险，请先升级至最新版本"
+                        } else {
+                            "从插件源浏览并安装 · 检查插件更新"
+                        },
+                        onClick = {
+                            if (restrictOnlineFeatures) {
+                                if (onRestrictedFeatureClick != null) {
+                                    onRestrictedFeatureClick()
+                                } else {
+                                    showRestrictMarketDialog = true
+                                }
+                            } else {
+                                showMarket = true
+                            }
+                        }
                     )
                     SettingsDivider()
                     SettingsItem(
@@ -1805,6 +1825,21 @@ fun SettingsScreen(
                 SnackbarController.show(
                     if (trimmed.isEmpty()) "已取消镜像（直连）" else "镜像已设为：$trimmed"
                 )
+            },
+        )
+    }
+
+    if (showRestrictMarketDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestrictMarketDialog = false },
+            title = { Text("需要安全修复升级") },
+            text = {
+                Text(
+                    "当前版本存在已知安全风险，已暂缓开放插件市场等在线入口。请先通过「检查更新」或官网下载升级至最新版本。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showRestrictMarketDialog = false }) { Text("知道了") }
             },
         )
     }

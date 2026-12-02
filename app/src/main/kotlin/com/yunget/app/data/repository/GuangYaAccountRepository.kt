@@ -185,8 +185,14 @@ class GuangYaAccountRepository(
             val now = System.currentTimeMillis()
             if (acc.accessToken.isNotBlank() && accessExpiresAt > now + 60_000L) return acc.accessToken
             if (acc.refreshToken.isBlank()) return acc.accessToken.takeIf { it.isNotBlank() }
-            val refreshed = api.refreshToken(acc.refreshToken, deviceOf(acc))
-                ?: return acc.accessToken.takeIf { it.isNotBlank() }
+            val refreshed = try {
+                api.refreshToken(acc.refreshToken, deviceOf(acc))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                android.util.Log.w("GuangYaAccountRepo", "冷启动刷新令牌异常，回退已有令牌：${e.message}")
+                null
+            } ?: return acc.accessToken.takeIf { it.isNotBlank() }
             accessExpiresAt = expiryOf(refreshed)
             dao.upsert(
                 acc.copy(

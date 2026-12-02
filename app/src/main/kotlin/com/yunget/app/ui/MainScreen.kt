@@ -65,11 +65,43 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.yunget.app.data.backup.AndroidWebDavSync
 import com.yunget.app.data.security.CredentialStore
 import com.yunget.app.data.community.CommunityApi
+import com.yunget.app.data.update.VersionPolicyClient
+import com.yunget.app.data.update.VersionPolicyStatus
+import com.yunget.app.data.update.VersionPolicyVerdict
+import com.yunget.app.ui.components.WebDavBackupDialog
 import com.yunget.app.ui.theme.spatialDefault
 import com.yunget.app.ui.theme.spatialFast
 import com.yunget.app.ui.theme.effectsDefault
@@ -243,6 +275,58 @@ fun MainScreen(
     // 更新检测：优先请求官网镜像，失败回退 GitHub Release（按设置决定是否包含预发布版）
     var showUpdateDialog by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
+    var policyVerdict by remember { mutableStateOf(VersionPolicyVerdict()) }
+    var lastPolicyCheckAtMs by remember { mutableStateOf(0L) }
+    var policyChecking by remember { mutableStateOf(false) }
+    var warnDismissedInSession by remember { mutableStateOf(false) }
+    var checkingSecurityUpgrade by remember { mutableStateOf(false) }
+    var showPolicyBackupMenu by remember { mutableStateOf(false) }
+    var showPolicyWebDavDialog by remember { mutableStateOf(false) }
+    var showPolicyLocalExportDialog by remember { mutableStateOf(false) }
+    var showRestrictNoticeDialog by remember { mutableStateOf(false) }
+
+    fun refreshVersionPolicy(force: Boolean = false, showResultToast: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val ttlMs = policyVerdict.ttlSeconds * 1000L
+        if (!force && lastPolicyCheckAtMs > 0L && now - lastPolicyCheckAtMs < ttlMs) return
+        if (policyChecking) return
+        scope.launch {
+            policyChecking = true
+            val next = VersionPolicyClient.fetch(context)
+            val prevStatus = policyVerdict.status
+            policyVerdict = next
+            lastPolicyCheckAtMs = System.currentTimeMillis()
+            if (next.status != prevStatus) {
+                warnDismissedInSession = false
+            }
+            policyChecking = false
+            if (showResultToast) {
+                SnackbarController.show(
+                    if (!next.status.isHardBlocked && next.status != VersionPolicyStatus.RESTRICT) {
+                        "已刷新状态，当前版本可正常使用"
+                    } else {
+                        "已刷新安全修复更新状态"
+                    },
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshVersionPolicy(force = true)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshVersionPolicy(force = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
         val includePrerelease = SettingsRepository(context).acceptPrereleaseUpdate
         val release = UpdateChecker.fetchLatestRelease(
@@ -437,6 +521,21 @@ fun MainScreen(
         )
     )
     xunleiApi.refreshTokenProvider = { deviceId, token -> xunleiRepository.refreshSession(token, deviceId) }
+    xunleiApi.webCaptchaRefresher = { deviceId, action ->
+        val account = xunleiRepository.getAccount()
+        if (account != null && account.authType == com.yunget.app.data.network.XunleiWebCredential.AUTH_TYPE) {
+            xunleiApi.cacheUserId(account.accessToken)
+            val effectiveDeviceId = deviceId.ifBlank {
+                account.deviceId.ifBlank { XunleiApi.newDeviceId() }
+            }
+            when (val init = xunleiApi.initWebCaptcha(effectiveDeviceId, action)) {
+                is com.yunget.app.data.network.WebCaptchaInit.Ok -> init.captcha
+                else -> null
+            }
+        } else {
+            null
+        }
+    }
     // 迅雷云盘浏览：点击已登录的迅雷卡片打开（access_token/设备指纹/captcha 从数据库读取）
     val xunleiCloudViewModel: XunleiCloudViewModel = viewModel(
         factory = XunleiCloudViewModel.Factory(
@@ -614,7 +713,8 @@ fun MainScreen(
      * key 用 [incomingLink] 本身：同一个链接再次分享时值不变，但那时用户
      * 已经消费过（回调置 null），所以这里不会漏掉"又分享了一次同样的链接"。
      */
-    LaunchedEffect(incomingLink) {
+    LaunchedEffect(incomingLink, policyVerdict.status) {
+        if (policyVerdict.status.isHardBlocked) return@LaunchedEffect
         val text = incomingLink?.trim()
         if (text.isNullOrBlank()) return@LaunchedEffect
         if (com.yunget.app.data.download.MagnetLink.isMagnet(text)) {
@@ -949,6 +1049,49 @@ fun MainScreen(
     // 全局 Snackbar 宿主（Material3，替换原 Toast 提示）
     val snackbarHostState = rememberGlobalSnackbarHostState()
 
+    fun openExternalDownloadPage(url: String) {
+        val safeUrl = url.ifBlank { VersionPolicyClient.DEFAULT_DOWNLOAD_URL }
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+        }.onFailure {
+            SnackbarController.show("无法打开浏览器，请访问：$safeUrl")
+        }
+    }
+
+    fun triggerSecurityUpgrade() {
+        if (checkingSecurityUpgrade) return
+        scope.launch {
+            checkingSecurityUpgrade = true
+            val release = runCatching {
+                UpdateChecker.fetchLatestRelease(
+                    includePrerelease = settings.acceptPrereleaseUpdate,
+                    context = context,
+                )
+            }.getOrNull()
+            checkingSecurityUpgrade = false
+            val current = UpdateChecker.currentVersion(context)
+            if (release != null && UpdateChecker.compareVersions(release.tagName, current) > 0) {
+                pendingRelease = release
+                showUpdateDialog = true
+            } else {
+                openExternalDownloadPage(policyVerdict.effectiveDownloadUrl())
+            }
+        }
+    }
+
+    // 停服/阻断级安全更新：全屏不可绕过阻断主入口，但保留升级、备份导出（WebDAV / 本地加密）与重新检查状态
+    if (policyVerdict.status.isHardBlocked) {
+        VersionPolicyBlockingScreen(
+            verdict = policyVerdict,
+            checkingUpgrade = checkingSecurityUpgrade,
+            rechecking = policyChecking,
+            snackbarHostState = snackbarHostState,
+            onUpgrade = ::triggerSecurityUpgrade,
+            onOpenDownloadPage = { openExternalDownloadPage(policyVerdict.effectiveDownloadUrl()) },
+            onBackupExport = { showPolicyBackupMenu = true },
+            onRecheck = { refreshVersionPolicy(force = true, showResultToast = true) },
+        )
+    } else {
     // 主框架与全屏覆盖层（关于页）放在同一 Box：覆盖层带过渡动画
     Box(modifier = Modifier.fillMaxSize()) {
     // 顶部可折叠大标题（竖屏 / 横屏共用）
@@ -962,9 +1105,13 @@ fun MainScreen(
                 showProviderConcurrencyDialog = true
             },
             onNotifications = {
-                communityUrl = CommunityApi.notificationsUrl
-                communityFromAnnouncement = false
-                showCommunity = true
+                if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
+                    showRestrictNoticeDialog = true
+                } else {
+                    communityUrl = CommunityApi.notificationsUrl
+                    communityFromAnnouncement = false
+                    showCommunity = true
+                }
             },
             unreadNotifications = communityUnread,
         )
@@ -1108,6 +1255,8 @@ fun MainScreen(
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
                         onAccountsRestored = { externalAccountRefresh++ },
+                        restrictOnlineFeatures = policyVerdict.status == VersionPolicyStatus.RESTRICT,
+                        onRestrictedFeatureClick = { showRestrictNoticeDialog = true },
                         backupManager = backupManager,
                         onConnectionDiagnose = { urlOverride -> downloadManager.diagnoseConnections(urlOverride = urlOverride) },
                         onConcurrentDiagnose = { downloadManager.diagnoseConcurrentTasks() },
@@ -1138,6 +1287,20 @@ fun MainScreen(
         }
     }
 
+    val policyBannerContent: @Composable () -> Unit = {
+        val showBanner = policyVerdict.status == VersionPolicyStatus.RESTRICT ||
+            (policyVerdict.status == VersionPolicyStatus.WARN && !warnDismissedInSession)
+        if (showBanner) {
+            VersionPolicyTopBanner(
+                verdict = policyVerdict,
+                persistent = policyVerdict.status == VersionPolicyStatus.RESTRICT,
+                checkingUpgrade = checkingSecurityUpgrade,
+                onUpgrade = ::triggerSecurityUpgrade,
+                onDismiss = { warnDismissedInSession = true },
+            )
+        }
+    }
+
     if (useNavigationRail) {
         // 横屏：左侧侧边导航栏（NavigationRail）+ 右侧顶栏 & 内容
         Box(
@@ -1160,6 +1323,7 @@ fun MainScreen(
                         .fillMaxSize()
                 ) {
                     topBarContent()
+                    policyBannerContent()
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1191,12 +1355,19 @@ fun MainScreen(
                 )
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                tabContent()
+                policyBannerContent()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    tabContent()
+                }
             }
         }
     }
@@ -1524,10 +1695,14 @@ fun MainScreen(
         com.yunget.app.ui.screens.AnnouncementScreen(
             onBack = { showAnnouncement = false },
             onOpenCommunity = {
-                communityUrl = CommunityApi.BASE_URL
-                communityFromAnnouncement = true
-                showAnnouncement = false
-                showCommunity = true
+                if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
+                    showRestrictNoticeDialog = true
+                } else {
+                    communityUrl = CommunityApi.BASE_URL
+                    communityFromAnnouncement = true
+                    showAnnouncement = false
+                    showCommunity = true
+                }
             },
             onOpenDeveloper = {
                 communityUrl = CommunityApi.developerUrl
@@ -1626,6 +1801,7 @@ fun MainScreen(
         )
     }
     }
+    }
 
 
     // 首次下载引导：加入「忽略电池优化」白名单（锁屏保持下载生效的前提）
@@ -1680,9 +1856,14 @@ fun MainScreen(
                                 altSources = plan.altSources,
                                 submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
                             )
-                            openActiveDownloads()
+                            if (!policyVerdict.status.isHardBlocked) {
+                                openActiveDownloads()
+                            }
                         }
-                        SnackbarController.show("已加入下载，完成后点击「打开」即可安装")
+                        SnackbarController.show(
+                            if (policyVerdict.status.isHardBlocked) "已加入后台下载，完成后请从系统通知栏点击安装"
+                            else "已加入下载，完成后点击「打开」即可安装"
+                        )
                     } else {
                         val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
                         SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
@@ -1702,9 +1883,14 @@ fun MainScreen(
                                 altSources = plan.altSources,
                                 submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
                             )
-                            openActiveDownloads()
+                            if (!policyVerdict.status.isHardBlocked) {
+                                openActiveDownloads()
+                            }
                         }
-                        SnackbarController.show("已通过镜像站加入下载，完成后点击「打开」即可安装")
+                        SnackbarController.show(
+                            if (policyVerdict.status.isHardBlocked) "已通过镜像站加入后台下载，完成后请从系统通知栏点击安装"
+                            else "已通过镜像站加入下载，完成后点击「打开」即可安装"
+                        )
                     } else {
                         val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
                         SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
@@ -1793,6 +1979,350 @@ fun MainScreen(
             onDismiss = { showProviderConcurrencyDialog = false },
         )
     }
+
+    if (showRestrictNoticeDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestrictNoticeDialog = false },
+            title = { Text(policyVerdict.displayTitle()) },
+            text = {
+                Text(
+                    "当前版本已暂停社区互动等非核心在线入口，请升级至最新版本恢复完整体验；核心下载、网盘浏览与备份导出仍可正常使用。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showRestrictNoticeDialog = false
+                    triggerSecurityUpgrade()
+                }) { Text("立即升级") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestrictNoticeDialog = false }) { Text("知道了") }
+            },
+        )
+    }
+
+    if (showPolicyBackupMenu) {
+        AlertDialog(
+            onDismissRequest = { showPolicyBackupMenu = false },
+            title = { Text("导出 / 备份本地数据与账号") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "请选择备份方式，可将已登录网盘凭据、收藏夹与下载配置完整带走迁移：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            showPolicyBackupMenu = false
+                            showPolicyLocalExportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("本地加密导出到下载目录")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            showPolicyBackupMenu = false
+                            showPolicyWebDavDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("WebDAV 加密备份 / 同步")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPolicyBackupMenu = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (showPolicyWebDavDialog) {
+        WebDavBackupDialog(
+            onDismiss = { showPolicyWebDavDialog = false },
+            exportSnapshot = {
+                AndroidWebDavSync.exportSnapshot(backupManager, settings, db.bookmarkDao())
+            },
+            restoreSnapshot = { snapshot ->
+                val restored = AndroidWebDavSync.restoreSnapshot(
+                    snapshot, backupManager, settings, db.bookmarkDao(),
+                )
+                withContext(Dispatchers.Main) {
+                    externalAccountRefresh++
+                }
+                restored
+            },
+            initialUrl = settings.webdavUrl,
+            initialUser = settings.webdavUser,
+            onRememberEndpoint = { u, usr ->
+                settings.webdavUrl = u
+                settings.webdavUser = usr
+            },
+        )
+    }
+
+    if (showPolicyLocalExportDialog) {
+        PolicyExportAuthDialog(
+            onDismiss = { showPolicyLocalExportDialog = false },
+            onConfirm = { password, onlyLoggedIn ->
+                showPolicyLocalExportDialog = false
+                scope.launch {
+                    val content = runCatching {
+                        withContext(Dispatchers.IO) { backupManager.export(password, onlyLoggedIn) }
+                    }.getOrNull()
+                    if (content == null) {
+                        SnackbarController.show("导出失败")
+                        return@launch
+                    }
+                    val saved = withContext(Dispatchers.IO) {
+                        backupManager.saveToDownloads(context, content, encrypted = true)
+                    }
+                    SnackbarController.show(if (saved) "已加密导出到下载目录" else "导出失败")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun VersionPolicyTopBanner(
+    verdict: VersionPolicyVerdict,
+    persistent: Boolean,
+    checkingUpgrade: Boolean,
+    onUpgrade: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val container = if (persistent) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val onContainer = if (persistent) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        color = container,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = onContainer,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = verdict.displayTitle() + if (verdict.targetVersion.isNotBlank()) "（${verdict.targetVersion}）" else "",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onContainer,
+                )
+                Text(
+                    text = verdict.displayMessage(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = onContainer,
+                )
+            }
+            TextButton(
+                enabled = !checkingUpgrade,
+                onClick = onUpgrade,
+            ) {
+                Text(if (checkingUpgrade) "检查中…" else "立即升级", color = onContainer, fontWeight = FontWeight.SemiBold)
+            }
+            if (!persistent) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "稍后",
+                        tint = onContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionPolicyBlockingScreen(
+    verdict: VersionPolicyVerdict,
+    checkingUpgrade: Boolean,
+    rechecking: Boolean,
+    snackbarHostState: androidx.compose.material3.SnackbarHostState,
+    onUpgrade: () -> Unit,
+    onOpenDownloadPage: () -> Unit,
+    onBackupExport: () -> Unit,
+    onRecheck: () -> Unit,
+) {
+    BackHandler(enabled = true) {
+        // 阻断期间禁止返回绕过，引导用户升级或导出备份
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.size(64.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = verdict.displayTitle(),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                if (verdict.targetVersion.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = "建议升级至 ${verdict.targetVersion}",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+                Text(
+                    text = verdict.displayMessage(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(4.dp))
+                Button(
+                    enabled = !checkingUpgrade,
+                    onClick = onUpgrade,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (checkingUpgrade) "正在获取安全更新…" else "立即下载并安全升级")
+                }
+                if (verdict.allowBackupExport) {
+                    FilledTonalButton(
+                        onClick = onBackupExport,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("导出 / 备份本地数据与账号")
+                    }
+                }
+                OutlinedButton(
+                    enabled = !rechecking,
+                    onClick = onRecheck,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (rechecking) "正在重新检查…" else "重新检查状态")
+                }
+                TextButton(onClick = onOpenDownloadPage) {
+                    Text("在浏览器中打开官方下载页")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PolicyExportAuthDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (password: String, onlyLoggedIn: Boolean) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var onlyLoggedIn by remember { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导出网盘认证") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "设置至少 8 位密码对认证文件进行 AES 加密。密码请务必牢记，丢失无法找回。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("加密密码（至少 8 位）") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = onlyLoggedIn, onClick = { onlyLoggedIn = true })
+                    Spacer(Modifier.width(8.dp))
+                    Text("仅导出当前已登录的网盘", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = !onlyLoggedIn, onClick = { onlyLoggedIn = false })
+                    Spacer(Modifier.width(8.dp))
+                    Text("导出全部绑定的网盘", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(password, onlyLoggedIn) },
+                enabled = password.length >= 8,
+            ) { Text("导出") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

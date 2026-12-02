@@ -249,9 +249,31 @@ class ResolveViewModel(
      * 与 [downloadLink] 在同一时刻取回、由紧接着的那次 [startDownload] 消费后清空 ——
      * 直链签名有时效，不能等用户点「下载」时再去取。
      */
+    private data class ShareDownloadContext(
+        val platform: SharePlatform,
+        val shareId: String,
+        val password: String,
+        val file: ShareFile,
+    )
+
     private var pendingAltLinks: List<Pair<DownloadLink, String>> = emptyList()
     private val quarkRefreshReferences = LinkedHashMap<String, com.yunget.app.data.download.QuarkRefreshReference>()
     private val quarkRefreshOwners = HashMap<String, String>()
+    private val shareDownloadContexts = LinkedHashMap<String, ShareDownloadContext>()
+
+    private fun recordShareDownloadContext(url: String, session: ShareSession, file: ShareFile, password: String?) {
+        if (url.isBlank()) return
+        if (shareDownloadContexts.size >= 64) {
+            val oldest = shareDownloadContexts.keys.first()
+            shareDownloadContexts.remove(oldest)
+        }
+        shareDownloadContexts[url] = ShareDownloadContext(
+            platform = currentPlatform,
+            shareId = session.shareId,
+            password = password.orEmpty(),
+            file = file,
+        )
+    }
 
     var downloadError by mutableStateOf<String?>(null)
     private set
@@ -315,15 +337,19 @@ class ResolveViewModel(
     val isSaveGuangYa: Boolean
         get() = currentPlatform == SharePlatform.GUANGYA
 
-    /** 请求转存：记录目标文件并打开目录选择弹窗 */
+    /** 请求转存：实时检查当前登录凭证并打开目录选择弹窗 */
     fun requestSave(file: ShareFile) {
-        // 游客模式只开放列目录：转存需要登录，直接给提示，别让用户进到空的目录选择
-        if (isGuest) {
-            downloadError = "转存需要先登录${platformName()}（未登录仅能浏览文件列表）"
-            return
+        viewModelScope.launch {
+            val cred = currentCredential()
+            if (cred.isNullOrBlank()) {
+                isGuest = true
+                downloadError = "转存需要先登录${platformName()}（未登录仅能浏览文件列表）"
+                return@launch
+            }
+            isGuest = false
+            saveTarget = file
+            saveMessage = null
         }
-        saveTarget = file
-        saveMessage = null
     }
 
     fun dismissSave() {
@@ -627,6 +653,7 @@ class ResolveViewModel(
             try {
                 // 游客模式：夸克/UC 的小文件直链不要求登录（走游客取链），其余平台必须登录
                 val credential = currentCredential().orEmpty()
+                isGuest = credential.isBlank()
                 if (credential.isBlank() && !supportsGuestDownload()) {
                     downloadError = "下载需要先登录${platformName()}（未登录仅能浏览文件列表）"
                     return@launch
@@ -681,6 +708,7 @@ class ResolveViewModel(
                         //   少文件 / 混着上一次的残留，根本不知道是失败了
                         val link = linkResult.getOrNull()
                             ?: throw IllegalStateException(linkResult.exceptionOrNull()?.message ?: "未获取到下载直链")
+                        recordShareDownloadContext(link.downloadUrl, s, file, currentPwd)
                         // 文件夹内文件用相对路径（保持目录结构）；根目录文件用取链返回的文件名
                         enqueueDownload(link, quarkCred, if (relPath.isBlank()) link.filename else relPath)
                         okCount++
@@ -982,8 +1010,10 @@ class ResolveViewModel(
             externalAccounts.load("feijipan")?.payload.orEmpty()
         SharePlatform.CTFILE -> {
             val payload = externalAccounts.load("ctfile")?.payload.orEmpty()
-            runCatching { org.json.JSONObject(payload).optString("cookie") }
-                .getOrDefault("")
+            runCatching {
+                val obj = org.json.JSONObject(payload)
+                obj.optString("cookie").ifBlank { obj.optString("session") }
+            }.getOrDefault("")
         }
         SharePlatform.PAN123 -> pan123AccountRepository.getAccount()?.accessToken
         SharePlatform.PAN115 -> pan115AccountRepository.getAccount()?.cookie
@@ -1614,6 +1644,7 @@ class ResolveViewModel(
                 fallbackToResolve(link, parsed.pwd, linkResult.exceptionOrNull()?.message)
                 return@launch
             }
+            recordShareDownloadContext(directLink.downloadUrl, s, apk.first, parsed.pwd)
             session = s
             currentDirFid = currentDefaultDirFid()
             dirStack.clear()
@@ -2209,15 +2240,18 @@ class ResolveViewModel(
             if (noSave.isSuccess || repo !is QuarkResolveRepository) noSave
             else repo.getShareDownloadLink(session, file, credential)
         }
-        if (repo is QuarkResolveRepository) result.onSuccess { link ->
-            if (quarkRefreshReferences.size >= 32) {
-                val oldest = quarkRefreshReferences.keys.first()
-                quarkRefreshReferences.remove(oldest)
-                quarkRefreshOwners.remove(oldest)
+        result.onSuccess { link ->
+            recordShareDownloadContext(link.downloadUrl, session, file, passwordAtResolve)
+            if (repo is QuarkResolveRepository) {
+                if (quarkRefreshReferences.size >= 32) {
+                    val oldest = quarkRefreshReferences.keys.first()
+                    quarkRefreshReferences.remove(oldest)
+                    quarkRefreshOwners.remove(oldest)
+                }
+                quarkRefreshReferences[link.downloadUrl] = com.yunget.app.data.download.QuarkRefreshReference.from(
+                    session, file, passwordAtResolve, if (link.cleanupDirFid != null) link.fid else "")
+                quarkRefreshOwners[link.downloadUrl] = ownerAtResolve
             }
-            quarkRefreshReferences[link.downloadUrl] = com.yunget.app.data.download.QuarkRefreshReference.from(
-                session, file, passwordAtResolve, if (link.cleanupDirFid != null) link.fid else "")
-            quarkRefreshOwners[link.downloadUrl] = ownerAtResolve
         }
         return result
     }
@@ -2263,6 +2297,7 @@ class ResolveViewModel(
                     return@launch
                 }
                 val credential = currentCredential()
+                isGuest = credential.isNullOrBlank()
                 if (credential.isNullOrBlank()) {
                     // 游客模式：夸克/UC 的分享直链本身不要求登录（夸克约 50MB 以内，超出报 23018；
                     // UC 实测 4GB 文件都放行），走各自的游客取链；其余平台必须登录
@@ -2271,7 +2306,10 @@ class ResolveViewModel(
                         return@launch
                     }
                     currentRepo().getGuestShareDownloadLink(s, file)
-                        .onSuccess { downloadLink = it }
+                        .onSuccess { link ->
+                            recordShareDownloadContext(link.downloadUrl, s, file, currentPwd)
+                            downloadLink = link
+                        }
                         .onFailure { downloadError = it.message ?: "获取下载链接失败" }
                     // 游客链路只有一个身份，不存在多源
                     pendingAltLinks = emptyList()
@@ -2592,6 +2630,65 @@ class ResolveViewModel(
             }
             DownloadSource(url, headersForAlt)
         }
+        val shareCtx = shareDownloadContexts.remove(link.downloadUrl)
+        val submission = when {
+            isQuark && !isGuestLink -> {
+                val owner = accountRepository.getAccount()?.takeIf { it.cookie == effectiveCredential }
+                com.yunget.app.data.download.DownloadSubmissionContext(
+                    sourceAccountId = quarkRefreshOwners.remove(link.downloadUrl)?.takeIf { it.isNotBlank() }
+                        ?: owner?.id.orEmpty(),
+                    refreshReferenceJson = quarkRefreshReferences.remove(link.downloadUrl)?.encode() ?: "{}",
+                )
+            }
+            isQuark && isGuestLink && shareCtx != null -> {
+                com.yunget.app.data.download.DownloadSubmissionContext(
+                    sourceAccountId = "",
+                    refreshReferenceJson = com.yunget.app.data.download.TaskRefreshReference.forShare(
+                        platform = "quark",
+                        shareId = shareCtx.shareId,
+                        fileId = shareCtx.file.fid,
+                        parentId = shareCtx.file.pdirFid,
+                        password = shareCtx.password,
+                        expectedSize = shareCtx.file.fsize.takeIf { it > 0L } ?: link.size,
+                        fileName = fileName,
+                        fidToken = shareCtx.file.fidToken,
+                    ).encode(),
+                )
+            }
+            isXunlei && link.fid.isNotBlank() -> {
+                val owner = xunleiAccountRepository.getAccount()?.takeIf { it.accessToken == effectiveCredential }
+                val extra = if (!link.cleanupDirFid.isNullOrBlank()) mapOf("cleanupId" to link.cleanupDirFid!!) else emptyMap()
+                com.yunget.app.data.download.DownloadSubmissionContext(
+                    sourceAccountId = owner?.id.orEmpty(),
+                    refreshReferenceJson = com.yunget.app.data.download.TaskRefreshReference.forDrive(
+                        platform = "xunlei",
+                        fileId = link.fid,
+                        fileName = fileName,
+                        expectedSize = link.size,
+                        extra = extra,
+                    ).encode(),
+                )
+            }
+            isBaidu && shareCtx != null -> {
+                val owner = baiduAccountRepository.getAccount()?.takeIf { it.cookie == effectiveCredential }
+                val refJson = org.json.JSONObject()
+                    .put("version", 1)
+                    .put("platform", "baidu")
+                    .put("mode", "share")
+                    .put("shareId", shareCtx.shareId)
+                    .put("password", shareCtx.password)
+                    .put("fileId", shareCtx.file.fid)
+                    .put("parentId", shareCtx.file.pdirFid)
+                    .put("fileName", shareCtx.file.fname.ifBlank { fileName })
+                    .put("expectedSize", shareCtx.file.fsize.takeIf { it > 0L } ?: link.size)
+                    .toString()
+                com.yunget.app.data.download.DownloadSubmissionContext(
+                    sourceAccountId = owner?.id.orEmpty(),
+                    refreshReferenceJson = refJson,
+                )
+            }
+            else -> com.yunget.app.data.download.DownloadSubmissionContext()
+        }
         downloadManager.enqueue(
             url = effectiveUrl,
             fileName = fileName,
@@ -2599,14 +2696,7 @@ class ResolveViewModel(
             size = link.size,
             platform = platform,
             altSources = altSources,
-            submission = if (isQuark && !isGuestLink) {
-                val owner = accountRepository.getAccount()?.takeIf { it.cookie == effectiveCredential }
-                com.yunget.app.data.download.DownloadSubmissionContext(
-                    sourceAccountId = quarkRefreshOwners.remove(link.downloadUrl)?.takeIf { it.isNotBlank() }
-                        ?: owner?.id.orEmpty(),
-                    refreshReferenceJson = quarkRefreshReferences.remove(link.downloadUrl)?.encode() ?: "{}",
-                )
-            } else com.yunget.app.data.download.DownloadSubmissionContext(),
+            submission = submission,
         ) {
             // 下载完成（master 版通过 onComplete 回调）：清理网盘临时转存目录；失败/取消不触发
             val dirFid = link.cleanupDirFid

@@ -83,6 +83,9 @@ func (a *App) currentDriveParentID() string {
 }
 
 func (a *App) loadDriveFilesLocked() {
+	if a.isPolicyBlockedLocked() {
+		return
+	}
 	drv := a.selectedDrive
 	kw := strings.TrimSpace(a.driveFileSearch)
 	parentID := a.currentDriveParentID()

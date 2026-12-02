@@ -41,18 +41,21 @@ internal class DownloadTelemetryTracker(
                     if (old?.status == DownloadTaskEntity.STATUS_PAUSED || old?.status == DownloadTaskEntity.STATUS_FAILED) "download_resumed" else "download_started", props)
                 DownloadTaskEntity.STATUS_COMPLETED -> events += AnalyticsEvent("download_completed", props)
                 DownloadTaskEntity.STATUS_FAILED -> {
-                    val error = analyticsErrorCategory(task.errorMsg, source)
+                    val fallbackError = analyticsErrorCategory(task.errorMsg, source)
                     val name = when {
-                        error == "cancelled" -> "download_cancelled"
+                        fallbackError == "cancelled" -> "download_cancelled"
                         task.pipelineStage == "SAVE_FAILED" || task.pipelineStage == "SAVING" -> "save_failed"
                         task.pipelineStage == "PROCESSING" -> "processing_failed"
                         else -> "download_failed"
                     }
                     val terminalKey = task.attemptGeneration to name
                     if (terminalEmitted[task.id] != terminalKey) {
+                        val terminal = diagnostics(task.id)
+                        val error = terminal?.refinedError
+                            ?.takeIf { it.isNotBlank() && fallbackError in setOf("network", "other", "storage") }
+                            ?: fallbackError
                         events += AnalyticsEvent(name, props + buildMap {
                         put("error", error)
-                        val terminal = diagnostics(task.id)
                         (analyticsHttpStatus(task.errorMsg) ?: terminal?.lastHttpStatus)
                             ?.takeIf { it >= 400 }?.let { put("http_status", it) }
                         terminal?.failureStage?.takeIf { it in setOf("queued", "probing", "transferring", "verifying", "finalizing") }

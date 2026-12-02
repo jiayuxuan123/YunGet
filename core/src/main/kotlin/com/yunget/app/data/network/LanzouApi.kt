@@ -478,6 +478,7 @@ class LanzouApi(
             // 用户根本没有输入过什么提取码，却弹出「蓝奏提取码错误，请检查后重新解析」。
             // 现在遇到 zt=3 先用空提取码重试一次，多数情况就正常了。
             var pwdToSend = pwd.orEmpty()
+            val hadUserPwd = !pwd.isNullOrBlank()
             var rateLimitRetries = 0
             var pg = 1
             while (pg <= LanzouConstants.MAX_FOLDER_PAGES) {
@@ -549,9 +550,19 @@ class LanzouApi(
 
                     }
 
-                    FolderPageAction.FAIL_PWD ->
-
-                        throw IllegalStateException("蓝奏提取码错误，请检查后重新解析")
+                    FolderPageAction.FAIL_PWD -> {
+                        val msg = if (hadUserPwd) {
+                            "蓝奏提取码错误，请检查后重新解析"
+                        } else {
+                            val serverInfo = body.optString("info").trim()
+                            if (serverInfo.isNotBlank() && !serverInfo.contains("密码") && !serverInfo.contains("提取码")) {
+                                serverInfo
+                            } else {
+                                "该分享需要提取码，请填写后重试"
+                            }
+                        }
+                        throw IllegalStateException(msg)
+                    }
 
                     FolderPageAction.FAIL_BUSY ->
 
@@ -1057,12 +1068,10 @@ class LanzouApi(
         val inf = json.optString("inf")
         when {
             inf.contains("密码") || inf.contains("提取码") -> {
-                // 区分两种完全不同的情况：我们根本没带码（该提示"需要提取码"），
-                // 还是带了码被拒（才是"提取码错误"）。以前一律报后者，
-                // 于是从未输入过提取码的路径（个人盘取链）也会被告知"提取码错误"。
-                val needCode = !sentPwd && (inf.contains("请输入") || inf.contains("需要"))
+                // 区分两种完全不同的情况：我们根本没带码（该提示"需要提取码"，绝不能误报"提取码错误"），
+                // 还是带了码被拒（才是"提取码错误"）。
                 throw IllegalStateException(
-                    if (needCode) "该分享需要提取码，请填写后重试"
+                    if (!sentPwd) "该分享需要提取码，请填写后重试"
                     else "蓝奏提取码错误，请检查后重新解析"
                 )
             }
@@ -1136,8 +1145,9 @@ class LanzouApi(
             val isProxyAuth407 = err is java.net.ProtocolException &&
                 (err.message?.contains("407") == true || err.message?.contains("HTTP_PROXY_AUTH", ignoreCase = true) == true)
             val altUrl = ajaxFallbackUrl(url)
-            if (altUrl != null && (isProxyAuth407 || err.message?.contains("HTTP 407") == true || err.message?.contains("HTTP 404") == true)) {
-                LanzouLog.note("蓝奏接口 $url 返回 407/404，自动切换至 $altUrl 重试")
+            val msg = err.message.orEmpty()
+            if (altUrl != null && (isProxyAuth407 || msg.contains("HTTP 407") || msg.contains("HTTP 405") || msg.contains("HTTP 404"))) {
+                LanzouLog.note("蓝奏接口 $url 返回异常（${msg.ifBlank { "407" }}），自动切换至 $altUrl 重试")
                 formPostOnce(altUrl, fields, referer, origin, cookie)
             } else if (isProxyAuth407) {
                 throw IllegalStateException("蓝奏下载接口返回 407 拒绝访问，请稍后重试或切换网络", err)
@@ -1170,17 +1180,17 @@ class LanzouApi(
             if (resp.code == 429) throw IllegalStateException("蓝奏请求过于频繁，请稍后再试")
             val body = resp.body?.string().orEmpty()
             if (body.length > 4_000_000) throw IllegalStateException("蓝奏解析服务返回内容过大，请稍后重试")
-            if (!resp.isSuccessful && body.isBlank()) {
+            if (!resp.isSuccessful) {
                 throw IllegalStateException("蓝奏解析服务响应异常（HTTP ${resp.code}），请稍后重试")
             }
             return body
         }
     }
 
-    /** 蓝奏 CDN 对已下线的 ajaxfile.php 会返回 HTTP 407 NotFound，自动回退到同源 ajaxm.php。 */
+    /** 蓝奏 CDN 对已下线或不支持方法的 ajaxfile.php / ajaxfiles.php 会返回 HTTP 404/405/407，自动回退到同源 ajaxm.php。 */
     internal fun ajaxFallbackUrl(url: String): String? = when {
-        url.contains("/ajaxfile.php", ignoreCase = true) ->
-            url.replace(Regex("/ajaxfile\\.php", RegexOption.IGNORE_CASE), "/ajaxm.php")
+        Regex("/ajaxfiles?\\.php", RegexOption.IGNORE_CASE).containsMatchIn(url) ->
+            url.replace(Regex("/ajaxfiles?\\.php", RegexOption.IGNORE_CASE), "/ajaxm.php")
         else -> null
     }
 

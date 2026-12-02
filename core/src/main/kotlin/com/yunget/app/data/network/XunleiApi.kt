@@ -1029,7 +1029,9 @@ class XunleiApi(
                 ?.token ?: captchaToken
         }
         var replacementBearer: String? = null
-        repeat(2) { attempt ->
+        var tokenRefreshed = false
+        var captchaRefreshed = false
+        repeat(3) { attempt ->
             val request = build(token).let { original ->
                 replacementBearer?.let { original.newBuilder().header("Authorization", "Bearer $it").build() }
                     ?: original
@@ -1042,7 +1044,8 @@ class XunleiApi(
             if (!response.isSuccessful || json.has("error")) {
                 val err = json.optString("error")
                 // access_token 过期（401/unauthenticated）：refresh_token 换新 → 重新 init captcha → 重试（对齐官方抓包）
-                if (!anonymous && (response.code == 401 || err == "unauthenticated") && attempt == 0) {
+                if (!anonymous && (response.code == 401 || err == "unauthenticated") && !tokenRefreshed && attempt < 2) {
+                    tokenRefreshed = true
                     val originalBearer = request.header("Authorization")?.removePrefix("Bearer ")
                     val refreshed = originalBearer?.let { refreshTokenProvider(deviceId, it) }
                     if (refreshed != null) {
@@ -1057,7 +1060,8 @@ class XunleiApi(
                         return@repeat
                     }
                 }
-                if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && attempt == 0) {
+                if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && !captchaRefreshed && attempt < 2) {
+                    captchaRefreshed = true
                     // client_id 配错：回退网页会话也救不回来（网页会话同样只认网页 client_id），
                     // 只会白等十几秒再失败，所以直接报错。
                     if (isClientIdMismatch(json)) {

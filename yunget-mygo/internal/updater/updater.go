@@ -51,6 +51,7 @@ type CheckOptions struct {
 	IncludePrerelease  bool
 	ProxyURL           string
 	GitHubMirrorPrefix string
+	TransportWrapper   func(http.RoundTripper) http.RoundTripper
 }
 
 type CheckResult struct {
@@ -99,6 +100,9 @@ func checkReleases(ctx context.Context, opts CheckOptions, ep checkEndpoints) Ch
 	if err != nil {
 		res.Error = fmt.Sprintf("代理配置无效: %v", err)
 		return res
+	}
+	if opts.TransportWrapper != nil {
+		cl.Transport = opts.TransportWrapper(cl.Transport)
 	}
 
 	var releases []ReleaseInfo
@@ -563,6 +567,19 @@ func DownloadAndVerify(
 	proxyURL string,
 	onProgress func(DownloadProgress),
 ) (string, error) {
+	return DownloadAndVerifyWithTransport(ctx, version, asset, urls, proxyURL, nil, onProgress)
+}
+
+// DownloadAndVerifyWithTransport 支持注入自定义 Transport 包装器（如黑匣子拦截器）。
+func DownloadAndVerifyWithTransport(
+	ctx context.Context,
+	version string,
+	asset ReleaseAsset,
+	urls []string,
+	proxyURL string,
+	wrapTransport func(http.RoundTripper) http.RoundTripper,
+	onProgress func(DownloadProgress),
+) (string, error) {
 	candidates := make([]string, 0, len(urls)+1)
 	for _, u := range urls {
 		if strings.TrimSpace(u) != "" {
@@ -595,6 +612,9 @@ func DownloadAndVerify(
 	cl, err := newHTTPClient(proxyURL, 0)
 	if err != nil {
 		return "", err
+	}
+	if wrapTransport != nil {
+		cl.Transport = wrapTransport(cl.Transport)
 	}
 
 	expectedSHA := strings.ToLower(strings.TrimSpace(asset.SHA256))

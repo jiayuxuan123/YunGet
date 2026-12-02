@@ -4,13 +4,14 @@ export const script = String.raw`const state = {
   feedback: [], page: 0, more: false, feedbackBusy: false, feedbackDraft: {},
   chat: [], chatBusy: false, chatDraft: '', unread: 0, chatTimer: null, chatFollow: true, resizingChat: false,
   replyDrafts: new Map(), announcements: [], adminAnnouncements: [], announcementDraft: null,
+  adminPolicies: [], policyKillSwitch: false, policySimResult: null, policySimDraft: {platform:'android', version:'', seed:''},
   modalRevision: 0, modalBack: null, widget: null, challenge: null, challengeRevision: 0, theme: 'system',
 };
 const app = document.getElementById('app');
 const modal = document.getElementById('modal');
 const toastEl = document.getElementById('toast');
 const isAdminPage = location.pathname.startsWith('/admin');
-const labels = {new:'待处理', planned:'已计划', working:'处理中', resolved:'已解决', closed:'已关闭', bug:'问题', idea:'建议', question:'提问', other:'其他', yunget:'云取', turbodl:'TurboDL'};
+const labels = {new:'待处理', planned:'已计划', working:'处理中', resolved:'已解决', closed:'已关闭', bug:'问题', idea:'建议', question:'提问', other:'其他', yunget:'云取', turbodl:'TurboDL', optional:'可选提醒', warn:'风险警告', restrict:'部分限制', block:'强制阻断', retire:'停止支持', all:'全部平台', android:'Android', windows:'Windows'};
 const paths = {
   plus:'M12 5v14M5 12h14', close:'m6 6 12 12M18 6 6 18',
   arrow:'m5 12 7-7 7 7M12 5v14', refresh:'M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.7-2L20 8M4 16l2.2 3A7 7 0 0 0 18 17',
@@ -310,12 +311,112 @@ async function pollChat() {
     if(revision===state.revision && state.view==='chat'){const note=document.getElementById('chat-error');note.textContent='消息暂未同步，点击右上角刷新重试';note.hidden=false;}
   } finally {state.chatBusy=false;}
 }
+function policyDateText(ms) {
+  const value = Number(ms || 0);
+  if (!value) return '立即生效';
+  return new Date(value).toLocaleString('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false});
+}
+function toLocalDatetimeValue(ms) {
+  const value = Number(ms || 0);
+  if (!value) return '';
+  const date = new Date(value - new Date().getTimezoneOffset() * 60000);
+  return date.toISOString().slice(0, 16);
+}
+function renderPolicySimResult(sim) {
+  if (!sim) return '';
+  const v = sim.verdict || {};
+  return '<div class="policy-sim-result"><div><strong>命中规则：</strong>'+(sim.matchedRuleId?esc(sim.matchedRuleId):'无命中（放行）')+' · <strong>裁决：</strong>'+esc(v.status || 'ok')+' · <strong>TTL：</strong>'+esc(v.ttlSeconds)+'s</div>'
+    +(v.title?'<div><strong>标题：</strong>'+esc(v.title)+(v.targetVersion?'（目标 '+esc(v.targetVersion)+'）':'')+'</div>':'')
+    +(v.message?'<div><strong>文案：</strong>'+esc(v.message)+'</div>':'')
+    +(v.downloadUrl?'<div><strong>下载：</strong>'+esc(v.downloadUrl)+'</div>':'')+'</div>';
+}
+function renderPolicyItem(item) {
+  const range = '['+(item.min_version || '*')+' ~ '+(item.max_version || '*')+']';
+  return '<article class="admin-item"><header><div class="policy-badges"><strong>'+esc(item.id)+'</strong><span class="status status-'+esc(item.level)+'">'+esc(labels[item.level] || item.level)+'</span><span class="status '+(item.enabled?'status-resolved':'')+'">'+(item.enabled?'已启用':'已停用')+'</span>'+(item.withdraw_assets?'<span class="status status-warn">需撤包</span>':'')+'</div><span>'+esc(labels[item.platform] || item.platform)+' · '+esc(range)+'</span></header>'
+    +'<p class="form-note">优先级 '+esc(item.priority)+' · 灰度 '+esc(item.rollout_percent)+'% · '+esc(policyDateText(item.effective_at))+(item.target_version?' · 目标 '+esc(item.target_version):'')+'</p>'
+    +(item.title || item.message?'<p class="form-note"><strong>对外提示：</strong>'+esc(item.title || '（默认标题）')+(item.message?' — '+esc(item.message):'')+'</p>':'')
+    +(item.internal_note?'<p class="form-note"><strong>内部备注：</strong>'+esc(item.internal_note)+'</p>':'')
+    +'<div class="policy-actions"><button type="button" class="button" data-toggle-policy="'+esc(item.id)+'">'+(item.enabled?'停用':'启用')+'</button><button type="button" class="button" data-edit-policy="'+esc(item.id)+'">编辑</button><button type="button" class="button button-danger" data-delete-policy="'+esc(item.id)+'">删除</button></div></article>';
+}
 async function loadAdmin() {
   const revision=state.revision;
-  const [feedback,announcements,messages]=await Promise.all([request('/admin/api/feedback'),request('/admin/api/announcements'),request('/admin/api/chat')]);
+  const [feedback,announcements,messages,policies]=await Promise.all([request('/admin/api/feedback'),request('/admin/api/announcements'),request('/admin/api/chat'),request('/admin/api/version-policies')]);
   if(revision!==state.revision)return;
   state.adminAnnouncements=announcements.items;
-  app.innerHTML=viewHead('开发者后台','管理社区、反馈与公告。','<div class="admin-tools"><a class="button" href="#feed">社区与帖子</a><a class="button" href="/admin/analytics">匿名统计</a><a class="button" href="#chat">旧闲聊</a><a class="button" href="/">公开社区</a></div>')+'<div class="admin-grid"><section class="admin-panel"><h2>反馈队列</h2>'+(feedback.items.length?feedback.items.map(feedbackRow).join(''):'<p class="form-note">暂无反馈。</p>')+'</section><section class="admin-panel"><h2>公告管理</h2><button class="button button-primary" data-action="new-announcement">'+icon('plus')+'新建公告</button>'+announcements.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.title)+'</strong><span>'+esc(item.date)+'</span></header><p class="form-note">'+(item.published?'已发布':'草稿')+(item.pinned?' · 置顶':'')+'</p><button class="button" data-edit-announcement="'+esc(item.id)+'">编辑</button></article>').join('')+'</section><section class="admin-panel"><h2>闲聊管理</h2>'+messages.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.nickname)+'</strong><time>'+dateText(item.created_at)+'</time></header><p class="thread-body">'+esc(item.body)+'</p><button type="button" class="button" data-moderate-message="'+esc(item.id)+'" data-hidden="'+String(Boolean(item.hidden))+'">'+(item.hidden?'恢复显示':'隐藏消息')+'</button></article>').join('')+'</section></div>';
+  state.adminPolicies=policies.items || [];
+  state.policyKillSwitch=Boolean(policies.globalKillSwitch);
+  const policyHtml='<section class="admin-panel policy-panel"><h2>版本策略</h2>'
+    +'<div class="policy-toolbar '+(state.policyKillSwitch?'is-kill-active':'')+'"><div class="policy-toolbar-copy"><strong>'+(state.policyKillSwitch?'全局放行已开启（紧急回滚模式）':'策略引擎正常运行中')+'</strong><p class="form-note">'+(state.policyKillSwitch?'所有客户端版本直接返回 ok（TTL 300s），服务端拦截已暂停。':'开启后将立即绕过所有版本策略并放行全部客户端。')+'</p></div><button type="button" class="button '+(state.policyKillSwitch?'button-primary':'button-danger')+'" data-action="toggle-kill-switch">'+(state.policyKillSwitch?'关闭全局放行（恢复策略）':'开启全局放行（紧急回滚）')+'</button></div>'
+    +'<form id="policy-sim-form" class="policy-sim"><div class="field"><label for="sim-platform">模拟平台</label><select id="sim-platform" name="platform"><option value="android" '+(state.policySimDraft.platform==='android'?'selected':'')+'>Android</option><option value="windows" '+(state.policySimDraft.platform==='windows'?'selected':'')+'>Windows</option><option value="all" '+(state.policySimDraft.platform==='all'?'selected':'')+'>全部平台</option></select></div><div class="field"><label for="sim-version">版本号</label><input id="sim-version" name="version" required maxlength="32" placeholder="如 2.7.50" value="'+esc(state.policySimDraft.version)+'"></div><div class="field"><label for="sim-seed">灰度 Seed（选填）</label><input id="sim-seed" name="seed" maxlength="64" placeholder="设备匿名标识" value="'+esc(state.policySimDraft.seed)+'"></div><button class="button" type="submit">模拟试跑</button></form>'
+    +'<div id="policy-sim-output">'+renderPolicySimResult(state.policySimResult)+'</div>'
+    +'<div class="policy-actions"><button class="button button-primary" type="button" data-action="new-policy">'+icon('plus')+'新建策略</button></div>'
+    +(state.adminPolicies.length?state.adminPolicies.map(renderPolicyItem).join(''):'<p class="form-note">暂无版本策略规则。</p>')
+    +'</section>';
+  app.innerHTML=viewHead('开发者后台','管理社区、反馈与公告。','<div class="admin-tools"><a class="button" href="#feed">社区与帖子</a><a class="button" href="/admin/analytics">匿名统计</a><a class="button" href="#chat">旧闲聊</a><a class="button" href="/">公开社区</a></div>')+'<div class="admin-grid">'+policyHtml+'<section class="admin-panel"><h2>反馈队列</h2>'+(feedback.items.length?feedback.items.map(feedbackRow).join(''):'<p class="form-note">暂无反馈。</p>')+'</section><section class="admin-panel"><h2>公告管理</h2><button class="button button-primary" data-action="new-announcement">'+icon('plus')+'新建公告</button>'+announcements.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.title)+'</strong><span>'+esc(item.date)+'</span></header><p class="form-note">'+(item.published?'已发布':'草稿')+(item.pinned?' · 置顶':'')+'</p><button class="button" data-edit-announcement="'+esc(item.id)+'">编辑</button></article>').join('')+'</section><section class="admin-panel"><h2>闲聊管理</h2>'+messages.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.nickname)+'</strong><time>'+dateText(item.created_at)+'</time></header><p class="thread-body">'+esc(item.body)+'</p><button type="button" class="button" data-moderate-message="'+esc(item.id)+'" data-hidden="'+String(Boolean(item.hidden))+'">'+(item.hidden?'恢复显示':'隐藏消息')+'</button></article>').join('')+'</section></div>';
+  const simForm=document.getElementById('policy-sim-form');
+  if(simForm){
+    simForm.oninput=simForm.onchange=()=>{state.policySimDraft={platform:simForm.elements.namedItem('platform').value,version:simForm.elements.namedItem('version').value,seed:simForm.elements.namedItem('seed').value};};
+    simForm.onsubmit=async event=>{
+      event.preventDefault();
+      const btn=simForm.querySelector('[type=submit]');btn.disabled=true;
+      try{
+        state.policySimDraft={platform:simForm.elements.namedItem('platform').value,version:simForm.elements.namedItem('version').value,seed:simForm.elements.namedItem('seed').value};
+        state.policySimResult=await write('/admin/api/version-policies/simulate',state.policySimDraft);
+        document.getElementById('policy-sim-output').innerHTML=renderPolicySimResult(state.policySimResult);
+      }catch(error){toast(error.message);}finally{btn.disabled=false;}
+    };
+  }
+}
+function openPolicyEditor(item=null) {
+  const cur=item || {id:'',enabled:true,platform:'all',level:'warn',min_version:'',max_version:'',priority:100,rollout_percent:100,effective_at:0,withdraw_assets:false,target_version:'',title:'',message:'',download_url:'',internal_note:''};
+  openModal(item?'编辑版本策略':'新建版本策略','<form id="policy-form"><div class="form-grid">'
+    +'<div class="field"><label for="pol-id">策略 ID <span class="optional">（新建可留空自动生成）</span></label><input id="pol-id" name="id" maxlength="64" '+(item?'readonly ':'')+'placeholder="如 retire-2-7-50" value="'+esc(cur.id)+'"></div>'
+    +'<div class="field"><label for="pol-platform">目标平台</label><select id="pol-platform" name="platform"><option value="all">全部平台</option><option value="android">Android</option><option value="windows">Windows</option></select></div>'
+    +'<div class="field"><label for="pol-level">策略等级</label><select id="pol-level" name="level"><option value="optional">optional · 可选提醒</option><option value="warn">warn · 风险警告</option><option value="restrict">restrict · 部分限制</option><option value="block">block · 强制阻断</option><option value="retire">retire · 停止支持</option></select></div>'
+    +'<div class="field"><label for="pol-priority">优先级 <span class="optional">（越大越优先）</span></label><input id="pol-priority" name="priority" type="number" min="-10000" max="10000" value="'+esc(cur.priority)+'"></div>'
+    +'<div class="field"><label for="pol-min">最低版本 <span class="optional">（含）</span></label><input id="pol-min" name="min_version" maxlength="32" placeholder="如 2.0.0" value="'+esc(cur.min_version)+'"></div>'
+    +'<div class="field"><label for="pol-max">最高版本 <span class="optional">（含）</span></label><input id="pol-max" name="max_version" maxlength="32" placeholder="如 2.7.55" value="'+esc(cur.max_version)+'"></div>'
+    +'<div class="field"><label for="pol-rollout">灰度比例（0–100%）</label><input id="pol-rollout" name="rollout_percent" type="number" min="0" max="100" value="'+esc(cur.rollout_percent)+'"></div>'
+    +'<div class="field"><label for="pol-effective">定时生效 <span class="optional">（留空立即生效）</span></label><input id="pol-effective" name="effective_local" type="datetime-local" value="'+esc(toLocalDatetimeValue(cur.effective_at))+'"></div>'
+    +'<label class="check-row"><input name="enabled" type="checkbox" '+(cur.enabled?'checked':'')+'>启用此策略</label>'
+    +'<label class="check-row"><input name="withdraw_assets" type="checkbox" '+(cur.withdraw_assets?'checked':'')+'>标记官网撤下旧包</label>'
+    +'</div><p class="policy-section-title">对外提示文案（返回给客户端，留空则使用默认安全文案）</p><div class="form-grid">'
+    +'<div class="field"><label for="pol-target">建议升级版本</label><input id="pol-target" name="target_version" maxlength="32" placeholder="如 2.8.0" value="'+esc(cur.target_version)+'"></div>'
+    +'<div class="field"><label for="pol-url">下载页地址 <span class="optional">（https://）</span></label><input id="pol-url" name="download_url" maxlength="300" placeholder="https://yunget.yunl.us.ci/download/" value="'+esc(cur.download_url)+'"></div>'
+    +'<div class="field full"><label for="pol-title">提示标题</label><input id="pol-title" name="title" maxlength="120" placeholder="发现重要安全修复更新" value="'+esc(cur.title)+'"></div>'
+    +'<div class="field full"><label for="pol-msg">提示正文</label><textarea id="pol-msg" name="message" maxlength="1000" placeholder="留空将自动使用对应等级的默认安全文案">'+esc(cur.message)+'</textarea></div>'
+    +'</div><p class="policy-section-title">内部审计备注（仅后台可见，绝不返回公开接口）</p><div class="form-grid">'
+    +'<div class="field full"><label for="pol-note">内部备注</label><textarea id="pol-note" name="internal_note" maxlength="1000" placeholder="记录风险原因、关联工单或撤包操作记录">'+esc(cur.internal_note)+'</textarea></div>'
+    +'</div><div class="form-actions"><button type="button" class="button" data-dismiss>取消</button><button class="button button-primary" type="submit">保存策略</button></div></form>');
+  const form=document.getElementById('policy-form');
+  form.elements.namedItem('platform').value=cur.platform || 'all';
+  form.elements.namedItem('level').value=cur.level || 'warn';
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const btn=form.querySelector('[type=submit]');btn.disabled=true;
+    const effectiveStr=form.elements.namedItem('effective_local').value;
+    const effectiveAt=effectiveStr?Date.parse(effectiveStr):0;
+    if(effectiveStr && !Number.isFinite(effectiveAt)){showFormError(form,new Error('生效时间格式无效'));btn.disabled=false;return;}
+    const payload={
+      ...(form.elements.namedItem('id').value.trim()?{id:form.elements.namedItem('id').value.trim()}:{}),
+      enabled:form.elements.namedItem('enabled').checked,
+      platform:form.elements.namedItem('platform').value,
+      level:form.elements.namedItem('level').value,
+      priority:Number(form.elements.namedItem('priority').value),
+      min_version:form.elements.namedItem('min_version').value.trim(),
+      max_version:form.elements.namedItem('max_version').value.trim(),
+      rollout_percent:Number(form.elements.namedItem('rollout_percent').value),
+      effective_at:effectiveAt,
+      withdraw_assets:form.elements.namedItem('withdraw_assets').checked,
+      target_version:form.elements.namedItem('target_version').value.trim(),
+      download_url:form.elements.namedItem('download_url').value.trim(),
+      title:form.elements.namedItem('title').value.trim(),
+      message:form.elements.namedItem('message').value.trim(),
+      internal_note:form.elements.namedItem('internal_note').value.trim(),
+    };
+    try{await write('/admin/api/version-policies',payload);hideModal();await loadAdmin();toast('策略已保存');}
+    catch(error){showFormError(form,error);}finally{btn.disabled=false;}
+  };
 }
 function openAnnouncementEditor(item=null) {
   const saved=state.announcementDraft;
@@ -356,12 +457,31 @@ app.addEventListener('click',async event=>{
     if(target.hasAttribute('data-thread'))return openThread(target.dataset.thread);
     if(target.hasAttribute('data-filter')){state.mine=false;state.filter=target.dataset.filter;await loadFeedback();return;}
     if(target.hasAttribute('data-edit-announcement'))return openAnnouncementEditor(state.adminAnnouncements.find(item=>item.id===target.dataset.editAnnouncement));
+    if(target.hasAttribute('data-edit-policy'))return openPolicyEditor(state.adminPolicies.find(item=>item.id===target.dataset.editPolicy));
+    if(target.hasAttribute('data-toggle-policy')){
+      const item=state.adminPolicies.find(x=>x.id===target.dataset.togglePolicy);if(!item)return;
+      target.disabled=true;
+      try{await write('/admin/api/version-policies',{...item,enabled:!item.enabled});await loadAdmin();toast(item.enabled?'策略已停用':'策略已启用');}finally{target.disabled=false;}
+      return;
+    }
+    if(target.hasAttribute('data-delete-policy')){
+      const id=target.dataset.deletePolicy;
+      if(!confirm('确认删除策略 '+id+'？'))return;
+      target.disabled=true;
+      try{await request('/admin/api/version-policies/'+encodeURIComponent(id),{method:'DELETE'});await loadAdmin();toast('策略已删除');}finally{target.disabled=false;}
+      return;
+    }
     if(target.hasAttribute('data-moderate-message')){target.disabled=true;try{await write('/admin/api/messages/'+target.dataset.moderateMessage,{hidden:target.dataset.hidden!=='true'},undefined,'PATCH');await loadAdmin();}finally{target.disabled=false;}return;}
     const action=target.dataset.action;
     if(action==='compose')openFeedbackComposer();
     if(action==='refresh')await switchView(state.view);
     if(action==='refresh-chat'){await pollChat();}
     if(action==='new-announcement')openAnnouncementEditor();
+    if(action==='new-policy')openPolicyEditor();
+    if(action==='toggle-kill-switch'){
+      target.disabled=true;
+      try{const next=!state.policyKillSwitch;await write('/admin/api/version-policies/kill-switch',{enabled:next},undefined,'PATCH');await loadAdmin();toast(next?'已开启全局放行（紧急回滚）':'已关闭全局放行');}finally{target.disabled=false;}
+    }
     if(action==='mine'){
       if(!state.session){openIdentity(()=>{state.mine=true;state.filter='';loadFeedback().catch(error=>toast(error.message));});return;}
       state.mine=true;state.filter='';await loadFeedback();

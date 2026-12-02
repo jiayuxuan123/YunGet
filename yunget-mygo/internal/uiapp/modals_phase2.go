@@ -25,10 +25,11 @@ func (a *App) fetchAnnouncementsLocked() {
 	a.announceErr = ""
 	cfg := a.store.Settings()
 	cachePath := filepath.Join(a.store.DataDir(), "announcements_cache.json")
+	cl := a.sharedHTTPClientLocked(12 * time.Second)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		items, src, err := community.FetchAnnouncements(ctx, cfg.GitHubMirrorPrefix, cachePath)
+		items, src, err := community.FetchAnnouncementsWithClient(ctx, cl, cfg.GitHubMirrorPrefix, cachePath)
 		a.mu.Lock()
 		a.announceBusy = false
 		if err != nil {
@@ -48,10 +49,11 @@ func (a *App) fetchCommunityPostsLocked() {
 	}
 	a.communityBusy = true
 	a.communityErr = ""
+	cl := a.sharedHTTPClientLocked(12 * time.Second)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		posts, err := community.FetchRecentPosts(ctx)
+		posts, err := community.FetchRecentPostsWithClient(ctx, cl)
 		a.mu.Lock()
 		a.communityBusy = false
 		if err != nil {
@@ -271,7 +273,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 					}
 				}
 				if OutlinedBtn(c.Key("com-copy-diag"), p, "复制脱敏诊断摘要").Clicked() {
-					summary := diagnostics.BuildCommunitySummary(a.store, a.engine)
+					summary := diagnostics.BuildCommunitySummaryWithRecorder(a.store, a.engine, a.blackbox)
 					mygo.Clipboard.WriteText(summary)
 					a.setToastLocked("已复制脱敏诊断摘要，可直接粘贴到社区反馈")
 				}
@@ -330,6 +332,10 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 	}
 
 	// D. 插件市场、源管理与回滚中心弹窗（1:1 对齐 PluginMarketScreen + PluginRollbackStore）
+	if a.showPluginMarket && a.isPluginMarketDisabledLocked() {
+		a.showPluginMarket = false
+		return false
+	}
 	if a.showPluginMarket && a.pluginRepo != nil {
 		sources := a.pluginRepo.ListSources()
 		installed := a.pluginRepo.ListInstalled()

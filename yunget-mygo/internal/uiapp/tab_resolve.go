@@ -210,6 +210,10 @@ func (a *App) startResolve(input string) {
 }
 
 func (a *App) startResolveLocked(inputOverride string) {
+	if a.isPolicyBlockedLocked() {
+		a.setToastLocked("请先完成安全修复升级或备份导出")
+		return
+	}
 	text := strings.TrimSpace(inputOverride)
 	if text == "" {
 		text = strings.TrimSpace(a.rawInput)

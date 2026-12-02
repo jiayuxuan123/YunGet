@@ -922,11 +922,19 @@ private fun DownloadSubTaskRow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val subStage = stats?.stageLabel?.takeIf { it.isNotBlank() } ?: task.pipelineStage
                     Text(
-                        text = if (isDownloading && stats != null && stats.speed > 0) {
-                            "${DownloadTaskEntity.statusText(task.status)} · ${formatSpeed(stats.speed)}"
-                        } else {
-                            taskStatusLine(task)
+                        text = when {
+                            isDownloading && subStage == "SAVING" -> {
+                                val total = stats?.stageTotalBytes ?: 0L
+                                val copied = stats?.stageCopiedBytes ?: 0L
+                                val pct = if (total > 0L) (copied * 100L / total).toInt().coerceIn(0, 100) else -1
+                                if (pct >= 0) "正在保存到下载目录 · $pct%" else "正在保存到下载目录…"
+                            }
+                            isDownloading && subStage == "VERIFYING" -> "正在校验文件完整性…"
+                            isDownloading && stats != null && stats.speed > 0 ->
+                                "${DownloadTaskEntity.statusText(task.status)} · ${formatSpeed(stats.speed)}"
+                            else -> taskStatusLine(task)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (task.status == DownloadTaskEntity.STATUS_FAILED) {
@@ -1109,7 +1117,7 @@ private fun DownloadTaskCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = taskStatusLine(task),
+                        text = taskStatusLine(task, stats),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (task.status == DownloadTaskEntity.STATUS_FAILED) {
                             MaterialTheme.colorScheme.error
@@ -1152,8 +1160,31 @@ private fun DownloadTaskCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // ---- 实时统计：速度 / 剩余时间 / 线程数 ----
-            if (isDownloading && stats != null && stats.speed > 0) {
+            // ---- 实时统计：阶段提示 / 速度 / 剩余时间 / 线程数 ----
+            val cardStage = stats?.stageLabel?.takeIf { it.isNotBlank() } ?: task.pipelineStage
+            if (isDownloading && cardStage == "SAVING") {
+                val total = stats?.stageTotalBytes ?: 0L
+                val copied = stats?.stageCopiedBytes ?: 0L
+                val pct = if (total > 0L) (copied * 100L / total).toInt().coerceIn(0, 100) else -1
+                val speed = stats?.stageSpeedBytesPerSec ?: 0L
+                val line = buildString {
+                    append(if (pct >= 0) "正在保存到下载目录 · $pct%" else "正在保存到下载目录…")
+                    if (speed > 0L) append(" · ").append(formatSpeed(speed))
+                }
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            } else if (isDownloading && cardStage == "VERIFYING") {
+                Text(
+                    text = "正在校验文件完整性…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            } else if (isDownloading && stats != null && stats.speed > 0) {
                 Text(
                     text = "${formatSpeed(stats.speed)} · 剩余 ${formatRemain(stats.remainMillis)} · ${stats.connectionSummary()}",
                     style = MaterialTheme.typography.labelSmall,
@@ -1329,8 +1360,24 @@ private fun DownloadTaskCard(
 /** 曲线占位高度：48dp 曲线 + 上下留白，卡片总高保持在「一眼能看两三张」的范围。 */
 private val CHART_AREA_HEIGHT = 48.dp
 
-private fun taskStatusLine(task: DownloadTaskEntity): String {
-    val status = DownloadTaskEntity.statusText(task.status)
+private fun taskStatusLine(task: DownloadTaskEntity, stats: DownloadStats? = null): String {
+    val stage = stats?.stageLabel?.takeIf { it.isNotBlank() } ?: task.pipelineStage
+    if (task.status == DownloadTaskEntity.STATUS_DOWNLOADING) {
+        when (stage) {
+            "SAVING" -> {
+                val total = stats?.stageTotalBytes ?: 0L
+                val copied = stats?.stageCopiedBytes ?: 0L
+                val pct = if (total > 0L) (copied * 100L / total).toInt().coerceIn(0, 100) else -1
+                return if (pct >= 0) "正在保存到下载目录 · $pct%" else "正在保存到下载目录…"
+            }
+            "VERIFYING" -> return "正在校验文件完整性…"
+        }
+    }
+    val status = if (task.status == DownloadTaskEntity.STATUS_FAILED && task.pipelineStage == "SAVE_FAILED") {
+        "保存失败"
+    } else {
+        DownloadTaskEntity.statusText(task.status)
+    }
     val downloaded = task.downloadedSize.coerceAtLeast(0)
     return when {
         task.totalSize > 0 -> {

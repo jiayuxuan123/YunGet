@@ -508,3 +508,102 @@ func TestVideoAndGitHubAllFixes(t *testing.T) {
 		t.Fatalf("github /raw/ failed: err=%v items=%+v", err, ghRawItems)
 	}
 }
+
+func TestLanzou405FallbackAndNoPwdErrorMsg(t *testing.T) {
+	// 1. ajaxfiles.php 返回 405 时自动回退到 ajaxm.php
+	var sawAjaxFiles405, sawAjaxM bool
+	r1 := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch {
+				case req.URL.Path == "/ajaxfiles.php":
+					sawAjaxFiles405 = true
+					return jsonResp(405, `{}`), nil
+				case req.URL.Path == "/ajaxm.php":
+					sawAjaxM = true
+					return jsonResp(200, `{"zt":1,"dom":"https://vip.d0.baidupan.com","url":"?ok"}`), nil
+				default:
+					return jsonResp(404, `{}`), nil
+				}
+			}),
+		},
+	}
+	out, err := r1.lanzouFormPost(context.Background(), "https://wwa.lanzoui.com/ajaxfiles.php?file=1", url.Values{"action": {"downprocess"}}, "https://wwa.lanzoui.com/i1", "https://wwa.lanzoui.com", lanzouCookieJar{})
+	if err != nil || !sawAjaxFiles405 || !sawAjaxM || int(out["zt"].(float64)) != 1 {
+		t.Fatalf("expected 405 ajaxfiles->ajaxm fallback, got err=%v 405=%v ajaxm=%v out=%+v", err, sawAjaxFiles405, sawAjaxM, out)
+	}
+
+	// 2. 未填写提取码时，服务端 zt=3 不应误报为“蓝奏提取码错误”
+	r2 := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch {
+				case req.URL.Path == "/b0test":
+					return htmlResp(200, `<title>测试合集 - 蓝奏云</title><script>var lx=2;var fid='100';var t='1700';var k='k1';</script><div class="filemoreajax"></div>`), nil
+				case req.URL.Path == "/filemoreajax.php":
+					return jsonResp(200, `{"zt":3,"info":"请求参数异常"}`), nil
+				default:
+					return jsonResp(404, `{}`), nil
+				}
+			}),
+		},
+	}
+	_, _, _, err = r2.Resolve(context.Background(), "https://wwa.lanzoui.com/b0test", "", nil)
+	if err == nil || strings.Contains(err.Error(), "提取码错误") {
+		t.Fatalf("expected non-passcode error when no pwd provided, got: %v", err)
+	}
+}
+
+func TestTianyiAndWeiyunPaginationFixes(t *testing.T) {
+	// 1. 天翼云盘：count <= 第一页数量时仍需继续翻页，直到空页/重复页为止
+	rTianyi := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				pg := req.URL.Query().Get("pageNum")
+				switch pg {
+				case "1":
+					return jsonResp(200, `{"res_code":0,"fileListAO":{"count":1,"folderList":[{"id":10,"name":"dir1"}],"fileList":[{"id":11,"name":"f1.zip","size":10}]}}`), nil
+				case "2":
+					return jsonResp(200, `{"res_code":0,"fileListAO":{"count":1,"folderList":[],"fileList":[{"id":12,"name":"f2.zip","size":20}]}}`), nil
+				default:
+					return jsonResp(200, `{"res_code":0,"fileListAO":{"count":1,"folderList":[],"fileList":[]}}`), nil
+				}
+			}),
+		},
+	}
+	tItems, err := rTianyi.ListDriveDir(context.Background(), "tianyi", "COOKIE=1", "-11", "")
+	if err != nil || len(tItems) != 3 {
+		t.Fatalf("expected 3 tianyi items across 2 pages, got err=%v items=%+v", err, tItems)
+	}
+
+	// 2. 腾讯微云：start 仅累加文件数（不累加目录数），且兼容整型 finish_flag=0/1
+	var weiyunStarts []int
+	rWeiyun := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				raw, _ := io.ReadAll(req.Body)
+				var outer struct {
+					ReqBody string `json:"req_body"`
+				}
+				_ = json.Unmarshal(raw, &outer)
+				bodyStr := outer.ReqBody
+				if strings.Contains(bodyStr, `"start":0`) {
+					weiyunStarts = append(weiyunStarts, 0)
+					return jsonResp(200, `{"data":{"rsp_body":{"RspMsg_body":{".weiyun.DiskDirListMsgRsp_body":{"finish_flag":0,"dir_list":[{"dir_key":"d1","dir_name":"目录A"},{"dir_key":"d2","dir_name":"目录B"}],"file_list":[{"file_id":"f1","filename":"a.zip","file_size":100}]}}}}}`), nil
+				}
+				if strings.Contains(bodyStr, `"start":1`) {
+					weiyunStarts = append(weiyunStarts, 1)
+					return jsonResp(200, `{"data":{"rsp_body":{"RspMsg_body":{".weiyun.DiskDirListMsgRsp_body":{"finish_flag":1,"dir_list":[{"dir_key":"d1","dir_name":"目录A"}],"file_list":[{"file_id":"f2","filename":"b.zip","file_size":200}]}}}}}`), nil
+				}
+				return jsonResp(200, `{"data":{"rsp_body":{"RspMsg_body":{"finish_flag":1}}}}`), nil
+			}),
+		},
+	}
+	wItems, err := rWeiyun.ListDriveDir(context.Background(), "weiyun", "wy_cookie=1", "rootdir", "")
+	if err != nil || len(wItems) != 4 {
+		t.Fatalf("expected 4 weiyun items (2 dirs + 2 files), got err=%v items=%+v", err, wItems)
+	}
+	if len(weiyunStarts) != 2 || weiyunStarts[0] != 0 || weiyunStarts[1] != 1 {
+		t.Fatalf("expected weiyun start offsets [0, 1] (files only), got %v", weiyunStarts)
+	}
+}

@@ -1188,6 +1188,13 @@ func (a *App) renderMobileCommunityPage(c *ui.Context, p Palette, dark bool) {
 func (a *App) renderMobilePluginsPage(c *ui.Context, p Palette, cfg store.Settings, dark bool) {
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, "插件市场与管理", nil, nil)
+		if a.isPluginMarketDisabledLocked() {
+			ui.Column(c).FillWidth().Padding(20).Gap(10).Children(func() {
+				ui.Text(c, "当前版本处于安全受限状态，插件市场与扩展入口已暂停使用。").FontSize(14).Bold().TextColor(p.Error)
+				ui.Text(c, "核心下载、已有网盘与配置导出保持正常，建议尽快完成安全修复升级。").FontSize(12).TextColor(p.OnSurfaceVariant)
+			})
+			return
+		}
 		if a.pluginRepo == nil {
 			ui.Text(c, "插件引擎未就绪").FontSize(13).TextColor(p.OnSurfaceVariant).Padding(20)
 			return

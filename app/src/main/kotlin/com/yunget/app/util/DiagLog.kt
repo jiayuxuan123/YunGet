@@ -376,6 +376,100 @@ object DiagLog {
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
+    /**
+     * 读取最近诊断摘要（合并 `errors.log` 与 `DOWNLOAD` / `STORAGE` / `RESOLVE` 最近日志），
+     * 按时间戳倒序排列并自动折叠连续重复/同模板刷屏行（如 `[×24 19:49:33~19:50:00]`），
+     * 在 [maxChars] 预算内优先保留最新的有效诊断证据。
+     */
+    fun readRecentSummary(context: Context, maxChars: Int = 8000): String? {
+        if (maxChars <= 0) return ""
+        val sources = listOf(
+            readFile(context, ERROR_FILE),
+            readFile(context, Category.DOWNLOAD.fileName),
+            readFile(context, Category.STORAGE.fileName),
+            readFile(context, Category.RESOLVE.fileName),
+        )
+        val rawLines = sources.filterNotNull()
+            .flatMap { it.lineSequence() }
+            .map { it.trimEnd() }
+            .filter { it.isNotBlank() && !it.startsWith("…(已截断旧日志)…") }
+            .toList()
+        if (rawLines.isEmpty()) return null
+        val summary = foldSummaryLines(rawLines, maxChars)
+        return summary.takeIf { it.isNotBlank() }
+    }
+
+    private val lineTsRegex = Regex("""^(\d{2}-\d{2}\s+(\d{2}:\d{2}:\d{2})(?:\.\d{3})?)\s+(.*)$""")
+    private val templateMetricRegex = Regex("""\b(dl=\d+/\d+|copied=\d+/\d+|probe=\d+ms|elapsed=\d+s|attempt=\d+|\d+ms)\b""")
+
+    internal fun foldSummaryLines(lines: List<String>, maxChars: Int = 8000): String {
+        if (maxChars <= 0 || lines.isEmpty()) return ""
+        data class Entry(
+            val fullTs: String,
+            val shortTime: String,
+            val body: String,
+            val templateKey: String,
+            val raw: String,
+        )
+        val deduped = LinkedHashSet<String>(lines.size)
+        for (line in lines) {
+            if (line.isNotBlank()) deduped.add(line)
+        }
+        var inheritedFullTs = ""
+        var inheritedShortTime = ""
+        val entries = deduped.map { line ->
+            val m = lineTsRegex.matchEntire(line)
+            if (m != null) {
+                inheritedFullTs = m.groupValues[1]
+                inheritedShortTime = m.groupValues[2]
+                val body = m.groupValues[3]
+                val tpl = templateMetricRegex.replace(body, "*")
+                Entry(inheritedFullTs, inheritedShortTime, body, tpl, line)
+            } else {
+                val tpl = templateMetricRegex.replace(line, "*")
+                Entry(inheritedFullTs, inheritedShortTime, line, tpl, line)
+            }
+        }
+        // 按时间戳倒序（同时间戳保持原文件顺序的逆序，最新在前）
+        val sorted = entries.withIndex()
+            .sortedWith(compareByDescending<IndexedValue<Entry>> { it.value.fullTs }.thenByDescending { it.index })
+            .map { it.value }
+
+        val folded = mutableListOf<String>()
+        var i = 0
+        while (i < sorted.size) {
+            val head = sorted[i]
+            var j = i + 1
+            while (j < sorted.size && sorted[j].templateKey == head.templateKey) {
+                j++
+            }
+            val count = j - i
+            val text = if (count > 1) {
+                val newestTime = head.shortTime.ifBlank { "?" }
+                val oldestTime = sorted[j - 1].shortTime.ifBlank { "?" }
+                "${head.raw} [×$count $oldestTime~$newestTime]"
+            } else {
+                head.raw
+            }
+            folded += text
+            i = j
+        }
+
+        val out = StringBuilder()
+        for (item in folded) {
+            val needed = item.length + (if (out.isEmpty()) 0 else 1)
+            if (out.length + needed > maxChars) {
+                if (out.isEmpty()) {
+                    out.append(item.take(maxChars))
+                }
+                break
+            }
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(item)
+        }
+        return out.toString()
+    }
+
     private fun readFile(context: Context, fileName: String): String? = runCatching {
         val f = File(dir(context), fileName)
         if (f.isFile && f.length() > 0) f.readText() else null

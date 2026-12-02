@@ -263,7 +263,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 		a.renderModalShell(c, p, "conc-notice", 560, "分网盘安全并发策略说明", func() {
 			_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConcurrencyNoticeSeenVer = policy.ConcurrencyNoticeVersion })
 		}, func() {
-			ui.Textf(c, "普通直链与 GitHub 继续放行至你的全局设定（当前 %d 线程，最高 512）；已知网盘已自动套用默认安全上限以减少 429/503 与账号风控（百度 4、迅雷 8、UC/115 16、123/139/光鸭/蓝奏/小飞机/城通 32、夸克 128）。", cfg.GlobalThreads).FontSize(13).TextColor(p.OnSurface)
+			ui.Textf(c, "普通直链与 GitHub 继续放行至你的全局设定（当前 %d 线程，最高 512）；已知网盘已自动套用默认安全上限以减少 429/503 与账号风控（百度 4、迅雷 8、UC/115 16、123/139/光鸭/蓝奏/小飞机/城通/夸克 32）。", cfg.GlobalThreads).FontSize(13).TextColor(p.OnSurface)
 			ui.Text(c, "这些上限全部是可编辑默认值：你可以随时针对单个网盘调高、调低、设为跟随全局，或一键关闭兜底。").FontSize(12).TextColor(p.OnSurfaceVariant)
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
 				if OutlinedBtn(c.Key("cn-ok"), p, "我知道了").Clicked() {
@@ -559,28 +559,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 	}
 
 	// 7. WebDAV 加密备份弹窗
-	if a.showWebDAV {
-		wdExtra := a.webdavExtra()
-		a.renderModalShell(c, p, "webdav", 540, "WebDAV 加密备份与恢复", func() { a.showWebDAV = false }, func() {
-			ui.TextInput(c.Key("wd-url"), &a.webdavURLIn).Placeholder("WebDAV HTTPS 文件地址（例如 https://dav.example.com/yunget.json）").FillWidth()
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.TextInput(c.Key("wd-usr"), &a.webdavUserIn).Placeholder("用户名").Grow(1)
-				ui.TextInput(c.Key("wd-pwd"), &a.webdavPassIn).Password().Placeholder("WebDAV 应用密码").Grow(1)
-			})
-			ui.TextInput(c.Key("wd-enc"), &wdExtra.encPass).Password().Placeholder("独立备份加密口令（留空默认同 WebDAV 密码）").FillWidth()
-			ui.Text(c, "端到端 AES-256-GCM 加密，与 Android 云取 YUNX_AUTH_V2 完全互通。").FontSize(11).TextColor(p.OnSurfaceVariant)
-			if a.webdavStatus != "" {
-				ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
-			}
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Disabled(a.webdavBusy).Clicked() {
-					a.startWebDAVTransferLocked(false)
-				}
-				if PrimaryBtn(c.Key("wd-push"), p, "上传备份").Disabled(a.webdavBusy).Clicked() {
-					a.startWebDAVTransferLocked(true)
-				}
-			})
-		})
+	if a.renderWebDAVModal(c, p) {
 		return
 	}
 
@@ -674,6 +653,34 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 
 	// 11. Phase 2 弹窗（书签 / 官方公告 / 官方社区 / 插件市场与回滚中心）
 	a.renderPhase2Modals(c, p, cfg)
+}
+
+func (a *App) renderWebDAVModal(c *ui.Context, p Palette) bool {
+	if !a.showWebDAV {
+		return false
+	}
+	wdExtra := a.webdavExtra()
+	a.renderModalShell(c, p, "webdav", 540, "WebDAV 加密备份与恢复", func() { a.showWebDAV = false }, func() {
+		ui.TextInput(c.Key("wd-url"), &a.webdavURLIn).Placeholder("WebDAV HTTPS 文件地址（例如 https://dav.example.com/yunget.json）").FillWidth()
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			ui.TextInput(c.Key("wd-usr"), &a.webdavUserIn).Placeholder("用户名").Grow(1)
+			ui.TextInput(c.Key("wd-pwd"), &a.webdavPassIn).Password().Placeholder("WebDAV 应用密码").Grow(1)
+		})
+		ui.TextInput(c.Key("wd-enc"), &wdExtra.encPass).Password().Placeholder("独立备份加密口令（留空默认同 WebDAV 密码）").FillWidth()
+		ui.Text(c, "端到端 AES-256-GCM 加密，与 Android 云取 YUNX_AUTH_V2 完全互通。").FontSize(11).TextColor(p.OnSurfaceVariant)
+		if a.webdavStatus != "" {
+			ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Disabled(a.webdavBusy).Clicked() {
+				a.startWebDAVTransferLocked(false)
+			}
+			if PrimaryBtn(c.Key("wd-push"), p, "上传备份").Disabled(a.webdavBusy).Clicked() {
+				a.startWebDAVTransferLocked(true)
+			}
+		})
+	})
+	return true
 }
 
 func (a *App) renderShutdownModal(c *ui.Context, p Palette) bool {

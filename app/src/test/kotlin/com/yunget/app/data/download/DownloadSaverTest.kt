@@ -223,6 +223,32 @@ class DownloadSaverTest {
         assertEquals(FileConflictPolicy.RENAME, FileConflictPolicy.fromKey(null))
     }
 
+    @Test
+    fun `saveToDestination reports progress up to total bytes`() {
+        val payload = ByteArray(1024 * 128) { (it % 127).toByte() }
+        val source = temp.newFile("progress-src.bin").apply { writeBytes(payload) }
+        val target = temp.newFile("progress-dst.bin")
+        val updates = mutableListOf<Pair<Long, Long>>()
+        val destination = DownloadDestination(
+            path = target.absolutePath,
+            openStream = { FileOutputStream(target) },
+            onCommit = {},
+            onAbort = { target.delete() },
+        )
+
+        val saved = DownloadSaver.saveToDestination(
+            destination = destination,
+            source = source,
+            onProgress = { copied, total -> updates += copied to total },
+        ) {
+            fail("save should not fail: ${it.message}")
+        }
+
+        assertEquals(target.absolutePath, saved)
+        assertTrue(updates.isNotEmpty())
+        assertEquals(payload.size.toLong() to payload.size.toLong(), updates.last())
+    }
+
     private fun trackingStream(file: File, onClose: () -> Unit): OutputStream {
         val delegate = FileOutputStream(file)
         return object : OutputStream() {

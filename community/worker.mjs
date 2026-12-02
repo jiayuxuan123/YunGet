@@ -1,10 +1,22 @@
 import {createAdminVerifier} from './auth.mjs';
 import {html, style, script} from './web.mjs';
 import {analyticsHtml, analyticsScript, analyticsStyle} from './analytics.mjs';
-import {ANALYTICS_MAX_DAYS, queryAnalyticsEngine, readAnalyticsRollup, recordAnalyticsRollup, writeAnalyticsBatch} from './analytics-data.mjs';
+import {ANALYTICS_MAX_DAYS, pruneAnalyticsRollup, queryAnalyticsEngine, readAnalyticsRollup, recordAnalyticsRollup, writeAnalyticsBatch} from './analytics-data.mjs';
 import {consumeVerification, issueVerification, scopeForPath, verificationConfig, VerificationError} from './verification.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createSocial} from './social.mjs';
+import {
+  ensurePolicyTables,
+  evaluateVersionPolicy,
+  evaluateVersionPolicyMatch,
+  loadPolicyState,
+  normalizePlatform,
+  parseSemver,
+  PolicyValidationError,
+  serializeAdminPolicy,
+  validatePolicyId,
+  validatePolicyInput,
+} from './version-policy.mjs';
 
 const statuses = new Set(['new', 'planned', 'working', 'resolved', 'closed']);
 const categories = new Set(['bug', 'idea', 'question', 'other']);
@@ -116,6 +128,44 @@ function publicFeedback(row, owner) {
 }
 const social = createSocial({fail, text, readJson, secureResponse, stamp, rate, botCheck, uniqueKey});
 
+function gatedPolicyLevel(method, path) {
+  if (method !== 'POST') return null;
+  if (path === '/api/posts' || /^\/api\/posts\/p_[a-f0-9]{32}\/vote$/.test(path)) return 'restrict';
+  if (
+    /^\/api\/posts\/p_[a-f0-9]{32}\/(?:comments|like)$/.test(path) ||
+    path === '/api/media' ||
+    path === '/api/chat'
+  ) {
+    return 'retire';
+  }
+  return null;
+}
+
+async function enforceClientVersionPolicy(request, env, path, isAdmin) {
+  if (isAdmin) return null;
+  const gate = gatedPolicyLevel(request.method, path);
+  if (!gate) return null;
+  const version = request.headers.get('X-YunGet-Version')?.trim();
+  if (!version) return null;
+  const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
+  const verdict = evaluateVersionPolicy(state.rules, {
+    globalKillSwitch: state.globalKillSwitch,
+    platform: request.headers.get('X-YunGet-Platform') || 'all',
+    version,
+    seed: request.headers.get('X-YunGet-Seed') || '',
+  });
+  const blocked = verdict.status === 'retire' || (gate === 'restrict' && verdict.status === 'restrict');
+  if (!blocked) return null;
+  return secureResponse({
+    error: verdict.message,
+    status: verdict.status,
+    title: verdict.title,
+    targetVersion: verdict.targetVersion,
+    downloadUrl: verdict.downloadUrl,
+    allowBackupExport: true,
+  }, 426, {'Cache-Control': 'no-store'});
+}
+
 export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVerifier()} = {}) {
   return async function handle(request, env) {
     const url = new URL(request.url);
@@ -134,6 +184,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       }
       const admin = isAdmin ? await verifyAdmin(request, env) : null;
       if (isAdmin && !admin) fail(401, '请先登录开发者账号');
+      const policyBlock = await enforceClientVersionPolicy(request, env, path, Boolean(admin));
+      if (policyBlock) return policyBlock;
       if (request.method === 'GET' && ['/', '/admin', '/chat', '/notifications', '/feed', '/profile'].includes(path)) return secureResponse(html, 200, {'Content-Type': 'text/html; charset=utf-8'});
       if (request.method === 'GET' && path === '/admin/analytics') return secureResponse(analyticsHtml, 200, {'Content-Type': 'text/html; charset=utf-8'});
       if (request.method === 'GET' && path === '/app.css') return secureResponse(style, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
@@ -157,6 +209,19 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         const {results} = await env.DB.prepare('SELECT id,title,body,date,pinned,important FROM announcements WHERE published=1 ORDER BY pinned DESC,date DESC,updated_at DESC LIMIT 40').all();
         return secureResponse({items: results.map(row => ({...row, pinned: Boolean(row.pinned), important: Boolean(row.important)}))}, 200, {'Cache-Control': 'public,max-age=15'});
       }
+      if (request.method === 'GET' && path === '/api/version-policy') {
+        const platform = url.searchParams.get('platform') || request.headers.get('X-YunGet-Platform') || 'all';
+        const version = url.searchParams.get('version') || request.headers.get('X-YunGet-Version') || '';
+        const seed = url.searchParams.get('seed') || request.headers.get('X-YunGet-Seed') || '';
+        const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
+        const verdict = evaluateVersionPolicy(state.rules, {
+          globalKillSwitch: state.globalKillSwitch,
+          platform,
+          version,
+          seed,
+        });
+        return secureResponse(verdict, 200, {'Cache-Control': 'no-store'});
+      }
       if (request.method === 'POST' && path === '/api/analytics') {
         const body = await readJson(request);
         const installId = typeof body?.install_id === 'string' ? body.install_id.trim() : '';
@@ -169,6 +234,88 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         return secureResponse({accepted, provider: 'cloudflare-analytics-engine'}, 202);
       }
       if (request.method === 'GET' && path === '/admin/api/session') return secureResponse({developer: true});
+      if (request.method === 'GET' && path === '/admin/api/version-policies') {
+        const state = await loadPolicyState(env.DB, {onlyEnabled: false, createIfMissing: true});
+        return secureResponse({
+          globalKillSwitch: state.globalKillSwitch,
+          items: state.rules.map(serializeAdminPolicy),
+        });
+      }
+      if (request.method === 'POST' && path === '/admin/api/version-policies') {
+        const body = await readJson(request);
+        const rule = validatePolicyInput(body, Date.now());
+        await ensurePolicyTables(env.DB);
+        await env.DB.batch([
+          env.DB.prepare(`INSERT INTO version_policies(
+            id,enabled,platform,min_version,max_version,level,effective_at,rollout_percent,withdraw_assets,target_version,title,message,download_url,internal_note,priority,updated_at
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET
+            enabled=excluded.enabled,
+            platform=excluded.platform,
+            min_version=excluded.min_version,
+            max_version=excluded.max_version,
+            level=excluded.level,
+            effective_at=excluded.effective_at,
+            rollout_percent=excluded.rollout_percent,
+            withdraw_assets=excluded.withdraw_assets,
+            target_version=excluded.target_version,
+            title=excluded.title,
+            message=excluded.message,
+            download_url=excluded.download_url,
+            internal_note=excluded.internal_note,
+            priority=excluded.priority,
+            updated_at=excluded.updated_at`).bind(
+            rule.id, rule.enabled, rule.platform, rule.min_version, rule.max_version, rule.level,
+            rule.effective_at, rule.rollout_percent, rule.withdraw_assets, rule.target_version,
+            rule.title, rule.message, rule.download_url, rule.internal_note, rule.priority, rule.updated_at,
+          ),
+          env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
+            .bind('version_policy:save', rule.id, stamp()),
+        ]);
+        return secureResponse({id: rule.id, ok: true}, 201);
+      }
+      if (request.method === 'PATCH' && path === '/admin/api/version-policies/kill-switch') {
+        const body = await readJson(request);
+        if (typeof body.enabled !== 'boolean') fail(422, '开关值无效');
+        await ensurePolicyTables(env.DB);
+        const nowMs = Date.now();
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO policy_settings(key,value,updated_at) VALUES('global_kill_switch',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+            .bind(body.enabled ? '1' : '0', nowMs),
+          env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
+            .bind(body.enabled ? 'version_policy:kill_switch_on' : 'version_policy:kill_switch_off', 'global_kill_switch', stamp()),
+        ]);
+        return secureResponse({globalKillSwitch: body.enabled, ok: true});
+      }
+      if (request.method === 'POST' && path === '/admin/api/version-policies/simulate') {
+        const body = await readJson(request);
+        const platform = normalizePlatform(body.platform || 'all');
+        if (!['all', 'android', 'windows'].includes(platform)) fail(422, '平台选项无效');
+        const version = typeof body.version === 'string' ? body.version.trim() : '';
+        if (!parseSemver(version)) fail(422, '版本号 SemVer 格式无效');
+        const seed = typeof body.seed === 'string' ? body.seed.trim() : '';
+        const state = await loadPolicyState(env.DB, {onlyEnabled: false, createIfMissing: true});
+        return secureResponse(evaluateVersionPolicyMatch(state.rules, {
+          globalKillSwitch: state.globalKillSwitch,
+          platform,
+          version,
+          seed,
+          now: Date.now(),
+        }));
+      }
+      const policyDeleteMatch = path.match(/^\/admin\/api\/version-policies\/([A-Za-z0-9_-]{1,64})$/);
+      if (request.method === 'DELETE' && policyDeleteMatch) {
+        const policyId = validatePolicyId(policyDeleteMatch[1]);
+        await ensurePolicyTables(env.DB);
+        const existing = await env.DB.prepare('SELECT id FROM version_policies WHERE id=?').bind(policyId).first();
+        if (!existing) fail(404, '策略不存在');
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM version_policies WHERE id=?').bind(policyId),
+          env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
+            .bind('version_policy:delete', policyId, stamp()),
+        ]);
+        return secureResponse({ok: true});
+      }
       if (request.method === 'GET' && path === '/admin/api/analytics') {
         const rawDays = Number(url.searchParams.get('days') || 7);
         if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
@@ -304,7 +451,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       }
       fail(404, '页面不存在');
     } catch (error) {
-      if (error instanceof HttpError) return secureResponse({error: error.message}, error.status);
+      if (error instanceof HttpError || error instanceof PolicyValidationError) return secureResponse({error: error.message}, error.status);
       console.error(JSON.stringify({event: 'community_request_failed', path, requestId: crypto.randomUUID()}));
       return secureResponse({error: '服务暂时不可用，请稍后重试'}, 503);
     }
@@ -313,7 +460,6 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
 
 export default {fetch: createHandler(), async scheduled(_controller, env) {
   const now = stamp();
-  const cutoffDay = new Date((now + 8 * 3600 - 90 * 86400) * 1000).toISOString().slice(0, 10);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(now),
     env.DB.prepare('DELETE FROM rate_limits WHERE expires_at<?').bind(now),
@@ -322,12 +468,7 @@ export default {fetch: createHandler(), async scheduled(_controller, env) {
   ]);
   if (env.ANALYTICS_D1_ROLLUP === '1') {
     try {
-      await env.DB.batch([
-        env.DB.prepare('DELETE FROM analytics_rollup_daily WHERE day<?').bind(cutoffDay),
-        env.DB.prepare('DELETE FROM analytics_rollup_installs WHERE day<?').bind(cutoffDay),
-        env.DB.prepare('DELETE FROM analytics_rollup_errors WHERE day<?').bind(cutoffDay),
-        env.DB.prepare('DELETE FROM analytics_rollup_error_installs WHERE day<?').bind(cutoffDay),
-      ]);
+      await pruneAnalyticsRollup(env.DB, now);
     } catch {}
   }
 }};

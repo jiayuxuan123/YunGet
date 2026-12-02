@@ -1550,9 +1550,11 @@ func (r *Resolver) lanzouFormPost(ctx context.Context, targetURL string, form ur
 	if err != nil {
 		return nil, err
 	}
-	if status == 404 || status == 407 {
+	if status == 404 || status == 405 || status == 407 {
 		alt := ""
-		if strings.Contains(targetURL, "ajaxfile.php") {
+		if strings.Contains(targetURL, "ajaxfiles.php") {
+			alt = strings.ReplaceAll(targetURL, "ajaxfiles.php", "ajaxm.php")
+		} else if strings.Contains(targetURL, "ajaxfile.php") {
 			alt = strings.ReplaceAll(targetURL, "ajaxfile.php", "ajaxm.php")
 		} else if strings.Contains(targetURL, "ajaxm.php") {
 			alt = strings.ReplaceAll(targetURL, "ajaxm.php", "ajaxfile.php")
@@ -1975,7 +1977,17 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 					if pg > 1 {
 						break
 					}
-					return nil, "", fmt.Errorf("蓝奏提取码错误，请检查后重新解析")
+					if strings.TrimSpace(parsed.Password) != "" {
+						return nil, "", fmt.Errorf("蓝奏提取码错误，请检查后重新解析")
+					}
+					infoMsg, _ := body["info"].(string)
+					if strings.TrimSpace(infoMsg) == "" {
+						infoMsg, _ = body["inf"].(string)
+					}
+					if strings.TrimSpace(infoMsg) != "" {
+						return nil, "", fmt.Errorf("蓝奏文件夹解析失败：%s", strings.TrimSpace(infoMsg))
+					}
+					return nil, "", fmt.Errorf("蓝奏文件夹解析失败（zt=3）")
 				}
 				if zt == 2 {
 					break

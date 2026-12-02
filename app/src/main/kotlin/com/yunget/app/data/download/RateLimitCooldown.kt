@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Prevents repeated manual retries from turning a source-side throttle into an account ban. */
 internal object RateLimitCooldown {
-    private val retryDelaysMs = longArrayOf(30_000, 120_000, 300_000, 600_000)
+    private val retryDelaysMs = longArrayOf(15_000, 45_000, 120_000, 240_000)
 
     fun delayMs(failures: Int): Long = retryDelaysMs[(failures - 1).coerceIn(retryDelaysMs.indices)]
 

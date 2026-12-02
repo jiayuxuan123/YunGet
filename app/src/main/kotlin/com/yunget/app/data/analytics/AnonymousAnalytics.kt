@@ -105,6 +105,7 @@ object AnonymousAnalytics {
     }
 
     fun track(event: String, properties: Map<String, Any> = emptyMap()) {
+        if (event !in ALLOWED_EVENTS) return
         val pending = queue ?: return
         val ticket = pending.ticket() ?: return
         scope.launch {
@@ -121,6 +122,85 @@ object AnonymousAnalytics {
             if (pending.enqueue(ticket, payload)) wake.trySend(Unit)
         }
     }
+
+    /** 记录黑匣子匿名事件（严格校验低基数白名单，与服务端 analytics-data.mjs 完全对齐）。 */
+    fun recordBlackboxEvent(
+        event: String,
+        source: String = "unknown",
+        stage: String = "watchdog",
+        error: String = "other",
+        httpStatus: Int? = null,
+        engine: String = "unknown",
+        occurrences: Int = 1,
+    ) {
+        if (event !in BLACKBOX_EVENTS) return
+        val safeSource = source.trim().lowercase(java.util.Locale.ROOT).let {
+            if (it in ALLOWED_SOURCES) it else "other"
+        }
+        val safeStage = stage.trim().lowercase(java.util.Locale.ROOT).let {
+            if (it in ALLOWED_STAGES) it else "unknown"
+        }
+        val safeError = error.trim().lowercase(java.util.Locale.ROOT).let {
+            if (isAllowedErrorCode(it)) it else "other"
+        }
+        val safeEngine = engine.trim().lowercase(java.util.Locale.ROOT).let {
+            if (it in ALLOWED_ENGINES) it else "unknown"
+        }
+        val props = buildMap<String, Any> {
+            put("source", safeSource)
+            put("stage", safeStage)
+            put("error", safeError)
+            put("engine", safeEngine)
+            if (httpStatus != null && httpStatus in 400..699) {
+                put("http_status", httpStatus)
+            }
+            if (occurrences > 1) {
+                put("occurrences", occurrences.coerceIn(1, 1000))
+            }
+        }
+        track(event, props)
+    }
+
+    internal val BLACKBOX_EVENTS = setOf(
+        "app_crash", "ui_freeze", "task_anomaly", "http_anomaly",
+    )
+
+    internal val ALLOWED_EVENTS = setOf(
+        "app_open", "resolve_start", "resolve_success", "resolve_fail",
+        "download_queued", "download_started", "download_resumed", "download_completed",
+        "download_failed", "download_cancelled", "save_failed", "processing_failed",
+        "qr_scan_success", "theme_changed",
+    ) + BLACKBOX_EVENTS
+
+    internal val ALLOWED_SOURCES = setOf(
+        "unknown", "other", "direct", "quark", "uc", "xunlei", "baidu", "pan123", "c139", "pan115",
+        "guangya", "ilanzou", "lanzou", "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan",
+        "pikpak", "github", "douyin", "weibo", "xiaohongshu", "xhs", "bilibili", "kuaishou", "acfun",
+        "pixiv", "magnet", "community", "update", "webdav", "plugin",
+    )
+
+    internal val ALLOWED_ENGINES = setOf(
+        "turbodl", "turbodl-native", "mygo-fallback", "legacy", "aria2", "gopeed", "other", "unknown",
+    )
+
+    internal val ALLOWED_STAGES = setOf(
+        "unknown", "queued", "probing", "transferring", "verifying", "finalizing",
+        "network", "processing", "saving", "save_failed", "saved", "watchdog", "startup", "ui", "http_wire",
+    )
+
+    internal val ALLOWED_ERRORS = setOf(
+        "unknown", "auth", "gone", "rate_limited", "checksum", "storage", "timeout", "cancelled",
+        "network", "other", "tls", "range", "short_read", "html", "permission", "processing",
+        "dns", "eof", "reset", "enospc", "policy_302", "stuck_99", "zero_progress", "retry_loop",
+        "verifying_stall", "saving_stall", "anr_freeze", "oom", "crash_npe", "crash_other",
+        "slow_http", "http_401", "http_403", "http_404", "http_405", "http_407", "http_410",
+        "http_429", "http_502", "http_503", "http_5xx",
+    )
+
+    private val DYNAMIC_HTTP_ERROR_REGEX = Regex("""^http_[45]\d{2}$""")
+
+    internal fun isAllowedErrorCode(code: String): Boolean =
+        code in ALLOWED_ERRORS || DYNAMIC_HTTP_ERROR_REGEX.matches(code)
 
     @Synchronized private fun installId(): String {
         val prefs = checkNotNull(appContext).getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -1129,7 +1129,7 @@ internal fun DownloadTaskDetails(
                 if (current.totalSize > 0) "${formatDownloadSize(shown)} / ${formatDownloadSize(current.totalSize)}"
                 else "已下载 ${formatDownloadSize(shown)} · 大小未知",
             )
-            if (current.status == DownloadTaskEntity.STATUS_DOWNLOADING) DownloadLiveStatistics(id, stats)
+            if (current.status == DownloadTaskEntity.STATUS_DOWNLOADING) DownloadLiveStatistics(id, current.pipelineStage, stats)
             val recordingFlow = remember(stats, id) { stats.map { it[id]?.liveRecording == true }.distinctUntilChanged() }
             val recording by recordingFlow.collectAsState(initial = false)
             if (recording && current.status == DownloadTaskEntity.STATUS_DOWNLOADING) {

@@ -654,6 +654,7 @@ func (a *App) renderMobileShell(c *ui.Context, p Palette, cfg store.Settings, da
 			case r.Match("/"):
 				ui.Column(c).Fill().Background(s.Background).Children(func() {
 					a.renderMobileMainAppBar(c, s, a.currentTab)
+					a.renderVersionPolicyBanner(c, p, cfg, true)
 					ui.Box(c).Grow(1).FillWidth().Clip().Children(func() {
 						if s.Classic {
 							a.renderMobileClassicTab(c, s, cfg, a.currentTab)
@@ -679,6 +680,16 @@ func (a *App) renderMobileShell(c *ui.Context, p Palette, cfg store.Settings, da
 				})
 			}
 		}).Fill()
+
+		if a.isPolicyBlockedLocked() {
+			if !a.renderVersionPolicyBlockOverlay(c, p, cfg, true) {
+				if !a.renderUpdateModal(c, p, cfg) {
+					a.renderWebDAVModal(c, p)
+				}
+			}
+			a.renderMobileToast(c, s)
+			return
+		}
 
 		a.renderMobileGlobalSheets(c, s, cfg)
 		if !a.renderUpdateModal(c, p, cfg) {

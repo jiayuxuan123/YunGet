@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -40,7 +41,8 @@ func (a *App) syncResolverNetworkLocked(cfg store.Settings) error {
 	}
 	var tr *http.Transport
 	if a.resolver.Client != nil {
-		if existing, ok := a.resolver.Client.Transport.(*http.Transport); ok && existing != nil {
+		rawTr := diagnostics.UnwrapTransport(a.resolver.Client.Transport)
+		if existing, ok := rawTr.(*http.Transport); ok && existing != nil {
 			tr = existing.Clone()
 		}
 	}
@@ -55,7 +57,7 @@ func (a *App) syncResolverNetworkLocked(cfg store.Settings) error {
 	if a.resolver.Client == nil {
 		a.resolver.Client = &http.Client{Timeout: 18 * time.Second}
 	}
-	a.resolver.Client.Transport = tr
+	a.resolver.Client.Transport = a.wrapHTTPTransport(tr)
 	return nil
 }
 
@@ -218,7 +220,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "分网盘安全并发与快捷调节").FontSize(14).Bold().TextColor(p.OnSurface)
-							sub := fmt.Sprintf("默认开启（百度 4 / 迅雷 8 / UC·115 16 / 123·139 等 32 / 夸克 128；已自定义 %d 项），可随时调高或关闭", len(cfg.ProviderThreadOverrides))
+							sub := fmt.Sprintf("默认开启（百度 4 / 迅雷 8 / UC·115 16 / 123·139·夸克等 32；已自定义 %d 项），可随时调高或关闭", len(cfg.ProviderThreadOverrides))
 							if !cfg.ProviderSafeCapEnabled {
 								sub = fmt.Sprintf("已关闭默认兜底：未单独设置的网盘全部跟随全局 %d 线程", cfg.GlobalThreads)
 							}
@@ -531,8 +533,12 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 
 				// 8. JS 插件沙箱与插件市场
 				SettingsSection(c, p, "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
+					plDisabled := a.isPluginMarketDisabledLocked()
+					if plDisabled {
+						ui.Text(c, "当前版本处于安全受限状态，插件市场与扩展入口已暂不可用；核心下载、已有网盘与配置导出保持正常。").FontSize(12).TextColor(p.Error)
+					}
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件市场与回滚中心").Clicked() {
+						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件市场与回滚中心").Disabled(plDisabled).Clicked() {
 							a.showPluginMarket = true
 						}
 					})
@@ -549,14 +555,14 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					ui.TextInput(c.Key("pl-id"), &a.pluginIDInput).Placeholder("插件 ID，例如 parser.custom").FillWidth()
 					ui.TextArea(c.Key("pl-script"), &a.pluginScriptInput).Height(140)
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if ui.TextInput(c.Key("pl-test-in"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1).Submitted() {
+						if ui.TextInput(c.Key("pl-test-in"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1).Submitted() && !plDisabled {
 							a.runPluginTestAsyncLocked(true)
 						}
 						btnLbl := "加载并测试"
 						if pluginTestBusyMap[a] {
 							btnLbl = "测试中…"
 						}
-						if PrimaryBtn(c.Key("pl-run"), p, btnLbl).Disabled(pluginTestBusyMap[a]).Clicked() {
+						if PrimaryBtn(c.Key("pl-run"), p, btnLbl).Disabled(plDisabled || pluginTestBusyMap[a]).Clicked() {
 							a.runPluginTestAsyncLocked(true)
 						}
 					})

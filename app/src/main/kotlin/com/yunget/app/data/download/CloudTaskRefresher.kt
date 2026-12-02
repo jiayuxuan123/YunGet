@@ -3,6 +3,8 @@ package com.yunget.app.data.download
 import android.content.Context
 import com.yunget.app.data.db.AppDatabase
 import com.yunget.app.data.db.DownloadTaskEntity
+import com.yunget.app.data.network.BaiduApi
+import com.yunget.app.data.network.BaiduConstants
 import com.yunget.app.data.network.C139Api
 import com.yunget.app.data.network.Pan123Api
 import com.yunget.app.data.network.QuarkApi
@@ -10,9 +12,13 @@ import com.yunget.app.data.network.UCApi
 import com.yunget.app.data.network.XunleiApi
 import com.yunget.app.data.network.model.DownloadLink
 import com.yunget.app.data.network.model.ShareFile
+import com.yunget.app.data.repository.BaiduResolveRepository
 import com.yunget.app.data.repository.QuarkAccountRepository
 import com.yunget.app.data.repository.UCAccountRepository
 import com.yunget.app.data.repository.XunleiAccountRepository
+import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
 
 internal interface CloudDriveRefreshAccess {
     suspend fun refreshQuarkDrive(accountId: String, fileId: String): Pair<DownloadLink, String>?
@@ -20,6 +26,13 @@ internal interface CloudDriveRefreshAccess {
     suspend fun refreshXunleiDrive(accountId: String, fileId: String): DownloadLink?
     suspend fun refreshPan123Drive(accountId: String, file: ShareFile): DownloadLink?
     suspend fun refreshC139Drive(accountId: String, fileId: String): DownloadLink?
+    suspend fun refreshQuarkGuest(ref: TaskRefreshReference): DownloadLink? = null
+    suspend fun refreshBaidu(
+        accountId: String,
+        ref: TaskRefreshReference?,
+        task: DownloadTaskEntity,
+        headers: Map<String, String>,
+    ): Pair<DownloadLink, String>? = null
 }
 
 private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefreshAccess {
@@ -32,6 +45,8 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
     private val xunleiRepo = XunleiAccountRepository(db.xunleiAccountDao(), xunleiApi).also { repo ->
         xunleiApi.refreshTokenProvider = { deviceId, token -> repo.refreshSession(token, deviceId) }
     }
+    private val baiduApi = BaiduApi()
+    private val baiduResolveRepo = BaiduResolveRepository(baiduApi)
     private val pan123Api = Pan123Api()
     private val c139Api = C139Api()
 
@@ -90,6 +105,102 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
         val cookie = owner?.cookie?.takeIf { it.isNotBlank() } ?: return null
         return c139Api.getDownloadUrl(fileId, cookie)?.takeIf { it.downloadUrl.isNotBlank() }
     }
+
+    override suspend fun refreshQuarkGuest(ref: TaskRefreshReference): DownloadLink? {
+        if (ref.shareId.isBlank() || ref.fileId.isBlank()) return null
+        val stoken = quarkApi.getShareToken(ref.shareId, ref.password, "")?.stoken ?: return null
+        var target: ShareFile? = null
+        for (page in 1..20) {
+            val files = quarkApi.getShareFiles(ref.shareId, stoken, ref.parentId, "", page, 100) ?: break
+            target = files.firstOrNull { it.fid == ref.fileId }
+            if (target != null || files.size < 100) break
+        }
+        val fidToken = target?.fidToken?.takeIf { it.isNotBlank() } ?: ref.fidToken
+        if (fidToken.isBlank()) return null
+        if (ref.expectedSize > 0L && target != null && target.fsize > 0L && target.fsize != ref.expectedSize) {
+            return null
+        }
+        return quarkApi.getGuestShareDownloadLink(ref.fileId, fidToken, ref.shareId, stoken)
+            ?.takeIf { it.downloadUrl.isNotBlank() }
+    }
+
+    override suspend fun refreshBaidu(
+        accountId: String,
+        ref: TaskRefreshReference?,
+        task: DownloadTaskEntity,
+        headers: Map<String, String>,
+    ): Pair<DownloadLink, String>? {
+        val dao = db.baiduAccountDao()
+        val owner = if (accountId.isNotBlank()) dao.getById(accountId) else dao.getAccount()
+        val cookie = owner?.cookie?.takeIf { it.isNotBlank() }
+            ?: headers.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value?.takeIf { it.isNotBlank() }
+            ?: return null
+        if (ref != null && ref.mode == TaskRefreshReference.MODE_SHARE && ref.shareId.isNotBlank()) {
+            val session = baiduResolveRepo.createSession(
+                "https://pan.baidu.com/s/1${ref.shareId}",
+                ref.password,
+                cookie,
+            ).getOrNull() ?: return null
+            val stub = ShareFile(
+                fid = ref.fileId,
+                fname = ref.fileName.ifBlank { task.fileName },
+                fsize = ref.expectedSize.takeIf { it > 0L } ?: task.totalSize.coerceAtLeast(0L),
+                isdir = false,
+                pdirFid = ref.parentId,
+                fidToken = ref.fidToken,
+            )
+            val link = baiduResolveRepo.getShareDownloadLink(session, stub, cookie).getOrNull()
+                ?.takeIf { it.downloadUrl.isNotBlank() } ?: return null
+            return link to cookie
+        }
+        val path = ref?.extra?.get("path")?.takeIf { it.startsWith("/") }
+            ?: ref?.fidToken?.takeIf { it.startsWith("/") }
+            ?: ref?.parentId?.takeIf { it.startsWith("/") }
+            ?: queryParam(task.url, "path")?.takeIf { it.startsWith("/") }
+        val fileId = ref?.fileId?.takeIf { it.isNotBlank() }
+            ?: queryParam(task.url, "fs_id")
+            ?: queryParam(task.url, "fid")
+            ?: ""
+        if (!path.isNullOrBlank() || fileId.isNotBlank()) {
+            val dlink = runCatching {
+                baiduApi.locateDownload(path.orEmpty(), cookie, fileId)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+            val expected = ref?.expectedSize?.takeIf { it > 0L } ?: task.totalSize.coerceAtLeast(0L)
+            return DownloadLink(
+                fid = fileId.ifBlank { path.orEmpty() },
+                filename = ref?.fileName?.ifBlank { task.fileName } ?: task.fileName,
+                downloadUrl = dlink,
+                size = expected,
+            ) to cookie
+        }
+        val targetName = task.fileName.substringAfterLast('/')
+        val targetDir = task.fileName.substringBeforeLast('/', "").let {
+            if (it.isBlank()) "/" else "/$it"
+        }
+        val candidates = runCatching { baiduApi.listCloudFiles(targetDir, cookie) }.getOrNull()
+            ?: runCatching { baiduApi.listCloudFiles("/", cookie) }.getOrNull()
+            ?: return null
+        val expected = task.totalSize.takeIf { it > 0L } ?: 0L
+        val matched = candidates.firstOrNull {
+            !it.isdir && it.fname == targetName && (expected <= 0L || it.fsize == expected)
+        } ?: return null
+        val dlink = runCatching {
+            baiduApi.locateDownload(matched.fidToken, cookie, matched.fid)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        return DownloadLink(matched.fid, matched.fname, dlink, matched.fsize) to cookie
+    }
+
+    private fun queryParam(url: String, name: String): String? = runCatching {
+        val raw = URI(url).rawQuery ?: return@runCatching null
+        for (pair in raw.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            if (pair.substring(0, eq).equals(name, ignoreCase = true)) {
+                return@runCatching URLDecoder.decode(pair.substring(eq + 1), "UTF-8").takeIf { it.isNotBlank() }
+            }
+        }
+        null
+    }.getOrNull()
 }
 
 /**
@@ -106,13 +217,35 @@ internal class CloudTaskRefresher(
     )
 
     suspend fun refresh(task: DownloadTaskEntity, headers: Map<String, String>): RefreshedTaskSource? {
-        val ref = TaskRefreshReference.decode(task.refreshReferenceJson) ?: return null
-        if (ref.platform == "quark" && ref.mode == TaskRefreshReference.MODE_SHARE) {
-            return quarkShareRefresher.refresh(task, headers)
-        }
-        val expected = ref.expectedSize.takeIf { it > 0L } ?: task.totalSize.takeIf { it > 0L } ?: 0L
+        val ref = decodeReference(task.refreshReferenceJson)
+        val expected = ref?.expectedSize?.takeIf { it > 0L } ?: task.totalSize.takeIf { it > 0L } ?: 0L
         fun sizeMatches(link: DownloadLink): Boolean =
             expected <= 0L || link.size <= 0L || link.size == expected
+
+        if (ref == null) {
+            if (task.platform.equals("baidu", ignoreCase = true)) {
+                val (link, cookie) = driveAccess.refreshBaidu(task.sourceAccountId, null, task, headers) ?: return null
+                if (!sizeMatches(link)) return null
+                return RefreshedTaskSource(
+                    link,
+                    headers.filterKeys { !it.equals("Cookie", true) && !it.equals("User-Agent", true) } +
+                        ("Cookie" to cookie) + ("User-Agent" to BaiduConstants.UA_NETDISK),
+                )
+            }
+            return null
+        }
+
+        if (ref.platform == "quark" && ref.mode == TaskRefreshReference.MODE_SHARE) {
+            if (task.sourceAccountId.isNotBlank()) {
+                return quarkShareRefresher.refresh(task, headers)
+            }
+            val link = driveAccess.refreshQuarkGuest(ref) ?: return null
+            if (!sizeMatches(link)) return null
+            val updatedHeaders = if (link.guestCookie.isNotBlank()) {
+                headers.filterKeys { !it.equals("Cookie", true) } + ("Cookie" to link.guestCookie)
+            } else headers
+            return RefreshedTaskSource(link, updatedHeaders)
+        }
 
         return when (ref.platform) {
             "quark" -> {
@@ -129,6 +262,15 @@ internal class CloudTaskRefresher(
                 val link = driveAccess.refreshXunleiDrive(task.sourceAccountId, ref.fileId) ?: return null
                 if (!sizeMatches(link)) return null
                 RefreshedTaskSource(link, headers)
+            }
+            "baidu" -> {
+                val (link, cookie) = driveAccess.refreshBaidu(task.sourceAccountId, ref, task, headers) ?: return null
+                if (!sizeMatches(link)) return null
+                RefreshedTaskSource(
+                    link,
+                    headers.filterKeys { !it.equals("Cookie", true) && !it.equals("User-Agent", true) } +
+                        ("Cookie" to cookie) + ("User-Agent" to BaiduConstants.UA_NETDISK),
+                )
             }
             "pan123" -> {
                 val stub = ShareFile(
@@ -149,6 +291,36 @@ internal class CloudTaskRefresher(
                 RefreshedTaskSource(link, headers)
             }
             else -> null
+        }
+    }
+
+    companion object {
+        /** 兼容核心支持的平台以及百度分享/个人盘换链引用。 */
+        fun decodeReference(raw: String): TaskRefreshReference? {
+            TaskRefreshReference.decode(raw)?.let { return it }
+            return runCatching {
+                if (raw.isBlank() || raw.length > 8192) return@runCatching null
+                val json = JSONObject(raw)
+                if (json.optInt("version", 0) != TaskRefreshReference.VERSION) return@runCatching null
+                val platform = json.optString("platform").trim().lowercase()
+                if (platform != "baidu") return@runCatching null
+                val fileId = json.optString("fileId").trim()
+                if (fileId.isBlank()) return@runCatching null
+                val mode = json.optString("mode").trim().lowercase()
+                    .ifBlank { TaskRefreshReference.MODE_SHARE }
+                TaskRefreshReference(
+                    platform = platform,
+                    mode = mode,
+                    fileId = fileId.take(512),
+                    fileName = json.optString("fileName").take(512),
+                    expectedSize = json.optLong("expectedSize", 0L).coerceAtLeast(0L),
+                    shareId = json.optString("shareId").take(256),
+                    password = json.optString("password").take(128),
+                    parentId = json.optString("parentId").take(256),
+                    savedFileId = json.optString("savedFileId").take(512),
+                    fidToken = json.optString("fidToken").take(512),
+                )
+            }.getOrNull()
         }
     }
 }

@@ -163,12 +163,27 @@ func (a *App) renderMobileSettingsTab(c *ui.Context, s M3Scheme, cfg store.Setti
 			// 5. 分组 3：链接解析与插件（SettingsScreen.kt:557-598）
 			renderGroup("链接解析与插件", "管理解析能力与链接识别", func() {
 				pList := a.plugins.List()
-				if M3SettingsItem(c, s, "ms-pledit", MatExtension, "插件", "导入或粘贴 moejs 脚本扩展解析能力", fmt.Sprintf("已安装 %d · 已启用 %d", len(pList), len(pList)), showDesc) {
-					a.pushMobilePage("plugin_editor")
+				plDisabled := a.isPluginMarketDisabledLocked()
+				plVal := fmt.Sprintf("已安装 %d · 已启用 %d", len(pList), len(pList))
+				mktVal := ""
+				if plDisabled {
+					plVal = "已暂停（安全更新）"
+					mktVal = "已暂停（安全更新）"
+				}
+				if M3SettingsItem(c, s, "ms-pledit", MatExtension, "插件", "导入或粘贴 moejs 脚本扩展解析能力", plVal, showDesc) {
+					if plDisabled {
+						a.setToastLocked("当前版本处于安全受限状态，请先完成安全修复升级")
+					} else {
+						a.pushMobilePage("plugin_editor")
+					}
 				}
 				M3Divider(c, s, 50, 16)
-				if M3SettingsItem(c, s, "ms-plugins", MatStorefront, "插件市场", "从插件源浏览并安装 · 检查插件更新", "", showDesc) {
-					a.pushMobilePage("plugins")
+				if M3SettingsItem(c, s, "ms-plugins", MatStorefront, "插件市场", "从插件源浏览并安装 · 检查插件更新", mktVal, showDesc) {
+					if plDisabled {
+						a.setToastLocked("当前版本处于安全受限状态，插件市场已暂不可用")
+					} else {
+						a.pushMobilePage("plugins")
+					}
 				}
 				M3Divider(c, s, 50, 16)
 				clipOn := cfg.ClipboardMonitor

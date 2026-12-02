@@ -132,6 +132,7 @@ object HttpClients {
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
         appContext?.let { builder.addInterceptor(NetworkLogInterceptor(it)) }
+        builder.addInterceptor(com.yunget.app.util.FlightRecorder.httpInterceptor())
         if (ignoreSsl) applyIgnoreSsl(builder)
         return builder.build()
     }
@@ -157,6 +158,7 @@ object HttpClients {
             .retryOnConnectionFailure(true)
         // 下载客户端也挂：分片请求的 403/416 是最需要留痕的失败
         appContext?.let { builder.addInterceptor(NetworkLogInterceptor(it)) }
+        builder.addInterceptor(com.yunget.app.util.FlightRecorder.httpInterceptor())
         if (ignoreSsl) applyIgnoreSsl(builder)
         return builder.build()
     }

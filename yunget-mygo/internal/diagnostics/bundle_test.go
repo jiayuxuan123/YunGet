@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -191,5 +192,119 @@ func TestExportBundleSanitizesSecretsAndContainsExpectedEntries(t *testing.T) {
 		if strings.Contains(summary, bad) {
 			t.Fatalf("BuildCommunitySummary leaked secret %q:\n%s", bad, summary)
 		}
+	}
+}
+
+func TestBuildCommunitySummaryFoldsDuplicateLogsAndSnapshotsTasks(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.Open failed: %v", err)
+	}
+	dlDir := t.TempDir()
+	_ = st.UpdateSettings(func(s *store.Settings) {
+		s.DownloadDir = dlDir
+	})
+	_ = st.SaveTasks([]store.DownloadRecord{
+		{
+			ID:            "t-done",
+			FileName:      "SecretCompletedMovie.mkv",
+			URL:           "https://cdn.example.com/SecretCompletedMovie.mkv?token=abc",
+			Platform:      "baidu",
+			State:         turbodl.StateCompleted,
+			TotalBytes:    1000,
+			Downloaded:    1000,
+			Connections:   4,
+			SpeedBytesSec: 0,
+		},
+		{
+			ID:            "t-active",
+			FileName:      "PrivateArchiveName.7z",
+			URL:           "https://dl.quark.cn/PrivateArchiveName.7z?auth=xyz123",
+			Platform:      "quark",
+			State:         turbodl.StateTransferring,
+			TotalBytes:    20 * 1024 * 1024,
+			Downloaded:    10 * 1024 * 1024,
+			Connections:   32,
+			SpeedBytesSec: 2 * 1024 * 1024,
+		},
+		{
+			ID:           "t-fail",
+			FileName:     "ConfidentialReport.pdf",
+			URL:          "https://cdn.xunlei.com/ConfidentialReport.pdf?pwd=999",
+			Platform:     "xunlei",
+			State:        turbodl.StateFailed,
+			TotalBytes:   4096,
+			Downloaded:   1024,
+			Connections:  8,
+			ErrorMessage: "GET https://cdn.xunlei.com/ConfidentialReport.pdf?pwd=999 failed 429",
+		},
+	})
+	st.AddLog("WARN", "net", "连接超时重试")
+	st.AddLog("ERROR", "download", "分片校验失败")
+	st.AddLog("ERROR", "download", "分片校验失败")
+	st.AddLog("ERROR", "download", "分片校验失败")
+	st.AddLog("INFO", "ui", "普通信息")
+
+	summary := BuildCommunitySummary(st, nil)
+	if !strings.Contains(summary, "Tasks Snapshot:") {
+		t.Fatalf("expected Tasks Snapshot section:\n%s", summary)
+	}
+	if !strings.Contains(summary, "[quark]") || !strings.Contains(summary, "conns=32") || !strings.Contains(summary, "[xunlei]") {
+		t.Fatalf("expected active/failed task metrics in snapshot:\n%s", summary)
+	}
+	if strings.Contains(summary, "PrivateArchiveName") || strings.Contains(summary, "ConfidentialReport") || strings.Contains(summary, "SecretCompletedMovie") {
+		t.Fatalf("snapshot leaked filename:\n%s", summary)
+	}
+	if strings.Contains(summary, "pwd=999") || strings.Contains(summary, "auth=xyz123") {
+		t.Fatalf("snapshot leaked url query:\n%s", summary)
+	}
+	if !strings.Contains(summary, "分片校验失败 [×3]") {
+		t.Fatalf("expected consecutive duplicate log folding [×3]:\n%s", summary)
+	}
+	if !strings.Contains(summary, "连接超时重试") {
+		t.Fatalf("expected prior unique log preserved:\n%s", summary)
+	}
+	if runtime.GOOS == "windows" && !strings.Contains(summary, "DiskFree:") {
+		t.Fatalf("expected DiskFree on windows:\n%s", summary)
+	}
+}
+
+func TestBuildCommunitySummaryIncludesFoldedBlackboxAlerts(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.Open failed: %v", err)
+	}
+	fr := NewFlightRecorder(20)
+	for i := 0; i < 3; i++ {
+		fr.Record(FlightEvent{
+			Kind:       EventHTTPErr,
+			Source:     "quark",
+			Host:       "pan.quark.cn",
+			Stage:      "http_wire",
+			Error:      "http_502",
+			HTTPStatus: 502,
+			DurBucket:  "400ms-2s",
+		})
+	}
+	fr.Record(FlightEvent{
+		Kind:      EventTaskAnomaly,
+		Source:    "baidu",
+		Stage:     "watchdog",
+		Error:     "stuck_99",
+		DurBucket: ">=30s",
+	})
+
+	summary := BuildCommunitySummaryWithRecorder(st, nil, fr)
+	if !strings.Contains(summary, "Blackbox Alerts:") {
+		t.Fatalf("expected Blackbox Alerts section:\n%s", summary)
+	}
+	if !strings.Contains(summary, "err=http_502 status=502") || !strings.Contains(summary, "[×3]") {
+		t.Fatalf("expected folded blackbox alert [×3]:\n%s", summary)
+	}
+	if !strings.Contains(summary, "err=stuck_99") {
+		t.Fatalf("expected task anomaly stuck_99 in summary:\n%s", summary)
+	}
+	if len([]rune(summary)) > 1800 {
+		t.Fatalf("expected summary <= 1800 runes, got %d", len([]rune(summary)))
 	}
 }

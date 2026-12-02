@@ -94,6 +94,7 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
             .followRedirects(false)
             .followSslRedirects(false)
             .callTimeout(25, TimeUnit.SECONDS)
+            .addInterceptor(com.yunget.app.data.network.NetworkAnomalyObserver.interceptor())
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
                     if (hostname.equals("localhost", true) || hostname.endsWith(".localhost", true) ||

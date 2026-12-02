@@ -62,6 +62,10 @@ class YunGetApp : Application() {
         // WebView 事件、数据库操作都会留痕。
         com.yunget.app.util.DiagnosticLog.install(this.applicationContext)
         com.yunget.app.data.analytics.AnonymousAnalytics.initialize(this)
+        com.yunget.app.data.network.NetworkAnomalyObserver.install(com.yunget.app.util.FlightRecorder)
+        com.yunget.app.util.FlightRecorder.init(this)
+        com.yunget.app.util.FlightRecorder.reportPendingCrash(this)
+        com.yunget.app.util.FlightRecorder.startAnrWatchdog(this)
         com.yunget.app.data.analytics.AnonymousAnalytics.track("app_open")
         // 迅雷动态设备指纹：首次启动生成并持久化（开源分发后每台设备独立指纹）
         com.yunget.app.data.network.XunleiDeviceFingerprint.init(

@@ -15,7 +15,12 @@ import okhttp3.OkHttpClient
 object CoreHttp {
 
     @Volatile
-    private var provider: () -> OkHttpClient = { OkHttpClient() }
+    private var provider: () -> OkHttpClient = { defaultClient }
+    private val defaultClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor(NetworkAnomalyObserver.interceptor())
+            .build()
+    }
 
     /** 安装/替换客户端提供者（宿主启动时调一次）。 */
     fun install(provider: () -> OkHttpClient) {

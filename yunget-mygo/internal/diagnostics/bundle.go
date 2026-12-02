@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
@@ -310,8 +311,32 @@ func ExportBundle(st *store.Store, eng turbodl.Engine, outDir string) (string, e
 	return dst, nil
 }
 
+var (
+	defaultRecorderMu sync.RWMutex
+	defaultRecorder   *FlightRecorder
+)
+
+// SetDefaultFlightRecorder 注册全局黑匣子实例，供未显式传参的诊断摘要调用复用。
+func SetDefaultFlightRecorder(fr *FlightRecorder) {
+	defaultRecorderMu.Lock()
+	defaultRecorder = fr
+	defaultRecorderMu.Unlock()
+}
+
+func getDefaultFlightRecorder() *FlightRecorder {
+	defaultRecorderMu.RLock()
+	fr := defaultRecorder
+	defaultRecorderMu.RUnlock()
+	return fr
+}
+
 // BuildCommunitySummary 生成适合社区反馈粘贴的精简脱敏诊断摘要（<= 1800 字符）。
 func BuildCommunitySummary(st *store.Store, eng turbodl.Engine) string {
+	return BuildCommunitySummaryWithRecorder(st, eng, getDefaultFlightRecorder())
+}
+
+// BuildCommunitySummaryWithRecorder 在脱敏诊断摘要末尾补充指定黑匣子的最近去重告警摘要。
+func BuildCommunitySummaryWithRecorder(st *store.Store, eng turbodl.Engine, fr *FlightRecorder) string {
 	var cfg store.Settings
 	var secrets []string
 	mode := "unknown"
@@ -336,46 +361,60 @@ func BuildCommunitySummary(st *store.Store, eng turbodl.Engine) string {
 	sb.WriteString(fmt.Sprintf("YunGet v%s (%s/%s, %s)\n", version.Current, runtime.GOOS, runtime.GOARCH, mode))
 	sb.WriteString(fmt.Sprintf("Engine: %s (native=%v) | Threads=%d MaxTasks=%d SafeCap=%v\n",
 		engName, nativeLoaded, cfg.GlobalThreads, cfg.MaxConcurrentTasks, cfg.ProviderSafeCapEnabled))
+	if freeBytes, ok := freeDiskSpaceBytes(cfg.DownloadDir); ok {
+		sb.WriteString("DiskFree: " + formatBytesCompact(freeBytes) + "\n")
+	}
 	if strings.TrimSpace(cfg.ProxyURL) != "" {
 		sb.WriteString("Proxy: " + sanitizeURL(cfg.ProxyURL) + "\n")
 	}
 
 	if st != nil {
 		tasks := st.Tasks()
-		var failedLines []string
-		for i := len(tasks) - 1; i >= 0 && len(failedLines) < 3; i-- {
+		var taskLines []string
+		for i := len(tasks) - 1; i >= 0 && len(taskLines) < 4; i-- {
 			tk := tasks[i]
-			if tk.State != turbodl.StateFailed && strings.TrimSpace(tk.ErrorMessage) == "" {
+			isActiveOrStuck := tk.State == turbodl.StateQueued ||
+				tk.State == turbodl.StateProbing ||
+				tk.State == turbodl.StateTransferring ||
+				tk.State == turbodl.StatePausing ||
+				tk.State == turbodl.StateVerifying
+			isFailed := tk.State == turbodl.StateFailed || strings.TrimSpace(tk.ErrorMessage) != ""
+			if !isActiveOrStuck && !isFailed {
 				continue
 			}
-			host := ""
-			if u, err := url.Parse(strings.TrimSpace(tk.URL)); err == nil {
-				host = u.Hostname()
+			plat := strings.TrimSpace(tk.Platform)
+			if plat == "" {
+				plat = "direct"
 			}
-			errMsg := scrubSecrets(strings.TrimSpace(tk.ErrorMessage), secrets)
-			if errMsg == "" {
-				errMsg = turbodl.StateLabel(tk.State)
+			status := turbodl.StateLabel(tk.State)
+			totalStr := "?"
+			if tk.TotalBytes > 0 {
+				totalStr = formatBytesCompact(uint64(tk.TotalBytes))
 			}
-			failedLines = append(failedLines, fmt.Sprintf("- [%s/%s] %s", tk.Platform, host, errMsg))
+			prog := fmt.Sprintf("%s/%s", formatBytesCompact(tk.Downloaded), totalStr)
+			spd := formatBytesCompact(tk.SpeedBytesSec) + "/s"
+			line := fmt.Sprintf("- [%s] %s | %s | %s | conns=%d", plat, status, prog, spd, tk.Connections)
+			if rawErr := strings.TrimSpace(tk.ErrorMessage); rawErr != "" {
+				taskSecrets := secrets
+				if fn := strings.TrimSpace(tk.FileName); len(fn) >= 4 {
+					taskSecrets = append([]string{fn}, secrets...)
+				}
+				errMsg := scrubSecrets(rawErr, taskSecrets)
+				if runes := []rune(errMsg); len(runes) > 120 {
+					errMsg = string(runes[:120]) + "…"
+				}
+				line += " | err=" + errMsg
+			}
+			taskLines = append(taskLines, line)
 		}
-		if len(failedLines) > 0 {
-			sb.WriteString("Failed Tasks:\n")
-			for _, line := range failedLines {
+		if len(taskLines) > 0 {
+			sb.WriteString("Tasks Snapshot:\n")
+			for _, line := range taskLines {
 				sb.WriteString(line + "\n")
 			}
 		}
 
-		logs := st.Logs()
-		var errLogs []string
-		for i := len(logs) - 1; i >= 0 && len(errLogs) < 5; i-- {
-			l := logs[i]
-			lvl := strings.ToUpper(strings.TrimSpace(l.Level))
-			if lvl != "ERROR" && lvl != "WARN" {
-				continue
-			}
-			msg := scrubSecrets(strings.TrimSpace(l.Message), secrets)
-			errLogs = append(errLogs, fmt.Sprintf("- [%s %s/%s] %s", l.Time, lvl, l.Category, msg))
-		}
+		errLogs := foldRecentWarnErrorLogs(st.Logs(), secrets, 8)
 		if len(errLogs) > 0 {
 			sb.WriteString("Recent WARN/ERROR:\n")
 			for _, line := range errLogs {
@@ -383,6 +422,13 @@ func BuildCommunitySummary(st *store.Store, eng turbodl.Engine) string {
 			}
 		} else {
 			sb.WriteString("Recent WARN/ERROR: none\n")
+		}
+	}
+
+	if alerts := fr.FoldRecentAlerts(6); len(alerts) > 0 {
+		sb.WriteString("Blackbox Alerts:\n")
+		for _, line := range alerts {
+			sb.WriteString(line + "\n")
 		}
 	}
 
@@ -396,6 +442,63 @@ func BuildCommunitySummary(st *store.Store, eng turbodl.Engine) string {
 			keep = 0
 		}
 		out = string(runes[:keep]) + suffix
+	}
+	return out
+}
+
+func formatBytesCompact(b uint64) string {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case b >= gb:
+		return fmt.Sprintf("%.2f GB", float64(b)/float64(gb))
+	case b >= mb:
+		return fmt.Sprintf("%.1f MB", float64(b)/float64(mb))
+	case b >= kb:
+		return fmt.Sprintf("%.1f KB", float64(b)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}
+
+func foldRecentWarnErrorLogs(logs []store.LogEntry, secrets []string, maxGroups int) []string {
+	type foldedGroup struct {
+		latestTime string
+		body       string
+		count      int
+	}
+	var groups []foldedGroup
+	for i := len(logs) - 1; i >= 0; i-- {
+		l := logs[i]
+		lvl := strings.ToUpper(strings.TrimSpace(l.Level))
+		if lvl != "ERROR" && lvl != "WARN" {
+			continue
+		}
+		msg := scrubSecrets(strings.TrimSpace(l.Message), secrets)
+		body := fmt.Sprintf("%s/%s] %s", lvl, l.Category, msg)
+		if n := len(groups); n > 0 && groups[n-1].body == body {
+			groups[n-1].count++
+			continue
+		}
+		if maxGroups > 0 && len(groups) >= maxGroups {
+			break
+		}
+		groups = append(groups, foldedGroup{
+			latestTime: strings.TrimSpace(l.Time),
+			body:       body,
+			count:      1,
+		})
+	}
+	out := make([]string, 0, len(groups))
+	for _, g := range groups {
+		line := fmt.Sprintf("- [%s %s", g.latestTime, g.body)
+		if g.count > 1 {
+			line += fmt.Sprintf(" [×%d]", g.count)
+		}
+		out = append(out, line)
 	}
 	return out
 }

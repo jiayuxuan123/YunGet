@@ -14,7 +14,11 @@ import com.yunget.app.data.repository.GuangYaAccountRepository
 import com.yunget.app.data.repository.GuangYaResolveRepository
 import com.yunget.app.data.repository.Pan115ResolveRepository
 import com.yunget.app.data.repository.QuarkAccountRepository
+import android.os.Environment
 import com.yunget.app.data.repository.QuarkResolveRepository
+import com.yunget.app.data.network.XunleiApi
+import com.yunget.app.data.repository.XunleiAccountRepository
+import com.yunget.app.data.repository.XunleiResolveRepository
 import dev.turbodl.core.DownloadRequest
 import dev.turbodl.core.DnsMode
 import dev.turbodl.core.ProxyMode
@@ -48,7 +52,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import com.yunget.app.data.analytics.analyticsRefinedErrorCategory
+import com.yunget.app.data.analytics.analyticsSource
 import com.yunget.app.util.DiagLog
+import com.yunget.app.util.FlightRecorder
+import com.yunget.app.util.TaskInspectionSnapshot
 
 /** 实时下载统计（用于 UI 展示速度/剩余时间/线程数） */
 data class DownloadStats(
@@ -60,6 +68,10 @@ data class DownloadStats(
     val connectionLimit: Int = 0,
     val diagnostics: DownloadDiagnostics? = null,
     val liveRecording: Boolean = false,
+    val stageLabel: String = "",
+    val stageCopiedBytes: Long = 0L,
+    val stageTotalBytes: Long = 0L,
+    val stageSpeedBytesPerSec: Long = 0L,
 ) {
     fun connectionSummary(): String = when {
         chunkCount > 0 && connectionLimit > 0 -> "$chunkCount/$connectionLimit 连接"
@@ -181,6 +193,14 @@ class TurboDownloadManager(
     private val rateLimitFailures = ConcurrentHashMap<Long, Int>()
     private val sourceRateLimitUntil = ConcurrentHashMap<String, Long>()
     private val refreshJobs = ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
+    private val diagThrottleAt = ConcurrentHashMap<String, Long>()
+    private val verifyingGenerations = ConcurrentHashMap<Long, Long>()
+    private val lastProgressSample = ConcurrentHashMap<Long, Pair<Long, Long>>()
+    private val taskActiveSinceMs = ConcurrentHashMap<Long, Long>()
+    private val taskSources = ConcurrentHashMap<Long, String>()
+    private val taskRecentFailuresMs = ConcurrentHashMap<Long, MutableList<Long>>()
+    private val lastBlackboxInspectAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private var stallWatchdogJob: Job? = null
     private val sourceRefresher by lazy { CloudTaskRefresher(context) }
     private val networkReconnectMonitor by lazy {
         NetworkReconnectMonitor(context) { taskIds ->
@@ -214,15 +234,202 @@ class TurboDownloadManager(
     }
 
     private fun sdkStarted(id: Long, generation: Long) {
+        val now = System.currentTimeMillis()
         if (sdkGenerations.put(id, generation) == null) onTaskStarted(id)
+        lastProgressSample.putIfAbsent(id, 0L to now)
+        taskActiveSinceMs.putIfAbsent(id, now)
+        ensureStallWatchdog()
     }
 
     private fun sdkFinished(id: Long, generation: Long? = sdkGenerations[id]) {
         if (generation != null && sdkGenerations.remove(id, generation)) {
             submittedRequests.remove(id)
             pipelineLeases.remove(id)?.release()
+            verifyingGenerations.remove(id, generation)
+            lastProgressSample.remove(id)
+            taskActiveSinceMs.remove(id)
             onTaskFinished()
         }
+    }
+
+    private fun diagWarnThrottled(
+        roomId: Long,
+        reasonKey: String,
+        category: DiagLog.Category,
+        message: String,
+        minIntervalMs: Long = 30_000L,
+    ) {
+        val key = "$roomId:$reasonKey"
+        val now = System.currentTimeMillis()
+        val prev = diagThrottleAt[key]
+        if (prev != null && now - prev < minIntervalMs) return
+        diagThrottleAt[key] = now
+        DiagLog.w(context, category, message)
+    }
+
+    private fun sourceLabelOf(task: DownloadTaskEntity?): String {
+        if (task == null) return "-"
+        return RateLimitCooldown.sourceKey(task.platform, task.url)
+            ?: task.platform.takeIf { it.isNotBlank() }
+            ?: "-"
+    }
+
+    private fun summarizeError(detail: String?): String =
+        detail.orEmpty().replace('\n', ' ').replace('\r', ' ').trim().take(160).ifBlank { "-" }
+
+    private fun formatStructuredDiag(
+        roomId: Long,
+        task: DownloadTaskEntity?,
+        stage: String,
+        errorCode: Int = 0,
+        httpStatus: Int? = null,
+        conns: String = "-",
+        detail: String? = null,
+    ): String {
+        val dl = lastSeenBytes[roomId] ?: task?.downloadedSize ?: 0L
+        val total = taskSizes[roomId] ?: task?.totalSize ?: 0L
+        return "id=$roomId source=${sourceLabelOf(task)} stage=$stage err=$errorCode " +
+            "http=${httpStatus ?: 0} dl=$dl/$total conns=$conns msg=${summarizeError(detail)}"
+    }
+
+    private fun ensureStallWatchdog() {
+        if (stallWatchdogJob?.isActive == true) return
+        stallWatchdogJob = scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                val activeIds = sdkGenerations.keys.toList()
+                if (activeIds.isEmpty()) break
+                val now = System.currentTimeMillis()
+                for (roomId in activeIds) {
+                    if (verifyingGenerations.containsKey(roomId) || saveJobs.containsKey(roomId)) continue
+                    val sample = lastProgressSample[roomId] ?: continue
+                    val statsNow = _stats.value[roomId]
+                    val speed = statsNow?.speed ?: 0L
+                    if (now - sample.second > 20_000L && speed <= 0L) {
+                        val task = runCatching { dao.get(roomId) }.getOrNull()
+                        if (task != null && task.status == DownloadTaskEntity.STATUS_DOWNLOADING &&
+                            task.pipelineStage == "NETWORK"
+                        ) {
+                            val elapsedSec = (now - sample.second) / 1000L
+                            diagWarnThrottled(
+                                roomId = roomId,
+                                reasonKey = "stall",
+                                category = DiagLog.Category.DOWNLOAD,
+                                message = formatStructuredDiag(
+                                    roomId = roomId,
+                                    task = task,
+                                    stage = "stalled",
+                                    conns = statsNow?.connectionSummary() ?: "-",
+                                    detail = "no byte growth for ${elapsedSec}s",
+                                ),
+                            )
+                        }
+                    }
+                }
+                inspectActiveTasksThrottled(now)
+            }
+            stallWatchdogJob = null
+        }
+    }
+
+    private fun inspectActiveTasksThrottled(nowMs: Long, force: Boolean = false) {
+        val prev = lastBlackboxInspectAtMs.get()
+        if (!force && nowMs - prev < 5_000L) return
+        if (!force && !lastBlackboxInspectAtMs.compareAndSet(prev, nowMs)) return
+        if (force) lastBlackboxInspectAtMs.set(nowMs)
+
+        val activeIds = sdkGenerations.keys.toList()
+        if (activeIds.isEmpty()) return
+        val snapshots = activeIds.mapNotNull { roomId ->
+            val sample = lastProgressSample[roomId] ?: return@mapNotNull null
+            val stage = when {
+                saveJobs.containsKey(roomId) -> "saving"
+                verifyingGenerations.containsKey(roomId) -> "verifying"
+                else -> "network"
+            }
+            val recentFailures = taskRecentFailuresMs[roomId]?.let { list ->
+                synchronized(list) { list.toList() }
+            }.orEmpty()
+            TaskInspectionSnapshot(
+                taskId = roomId,
+                source = taskSources[roomId] ?: "unknown",
+                stage = stage,
+                downloadedBytes = lastSeenBytes[roomId] ?: sample.first,
+                totalBytes = taskSizes[roomId] ?: 0L,
+                activeSinceMs = taskActiveSinceMs[roomId] ?: sample.second,
+                lastByteAdvanceAtMs = sample.second,
+                recentFailureTimestampsMs = recentFailures,
+                isActive = true,
+            )
+        }
+        if (snapshots.isEmpty()) return
+        val freeCache = runCatching { turboCacheDir().usableSpace }.getOrDefault(0L)
+        val freeExt = runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+        val hits = FlightRecorder.inspectActiveTasks(snapshots, freeCache, freeExt, nowMs)
+        for (hit in hits) {
+            diagWarnThrottled(
+                roomId = hit.taskId,
+                reasonKey = "bb_${hit.error}",
+                category = DiagLog.Category.DOWNLOAD,
+                message = "blackbox_anomaly id=${hit.taskId} src=${hit.source} stg=${hit.stage} err=${hit.error} ${hit.detail}",
+            )
+        }
+    }
+
+    private fun recordFailureTimestamp(roomId: Long, nowMs: Long): List<Long> {
+        val list = taskRecentFailuresMs.getOrPut(roomId) { mutableListOf() }
+        return synchronized(list) {
+            list.removeAll { ts -> nowMs < ts || nowMs - ts > 60_000L }
+            list.add(nowMs)
+            list.toList()
+        }
+    }
+
+    private fun isSameVolumeTarget(saveDirUri: String?): Boolean =
+        saveDirUri.isNullOrBlank() || saveDirUri.contains("primary", ignoreCase = true)
+
+    private fun effectiveUsableSpace(saveDirUri: String?): Long {
+        val cacheUsable = runCatching {
+            turboCacheDir().apply { mkdirs() }.usableSpace
+        }.getOrDefault(0L)
+        val sharedUsable = if (saveDirUri.isNullOrBlank()) {
+            runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+        } else 0L
+        return listOf(cacheUsable, sharedUsable).filter { it > 0L }.minOrNull() ?: 0L
+    }
+
+    private fun checkSpaceForTask(task: DownloadTaskEntity, knownSize: Long): String? {
+        if (knownSize <= 0L) return null
+        val saveDirUri = saveDirProvider()
+        val usable = effectiveUsableSpace(saveDirUri)
+        if (usable <= 0L) return null
+        val remaining = (knownSize - task.downloadedSize.coerceAtLeast(0L)).coerceAtLeast(0L)
+        if (isSameVolumeTarget(saveDirUri)) {
+            val neededBytes = remaining + knownSize
+            if (neededBytes + StoragePreflight.SAFETY_MARGIN_BYTES > usable) {
+                return "存储空间不足：大文件下载及落盘需要约 ${StoragePreflight.formatSize(neededBytes)} 可用空间，" +
+                    "当前可用 ${StoragePreflight.formatSize(usable)}，请清理空间后重试"
+            }
+            return null
+        }
+        return StoragePreflight.check(
+            totalSize = knownSize,
+            alreadyDownloaded = task.downloadedSize,
+            usableBytes = usable,
+        )
+    }
+
+    private fun checkSpaceBeforeSaving(payloadSize: Long): String? {
+        if (payloadSize <= 0L) return null
+        val saveDirUri = saveDirProvider()
+        if (!isSameVolumeTarget(saveDirUri)) return null
+        val usable = effectiveUsableSpace(saveDirUri)
+        if (usable <= 0L) return null
+        if (payloadSize + StoragePreflight.SAFETY_MARGIN_BYTES > usable) {
+            return "存储空间不足：大文件落盘需要约 ${StoragePreflight.formatSize(payloadSize)} 可用空间，" +
+                "当前可用 ${StoragePreflight.formatSize(usable)}，请清理空间后重试"
+        }
+        return null
     }
 
     private fun clearSdkMapping(id: Long, generation: Long) {
@@ -963,6 +1170,9 @@ class TurboDownloadManager(
         lastDbWriteTs.clear()
         lastDbWriteBytes.clear()
         lastSeenBytes.clear()
+        taskActiveSinceMs.clear()
+        taskSources.clear()
+        taskRecentFailuresMs.clear()
         engineKeepAliveIds.clear()
         engineResumingUntil.clear()
         controlLocks.clear()
@@ -1100,6 +1310,18 @@ class TurboDownloadManager(
                     dao.updateError(id, failure)
                 }
                 Log.w(TAG, "start blocked by source cooldown: id=$id source=${sourceKey ?: "-"}")
+                diagWarnThrottled(
+                    roomId = id,
+                    reasonKey = "cooldown_block",
+                    category = DiagLog.Category.DOWNLOAD,
+                    message = formatStructuredDiag(
+                        roomId = id,
+                        task = task,
+                        stage = "rate_limit_cooldown",
+                        httpStatus = status,
+                        detail = "start blocked until=$activeUntil",
+                    ),
+                )
                 return@launch
             }
             if (until != null) rateLimitUntil.remove(id, until)
@@ -1178,15 +1400,26 @@ class TurboDownloadManager(
                     alreadyProcessed = task.pipelineStage != "PROCESSING")
                 return@withLock
             }
-            // 下载前剩余空间预检：提前拦截明显放不下的大文件，避免下到 99% 落盘才报错。
-            val spaceError = StoragePreflight.checkDirectory(
-                directory = turboCacheDir(),
-                totalSize = knownSize,
-                alreadyDownloaded = task.downloadedSize,
-            )
+            // 下载前剩余空间预检：中转目录 + 目标落盘同盘时按 2× 峰值空间（remaining + knownSize）预检。
+            taskSources[id] = analyticsSource(task.platform, task.url)
+            val spaceError = checkSpaceForTask(task, knownSize)
             if (spaceError != null) {
+                synchronized(terminalDetails) {
+                    terminalDetails[id] = DownloadDiagnostics(
+                        firstByteMillis = null,
+                        probeMillis = 0L,
+                        transferMillis = 0L,
+                        lastHttpStatus = null,
+                        failureStage = "probing",
+                        refinedError = "enospc",
+                    )
+                }
                 dao.failGeneration(id, task.attemptGeneration, spaceError)
-                DiagLog.e(context, DiagLog.Category.DOWNLOAD, "空间预检未通过：id=$id $spaceError")
+                DiagLog.e(
+                    context,
+                    DiagLog.Category.DOWNLOAD,
+                    formatStructuredDiag(id, task, "preflight", detail = spaceError),
+                )
                 return@withLock
             }
             networkReconnectMonitor.clearTask(id)
@@ -1206,18 +1439,24 @@ class TurboDownloadManager(
                 headers = restoredHeaders,
                 knownSize = knownSize,
                 expectedSha256 = expectedSha256,
-                connectionsOverride = RateLimitCooldown.connectionLimit(
-                    platform = task.platform,
-                    url = task.url,
-                    configured = threadProvider().coerceIn(
-                        1,
-                        if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
-                    ),
-                    failures = rateLimitFailures[id] ?: 0,
-                    safeCapEnabled = settings.providerSafeCapEnabled,
-                    providerOverrides = settings.providerThreadOverrides,
-                    maxAllowed = if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
-                ),
+                connectionsOverride = run {
+                    val failCount = rateLimitFailures[id] ?: 0
+                    val policyCap = RateLimitCooldown.connectionLimit(
+                        platform = task.platform,
+                        url = task.url,
+                        configured = threadProvider().coerceIn(
+                            1,
+                            if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
+                        ),
+                        failures = failCount,
+                        safeCapEnabled = settings.providerSafeCapEnabled,
+                        providerOverrides = settings.providerThreadOverrides,
+                        maxAllowed = if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
+                    )
+                    val srcKey = RateLimitCooldown.sourceKey(task.platform, task.url)
+                    val isStrict = srcKey != null && ProviderDownloadPolicy.managedProviders.firstOrNull { it.key == srcKey }?.strictThrottle == true
+                    if (failCount > 0 && !isStrict) (policyCap shr failCount.coerceIn(0, 3)).coerceAtLeast(1) else policyCap
+                },
                 // 稳定键 = Room 任务 id：使同一任务多次 submit 复用同一分片目录，
                 // 真正实现断点续传（暂停恢复 / 进程重启都从断点继续，而非从头下）。
                 stableKey = "room-$id",
@@ -1250,6 +1489,26 @@ class TurboDownloadManager(
           } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
           } catch (error: Exception) {
+            DiagLog.e(
+                context,
+                DiagLog.Category.DOWNLOAD,
+                formatStructuredDiag(id, null, "starting", detail = "${error.javaClass.simpleName}: ${error.message}"),
+                error,
+            )
+            val refined = analyticsRefinedErrorCategory(
+                "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+                taskSources[id],
+            )
+            synchronized(terminalDetails) {
+                terminalDetails[id] = DownloadDiagnostics(
+                    firstByteMillis = null,
+                    probeMillis = 0L,
+                    transferMillis = 0L,
+                    lastHttpStatus = null,
+                    failureStage = "probing",
+                    refinedError = refined,
+                )
+            }
             generation?.let { dao.failGeneration(id, it, "启动下载失败") }
             sdkFinished(id, generation)
           } finally {
@@ -1353,6 +1612,11 @@ class TurboDownloadManager(
         taskNames.remove(id)
         rateLimitUntil.remove(id)
         rateLimitFailures.remove(id)
+        verifyingGenerations.remove(id)
+        lastProgressSample.remove(id)
+        taskActiveSinceMs.remove(id)
+        taskSources.remove(id)
+        taskRecentFailuresMs.remove(id)
         metadataAtMs.remove(id)
         lastSeenBytes.remove(id)
         lastNotifyTsByTask.remove(id)
@@ -1479,7 +1743,12 @@ class TurboDownloadManager(
             Log.e(TAG, "引擎建任务失败：id=$id ${e.message}", e)
             // 落盘（日志系统升级）：这一步失败意味着下载根本没开始，
             // 而它是"用户点了下载但什么都没发生"最常见的成因 —— 必须有证据。
-            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "引擎建任务失败：id=$id", e)
+            DiagLog.e(
+                context,
+                DiagLog.Category.DOWNLOAD,
+                "id=$id source=- stage=engine_create err=0 http=0 dl=0/0 conns=- msg=${summarizeError(e.message ?: e.javaClass.simpleName)}",
+                e,
+            )
             dao.updateStatus(id, DownloadTaskEntity.STATUS_FAILED)
             dao.updateError(id, e.message ?: e.toString())
             return
@@ -1542,7 +1811,11 @@ class TurboDownloadManager(
                                 ?: runCatching { withContext(Dispatchers.IO) { GopeedEngine.taskError(task.engineTaskId) } }.getOrNull()
                                 ?: "Gopeed 引擎下载失败"
                             Log.e(TAG, "引擎任务失败：roomId=${task.id} engineId=${task.engineTaskId} err=$engineError")
-                            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "引擎任务失败：id=${task.id} $engineError")
+                            DiagLog.e(
+                                context,
+                                DiagLog.Category.DOWNLOAD,
+                                formatStructuredDiag(task.id, task, "engine_transfer", detail = engineError),
+                            )
                             dao.updateStatus(task.id, DownloadTaskEntity.STATUS_FAILED)
                             dao.updateError(task.id, engineError)
                             _stats.update { it - task.id }
@@ -1752,26 +2025,66 @@ class TurboDownloadManager(
             is TurboEvent.Progress -> {
                 val p = ev.progress
                 val details = client.taskDetails(ev.taskId)
+                val nativeDiag = nativePreview.diagnostics(ev.taskId)
+                val diag = nativeDiag ?: DownloadDiagnostics.from(details)
+                val isVerifying = nativeDiag?.failureStage == "verifying"
+                val nowMs = System.currentTimeMillis()
                 // 【诊断】首字节耗时 = 从探测完成到第一批字节。若它很大而探测(见 Metadata 日志)很小，
                 // 说明慢在**首连接**（DNS / IPv6 路由 / TLS），而不是解析。
                 val metaAt = if (p.downloadedBytes > 0) metadataAtMs.remove(roomId) else null
                 metaAt?.let { t0 ->
-                    Log.i(TAG, "首字节: id=$roomId 距探测完成 ${System.currentTimeMillis() - t0}ms downloaded=${p.downloadedBytes}")
+                    Log.i(TAG, "首字节: id=$roomId 距探测完成 ${nowMs - t0}ms downloaded=${p.downloadedBytes}")
                 }
+                val prevSample = lastProgressSample[roomId]
+                if (prevSample == null || p.downloadedBytes > prevSample.first || p.speedBytesPerSec > 0L) {
+                    lastProgressSample[roomId] = p.downloadedBytes to nowMs
+                } else if (!isVerifying && nowMs - prevSample.second > 20_000L) {
+                    val elapsedSec = (nowMs - prevSample.second) / 1000L
+                    diagWarnThrottled(
+                        roomId = roomId,
+                        reasonKey = "stall",
+                        category = DiagLog.Category.DOWNLOAD,
+                        message = "id=$roomId source=- stage=stalled err=0 http=${diag?.lastHttpStatus ?: 0} " +
+                            "dl=${p.downloadedBytes}/${p.totalBytes} conns=${p.activeConnections} msg=no byte growth for ${elapsedSec}s",
+                    )
+                }
+                if (isVerifying && verifyingGenerations.put(roomId, generation) != generation) {
+                    diagWarnThrottled(
+                        roomId = roomId,
+                        reasonKey = "verifying",
+                        category = DiagLog.Category.DOWNLOAD,
+                        message = "id=$roomId source=- stage=verifying err=0 http=0 dl=${p.downloadedBytes}/${p.totalBytes} conns=0 msg=entering file verification",
+                    )
+                    scope.launch {
+                        dao.updateProgressGeneration(
+                            roomId,
+                            generation,
+                            p.downloadedBytes,
+                            if (p.totalBytes > 0) p.totalBytes else 0L,
+                        )
+                        dao.updatePipelineGeneration(roomId, generation, "VERIFYING", "", 0)
+                    }
+                } else if (!isVerifying) {
+                    verifyingGenerations.remove(roomId, generation)
+                }
+                val conns = (details?.takeIf { it.requestMetricsAvailable }?.activeRequests?.takeIf { it > 0 }
+                    ?: p.activeConnections).coerceAtLeast(0)
                 _stats.update {
                     it + (roomId to DownloadStats(
-                        speed = p.speedBytesPerSec,
-                        remainMillis = p.etaMillis,
-                        chunkCount = (details?.takeIf { it.requestMetricsAvailable }?.activeRequests?.takeIf { it > 0 }
-                            ?: p.activeConnections).coerceAtLeast(0),
+                        speed = if (isVerifying) 0L else p.speedBytesPerSec,
+                        remainMillis = if (isVerifying) -1L else p.etaMillis,
+                        chunkCount = if (isVerifying) 0 else conns,
                         connectionLimit = details?.configuredConnections ?: threadProvider().coerceAtLeast(1),
-                        diagnostics = nativePreview.diagnostics(ev.taskId) ?: DownloadDiagnostics.from(details),
+                        diagnostics = diag,
                         liveRecording = nativePreview.isRecording(ev.taskId),
+                        stageLabel = if (isVerifying) "VERIFYING" else "",
                     ))
                 }
-                // 进度写库节流：每任务至多每 800ms 或每增长 1MB 写一次，避免高频 launch+DB 竞争拖慢吞吐。
+                // 进度写库节流：每任务至多每 800ms 写一次，避免高频 launch+DB 竞争拖慢吞吐。
                 lastSeenBytes[roomId] = p.downloadedBytes
-                if (shouldWriteDb(roomId, p.downloadedBytes)) {
+                if (p.totalBytes > 0L) taskSizes[roomId] = p.totalBytes
+                inspectActiveTasksThrottled(nowMs)
+                if (!isVerifying && shouldWriteDb(roomId, p.downloadedBytes)) {
                     scope.launch {
                         dao.updateProgressGeneration(roomId, generation, p.downloadedBytes,
                             if (p.totalBytes > 0) p.totalBytes else 0L)
@@ -1784,6 +2097,8 @@ class TurboDownloadManager(
             is TurboEvent.Completed -> {
                 rateLimitUntil.remove(roomId)
                 rateLimitFailures.remove(roomId)
+                verifyingGenerations.remove(roomId)
+                lastProgressSample.remove(roomId)
                 val diagnostics = nativePreview.takeDiagnostics(ev.taskId)
                     ?: DownloadDiagnostics.from(client.taskDetails(ev.taskId))
                 if (diagnostics != null) synchronized(terminalDetails) {
@@ -2021,6 +2336,33 @@ class TurboDownloadManager(
           } else file.length()
           if (dao.updatePipelineGeneration(roomId, expectedGeneration, "SAVING", file.canonicalPath, processedSize) == 0) return
           unregisteredProcessed = null
+          diagWarnThrottled(
+              roomId = roomId,
+              reasonKey = "saving",
+              category = DiagLog.Category.STORAGE,
+              message = formatStructuredDiag(
+                  roomId = roomId,
+                  task = latest,
+                  stage = "saving",
+                  conns = "0",
+                  detail = "start saving size=$processedSize",
+              ),
+          )
+          _stats.update { map ->
+              val prev = map[roomId] ?: DownloadStats()
+              map + (roomId to prev.copy(
+                  speed = 0L,
+                  remainMillis = -1L,
+                  chunkCount = 0,
+                  stageLabel = "SAVING",
+                  stageCopiedBytes = 0L,
+                  stageTotalBytes = processedSize,
+                  stageSpeedBytesPerSec = 0L,
+              ))
+          }
+          checkSpaceBeforeSaving(processedSize)?.let { spaceErr ->
+              throw java.io.IOException(spaceErr)
+          }
           if (!storagePermissionProvider()) throw IllegalStateException("未授予存储权限")
           var savedName = task.fileName
           val savedPath = if (file.isDirectory) {
@@ -2030,7 +2372,7 @@ class TurboDownloadManager(
               val single = entries.singleOrNull()
               if (single != null) {
                   savedName = single.name
-                  saveSingleToDestination(savedName, single, operation) { committedPath = it }
+                  saveSingleToDestination(roomId, savedName, single, operation) { committedPath = it }
               } else {
                   saveLock.withLock {
                       kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -2040,7 +2382,7 @@ class TurboDownloadManager(
                   }
               }
           } else {
-              saveSingleToDestination(task.fileName, file, operation) { committedPath = it }
+              saveSingleToDestination(roomId, task.fileName, file, operation) { committedPath = it }
           }
           kotlinx.coroutines.currentCoroutineContext().ensureActive()
           val actualSize = if (file.isDirectory) {
@@ -2086,13 +2428,37 @@ class TurboDownloadManager(
             val latest = dao.get(roomId)
             if (latest != null && latest.attemptGeneration == expectedGeneration && latest.status == DownloadTaskEntity.STATUS_DOWNLOADING) {
                 val saveFailed = latest.pipelineStage == "SAVING" || latest.pipelineStage == "SAVE_FAILED"
+                val refined = analyticsRefinedErrorCategory(
+                    "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+                    analyticsSource(latest.platform, latest.url),
+                )
+                synchronized(terminalDetails) {
+                    val prev = terminalDetails[roomId]
+                    terminalDetails[roomId] = (prev ?: DownloadDiagnostics(
+                        firstByteMillis = null,
+                        probeMillis = 0L,
+                        transferMillis = 0L,
+                        failureStage = if (saveFailed) "finalizing" else "verifying",
+                    )).copy(refinedError = refined)
+                }
                 dao.failGeneration(roomId, expectedGeneration,
                     DownloadRecoveryPolicy.processingFailure(error, saveFailed),
                     if (saveFailed) "SAVE_FAILED" else null)
             }
             clearSdkMapping(roomId, expectedGeneration)
             _stats.update { it - roomId }
-            DiagLog.e(context, DiagLog.Category.STORAGE, "保存失败：id=$roomId", error)
+            DiagLog.e(
+                context,
+                DiagLog.Category.STORAGE,
+                formatStructuredDiag(
+                    roomId = roomId,
+                    task = latest ?: task,
+                    stage = if (latest?.pipelineStage == "SAVING" || latest?.pipelineStage == "SAVE_FAILED") "saving" else "processing",
+                    conns = "0",
+                    detail = "${error.javaClass.simpleName}: ${error.message}",
+                ),
+                error,
+            )
         } finally {
             unregisteredProcessed?.let { file ->
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -2113,16 +2479,67 @@ class TurboDownloadManager(
                 turboIds[roomId] != event.taskId) return
             val failedDetails = client.taskDetails(event.taskId)
             val status = nativeFailure?.lastHttpStatus ?: failedDetails?.lastHttpStatus
+            val diagStage = nativeFailure?.failureStage
+                ?: failedDetails?.failureStage?.name?.lowercase()
+                ?: "transferring"
+            val connsSummary = _stats.value[roomId]?.connectionSummary() ?: "-"
+            val failureNow = System.currentTimeMillis()
+            val recentFailures = recordFailureTimestamp(roomId, failureNow)
+            if (recentFailures.size >= 3) {
+                val freeCache = runCatching { turboCacheDir().usableSpace }.getOrDefault(0L)
+                val freeExt = runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+                FlightRecorder.inspectActiveTasks(
+                    snapshots = listOf(
+                        TaskInspectionSnapshot(
+                            taskId = roomId,
+                            source = analyticsSource(task.platform, task.url),
+                            stage = diagStage,
+                            downloadedBytes = lastSeenBytes[roomId] ?: task.downloadedSize,
+                            totalBytes = taskSizes[roomId] ?: task.totalSize,
+                            activeSinceMs = taskActiveSinceMs[roomId] ?: failureNow,
+                            lastByteAdvanceAtMs = lastProgressSample[roomId]?.second ?: failureNow,
+                            recentFailureTimestampsMs = recentFailures,
+                            isActive = false,
+                        )
+                    ),
+                    freeCacheBytes = freeCache,
+                    freeExtBytes = freeExt,
+                    nowMs = failureNow,
+                )
+            }
+            val refinedError = analyticsRefinedErrorCategory(
+                event.reason,
+                analyticsSource(task.platform, task.url),
+                status,
+            )
             val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason)
-            val refreshRef = TaskRefreshReference.decode(task.refreshReferenceJson)
+            val refreshRef = CloudTaskRefresher.decodeReference(task.refreshReferenceJson)
             val attemptCount = sourceRefreshAttempts[roomId] ?: 0
-            val canAttemptRefresh = expired && refreshRef != null &&
-                (refreshRef.mode == TaskRefreshReference.MODE_DRIVE || task.sourceAccountId.isNotBlank()) &&
-                attemptCount < MAX_AUTO_SOURCE_REFRESHES
+            val canAttemptRefresh = expired && attemptCount < MAX_AUTO_SOURCE_REFRESHES && (
+                (refreshRef != null && (
+                    refreshRef.mode == TaskRefreshReference.MODE_DRIVE ||
+                        task.sourceAccountId.isNotBlank() ||
+                        (refreshRef.platform == "quark" && refreshRef.mode == TaskRefreshReference.MODE_SHARE)
+                    )) ||
+                    (refreshRef == null && task.platform.equals("baidu", ignoreCase = true))
+                )
             if (canAttemptRefresh && sourceRefreshAttempts.compute(roomId) { _, prev ->
                     val current = prev ?: 0
                     if (current < MAX_AUTO_SOURCE_REFRESHES) current + 1 else current
                 } == attemptCount + 1) {
+                diagWarnThrottled(
+                    roomId = roomId,
+                    reasonKey = "refresh_403",
+                    category = DiagLog.Category.DOWNLOAD,
+                    message = formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = "refreshing",
+                        httpStatus = status,
+                        conns = connsSummary,
+                        detail = "attempt=${attemptCount + 1} reason=${event.reason}",
+                    ),
+                )
                 val headers = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
                 val renewed = try {
                     sourceRefresher.refresh(task, headers)
@@ -2139,37 +2556,123 @@ class TurboDownloadManager(
                     val handoffHeld = sdkGenerations[roomId] == generation
                     if (handoffHeld) onTaskStarted(roomId)
                     sdkFinished(roomId, generation)
-                    DiagLog.i(context, DiagLog.Category.DOWNLOAD, "下载地址已自动换链（第 ${attemptCount + 1} 次），从有效断点继续：id=$roomId")
+                    DiagLog.i(
+                        context,
+                        DiagLog.Category.DOWNLOAD,
+                        formatStructuredDiag(
+                            roomId = roomId,
+                            task = task,
+                            stage = "refresh_ok",
+                            httpStatus = status,
+                            conns = connsSummary,
+                            detail = "auto refreshed source attempt=${attemptCount + 1}",
+                        ),
+                    )
                     startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
                     return
                 }
             }
             if (turboIds[roomId] != event.taskId) return
-            clearSdkMapping(roomId, generation)
-            _stats.update { it - roomId }
-            metadataAtMs.remove(roomId)
-            lastSeenBytes.remove(roomId)
-            (nativeFailure ?: DownloadDiagnostics.from(failedDetails))?.let { details ->
-                synchronized(terminalDetails) { terminalDetails[roomId] = details }
-            }
-            val failureText = if (RateLimitCooldown.applies(event.reason, status)) {
-                val failures = rateLimitFailures.compute(roomId) { _, previous -> ((previous ?: 0) + 1).coerceAtMost(4) } ?: 1
-                val until = System.currentTimeMillis() + RateLimitCooldown.delayMs(failures)
+            if (RateLimitCooldown.applies(event.reason, status)) {
+                val failures = rateLimitFailures.compute(roomId) { _, previous -> ((previous ?: 0) + 1).coerceAtMost(5) } ?: 1
+                if (failures == 1 && (pauseSerials[roomId] ?: 0L) == pauseSerial) {
+                    val retryHeaders = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
+                    diagWarnThrottled(
+                        roomId = roomId,
+                        reasonKey = "ratelimit_retry",
+                        category = DiagLog.Category.DOWNLOAD,
+                        message = formatStructuredDiag(
+                            roomId = roomId,
+                            task = task,
+                            stage = "rate_limit_retry",
+                            httpStatus = status,
+                            conns = connsSummary,
+                            detail = "first rate-limit: halving connections and retrying once",
+                        ),
+                    )
+                    clearSdkMapping(roomId, generation)
+                    val handoffHeld = sdkGenerations[roomId] == generation
+                    if (handoffHeld) onTaskStarted(roomId)
+                    sdkFinished(roomId, generation)
+                    delay(1_500L)
+                    if ((pauseSerials[roomId] ?: 0L) == pauseSerial) {
+                        startTransfer(roomId, retryHeaders, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
+                    } else if (handoffHeld) {
+                        onTaskFinished()
+                    }
+                    return
+                }
+                clearSdkMapping(roomId, generation)
+                _stats.update { it - roomId }
+                metadataAtMs.remove(roomId)
+                lastSeenBytes.remove(roomId)
+                (nativeFailure ?: DownloadDiagnostics.from(failedDetails)
+                    ?: DownloadDiagnostics(null, 0L, 0L, status, diagStage)).let { details ->
+                    synchronized(terminalDetails) { terminalDetails[roomId] = details.copy(refinedError = refinedError) }
+                }
+                val delayMs = RateLimitCooldown.delayMs((failures - 1).coerceAtLeast(1))
+                val until = System.currentTimeMillis() + delayMs
                 rateLimitUntil[roomId] = until
                 val sourceKey = RateLimitCooldown.sourceKey(task.platform, task.url)
                 val sharedUntil = sourceKey?.let { key ->
                     sourceRateLimitUntil.compute(key) { _, previous -> maxOf(previous ?: 0L, until) }
                 }
-                RateLimitCooldown.message(status, sharedUntil ?: until)
-            } else {
-                rateLimitUntil.remove(roomId)
-                rateLimitFailures.remove(roomId)
-                DownloadRecoveryPolicy.displayFailure(event.reason)
+                val failureText = RateLimitCooldown.message(status, sharedUntil ?: until)
+                diagWarnThrottled(
+                    roomId = roomId,
+                    reasonKey = "cooldown",
+                    category = DiagLog.Category.DOWNLOAD,
+                    message = formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = "rate_limit_cooldown",
+                        httpStatus = status,
+                        conns = connsSummary,
+                        detail = "consecutive=$failures cooldown=${delayMs / 1000}s ${event.reason}",
+                    ),
+                )
+                dao.failGeneration(roomId, generation, failureText)
+                networkReconnectMonitor.recordFailure(roomId, status, event.reason)
+                DiagLog.e(
+                    context,
+                    DiagLog.Category.DOWNLOAD,
+                    formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = diagStage,
+                        httpStatus = status,
+                        conns = connsSummary,
+                        detail = failureText,
+                    ),
+                )
+                return
             }
+            clearSdkMapping(roomId, generation)
+            _stats.update { it - roomId }
+            metadataAtMs.remove(roomId)
+            lastSeenBytes.remove(roomId)
+            (nativeFailure ?: DownloadDiagnostics.from(failedDetails)
+                ?: DownloadDiagnostics(null, 0L, 0L, status, diagStage)).let { details ->
+                synchronized(terminalDetails) { terminalDetails[roomId] = details.copy(refinedError = refinedError) }
+            }
+            rateLimitUntil.remove(roomId)
+            rateLimitFailures.remove(roomId)
+            val failureText = DownloadRecoveryPolicy.displayFailure(event.reason)
             dao.failGeneration(roomId, generation, failureText)
             networkReconnectMonitor.recordFailure(roomId, status, event.reason)
             if (DownloadRecoveryPolicy.shouldDiscardPartial(event.reason)) turboOutputs.remove(roomId)?.delete()
-            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "下载失败：id=$roomId HTTP=${status ?: 0}")
+            DiagLog.e(
+                context,
+                DiagLog.Category.DOWNLOAD,
+                formatStructuredDiag(
+                    roomId = roomId,
+                    task = task,
+                    stage = diagStage,
+                    httpStatus = status,
+                    conns = connsSummary,
+                    detail = event.reason,
+                ),
+            )
         } finally {
             sdkFinished(roomId, generation)
         }
@@ -2206,6 +2709,7 @@ class TurboDownloadManager(
     }
 
     private suspend fun saveSingleToDestination(
+        roomId: Long,
         fileName: String,
         source: File,
         operation: kotlin.coroutines.CoroutineContext,
@@ -2230,10 +2734,32 @@ class TurboDownloadManager(
         }
         var saveError: Exception? = null
         var enteredSave = false
+        val copyStartNs = System.nanoTime()
         return try {
             val savedPath = withContext(Dispatchers.IO) {
                 enteredSave = true
-                DownloadSaver.saveToDestination(destination, source, { operation.isActive }) { err ->
+                DownloadSaver.saveToDestination(
+                    destination = destination,
+                    source = source,
+                    shouldContinue = { operation.isActive },
+                    onProgress = { copied, total ->
+                        val elapsedNs = (System.nanoTime() - copyStartNs).coerceAtLeast(1L)
+                        val copySpeed = if (copied > 0L) (copied * 1_000_000_000.0 / elapsedNs).toLong() else 0L
+                        val remain = if (copySpeed > 0L && total > copied) (total - copied) * 1000L / copySpeed else -1L
+                        _stats.update { map ->
+                            val prev = map[roomId] ?: DownloadStats()
+                            map + (roomId to prev.copy(
+                                speed = copySpeed,
+                                remainMillis = remain,
+                                chunkCount = 0,
+                                stageLabel = "SAVING",
+                                stageCopiedBytes = copied,
+                                stageTotalBytes = total,
+                                stageSpeedBytesPerSec = copySpeed,
+                            ))
+                        }
+                    },
+                ) { err ->
                     saveError = err
                     Log.e(TAG, "保存异常（$fileName）: ${err.message}")
                 }
@@ -2297,6 +2823,25 @@ class TurboDownloadManager(
                     ?: GuangYaAccountRepository(dao, api).ensureAccessToken()
                     ?: dao.getAccount()?.accessToken.orEmpty()
                 if (token.isNotBlank()) GuangYaResolveRepository(api) { token }.cleanupTempDir(cleanupId, token)
+            }
+            DownloadPlatform.XUNLEI, "xunlei", "迅雷", "迅雷网盘" -> {
+                val dao = db.xunleiAccountDao()
+                val owner = if (task.sourceAccountId.isNotBlank()) dao.getById(task.sourceAccountId) else dao.getAccount()
+                val token = owner?.accessToken.orEmpty()
+                if (token.isNotBlank()) {
+                    val api = XunleiApi()
+                    val repo = XunleiAccountRepository(dao, api).also { r ->
+                        api.refreshTokenProvider = { devId, tok -> r.refreshSession(tok, devId) }
+                    }
+                    val deviceId = owner?.deviceId?.ifBlank { XunleiApi.newDeviceId() } ?: XunleiApi.newDeviceId()
+                    XunleiResolveRepository(
+                        api = api,
+                        accountProvider = { (if (task.sourceAccountId.isNotBlank()) dao.getById(task.sourceAccountId) else dao.getAccount())?.accessToken },
+                        deviceIdProvider = { deviceId },
+                        captchaProvider = { owner?.captchaToken.orEmpty() },
+                        refreshProvider = { tok -> repo.refreshSession(tok, deviceId) },
+                    ).cleanupTempDir(cleanupId, token)
+                }
             }
         }
     }

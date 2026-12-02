@@ -372,3 +372,32 @@ func TestServiceSaveAccountPreservesQuotaAndRelayRebuilds(t *testing.T) {
 		t.Fatalf("expected relaySrv rebuilt when RelayToken changed")
 	}
 }
+
+func TestBuildDrivesLockedRequiresValidSecretDecrypt(t *testing.T) {
+	dir := t.TempDir()
+	svc, err := NewService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SaveAccountEx("quark", "正常账号", "", "valid-cookie", 10, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	svc.Close()
+
+	// 破坏主密钥导致密文解密失败，模拟密文损坏场景
+	if err := os.WriteFile(filepath.Join(dir, ".master.key"), []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc2, err := NewService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc2.Close()
+
+	boot := svc2.GetBootstrap()
+	for _, d := range boot.Drives {
+		if d.Key == "quark" && d.LoggedIn {
+			t.Fatalf("expected quark LoggedIn=false when SecretEnc fails to decrypt, got %+v", d)
+		}
+	}
+}

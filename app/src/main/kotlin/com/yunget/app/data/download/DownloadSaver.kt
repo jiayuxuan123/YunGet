@@ -370,10 +370,15 @@ object DownloadSaver {
         destination: DownloadDestination,
         source: File,
         shouldContinue: () -> Boolean = { true },
+        onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onFailure: (Exception) -> Unit
     ): String? {
         if (destination.skipped) return destination.path
         return try {
+            val totalBytes = source.length().coerceAtLeast(0L)
+            var copiedBytes = 0L
+            var lastNotifyNs = 0L
+            onProgress?.invoke(0L, totalBytes)
             val out = destination.open() ?: throw IllegalStateException("无法打开下载目标")
             out.use { o ->
                 source.inputStream().use { input ->
@@ -384,10 +389,19 @@ object DownloadSaver {
                         if (read < 0) break
                         if (!shouldContinue()) throw CancellationException("保存已取消")
                         o.write(buffer, 0, read)
+                        copiedBytes += read
+                        if (onProgress != null) {
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastNotifyNs >= 200_000_000L) {
+                                lastNotifyNs = nowNs
+                                onProgress.invoke(copiedBytes, totalBytes)
+                            }
+                        }
                     }
                 }
             }
             if (!shouldContinue()) throw CancellationException("保存已取消")
+            onProgress?.invoke(copiedBytes, totalBytes)
             destination.commit()
             destination.path
         } catch (e: Exception) {

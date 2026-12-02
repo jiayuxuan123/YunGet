@@ -41,7 +41,7 @@ object ProviderDownloadPolicy {
         ProviderProfile("tianyi", "天翼云盘", 64),
         ProviderProfile("wopan", "联通沃盘", 64),
         ProviderProfile("weiyun", "腾讯微云", 64),
-        ProviderProfile("quark", "夸克网盘", 128),
+        ProviderProfile("quark", "夸克网盘", 32),
     )
 
     private val profileByKey = managedProviders.associateBy { it.key }

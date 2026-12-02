@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 const (
@@ -99,22 +101,39 @@ func ParseAnnouncementsJSON(raw string) ([]Announcement, error) {
 	return out, nil
 }
 
+func setCommunityHeaders(req *http.Request) {
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "YunGet/3.0")
+	req.Header.Set("X-YunGet-Platform", "windows")
+	req.Header.Set("X-YunGet-Version", version.Current)
+}
+
 // FetchAnnouncements 1:1 复刻 AnnouncementApi.fetch 多通道拉取 + 本地离线缓存回退。
 func FetchAnnouncements(ctx context.Context, mirrorPrefix, cachePath string) ([]Announcement, string, error) {
-	urls := []string{AnnouncementsURL}
+	return FetchAnnouncementsWithClient(ctx, nil, mirrorPrefix, cachePath)
+}
+
+// FetchAnnouncementsWithClient 使用外部传入的共享 HTTP Client 拉取官方公告。
+func FetchAnnouncementsWithClient(ctx context.Context, cl *http.Client, mirrorPrefix, cachePath string) ([]Announcement, string, error) {
+	if cl == nil {
+		cl = &http.Client{Timeout: 12 * time.Second}
+	}
+	return fetchAnnouncementsWithClient(ctx, cl, mirrorPrefix, cachePath, AnnouncementsURL)
+}
+
+func fetchAnnouncementsWithClient(ctx context.Context, cl *http.Client, mirrorPrefix, cachePath, primaryURL string) ([]Announcement, string, error) {
+	urls := []string{primaryURL}
 	if strings.TrimSpace(mirrorPrefix) != "" {
 		urls = append(urls, mirrorURL(RawFallbackURL, mirrorPrefix))
 	}
 	urls = append(urls, RawFallbackURL)
 
-	cl := &http.Client{Timeout: 12 * time.Second}
 	for _, u := range urls {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			continue
 		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "YunGet/3.0")
+		setCommunityHeaders(req)
 		resp, err := cl.Do(req)
 		if err != nil {
 			continue
@@ -145,13 +164,23 @@ func FetchAnnouncements(ctx context.Context, mirrorPrefix, cachePath string) ([]
 
 // FetchRecentPosts 拉取云取社区最新帖子列表（用于应用内社区直览）。
 func FetchRecentPosts(ctx context.Context) ([]Post, error) {
-	cl := &http.Client{Timeout: 12 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, PostsURL+"?limit=30", nil)
+	return FetchRecentPostsWithClient(ctx, nil)
+}
+
+// FetchRecentPostsWithClient 使用外部传入的共享 HTTP Client 拉取云取社区最新帖子。
+func FetchRecentPostsWithClient(ctx context.Context, cl *http.Client) ([]Post, error) {
+	if cl == nil {
+		cl = &http.Client{Timeout: 12 * time.Second}
+	}
+	return fetchRecentPostsWithClient(ctx, cl, PostsURL+"?limit=30")
+}
+
+func fetchRecentPostsWithClient(ctx context.Context, cl *http.Client, endpoint string) ([]Post, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "YunGet/3.0")
+	setCommunityHeaders(req)
 	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err

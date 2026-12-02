@@ -98,6 +98,7 @@ class C139AccountRepository(
      */
     suspend fun saveC139Account(cookie: String, addNew: Boolean = false): Boolean {
         if (!C139Constants.isValidCookie(cookie)) return false
+        if (C139Constants.extractAccountFull(cookie).isNullOrBlank()) return false
         val nickname = C139Constants.extractAccount(cookie) ?: "139用户"
         val authorization = C139Constants.extractAuthorization(cookie).orEmpty()
         val isFirst = dao.count() == 0

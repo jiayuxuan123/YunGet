@@ -1,6 +1,13 @@
 package community
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
+)
 
 func TestParseAnnouncementsSortingAndFallbackID(t *testing.T) {
 	raw := `{"items":[
@@ -34,5 +41,38 @@ func TestParseRecentPostsFromBodyAndHashRoute(t *testing.T) {
 	}
 	if posts[1].Title != "显式标题" || posts[1].URL != BaseURL+"/#post/p102" {
 		t.Fatalf("unexpected second post: %+v", posts[1])
+	}
+}
+
+func TestCommunityRequestsIncludePlatformAndVersionHeaders(t *testing.T) {
+	var annPlat, annVer, postPlat, postVer string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/announcements":
+			annPlat = r.Header.Get("X-YunGet-Platform")
+			annVer = r.Header.Get("X-YunGet-Version")
+			_, _ = w.Write([]byte(`{"items":[{"id":"1","title":"公告"}]}`))
+		case "/api/posts":
+			postPlat = r.Header.Get("X-YunGet-Platform")
+			postVer = r.Header.Get("X-YunGet-Version")
+			_, _ = w.Write([]byte(`{"posts":[{"id":"p1","title":"帖子"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	if _, _, err := fetchAnnouncementsWithClient(ctx, srv.Client(), "", "", srv.URL+"/api/announcements"); err != nil {
+		t.Fatalf("fetchAnnouncementsWithClient failed: %v", err)
+	}
+	if _, err := fetchRecentPostsWithClient(ctx, srv.Client(), srv.URL+"/api/posts?limit=30"); err != nil {
+		t.Fatalf("fetchRecentPostsWithClient failed: %v", err)
+	}
+	if annPlat != "windows" || annVer != version.Current {
+		t.Fatalf("announcements headers = (%q, %q), want (windows, %q)", annPlat, annVer, version.Current)
+	}
+	if postPlat != "windows" || postVer != version.Current {
+		t.Fatalf("posts headers = (%q, %q), want (windows, %q)", postPlat, postVer, version.Current)
 	}
 }

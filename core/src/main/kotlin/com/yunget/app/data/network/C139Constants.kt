@@ -187,7 +187,7 @@ object C139Constants {
         // 路径 B：网页版直接给出的登录态（authorization 可直接作为请求头）
         "authorization", "auth_token", "token", "ud_id",
         // 账号信息
-        "ORCHES-I-ACCOUNT-SIMPLIFY", "ORCHES-I-ACCOUNT-ENCRYPT", "nation_code",
+        "ORCHES-I-ACCOUNT-SIMPLIFY", "ORCHES-I-ACCOUNT-ENCRYPT", "nation_code", "account", "userNumber", "mobile",
         // 其他会话/埋点
         "platform", "cutover_status", "isUserDomainError", "a_k", "skey", "WT_FPC",
         "hecaiyun_stay_url", "hecaiyun_stay_time",
@@ -238,19 +238,26 @@ object C139Constants {
         }
     }
 
+    private fun cleanCookieValue(raw: String): String {
+        val trimmed = raw.trim().removeSurrounding("\"")
+        if (!trimmed.contains('%')) return trimmed
+        return runCatching { java.net.URLDecoder.decode(trimmed, "UTF-8") }.getOrDefault(trimmed)
+    }
+
     /** 提取 authorization（§3.5.5，形如 "Basic cGM6..."）；缺失时尝试用 auth_token + 账号自动合成 */
     fun extractAuthorization(cookie: String?): String? {
         if (cookie.isNullOrBlank()) return null
         var authToken = ""
         for (kv in cookie.split(";")) {
             val kv2 = kv.trim()
-            if (kv2.startsWith("authorization=")) {
-                val raw = kv2.substringAfter('=').trim()
-                if (raw.isNotBlank()) {
-                    return runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-                }
-            } else if (kv2.startsWith("auth_token=")) {
-                authToken = kv2.substringAfter('=').trim()
+            val eq = kv2.indexOf('=')
+            if (eq <= 0) continue
+            val key = kv2.substring(0, eq).trim()
+            val raw = kv2.substring(eq + 1).trim()
+            if (key.equals("authorization", ignoreCase = true) && raw.isNotBlank()) {
+                return cleanCookieValue(raw)
+            } else if (key.equals("auth_token", ignoreCase = true) && raw.isNotBlank()) {
+                authToken = cleanCookieValue(raw)
             }
         }
         if (authToken.isNotBlank()) {
@@ -266,8 +273,11 @@ object C139Constants {
     private fun extractAccountFromCookieOnly(cookie: String): String? {
         for (kv in cookie.split(";")) {
             val kv2 = kv.trim()
-            if (kv2.startsWith("ORCHES-I-ACCOUNT-ENCRYPT=")) {
-                val v = kv2.substringAfter('=')
+            val eq = kv2.indexOf('=')
+            if (eq <= 0) continue
+            val key = kv2.substring(0, eq).trim()
+            if (key.equals("ORCHES-I-ACCOUNT-ENCRYPT", ignoreCase = true)) {
+                val v = cleanCookieValue(kv2.substring(eq + 1))
                 if (v.isNotBlank()) {
                     val decoded = runCatching { String(CoreBase64.decode(v), StandardCharsets.UTF_8) }.getOrNull()
                     if (!decoded.isNullOrBlank()) return decoded
@@ -276,8 +286,15 @@ object C139Constants {
         }
         for (kv in cookie.split(";")) {
             val kv2 = kv.trim()
-            if (kv2.startsWith("Login_UserNumber=")) {
-                val v = kv2.substringAfter('=').trim()
+            val eq = kv2.indexOf('=')
+            if (eq <= 0) continue
+            val key = kv2.substring(0, eq).trim()
+            if (key.equals("Login_UserNumber", ignoreCase = true) ||
+                key.equals("account", ignoreCase = true) ||
+                key.equals("userNumber", ignoreCase = true) ||
+                key.equals("mobile", ignoreCase = true)
+            ) {
+                val v = cleanCookieValue(kv2.substring(eq + 1))
                 if (v.isNotBlank()) return v
             }
         }
@@ -298,40 +315,25 @@ object C139Constants {
 
     /**
      * 从 Cookie 提取完整账号（解析接口用，必须完整手机号）：
-     * 优先 ORCHES-I-ACCOUNT-ENCRYPT（base64 解码）→ authorization 解码 → Login_UserNumber。
+     * 优先 ORCHES-I-ACCOUNT-ENCRYPT（base64 解码）→ authorization 解码 → Login_UserNumber/account。
      * 拿不到返回 null。
      */
     fun extractAccountFull(cookie: String?): String? {
         if (cookie.isNullOrBlank()) return null
-        // 1) ORCHES-I-ACCOUNT-ENCRYPT：base64 手机号
-        cookie.split(";").forEach { kv ->
-            val kv2 = kv.trim()
-            if (kv2.startsWith("ORCHES-I-ACCOUNT-ENCRYPT=")) {
-                val v = kv2.substringAfter('=')
-                if (v.isNotBlank()) {
-                    val decoded = runCatching {
-                        String(CoreBase64.decode(v), StandardCharsets.UTF_8)
-                    }.getOrNull()
-                    if (!decoded.isNullOrBlank()) return decoded
-                }
-            }
-        }
-        // 2) authorization："Basic base64(pc:账号:authToken)"
+        // 1) ORCHES-I-ACCOUNT-ENCRYPT：base64 手机号 & 3) Login_UserNumber/account
+        extractAccountFromCookieOnly(cookie)?.let { return it }
+        // 2) authorization："Basic base64(pc:账号:authToken)"（兼容 2 段或大小写前缀）
         extractAuthorization(cookie)?.let { auth ->
             val account = runCatching {
-                val b64 = auth.removePrefix("Basic").trim()
-                String(CoreBase64.decode(b64), StandardCharsets.UTF_8)
-                    .split(":").getOrNull(1)
+                val b64 = auth.replaceFirst(Regex("(?i)^basic\\s+"), "").trim()
+                val parts = String(CoreBase64.decode(b64), StandardCharsets.UTF_8).split(":")
+                when {
+                    parts.size >= 3 -> parts[1]
+                    parts.size == 2 -> if (parts[0].equals("pc", ignoreCase = true)) parts[1] else parts[0]
+                    else -> null
+                }
             }.getOrNull()
             if (!account.isNullOrBlank()) return account
-        }
-        // 3) Login_UserNumber：手机号/账号
-        cookie.split(";").forEach { kv ->
-            val kv2 = kv.trim()
-            if (kv2.startsWith("Login_UserNumber=")) {
-                val v = kv2.substringAfter('=')
-                if (v.isNotBlank()) return v
-            }
         }
         return null
     }

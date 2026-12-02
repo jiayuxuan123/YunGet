@@ -99,6 +99,10 @@ func (a *App) enqueueItemLocked(item parser.ResolvedItem) {
 }
 
 func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA string) {
+	if a.isPolicyBlockedLocked() {
+		a.setToastLocked("请先完成安全修复升级或备份导出")
+		return
+	}
 	if strings.TrimSpace(item.URL) == "" && item.Platform != "" && item.ID != "" {
 		// 个人网盘或分享条目尚未换取直链：异步实时换取直链后再提交 TurboDL
 		a.setToastLocked("正在为「" + item.Name + "」获取高速直链…")

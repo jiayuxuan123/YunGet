@@ -3,6 +3,8 @@ package uiapp
 import (
 	"context"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
+	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -560,4 +563,127 @@ func TestUIAppAsyncCancelForgetDeleteAndNoFirstFrameSpeedSpike(t *testing.T) {
 		time.Sleep(40 * time.Millisecond)
 	}
 	t.Fatalf("expected async Forget and local file deletion after StateCancelled")
+}
+
+func TestVersionPolicyUIEnforcementModes(t *testing.T) {
+	a := newTestApp(t)
+	defer func() {
+		a.stopPollLoop()
+		if a.relaySrv != nil {
+			a.relaySrv.Stop()
+		}
+		if a.engine != nil {
+			_ = a.engine.Close()
+		}
+	}()
+
+	desktop := ui.NewTester(a.view, 1180, 780)
+	mobile := ui.NewTester(a.view, 390, 844)
+
+	// 1. warn 模式：宽窗和窄窗均可渲染顶部安全提示条
+	a.mu.Lock()
+	a.versionPolicy = updater.VersionPolicyVerdict{
+		Status:            updater.PolicyStatusWarn,
+		Title:             "发现安全修复更新",
+		Message:           "建议尽快升级至 v2.9.0",
+		TargetVersion:     "2.9.0",
+		DownloadUrl:       "https://yunget.yunl.us.ci/download/",
+		AllowBackupExport: true,
+		TTLSeconds:        1800,
+	}
+	a.mu.Unlock()
+	desktop.ClickAt(2, 2)
+	mobile.ClickAt(2, 2)
+
+	// 2. restrict 模式：禁用插件市场弹窗，核心设置页/窄屏渲染正常
+	a.mu.Lock()
+	a.versionPolicy.Status = updater.PolicyStatusRestrict
+	a.currentTab = TabSettings
+	a.showPluginMarket = true
+	a.mu.Unlock()
+	desktop.ClickAt(2, 2)
+	a.mu.Lock()
+	if a.showPluginMarket {
+		a.mu.Unlock()
+		t.Fatalf("expected showPluginMarket auto-closed under restrict policy")
+	}
+	a.mu.Unlock()
+	mobile.ClickAt(2, 2)
+
+	// 3. block / retire 模式：宽窗与窄窗展示阻断遮罩页、锁定解析、Esc 不关闭
+	for _, st := range []string{updater.PolicyStatusBlock, updater.PolicyStatusRetire} {
+		a.mu.Lock()
+		a.versionPolicy = updater.VersionPolicyVerdict{
+			Status:            st,
+			Title:             "发现安全修复更新",
+			Message:           "当前版本存在安全风险，请先备份再升级",
+			TargetVersion:     "2.9.0",
+			DownloadUrl:       "https://yunget.yunl.us.ci/download/",
+			AllowBackupExport: true,
+			TTLSeconds:        300,
+		}
+		a.rawInput = "https://pan.quark.cn/s/demo"
+		a.startResolveLocked("")
+		blockedBusy := a.resolveBusy
+		a.mu.Unlock()
+		if blockedBusy {
+			t.Fatalf("expected startResolveLocked blocked under %s policy", st)
+		}
+		desktop.ClickAt(2, 2)
+		mobile.ClickAt(2, 2)
+		if !desktop.HasText("立即下载并安全升级") || !desktop.HasText("导出配置与加密备份") || !desktop.HasText("重新检查状态") {
+			t.Fatalf("expected 3 action buttons on wide block overlay (%s)", st)
+		}
+		if !mobile.HasText("立即下载并安全升级") || !mobile.HasText("导出配置与加密备份") || !mobile.HasText("重新检查状态") {
+			t.Fatalf("expected 3 action buttons on narrow block overlay (%s)", st)
+		}
+		desktop.Key(0, ui.KeyEscape)
+		if !desktop.HasText("立即下载并安全升级") {
+			t.Fatalf("expected Esc not to close %s overlay", st)
+		}
+		a.mu.Lock()
+		stillBlocked := a.isPolicyBlockedLocked()
+		a.mu.Unlock()
+		if !stillBlocked {
+			t.Fatalf("expected Esc not to dismiss %s overlay", st)
+		}
+	}
+
+	// 4. 备份导出按钮：导出本地配置并打开 WebDAV 弹窗
+	dlDir := t.TempDir()
+	a.mu.Lock()
+	_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = dlDir })
+	a.openPolicyBackupExportLocked(a.store.Settings())
+	showWD := a.showWebDAV
+	a.mu.Unlock()
+	if !showWD {
+		t.Fatalf("expected WebDAV modal opened by openPolicyBackupExportLocked")
+	}
+	if _, err := os.Stat(filepath.Join(dlDir, "yunget-config-backup.json")); err != nil {
+		t.Fatalf("expected local config backup exported: %v", err)
+	}
+
+	// 5. 重新检查状态：服务端放行后秒解阻断
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","allowBackupExport":true,"ttlSeconds":1800}`))
+	}))
+	defer srv.Close()
+
+	a.mu.Lock()
+	a.showWebDAV = false
+	a.versionPolicyBaseURL = srv.URL
+	a.checkVersionPolicyLocked(true)
+	a.mu.Unlock()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		blk := a.isPolicyBlockedLocked()
+		a.mu.Unlock()
+		if !blk {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected recheck to clear block policy")
 }

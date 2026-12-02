@@ -174,10 +174,6 @@ class XunleiAccountRepository(
         return id to (isFirst || !addNew)
     }
 
-    private val refreshLock = Mutex()
-    // 并发请求同时拿同一过期 token 进来时，第二个请求复用刚刷出的结果，避免查不到旧 token 误报过期。
-    private val recentlyRefreshed = LinkedHashMap<String, Pair<String, String>>(8, 0.75f, false)
-
     suspend fun refreshSession(token: String, requestDeviceId: String = ""): Pair<String, String>? =
         refreshLock.withLock {
             recentlyRefreshed[token]?.let { return@withLock it }
@@ -233,4 +229,11 @@ class XunleiAccountRepository(
     }
 
     suspend fun allCredentials(): List<String> = dao.observeAll().first().map { it.accessToken }
+
+    private companion object {
+        // 进程级共享互斥锁与近期刷新缓存：MainScreen 与 CloudTaskRefresher 可能持有不同仓库实例，
+        // 必须在同一进程内严格串行刷新，避免并发消费同一 refreshToken 导致会话冲突失效。
+        val refreshLock = Mutex()
+        val recentlyRefreshed = LinkedHashMap<String, Pair<String, String>>(8, 0.75f, false)
+    }
 }

@@ -3,13 +3,19 @@ export const analyticsEvents = new Set([
   'download_queued', 'download_started', 'download_resumed', 'download_completed',
   'download_failed', 'download_cancelled', 'save_failed', 'processing_failed',
   'qr_scan_success', 'theme_changed',
+  'app_crash', 'ui_freeze', 'task_anomaly', 'http_anomaly',
+]);
+
+export const BLACKBOX_ERROR_EVENTS = new Set([
+  'resolve_fail', 'download_failed', 'save_failed', 'processing_failed',
+  'app_crash', 'ui_freeze', 'task_anomaly', 'http_anomaly',
 ]);
 
 const words = values => new Set(values.split(' '));
 const properties = {
-  source: words('unknown other direct quark uc xunlei baidu pan123 c139 pan115 guangya ilanzou lanzou feijipan ctfile aliyun tianyi weiyun wopan pikpak github douyin weibo xiaohongshu xhs bilibili kuaishou acfun pixiv magnet'),
+  source: words('unknown other direct quark uc xunlei baidu pan123 c139 pan115 guangya ilanzou lanzou feijipan ctfile aliyun tianyi weiyun wopan pikpak github douyin weibo xiaohongshu xhs bilibili kuaishou acfun pixiv magnet community update webdav plugin'),
   engine: words('turbodl turbodl-native mygo-fallback legacy aria2 gopeed other unknown'),
-  error: words('unknown auth gone rate_limited checksum storage timeout cancelled network other tls range short_read html permission processing http_401 http_403 http_404 http_410'),
+  error: words('unknown auth gone rate_limited checksum storage timeout cancelled network other tls range short_read html permission processing dns eof reset enospc policy_302 stuck_99 zero_progress retry_loop verifying_stall saving_stall anr_freeze oom crash_npe crash_other slow_http http_401 http_403 http_404 http_405 http_407 http_410 http_429 http_502 http_503 http_5xx'),
   kind: words('unknown share command github direct video magnet other'),
   result: words('success failed cancelled unknown'),
   abi: new Set(['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64', 'amd64', 'arm64', '386', 'unknown']),
@@ -19,7 +25,7 @@ const properties = {
   ui_style: words('classic modern'),
   theme: words('light dark system'),
   file_kind: words('apk video audio image archive other unknown'),
-  stage: words('unknown queued probing transferring verifying finalizing network processing saving save_failed saved'),
+  stage: words('unknown queued probing transferring verifying finalizing network processing saving save_failed saved watchdog startup ui http_wire'),
 };
 
 export const ANALYTICS_PLATFORMS = words('android windows darwin linux unknown');
@@ -183,47 +189,119 @@ function shanghaiDay(nowSec = Math.floor(Date.now() / 1000)) {
 }
 
 /**
- * 轻量按日聚合落盘（不存原始事件行，仅更新每日计数器，供未配置 CF_AE_TOKEN 时在后台直接查看统计）。
+ * 轻量按日聚合落盘（批内先做内存合并降写、低噪音过滤 + 配合定时 TTL 与单日桶熔断，防止 D1 撑爆）。
  */
 export async function recordAnalyticsRollup(db, installHash, rawEvents, nowSec = Math.floor(Date.now() / 1000)) {
   const items = parseAnalyticsBatch(rawEvents);
   if (items.length === 0 || !db || typeof db.batch !== 'function') return 0;
   const day = shanghaiDay(nowSec);
   const hashKey = String(installHash).slice(0, 32);
-  const statements = [];
-  const seenInstalls = new Set();
+
+  // 批内内存先按主键聚合，显著减少 D1 写入行数
+  const installsMap = new Set();
+  const dailyMap = new Map();
+  const errorsMap = new Map();
+  const errorInstallsMap = new Map();
+
   for (const item of items) {
-    const instKey = `${item.appVersion}|${item.platform}`;
-    if (!seenInstalls.has(instKey)) {
-      seenInstalls.add(instKey);
-      statements.push(
-        db.prepare('INSERT OR IGNORE INTO analytics_rollup_installs(day,app_version,platform,install_hash) VALUES(?,?,?,?)')
-          .bind(day, item.appVersion, item.platform, hashKey),
-      );
+    installsMap.add(`${item.appVersion}\0${item.platform}`);
+    const dKey = `${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}`;
+    const prevD = dailyMap.get(dKey);
+    if (prevD) prevD.count += item.occurrences;
+    else dailyMap.set(dKey, {
+      appVersion: item.appVersion, platform: item.platform, event: item.event,
+      source: item.source, engine: item.engine, count: item.occurrences,
+    });
+
+    if (BLACKBOX_ERROR_EVENTS.has(item.event) && item.error !== 'cancelled') {
+      const errCode = item.error || 'unknown';
+      const eKey = `${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}`;
+      const prevE = errorsMap.get(eKey);
+      if (prevE) prevE.count += item.occurrences;
+      else errorsMap.set(eKey, {
+        appVersion: item.appVersion, platform: item.platform, event: item.event,
+        source: item.source, engine: item.engine, errCode, httpStatus: item.httpStatus,
+        stage: item.stage, count: item.occurrences,
+      });
+
+      // 对高价值故障记录按安装去重；低优先级 http_anomaly 慢请求跳过明细分表以节省 D1 体积
+      if (!(item.event === 'http_anomaly' && errCode === 'slow_http')) {
+        const eiKey = `${item.appVersion}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}`;
+        if (!errorInstallsMap.has(eiKey)) {
+          errorInstallsMap.set(eiKey, {
+            appVersion: item.appVersion, event: item.event, source: item.source,
+            engine: item.engine, errCode, httpStatus: item.httpStatus, stage: item.stage,
+          });
+        }
+      }
     }
+  }
+
+  const statements = [];
+  for (const key of installsMap) {
+    const [appVersion, platform] = key.split('\0');
+    statements.push(
+      db.prepare('INSERT OR IGNORE INTO analytics_rollup_installs(day,app_version,platform,install_hash) VALUES(?,?,?,?)')
+        .bind(day, appVersion, platform, hashKey),
+    );
+  }
+  let dailyAdded = 0;
+  for (const d of dailyMap.values()) {
+    if (++dailyAdded > 30) break;
     statements.push(
       db.prepare(`INSERT INTO analytics_rollup_daily(day,app_version,platform,event,source,engine,count)
         VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(day,app_version,platform,event,source,engine) DO UPDATE SET count=count+excluded.count`)
-        .bind(day, item.appVersion, item.platform, item.event, item.source, item.engine, item.occurrences),
+        .bind(day, d.appVersion, d.platform, d.event, d.source, d.engine, d.count),
     );
-    if (['resolve_fail', 'download_failed', 'save_failed', 'processing_failed'].includes(item.event) && item.error !== 'cancelled') {
-      const errCode = item.error || 'unknown';
-      statements.push(
-        db.prepare(`INSERT INTO analytics_rollup_errors(day,app_version,platform,event,source,engine,error,http_status,stage,count)
-          VALUES(?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(day,app_version,platform,event,source,engine,error,http_status,stage) DO UPDATE SET count=count+excluded.count`)
-          .bind(day, item.appVersion, item.platform, item.event, item.source, item.engine, errCode, item.httpStatus, item.stage, item.occurrences),
-      );
-      statements.push(
-        db.prepare(`INSERT OR IGNORE INTO analytics_rollup_error_installs(day,app_version,event,source,engine,error,http_status,stage,install_hash)
-          VALUES(?,?,?,?,?,?,?,?,?)`)
-          .bind(day, item.appVersion, item.event, item.source, item.engine, errCode, item.httpStatus, item.stage, hashKey),
-      );
-    }
   }
-  await db.batch(statements);
+  let errAdded = 0;
+  for (const e of errorsMap.values()) {
+    if (++errAdded > 25) break;
+    statements.push(
+      db.prepare(`INSERT INTO analytics_rollup_errors(day,app_version,platform,event,source,engine,error,http_status,stage,count)
+        VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(day,app_version,platform,event,source,engine,error,http_status,stage) DO UPDATE SET count=count+excluded.count`)
+        .bind(day, e.appVersion, e.platform, e.event, e.source, e.engine, e.errCode, e.httpStatus, e.stage, e.count),
+    );
+  }
+  let eiAdded = 0;
+  for (const ei of errorInstallsMap.values()) {
+    if (++eiAdded > 20) break;
+    statements.push(
+      db.prepare(`INSERT OR IGNORE INTO analytics_rollup_error_installs(day,app_version,event,source,engine,error,http_status,stage,install_hash)
+        VALUES(?,?,?,?,?,?,?,?,?)`)
+        .bind(day, ei.appVersion, ei.event, ei.source, ei.engine, ei.errCode, ei.httpStatus, ei.stage, hashKey),
+    );
+  }
+  if (statements.length > 0) await db.batch(statements);
   return items.length;
+}
+
+/**
+ * 定时滚动清理与单日错误桶上限熔断，保障 D1 体积永久有界、不会被日志或异常风暴撑爆。
+ */
+export async function pruneAnalyticsRollup(db, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!db || typeof db.batch !== 'function') return;
+  const dayAgo = days => shanghaiDay(nowSec - days * 86400);
+  const cutoff90 = dayAgo(90);
+  const cutoff35 = dayAgo(35);
+  const cutoff30 = dayAgo(30);
+  const today = shanghaiDay(nowSec);
+  const yesterday = dayAgo(1);
+  await db.batch([
+    db.prepare('DELETE FROM analytics_rollup_daily WHERE day<?').bind(cutoff90),
+    db.prepare('DELETE FROM analytics_rollup_errors WHERE day<?').bind(cutoff90),
+    db.prepare('DELETE FROM analytics_rollup_installs WHERE day<?').bind(cutoff35),
+    db.prepare('DELETE FROM analytics_rollup_error_installs WHERE day<?').bind(cutoff30),
+    db.prepare('DELETE FROM analytics_events WHERE created_at<?').bind(nowSec - 7 * 86400),
+    db.prepare(`DELETE FROM analytics_rollup_errors WHERE day=? AND rowid NOT IN (
+      SELECT rowid FROM analytics_rollup_errors WHERE day=? ORDER BY count DESC LIMIT 200
+    )`).bind(today, today),
+    db.prepare(`DELETE FROM analytics_rollup_errors WHERE day=? AND rowid NOT IN (
+      SELECT rowid FROM analytics_rollup_errors WHERE day=? ORDER BY count DESC LIMIT 200
+    )`).bind(yesterday, yesterday),
+  ]);
 }
 
 export async function readAnalyticsRollup(db, {days = 7, version, now = Math.floor(Date.now() / 1000)} = {}) {

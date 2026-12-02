@@ -21,6 +21,9 @@ func (a *App) checkUpdateLocked() {
 }
 
 func (a *App) checkUpdateInternalLocked(manual bool) {
+	if runtime.GOOS == "windows" {
+		a.checkVersionPolicyLocked(manual)
+	}
 	if a.checkingUpdate {
 		return
 	}
@@ -34,6 +37,7 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 		IncludePrerelease:  cfg.AcceptPrereleaseUpdate,
 		ProxyURL:           cfg.ProxyURL,
 		GitHubMirrorPrefix: cfg.GitHubMirrorPrefix,
+		TransportWrapper:   a.wrapHTTPTransport,
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
@@ -41,11 +45,17 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 		res := updater.Check(ctx, opts)
 		a.mu.Lock()
 		a.checkingUpdate = false
+		autoUpgrade := a.policyAutoUpdatePending
+		a.policyAutoUpdatePending = false
 		if res.Error != "" {
 			if manual {
 				a.updateStatus = "检查更新失败：" + res.Error
 			}
 			a.store.AddLog("WARN", "updater", "检查更新失败："+res.Error)
+			if autoUpgrade && strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
+				_ = platform.OpenURL(a.versionPolicy.DownloadUrl)
+				a.setToastLocked("已为您打开安全修复更新下载页")
+			}
 		} else if res.HasUpdate && res.Latest != nil {
 			a.updateResult = &res
 			a.updateDownloadErr = ""
@@ -55,14 +65,29 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 			}
 			a.updateStatus = fmt.Sprintf("发现新版本 v%s（当前 v%s · 来源：%s）", res.Latest.Version, version.Current, srcName)
 			a.store.AddLog("INFO", "updater", a.updateStatus)
-			if manual {
+			if autoUpgrade {
+				a.showUpdateDialog = true
+				if runtime.GOOS == "windows" && res.SelectedAsset != nil {
+					a.startInAppUpdateLocked()
+				} else if strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
+					_ = platform.OpenURL(a.versionPolicy.DownloadUrl)
+				}
+			} else if manual {
 				a.showUpdateDialog = true
 			} else if res.Latest.Version != a.store.Settings().IgnoredUpdateVersion {
 				a.setToastLocked(fmt.Sprintf("发现云取新版本 v%s，可点击顶部横幅或设置页一键更新", res.Latest.Version))
 			}
 		} else {
 			a.updateResult = &res
-			if manual {
+			if autoUpgrade {
+				if strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
+					_ = platform.OpenURL(a.versionPolicy.DownloadUrl)
+					a.setToastLocked("已为您打开安全修复更新下载页")
+				} else if manual {
+					a.updateStatus = fmt.Sprintf("当前 v%s 已是最新版本", version.Current)
+					a.setToastLocked(a.updateStatus)
+				}
+			} else if manual {
 				a.updateStatus = fmt.Sprintf("当前 v%s 已是最新版本", version.Current)
 				a.setToastLocked(a.updateStatus)
 			}
@@ -105,7 +130,7 @@ func (a *App) startInAppUpdateLocked() {
 	go func() {
 		defer cancel()
 		var lastInvalidate time.Time
-		dstPath, err := updater.DownloadAndVerify(ctx, ver, asset, urls, proxyURL, func(p updater.DownloadProgress) {
+		dstPath, err := updater.DownloadAndVerifyWithTransport(ctx, ver, asset, urls, proxyURL, a.wrapHTTPTransport, func(p updater.DownloadProgress) {
 			a.mu.Lock()
 			a.updateProgress = p
 			a.mu.Unlock()
@@ -288,7 +313,11 @@ func (a *App) renderUpdateModal(c *ui.Context, p Palette, cfg store.Settings) bo
 					a.showUpdateDialog = false
 				}
 				if OutlinedBtn(c.Key("upd-web"), p, "前往官网下载").Clicked() {
-					_ = platform.OpenURL("https://yunget.yunl.us.ci/download/")
+					dlURL := strings.TrimSpace(a.versionPolicy.DownloadUrl)
+					if dlURL == "" {
+						dlURL = "https://yunget.yunl.us.ci/download/"
+					}
+					_ = platform.OpenURL(dlURL)
 				}
 				if OutlinedBtn(c.Key("upd-later"), p, "稍后再说").Clicked() {
 					a.showUpdateDialog = false

@@ -75,7 +75,46 @@ def summarize(body: str, limit: int = 400) -> str:
     return text[:limit].rstrip() + "…"
 
 
-def collect(repo: str, max_releases: int) -> dict:
+def _normalize_tag(tag: str) -> str:
+    return tag.strip().lstrip("vV").lower()
+
+
+def parse_withdraw_tags(raw_values: list[str] | tuple[str, ...] | None) -> list[str]:
+    """解析逗号分隔或多次传入的版本标签参数。"""
+    tags: list[str] = []
+    for item in raw_values or ():
+        for part in str(item).split(","):
+            cleaned = part.strip()
+            if cleaned:
+                tags.append(cleaned)
+    return tags
+
+
+def apply_asset_withdrawals(
+    releases: list[dict],
+    latest_tag: str,
+    *,
+    latest_only: bool = False,
+    withdraw_tags: list[str] | tuple[str, ...] = (),
+) -> None:
+    """按参数就地清空旧版或指定标签的附件列表，保留版本历史文本记录。"""
+    withdrawn = {_normalize_tag(t) for t in withdraw_tags if str(t).strip()}
+    if not latest_only and not withdrawn:
+        return
+    for rel in releases:
+        if latest_only and rel["tag"] != latest_tag:
+            rel["assets"] = []
+        elif withdrawn and _normalize_tag(rel["tag"]) in withdrawn:
+            rel["assets"] = []
+
+
+def collect(
+    repo: str,
+    max_releases: int,
+    *,
+    latest_only: bool = False,
+    withdraw_tags: list[str] | tuple[str, ...] = (),
+) -> dict:
     releases = gh_json(f"repos/{repo}/releases?per_page={max_releases}")
     out = []
     for rel in releases:
@@ -106,9 +145,11 @@ def collect(repo: str, max_releases: int) -> dict:
         raise SystemExit(f"{repo}: 没有取到任何已发布的 Release（草稿不算）")
     out.sort(key=lambda r: version_key(r["tag"]), reverse=True)
     stable = [r for r in out if not r["prerelease"]]
+    latest = (stable or out)[0]
+    apply_asset_withdrawals(out, latest["tag"], latest_only=latest_only, withdraw_tags=withdraw_tags)
     return {
         "repo": repo,
-        "latest": (stable or out)[0],
+        "latest": latest,
         "releases": out,
     }
 
@@ -118,15 +159,36 @@ def main() -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--max", type=int, default=30)
     ap.add_argument("--out", default=str(HERE / "data" / "releases.json"))
+    ap.add_argument(
+        "--latest-only",
+        action="store_true",
+        help="只保留最新稳定版附件链接，隐藏旧版安装包",
+    )
+    ap.add_argument(
+        "--withdraw-tags",
+        action="append",
+        default=[],
+        help="按指定版本标签撤下对应 assets（逗号分隔，如 tag1,tag2）",
+    )
     args = ap.parse_args()
 
-    data = collect(args.repo, args.max)
+    withdraw_tags = parse_withdraw_tags(args.withdraw_tags)
+    data = collect(
+        args.repo,
+        args.max,
+        latest_only=args.latest_only,
+        withdraw_tags=withdraw_tags,
+    )
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     latest = data["latest"]
     print(f"[releases] {args.repo}: {len(data['releases'])} 个发布 → {out}")
+    if args.latest_only:
+        print(f"  --latest-only: 已隐藏非 {latest['tag']} 的旧版附件")
+    if withdraw_tags:
+        print(f"  --withdraw-tags: 已撤下 {', '.join(withdraw_tags)} 的附件")
     print(f"  最新稳定版: {latest['tag']}  ({latest['published']})  附件 {len(latest['assets'])} 个")
     for a in latest["assets"][:5]:
         print(f"    {a['name']}  {a['size']} B")

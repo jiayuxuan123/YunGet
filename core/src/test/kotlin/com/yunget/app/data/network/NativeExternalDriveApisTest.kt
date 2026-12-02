@@ -33,6 +33,10 @@ class NativeExternalDriveApisTest {
             "https://wwbit.lanzoul.com/ajaxm.php?file=12345",
             api.ajaxFallbackUrl("https://wwbit.lanzoul.com/ajaxfile.php?file=12345"),
         )
+        assertEquals(
+            "https://wwbit.lanzoul.com/ajaxm.php?file=12345",
+            api.ajaxFallbackUrl("https://wwbit.lanzoul.com/ajaxfiles.php?file=12345"),
+        )
         assertNull(api.ajaxFallbackUrl("https://wwbit.lanzoul.com/ajaxm.php?file=12345"))
         assertEquals(
             "https://wwa.lanzouj.com/ajaxm.php?file=777",

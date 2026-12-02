@@ -150,4 +150,19 @@ class DiagLogTest {
             DiagLog.categoryFor("某个没见过的标签"),
         )
     }
+
+    @Test
+    fun `折叠连续重复诊断行并按时间倒序保留最新`() {
+        val lines = listOf(
+            "12-02 19:49:33.100 [E] [下载] id=21 source=xunlei stage=transferring err=0 http=0 dl=100/1000 conns=8 msg=timeout",
+            "12-02 19:49:45.200 [E] [下载] id=21 source=xunlei stage=transferring err=0 http=0 dl=100/1000 conns=8 msg=timeout",
+            "12-02 19:50:00.300 [E] [下载] id=21 source=xunlei stage=transferring err=0 http=0 dl=200/1000 conns=8 msg=timeout",
+            "12-02 19:50:10.400 [W] [存储] id=21 source=xunlei stage=saving err=0 http=0 dl=1000/1000 conns=0 msg=start saving",
+        )
+        val summary = DiagLog.foldSummaryLines(lines, maxChars = 4000)
+        val outLines = summary.lines()
+        assertEquals(2, outLines.size)
+        assertTrue(outLines[0].contains("stage=saving"))
+        assertTrue(outLines[1].contains("[×3 19:49:33~19:50:00]"))
+    }
 }

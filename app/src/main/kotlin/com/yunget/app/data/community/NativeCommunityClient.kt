@@ -5,14 +5,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import android.webkit.CookieManager
+import com.yunget.app.data.db.AppDatabase
+import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.download.DownloadEngineRegistry
 import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.data.update.VersionPolicyClient
+import com.yunget.app.data.update.VersionPolicyVerdict
 import com.yunget.app.util.DiagLog
+import com.yunget.app.util.FlightRecorder
 import com.yunget.app.util.LogRedactor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,7 +29,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 
 data class CommunityAuthor(
@@ -196,6 +207,35 @@ data class CommunityInbox(
     val throughId: Long,
 )
 
+data class AdminVersionPolicyItem(
+    val id: String = "",
+    val enabled: Boolean = true,
+    val platform: String = "all",
+    val minVersion: String = "",
+    val maxVersion: String = "",
+    val level: String = "optional",
+    val effectiveAt: Long = 0L,
+    val rolloutPercent: Int = 100,
+    val withdrawAssets: Boolean = false,
+    val targetVersion: String = "",
+    val title: String = "",
+    val message: String = "",
+    val downloadUrl: String = "",
+    val internalNote: String = "",
+    val priority: Int = 100,
+    val updatedAt: Long = 0L,
+)
+
+data class AdminVersionPolicyListResult(
+    val globalKillSwitch: Boolean,
+    val items: List<AdminVersionPolicyItem>,
+)
+
+data class AdminVersionPolicySimulateResult(
+    val matchedRuleId: String?,
+    val verdict: VersionPolicyVerdict,
+)
+
 /**
  * 原生社区 REST 客户端：直接对接 Cloudflare Worker JSON API（免 WebView）。
  * - 与 WebView CookieManager 双向同步唯一会话 Cookie，彻底杜绝原生/网页双身份冲突；
@@ -211,7 +251,19 @@ class NativeCommunityClient(
     val appVersion: String by lazy {
         runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
-        }.getOrDefault("2.8.0").ifBlank { "2.8.0" }
+        }.getOrDefault("2.8.1").ifBlank { "2.8.1" }
+    }
+
+    private val policySeed: String by lazy {
+        runCatching { VersionPolicyClient.anonSeed(appContext) }.getOrDefault("")
+    }
+
+    private fun Request.Builder.withClientVersionHeaders(): Request.Builder = apply {
+        header("X-YunGet-Platform", VersionPolicyClient.PLATFORM_ANDROID)
+        header("X-YunGet-Version", appVersion)
+        if (policySeed.isNotBlank()) {
+            header("X-YunGet-Seed", policySeed)
+        }
     }
 
     fun currentToken(): String? {
@@ -358,6 +410,7 @@ class NativeCommunityClient(
             .header("Origin", CommunityApi.BASE_URL)
             .header("X-YunGet-Native", "1")
             .header("User-Agent", "YunGet/$appVersion (Android)")
+            .withClientVersionHeaders()
             .header("Idempotency-Key", "yg-img-" + UUID.randomUUID().toString())
         currentToken()?.let { token ->
             builder.header("Authorization", "Bearer $token")
@@ -590,6 +643,7 @@ class NativeCommunityClient(
                     .url(CommunityApi.url("/admin/api/notifications"))
                     .header("Accept", "application/json")
                     .header("Cookie", fullWebCookie)
+                    .withClientVersionHeaders()
                     .get()
                     .build()
                 val adminJson = adminClient.newCall(adminInboxReq).execute().use { resp ->
@@ -612,6 +666,7 @@ class NativeCommunityClient(
                         .header("Accept", "application/json")
                         .header("Origin", CommunityApi.BASE_URL)
                         .header("Cookie", fullWebCookie)
+                        .withClientVersionHeaders()
                         .post(adminBody)
                         .build()
                     adminClient.newCall(markAdmin).execute().close()
@@ -625,6 +680,7 @@ class NativeCommunityClient(
         val req = Request.Builder()
             .url(full)
             .header("User-Agent", "YunGet/$appVersion (Android)")
+            .withClientVersionHeaders()
             .apply {
                 val webCookie = adminWebCookieHeader()
                 if (relativeOrFullUrl.startsWith("/admin/") && webCookie != null) {
@@ -682,6 +738,7 @@ class NativeCommunityClient(
             .header("Origin", CommunityApi.BASE_URL)
             .header("Cookie", cookie)
             .header("User-Agent", "YunGet/$appVersion (Android)")
+            .withClientVersionHeaders()
             .header("Idempotency-Key", "yg-adm-img-" + UUID.randomUUID().toString())
             .post(webpBytes.toRequestBody(WEBP_TYPE))
             .build()
@@ -982,6 +1039,76 @@ class NativeCommunityClient(
         requestAdminJson("PATCH", "/admin/api/messages/$id", JSONObject().put("hidden", hidden))
     }
 
+    suspend fun adminFetchVersionPolicies(): AdminVersionPolicyListResult = withContext(Dispatchers.IO) {
+        val json = requestAdminJson("GET", "/admin/api/version-policies")
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        val items = buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(parseAdminVersionPolicy(it)) }
+            }
+        }
+        AdminVersionPolicyListResult(
+            globalKillSwitch = json.optBoolean("globalKillSwitch", false),
+            items = items,
+        )
+    }
+
+    suspend fun adminSaveVersionPolicy(policy: AdminVersionPolicyItem): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("enabled", policy.enabled)
+            .put("platform", policy.platform.trim().lowercase().ifBlank { "all" })
+            .put("min_version", policy.minVersion.trim())
+            .put("max_version", policy.maxVersion.trim())
+            .put("level", policy.level.trim().lowercase().ifBlank { "optional" })
+            .put("effective_at", policy.effectiveAt.coerceAtLeast(0L))
+            .put("rollout_percent", policy.rolloutPercent.coerceIn(0, 100))
+            .put("withdraw_assets", policy.withdrawAssets)
+            .put("target_version", policy.targetVersion.trim())
+            .put("title", policy.title.trim())
+            .put("message", policy.message.trim())
+            .put("download_url", policy.downloadUrl.trim())
+            .put("internal_note", policy.internalNote.trim())
+            .put("priority", policy.priority)
+        if (policy.id.isNotBlank()) {
+            payload.put("id", policy.id.trim())
+        }
+        val res = requestAdminJson("POST", "/admin/api/version-policies", payload)
+        res.optString("id", policy.id)
+    }
+
+    suspend fun adminDeleteVersionPolicy(id: String) = withContext(Dispatchers.IO) {
+        val encoded = URLEncoder.encode(id.trim(), "UTF-8")
+        requestAdminJson("DELETE", "/admin/api/version-policies/$encoded")
+    }
+
+    suspend fun adminSetPolicyKillSwitch(enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val res = requestAdminJson(
+            "PATCH",
+            "/admin/api/version-policies/kill-switch",
+            JSONObject().put("enabled", enabled),
+        )
+        res.optBoolean("globalKillSwitch", enabled)
+    }
+
+    suspend fun adminSimulateVersionPolicy(
+        platform: String,
+        version: String,
+        seed: String = "",
+    ): AdminVersionPolicySimulateResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("platform", platform.trim().lowercase().ifBlank { "all" })
+            .put("version", version.trim())
+            .put("seed", seed.trim())
+        val res = requestAdminJson("POST", "/admin/api/version-policies/simulate", payload)
+        val matchedRuleId = res.optString("matchedRuleId", "")
+            .takeIf { it.isNotBlank() && it != "null" && !res.isNull("matchedRuleId") }
+        val verdictObj = res.optJSONObject("verdict")
+        AdminVersionPolicySimulateResult(
+            matchedRuleId = matchedRuleId,
+            verdict = VersionPolicyClient.parseVerdict(verdictObj?.toString()),
+        )
+    }
+
     private fun noRedirectClient(): OkHttpClient =
         clientProvider().newBuilder().followRedirects(false).followSslRedirects(false).build()
 
@@ -999,6 +1126,7 @@ class NativeCommunityClient(
             .header("Origin", CommunityApi.BASE_URL)
             .header("Cookie", cookie)
             .header("User-Agent", "YunGet/$appVersion (Android)")
+            .withClientVersionHeaders()
         if (idempotent) builder.header("Idempotency-Key", "yg-adm-" + UUID.randomUUID().toString())
         if (method == "GET") builder.get()
         else if (method == "DELETE" && body == null) builder.delete()
@@ -1075,6 +1203,7 @@ class NativeCommunityClient(
             .header("Origin", CommunityApi.BASE_URL)
             .header("X-YunGet-Native", "1")
             .header("User-Agent", "YunGet/$appVersion (Android)")
+            .withClientVersionHeaders()
         currentToken()?.let { token ->
             builder.header("Authorization", "Bearer $token")
             builder.header("Cookie", "$COOKIE_NAME=$token")
@@ -1179,6 +1308,25 @@ class NativeCommunityClient(
         isPrivate = obj.optBoolean("private") || obj.optInt("private", 0) != 0,
     )
 
+    private fun parseAdminVersionPolicy(obj: JSONObject) = AdminVersionPolicyItem(
+        id = obj.optString("id"),
+        enabled = obj.optBoolean("enabled") || obj.optInt("enabled", 0) != 0,
+        platform = obj.optString("platform", "all").ifBlank { "all" },
+        minVersion = obj.optString("min_version"),
+        maxVersion = obj.optString("max_version"),
+        level = obj.optString("level", "optional").ifBlank { "optional" },
+        effectiveAt = obj.optLong("effective_at", 0L),
+        rolloutPercent = obj.optInt("rollout_percent", 100),
+        withdrawAssets = obj.optBoolean("withdraw_assets") || obj.optInt("withdraw_assets", 0) != 0,
+        targetVersion = obj.optString("target_version"),
+        title = obj.optString("title"),
+        message = obj.optString("message"),
+        downloadUrl = obj.optString("download_url"),
+        internalNote = obj.optString("internal_note"),
+        priority = obj.optInt("priority", 100),
+        updatedAt = obj.optLong("updated_at", 0L),
+    )
+
     companion object {
         private const val PREFS_NAME = "community_native_session"
         private const val KEY_TOKEN = "session_token"
@@ -1189,17 +1337,138 @@ class NativeCommunityClient(
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private val WEBP_TYPE = "image/webp".toMediaType()
         const val DIAG_SUMMARY_MARKER = "--- 设备与诊断摘要（已脱敏）---"
-        private const val DIAG_SUMMARY_MAX_CHARS = 1400
+        private const val DIAG_SUMMARY_MAX_CHARS = 1800
         private val DIAG_CONTROL_CHARS = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]")
+        private val DIAG_LINE_TS_REGEX = Regex("""^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d{3})?)\s+(.*)$""")
+
+        private data class ParsedDiagEntry(
+            val sortKey: String,
+            val order: Int,
+            val fullTs: String,
+            val shortTs: String,
+            val body: String,
+        )
 
         private fun sanitizeDiagLine(raw: String): String {
             val stripped = DIAG_CONTROL_CHARS.replace(raw, " ")
             return DiagLog.redact(LogRedactor.line(stripped)).trimEnd()
         }
 
+        private fun formatFreeSpaceGb(dir: File?): String = runCatching {
+            val target = dir?.takeIf { it.exists() } ?: return@runCatching "未知"
+            val bytes = StatFs(target.absolutePath).availableBytes
+            String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        }.getOrDefault("未知")
+
+        private fun formatBytesCompact(bytes: Long): String {
+            if (bytes <= 0L) return "0B"
+            val units = arrayOf("B", "KB", "MB", "GB", "TB")
+            var v = bytes.toDouble()
+            var idx = 0
+            while (v >= 1024.0 && idx < units.lastIndex) {
+                v /= 1024.0
+                idx++
+            }
+            return if (idx == 0) "${bytes}B" else String.format(Locale.US, "%.1f%s", v, units[idx])
+        }
+
+        private fun buildTaskSnapshotLines(appCtx: Context): List<String> {
+            val tasks = runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeout(1500L) {
+                        AppDatabase.get(appCtx).downloadTaskDao().getAllOnce()
+                    }
+                }
+            }.getOrDefault(emptyList())
+            val activeOrFailed = tasks.asSequence()
+                .filter { it.status != DownloadTaskEntity.STATUS_COMPLETED }
+                .take(4)
+                .toList()
+            if (activeOrFailed.isEmpty()) return emptyList()
+            return activeOrFailed.map { task ->
+                val hostSource = LogRedactor.url(task.url)
+                val sourceTag = if (task.platform.isNotBlank()) "${task.platform}/$hostSource" else hostSource
+                val err = sanitizeDiagLine(task.errorMsg).take(80)
+                val line = buildString {
+                    append("#${task.id}")
+                    append(" src=$sourceTag")
+                    append(" st=${DownloadTaskEntity.statusText(task.status)}")
+                    append(" stage=${task.pipelineStage}")
+                    append(" prog=${formatBytesCompact(task.downloadedSize)}/${formatBytesCompact(task.totalSize)}")
+                    append(" spd=${formatBytesCompact(task.avgSpeed)}/s")
+                    if (err.isNotBlank()) append(" err=$err")
+                }
+                sanitizeDiagLine(line)
+            }
+        }
+
+        private fun collectAndFoldDiagLogs(appCtx: Context): List<String> {
+            val sources = listOfNotNull(
+                DiagLog.readErrors(appCtx)?.let { "errors" to it },
+                DiagLog.read(appCtx, DiagLog.Category.DOWNLOAD)?.let { "download" to it },
+                DiagLog.read(appCtx, DiagLog.Category.STORAGE)?.let { "storage" to it },
+                DiagLog.read(appCtx, DiagLog.Category.RESOLVE)?.let { "resolve" to it },
+            )
+            if (sources.isEmpty()) return emptyList()
+
+            val entries = mutableListOf<ParsedDiagEntry>()
+            val seenExact = HashSet<String>()
+            var seq = 0
+            for ((_, content) in sources) {
+                var lastTs = ""
+                val tail = content.lineSequence()
+                    .map { sanitizeDiagLine(it) }
+                    .filter { it.isNotBlank() }
+                    .toList()
+                    .takeLast(120)
+                for (line in tail) {
+                    val m = DIAG_LINE_TS_REGEX.matchEntire(line)
+                    val fullTs = m?.groupValues?.get(1).orEmpty()
+                    val body = (m?.groupValues?.get(2) ?: line).trim()
+                    if (body.isBlank()) continue
+                    if (fullTs.isNotBlank()) lastTs = fullTs
+                    val shortTs = fullTs.substringBefore('.')
+                    val dedupKey = "$shortTs|$body"
+                    if (!seenExact.add(dedupKey)) continue
+                    entries += ParsedDiagEntry(
+                        sortKey = fullTs.ifBlank { lastTs },
+                        order = seq++,
+                        fullTs = fullTs,
+                        shortTs = shortTs,
+                        body = body,
+                    )
+                }
+            }
+            if (entries.isEmpty()) return emptyList()
+
+            val sorted = entries.sortedWith(compareBy<ParsedDiagEntry>({ it.sortKey }, { it.order }))
+            val folded = mutableListOf<String>()
+            var i = 0
+            while (i < sorted.size) {
+                val first = sorted[i]
+                var j = i + 1
+                while (j < sorted.size && sorted[j].body == first.body) {
+                    j++
+                }
+                val count = j - i
+                val last = sorted[j - 1]
+                val formatted = if (count <= 1) {
+                    if (first.fullTs.isNotBlank()) "${first.fullTs} ${first.body}" else first.body
+                } else {
+                    val startLabel = first.shortTs.ifBlank { "?" }
+                    val endLabel = last.shortTs.ifBlank { startLabel }
+                    val range = if (startLabel == endLabel) startLabel else "$startLabel~$endLabel"
+                    "[×$count $range] ${first.body}"
+                }
+                folded += sanitizeDiagLine(formatted)
+                i = j
+            }
+            return folded
+        }
+
         /**
-         * 采集设备环境与最近错误/崩溃日志尾部，经双重脱敏（[LogRedactor.line] + [DiagLog.redact]）
-         * 并剥离控制字符，严格控制总长 <= 1400 字符。
+         * 采集设备环境、磁盘可用空间、活跃/失败任务脱敏快照及多源折叠诊断日志，
+         * 经双重脱敏（[LogRedactor.line] + [DiagLog.redact]）并剥离控制字符，严格控制总长 <= 1800 字符。
          */
         fun buildSanitizedDiagnosticSummary(context: Context): String {
             val appCtx = context.applicationContext
@@ -1224,6 +1493,9 @@ class NativeCommunityClient(
                     "$name (${settings.downloadEngineId})"
                 }
             }.getOrDefault("unknown")
+            val cacheFree = formatFreeSpaceGb(runCatching { appCtx.cacheDir }.getOrNull())
+            val extFree = formatFreeSpaceGb(runCatching { Environment.getExternalStorageDirectory() }.getOrNull())
+            val taskLines = buildTaskSnapshotLines(appCtx)
 
             val header = buildString {
                 appendLine(DIAG_SUMMARY_MARKER)
@@ -1231,40 +1503,78 @@ class NativeCommunityClient(
                 appendLine("系统版本：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("设备机型：${sanitizeDiagLine(deviceModel)}")
                 appendLine("主架构：${sanitizeDiagLine(primaryAbi)}")
-                append("下载引擎：${sanitizeDiagLine(engineLabel)}")
+                appendLine("下载引擎：${sanitizeDiagLine(engineLabel)}")
+                append("存储剩余：缓存 $cacheFree · 外部存储 $extFree")
+                if (taskLines.isNotEmpty()) {
+                    appendLine()
+                    append("未完成/失败任务（最多4条，已脱敏）：")
+                    taskLines.forEach {
+                        appendLine()
+                        append(it)
+                    }
+                }
             }
 
-            val rawErrors = DiagLog.readErrors(appCtx)
-            if (rawErrors.isNullOrBlank()) {
-                return "$header\n最近错误日志：暂无记录".take(DIAG_SUMMARY_MAX_CHARS)
+            val foldedLogs = collectAndFoldDiagLogs(appCtx)
+            val blackboxAlerts = FlightRecorder.formatRecentAlerts(limit = 5, maxChars = 320)
+            val logcatLines = FlightRecorder.captureOwnProcessLogcat(maxLines = 30)
+
+            val extraSections = buildString {
+                if (blackboxAlerts.isNotBlank()) {
+                    append("\n黑匣子巡检告警：\n")
+                    append(blackboxAlerts)
+                }
+                if (logcatLines.isNotEmpty()) {
+                    val logcatPrefix = "\n本进程异常日志（已脱敏）：\n"
+                    val logcatBudget = 320
+                    val picked = mutableListOf<String>()
+                    var used = 0
+                    for (idx in logcatLines.lastIndex downTo 0) {
+                        val line = sanitizeDiagLine(logcatLines[idx])
+                        if (line.isBlank()) continue
+                        val add = line.length + if (picked.isEmpty()) 0 else 1
+                        if (used + add > logcatBudget) {
+                            if (picked.isEmpty()) picked += line.takeLast(logcatBudget)
+                            break
+                        }
+                        picked += line
+                        used += add
+                    }
+                    if (picked.isNotEmpty()) {
+                        append(logcatPrefix)
+                        append(picked.asReversed().joinToString("\n"))
+                    }
+                }
             }
 
-            val logPrefix = "\n最近错误日志（已脱敏）：\n"
-            val budget = (DIAG_SUMMARY_MAX_CHARS - header.length - logPrefix.length).coerceAtLeast(120)
-            val tailLines = rawErrors.lineSequence()
-                .map { sanitizeDiagLine(it) }
-                .filter { it.isNotBlank() }
-                .toList()
-            if (tailLines.isEmpty()) {
-                return "$header\n最近错误日志：暂无记录".take(DIAG_SUMMARY_MAX_CHARS)
+            if (foldedLogs.isEmpty() && extraSections.isEmpty()) {
+                return sanitizeDiagLine("$header\n最近诊断日志：暂无记录").take(DIAG_SUMMARY_MAX_CHARS)
             }
 
+            val logPrefix = if (foldedLogs.isNotEmpty()) "\n最近诊断日志（已去重折叠并脱敏）：\n" else ""
+            val budget = (DIAG_SUMMARY_MAX_CHARS - header.length - extraSections.length - logPrefix.length)
+                .coerceAtLeast(if (foldedLogs.isNotEmpty()) 120 else 0)
             val selectedReversed = mutableListOf<String>()
             var used = 0
-            for (idx in tailLines.lastIndex downTo 0) {
-                val line = tailLines[idx]
-                val addLen = line.length + (if (selectedReversed.isEmpty()) 0 else 1)
-                if (used + addLen > budget) {
-                    if (selectedReversed.isEmpty()) {
-                        selectedReversed += line.takeLast(budget)
+            if (foldedLogs.isNotEmpty() && budget > 0) {
+                for (idx in foldedLogs.lastIndex downTo 0) {
+                    val line = foldedLogs[idx]
+                    val addLen = line.length + (if (selectedReversed.isEmpty()) 0 else 1)
+                    if (used + addLen > budget) {
+                        if (selectedReversed.isEmpty()) {
+                            selectedReversed += line.takeLast(budget)
+                        }
+                        break
                     }
-                    break
+                    selectedReversed += line
+                    used += addLen
                 }
-                selectedReversed += line
-                used += addLen
             }
-            val full = header + logPrefix + selectedReversed.asReversed().joinToString("\n")
-            return if (full.length <= DIAG_SUMMARY_MAX_CHARS) full else full.take(DIAG_SUMMARY_MAX_CHARS)
+            val diagSection = if (selectedReversed.isNotEmpty()) {
+                logPrefix + selectedReversed.asReversed().joinToString("\n")
+            } else ""
+            val full = header + diagSection + extraSections
+            return DiagLog.redact(LogRedactor.line(full)).take(DIAG_SUMMARY_MAX_CHARS)
         }
 
         private fun compressImageToWebp(context: Context, uri: Uri): ByteArray? = runCatching {

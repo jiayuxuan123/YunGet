@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +23,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/analytics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
+	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
@@ -134,8 +137,11 @@ type App struct {
 	resolver   *parser.Resolver
 	plugins    *plugin.Manager
 	pluginRepo *plugin.Repository
-	analytics  *analytics.Client
-	relaySrv   *relay.Server
+	analytics   *analytics.Client
+	blackbox    *diagnostics.FlightRecorder
+	quotaGate   *diagnostics.BlackboxQuotaGate
+	taskWatcher *diagnostics.TaskAnomalyDetector
+	relaySrv    *relay.Server
 	win        *mygo.Window
 
 	currentTab       int
@@ -296,6 +302,14 @@ type App struct {
 	updateDownloadedPath string
 	updateCancel         context.CancelFunc
 
+	// 服务端版本策略执行器（仅内存态，不持久化锁死）
+	versionPolicy           updater.VersionPolicyVerdict
+	versionPolicyBaseURL    string
+	versionPolicyCheckedAt  time.Time
+	versionPolicyChecking   bool
+	versionPolicyDismissed  string
+	policyAutoUpdatePending bool
+
 	// Phase 2 modals: bookmarks / announcements / community / plugin market
 	showBookmarks      bool
 	bmCategoryFilter   string
@@ -397,6 +411,10 @@ func NewApp() *App {
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
 	}
+	blackbox := diagnostics.NewFlightRecorder(diagnostics.DefaultRecorderCapacity)
+	diagnostics.SetDefaultFlightRecorder(blackbox)
+	quotaGate := diagnostics.NewBlackboxQuotaGate()
+	taskWatcher := diagnostics.NewTaskAnomalyDetector()
 
 	speedText := ""
 	if cfg.SpeedLimitMBPerSec > 0 {
@@ -427,6 +445,9 @@ func NewApp() *App {
 		plugins:            pm,
 		pluginRepo:         prepo,
 		analytics:          anCl,
+		blackbox:           blackbox,
+		quotaGate:          quotaGate,
+		taskWatcher:        taskWatcher,
 		mobileRouter:       ui.NewRouter("/"),
 		selectedResIDs:     map[string]bool{},
 		selectedDrive:      "quark",
@@ -456,14 +477,34 @@ func NewApp() *App {
 		pluginIDInput:      "parser.custom.demo",
 		pluginScriptInput:  sampleMoeJSPlugin,
 		pluginTestInput:    "custom://example.com/demo.bin",
+		versionPolicy: updater.VersionPolicyVerdict{
+			Status:            updater.PolicyStatusOK,
+			AllowBackupExport: true,
+			TTLSeconds:        1800,
+		},
 	}
 
+	if a.resolver != nil && a.resolver.Client != nil {
+		a.resolver.Client.Transport = a.wrapHTTPTransport(a.resolver.Client.Transport)
+	}
 	if runtime.GOOS == "windows" {
 		a.resolver.BrowserExtractor = cdp.ExtractPageHTML
 	}
 	st.AddLog("INFO", "engine", fmt.Sprintf("下载引擎已就绪：%s (native=%v)", eng.BackendName(), eng.NativeLoaded()))
 	a.syncRelayServer(cfg)
 
+	if runtime.GOOS == "windows" {
+		go func() {
+			select {
+			case <-a.stopCh:
+				return
+			case <-time.After(1200 * time.Millisecond):
+			}
+			a.mu.Lock()
+			a.checkVersionPolicyLocked(false)
+			a.mu.Unlock()
+		}()
+	}
 	if runtime.GOOS == "windows" && cfg.AutoCheckUpdate {
 		go func() {
 			time.Sleep(3 * time.Second)
@@ -585,6 +626,7 @@ func (a *App) pollLoop() {
 	lastTick := time.Now()
 	var lastFGUpdate time.Time
 	var lastScheduleCheck time.Time
+	var lastWatchdogCheck time.Time
 	var fgNotif *mygo.Notification
 	for {
 		var now time.Time
@@ -678,11 +720,18 @@ func (a *App) pollLoop() {
 					if snap.State == turbodl.StateCompleted {
 						a.analytics.Track("download_completed", map[string]any{"source": a.tasks[i].Platform, "engine": engName})
 					} else if snap.State == turbodl.StateFailed {
-						props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": "network"}
+						errCat := analytics.ClassifyDownloadError(int(snap.HTTPStatus), snap.Message)
+						props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": errCat}
 						if snap.HTTPStatus >= 400 && snap.HTTPStatus <= 699 {
 							props["http_status"] = int(snap.HTTPStatus)
 						}
 						a.analytics.Track("download_failed", props)
+					}
+				}
+				if prevState != snap.State && snap.State == turbodl.StateFailed && a.taskWatcher != nil {
+					host := urlHostOnly(a.tasks[i].URL)
+					for _, ev := range a.taskWatcher.ObserveFailure(a.tasks[i].ID, a.tasks[i].Platform, host, now) {
+						a.reportBlackboxEvent(ev)
 					}
 				}
 				hist := append(a.speedHistory[a.tasks[i].ID], spd)
@@ -742,6 +791,10 @@ func (a *App) pollLoop() {
 				schedulePaused = true
 			}
 		}
+		if now.Sub(lastWatchdogCheck) >= 15*time.Second {
+			lastWatchdogCheck = now
+			a.inspectTasksWatchdogLocked(now)
+		}
 		if runtime.GOOS == "android" {
 			if active > 0 && time.Since(lastFGUpdate) >= 2*time.Second {
 				lastFGUpdate = now
@@ -765,6 +818,11 @@ func (a *App) pollLoop() {
 		}
 		if a.handlePostDownloadCompletionLocked(active, schedulePaused, cfg) {
 			changed = true
+		}
+		if runtime.GOOS == "windows" && !a.versionPolicyCheckedAt.IsZero() && !a.versionPolicyChecking {
+			if time.Since(a.versionPolicyCheckedAt) >= a.policyTTLDurationLocked() {
+				a.checkVersionPolicyLocked(false)
+			}
 		}
 
 		if changed {
@@ -1005,8 +1063,20 @@ func vibrancyFor(cfg store.Settings) mygo.Vibrancy {
 }
 
 func (a *App) view(c *ui.Context) {
+	renderStart := time.Now()
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		a.mu.Unlock()
+		if dur := time.Since(renderStart); dur > 400*time.Millisecond {
+			a.reportBlackboxEvent(diagnostics.FlightEvent{
+				Kind:      diagnostics.EventUIFreeze,
+				Source:    "unknown",
+				Stage:     "ui",
+				Error:     "anr_freeze",
+				DurBucket: diagnostics.DurationBucket(dur),
+			})
+		}
+	}()
 
 	cfg := a.store.Settings()
 	p := a.paletteFor(cfg, c.Theme().Dark)
@@ -1016,79 +1086,96 @@ func (a *App) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 
+	blockedByPolicy := a.isPolicyBlockedLocked()
+
 	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..4 / Ctrl+N / Esc
-	if c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
-		a.showCommandPalette = !a.showCommandPalette
-		a.cmdQuery = ""
-	}
-	if c.Shortcut(ui.Ctrl, ui.Key1) {
-		a.currentTab = TabResolve
-	}
-	if c.Shortcut(ui.Ctrl, ui.Key2) {
-		a.currentTab = TabDrive
-	}
-	if c.Shortcut(ui.Ctrl, ui.Key3) {
-		a.currentTab = TabDownload
-	}
-	if c.Shortcut(ui.Ctrl, ui.Key4) {
-		a.currentTab = TabSettings
-	}
-	if c.Shortcut(ui.Ctrl, ui.KeyN) {
-		a.showNewDownload = true
+	if !blockedByPolicy {
+		if c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
+			a.showCommandPalette = !a.showCommandPalette
+			a.cmdQuery = ""
+		}
+		if c.Shortcut(ui.Ctrl, ui.Key1) {
+			a.currentTab = TabResolve
+		}
+		if c.Shortcut(ui.Ctrl, ui.Key2) {
+			a.currentTab = TabDrive
+		}
+		if c.Shortcut(ui.Ctrl, ui.Key3) {
+			a.currentTab = TabDownload
+		}
+		if c.Shortcut(ui.Ctrl, ui.Key4) {
+			a.currentTab = TabSettings
+		}
+		if c.Shortcut(ui.Ctrl, ui.KeyN) {
+			a.showNewDownload = true
+		}
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
-		switch {
-		case a.webLoginKind != "":
-			a.closeInAppWebLoginLocked()
-		case a.previewItem != nil:
-			a.previewItem = nil
-			a.previewImg = nil
-			a.previewErr = ""
-		case a.showUpdateDialog:
-			if !a.updateDownloading {
-				a.showUpdateDialog = false
+		if blockedByPolicy {
+			switch {
+			case a.showUpdateDialog:
+				if !a.updateDownloading {
+					a.showUpdateDialog = false
+				}
+			case a.showWebDAV:
+				if !a.webdavBusy {
+					a.showWebDAV = false
+				}
 			}
-		case cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency:
-			// 被分网盘安全并发提示弹窗遮挡时，优先忽略 Esc 避免误关下层弹窗
-		case a.showCommandPalette:
-			a.showCommandPalette = false
-		case a.hashVerifyTaskID != "":
-			a.hashVerifyTaskID = ""
-		case a.showBatchDeleteModal:
-			a.showBatchDeleteModal = false
-		case a.showWave5Automation:
-			a.showWave5Automation = false
-		case a.showProviderConcurrency:
-			a.showProviderConcurrency = false
-		case a.accountDialogKey != "":
-			a.accountDialogKey = ""
-		case a.showNewDownload:
-			a.showNewDownload = false
-		case a.showLogViewer:
-			a.showLogViewer = false
-		case a.showWebDAV:
-			if !a.webdavBusy {
-				a.showWebDAV = false
+		} else {
+			switch {
+			case a.webLoginKind != "":
+				a.closeInAppWebLoginLocked()
+			case a.previewItem != nil:
+				a.previewItem = nil
+				a.previewImg = nil
+				a.previewErr = ""
+			case a.showUpdateDialog:
+				if !a.updateDownloading {
+					a.showUpdateDialog = false
+				}
+			case cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency:
+				// 被分网盘安全并发提示弹窗遮挡时，优先忽略 Esc 避免误关下层弹窗
+			case a.showCommandPalette:
+				a.showCommandPalette = false
+			case a.hashVerifyTaskID != "":
+				a.hashVerifyTaskID = ""
+			case a.showBatchDeleteModal:
+				a.showBatchDeleteModal = false
+			case a.showWave5Automation:
+				a.showWave5Automation = false
+			case a.showProviderConcurrency:
+				a.showProviderConcurrency = false
+			case a.accountDialogKey != "":
+				a.accountDialogKey = ""
+			case a.showNewDownload:
+				a.showNewDownload = false
+			case a.showLogViewer:
+				a.showLogViewer = false
+			case a.showWebDAV:
+				if !a.webdavBusy {
+					a.showWebDAV = false
+				}
+			case a.detailTaskID != "":
+				a.detailTaskID = ""
+			case a.removeTaskID != "":
+				a.removeTaskID = ""
+			case a.showBookmarks:
+				a.showBookmarks = false
+			case a.showAnnouncements:
+				a.showAnnouncements = false
+			case a.showCommunity:
+				a.showCommunity = false
+				if a.communityWebView != nil {
+					wv := a.communityWebView
+					a.communityWebView = nil
+					go wv.Destroy()
+				}
+			case a.showPluginMarket:
+				a.showPluginMarket = false
+			case a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()):
+				a.popMobilePage()
 			}
-		case a.detailTaskID != "":
-			a.detailTaskID = ""
-		case a.removeTaskID != "":
-			a.removeTaskID = ""
-		case a.showBookmarks:
-			a.showBookmarks = false
-		case a.showAnnouncements:
-			a.showAnnouncements = false
-		case a.showCommunity:
-			a.showCommunity = false
-			if a.communityWebView != nil {
-				wv := a.communityWebView
-				a.communityWebView = nil
-				go wv.Destroy()
-			}
-		case a.showPluginMarket:
-			a.showPluginMarket = false
-		case a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()):
-			a.popMobilePage()
 		}
 	}
 
@@ -1117,8 +1204,11 @@ func (a *App) view(c *ui.Context) {
 					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: 214})
 				}
 				pane.Children(func() {
+					a.renderVersionPolicyBanner(c, p, cfg, false)
 					a.renderUpdateBanner(c, p, cfg)
-					a.renderClipboardBanner(c, p)
+					if !blockedByPolicy {
+						a.renderClipboardBanner(c, p)
+					}
 					ui.Box(c).Grow(1).FillWidth().Children(func() {
 						a.renderTabBody(c, p, cfg)
 					})
@@ -1126,8 +1216,11 @@ func (a *App) view(c *ui.Context) {
 			})
 		} else {
 			ui.Column(c).Fill().Children(func() {
+				a.renderVersionPolicyBanner(c, p, cfg, false)
 				a.renderUpdateBanner(c, p, cfg)
-				a.renderClipboardBanner(c, p)
+				if !blockedByPolicy {
+					a.renderClipboardBanner(c, p)
+				}
 				ui.Box(c).Grow(1).FillWidth().Padding(0, 0, 72, 0).Children(func() {
 					a.renderTabBody(c, p, cfg)
 				})
@@ -1147,6 +1240,15 @@ func (a *App) view(c *ui.Context) {
 					ui.Text(c, a.toastText).FontSize(12).TextColor(p.Surface)
 				})
 			}
+		}
+
+		if blockedByPolicy {
+			if !a.renderVersionPolicyBlockOverlay(c, p, cfg, false) {
+				if !a.renderUpdateModal(c, p, cfg) {
+					a.renderWebDAVModal(c, p)
+				}
+			}
+			return
 		}
 
 		// Wave 5B 弹窗与增强命令面板
@@ -1399,8 +1501,70 @@ func (a *App) handleDroppedFiles(paths []string) {
 	a.invalidate()
 }
 
+func (a *App) reportBlackboxEvent(ev diagnostics.FlightEvent) {
+	diagnostics.ReportFlightEvent(a.blackbox, a.quotaGate, a.analytics, ev)
+}
+
+func (a *App) wrapHTTPTransport(base http.RoundTripper) http.RoundTripper {
+	return diagnostics.WrapRoundTripper(base, a.reportBlackboxEvent)
+}
+
+func (a *App) sharedHTTPClientLocked(timeout time.Duration) *http.Client {
+	var base http.RoundTripper
+	if a.resolver != nil && a.resolver.Client != nil {
+		base = a.resolver.Client.Transport
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: a.wrapHTTPTransport(base),
+	}
+}
+
+func urlHostOnly(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(u.Hostname()))
+}
+
+func (a *App) inspectTasksWatchdogLocked(now time.Time) {
+	if a.taskWatcher == nil || len(a.tasks) == 0 {
+		return
+	}
+	snaps := make([]diagnostics.TaskWatchSnapshot, 0, len(a.tasks))
+	for _, tk := range a.tasks {
+		host := urlHostOnly(tk.URL)
+		snaps = append(snaps, diagnostics.TaskWatchSnapshot{
+			ID:         tk.ID,
+			Source:     diagnostics.NormalizeSource(tk.Platform, host),
+			Host:       host,
+			State:      tk.State,
+			TotalBytes: tk.TotalBytes,
+			Downloaded: tk.Downloaded,
+		})
+	}
+	for _, ev := range a.taskWatcher.Inspect(snaps, now) {
+		a.reportBlackboxEvent(ev)
+	}
+}
+
 func Run() {
 	app := NewApp()
+	defer func() {
+		if r := recover(); r != nil {
+			app.reportBlackboxEvent(diagnostics.FlightEvent{
+				Kind:   diagnostics.EventPanic,
+				Source: "unknown",
+				Stage:  "startup",
+				Error:  "crash_other",
+			})
+			if app.analytics != nil {
+				app.analytics.Close()
+			}
+			panic(r)
+		}
+	}()
 	cfg := app.store.Settings()
 	mygo.KeepState(&app.currentTab)
 	mygo.App.OnOpenURL(func(rawURL string) {

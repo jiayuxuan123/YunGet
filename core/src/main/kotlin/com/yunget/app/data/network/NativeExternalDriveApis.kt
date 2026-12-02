@@ -703,18 +703,21 @@ class TianyiDriveClient(
             if (cookie.isBlank()) throw IllegalStateException("天翼云盘登录已失效，请重新登录")
             val folderId = parentId.ifBlank { rootFolderId }
             val all = mutableListOf<ShareFile>()
+            val seen = hashSetOf<String>()
             var page = 1
-            while (page <= 50) {
+            while (page <= 100) {
                 val url = "https://cloud.189.cn/api/open/file/listFiles.action?pageSize=100&pageNum=$page" +
                     "&mediaType=0&folderId=${URLEncoder.encode(folderId, "UTF-8")}&iconOption=5&orderBy=lastOpTime&descending=true"
                 val json = getJson(url, cookie, browserId)
                 val data = json.optJSONObject("fileListAO") ?: break
+                var pageAdded = 0
                 val folders = data.optJSONArray("folderList") ?: JSONArray()
                 for (i in 0 until folders.length()) {
                     val f = folders.optJSONObject(i) ?: continue
                     val id = f.optString("id")
                     val name = f.optString("name")
-                    if (id.isBlank() || name.isBlank()) continue
+                    if (id.isBlank() || name.isBlank() || !seen.add("d:$id")) continue
+                    pageAdded++
                     all += ShareFile(fid = id, fname = name, fsize = 0L, isdir = true, pdirFid = folderId, fidToken = "")
                 }
                 val files = data.optJSONArray("fileList") ?: JSONArray()
@@ -722,11 +725,11 @@ class TianyiDriveClient(
                     val f = files.optJSONObject(i) ?: continue
                     val id = f.optString("id")
                     val name = f.optString("name")
-                    if (id.isBlank() || name.isBlank()) continue
+                    if (id.isBlank() || name.isBlank() || !seen.add("f:$id")) continue
+                    pageAdded++
                     all += ShareFile(fid = id, fname = name, fsize = f.optLong("size", 0L), isdir = false, pdirFid = folderId, fidToken = f.optString("md5"))
                 }
-                val count = data.optInt("count", 0)
-                if (all.size >= count || (folders.length() == 0 && files.length() == 0)) break
+                if ((folders.length() == 0 && files.length() == 0) || pageAdded == 0) break
                 page++
             }
             ExternalDriveListResult(all)
@@ -1280,8 +1283,14 @@ class WeiyunDriveClient(
                         modifyTime = f.optString("file_mtime"),
                     )
                 }
-                if (resp.optBoolean("finish_flag", true) || pageAdded == 0) break
-                start += pageAdded
+                val finished = when (val flag = resp.opt("finish_flag")) {
+                    is Boolean -> flag
+                    is Number -> flag.toInt() != 0
+                    is String -> flag == "1" || flag.equals("true", ignoreCase = true)
+                    else -> false
+                }
+                if (finished || files.length() == 0 || pageAdded == 0) break
+                start += files.length()
             }
             ExternalDriveListResult(all, if (mutated) obj.toString() else null)
         }
@@ -1905,7 +1914,7 @@ class CtfileDriveClient(
                 )
             }
 
-            // 轨道 B：旧版 OpenAPI
+            // 轨道 B：旧版 OpenAPI（支持分页与去重）
             var session = obj.optString("session")
             var updated: String? = null
             if (session.isBlank() && cookie.isNotBlank()) {
@@ -1913,37 +1922,48 @@ class CtfileDriveClient(
                 obj.put("session", session)
                 updated = obj.toString()
             }
-            val body = JSONObject()
-                .put("session", session)
-                .put("folder_id", folderId)
-                .put("reload", true)
-            val req = Request.Builder()
-                .url("https://rest.ctfile.com/v1/public/file/list")
-                .header("User-Agent", DESKTOP_UA)
-                .header("Origin", "https://www.ctfile.com")
-                .header("Referer", "https://www.ctfile.com/")
-                .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
-                .post(body.toString().toRequestBody(JSON_MEDIA))
-                .build()
-            val files = clientProvider().newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = parseJsonObjectSafe(raw)
-                    ?: throw IllegalStateException("城通目录响应异常（HTTP ${resp.code}）")
+            val all = mutableListOf<ShareFile>()
+            val seen = hashSetOf<String>()
+            var start = 0
+            for (page in 0 until 50) {
+                val body = JSONObject()
+                    .put("session", session)
+                    .put("folder_id", folderId)
+                    .put("reload", page == 0)
+                    .put("start", start)
+                    .put("pagesize", 100)
+                val req = Request.Builder()
+                    .url("https://rest.ctfile.com/v1/public/file/list")
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("Origin", "https://www.ctfile.com")
+                    .header("Referer", "https://www.ctfile.com/")
+                    .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
+                    .post(body.toString().toRequestBody(JSON_MEDIA))
+                    .build()
+                val json = clientProvider().newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    parseJsonObjectSafe(raw)
+                        ?: throw IllegalStateException("城通目录响应异常（HTTP ${resp.code}）")
+                }
                 if (json.optInt("code", 200) != 200 && json.optInt("code", 0) != 0) {
                     throw IllegalStateException(json.optString("message").ifBlank { "城通读取目录失败，请重新登录" })
                 }
                 val arr = json.optJSONArray("results") ?: json.optJSONArray("list") ?: JSONArray()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val key = item.optString("key").ifBlank { item.optString("file_id") }
-                        val name = item.optString("name").ifBlank { item.optString("file_name") }
-                        if (key.isBlank() || name.isBlank()) continue
-                        val isDir = key.startsWith("d") || item.optString("icon") == "folder"
-                        add(ShareFile(fid = key, fname = name, fsize = item.optLong("size", 0L), isdir = isDir, pdirFid = folderId, fidToken = ""))
-                    }
-                }.sortedWith(compareByDescending<ShareFile> { it.isdir }.thenBy { it.fname.lowercase() })
+                var added = 0
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val key = item.optString("key").ifBlank { item.optString("file_id") }
+                    val name = item.optString("name").ifBlank { item.optString("file_name") }
+                    if (key.isBlank() || name.isBlank() || !seen.add(key)) continue
+                    added++
+                    val isDir = key.startsWith("d") || item.optString("icon") == "folder"
+                    all += ShareFile(fid = key, fname = name, fsize = item.optLong("size", 0L), isdir = isDir, pdirFid = folderId, fidToken = "")
+                }
+                val total = json.optInt("totalNum", json.optInt("total", -1))
+                if (arr.length() == 0 || added == 0 || (total >= 0 && all.size >= total)) break
+                start += arr.length()
             }
+            val files = all.sortedWith(compareByDescending<ShareFile> { it.isdir }.thenBy { it.fname.lowercase() })
             ExternalDriveListResult(files, updated)
         }
 

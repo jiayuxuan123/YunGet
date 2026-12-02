@@ -17,7 +17,7 @@ class ProviderDownloadPolicyTest {
         assertEquals(16, ProviderDownloadPolicy.effectiveConnections("pan115", directUrl, 512))
         assertEquals(32, ProviderDownloadPolicy.effectiveConnections("pan123", directUrl, 512))
         assertEquals(32, ProviderDownloadPolicy.effectiveConnections("c139", directUrl, 512))
-        assertEquals(128, ProviderDownloadPolicy.effectiveConnections("quark", directUrl, 512))
+        assertEquals(32, ProviderDownloadPolicy.effectiveConnections("quark", directUrl, 512))
         assertEquals(8, ProviderDownloadPolicy.effectiveConnections("pikpak", directUrl, 512))
         assertEquals(8, ProviderDownloadPolicy.effectiveConnections("aliyun", directUrl, 512))
         assertEquals(2, ProviderDownloadPolicy.effectiveConnections("pan115", "https://cdn.115.com/f?c=2", 512))

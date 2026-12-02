@@ -3,6 +3,7 @@ package com.yunget.app.data.download
 import android.content.Context
 import android.util.Base64
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.util.DiagLog
 import dev.turbodl.core.BackendContext
 import dev.turbodl.core.BackendResult
 import dev.turbodl.core.DownloadBackend
@@ -316,7 +317,8 @@ internal class NativePreview(
                     terminal = true
                     if (snapshot.state != NativeTransferClient.COMPLETED) {
                         recordFailure(context, task, snapshot, started, mediaKind != null, torrent)
-                        val prefix = snapshot.httpStatus.takeIf { it >= 400 }?.let { "HTTP $it · " }.orEmpty()
+                        val prefix = snapshot.httpStatus.takeIf { it > 0 && it !in setOf(200, 206) }
+                            ?.let { "HTTP $it · " }.orEmpty()
                         error(prefix + when (snapshot.errorCode) {
                             5, 6 -> {
                                 val detail = snapshot.message.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
@@ -571,18 +573,29 @@ internal class NativePreview(
         val mediaStage = if (media) {
             native.mediaDetails(task).failureStage
         } else 0
+        val stage = when {
+            mediaStage == 1 -> "resolving"
+            mediaStage == 2 -> "transferring"
+            mediaStage == 3 -> "processing"
+            mediaStage == 4 -> "saving"
+            snapshot.errorCode == 3 -> "storage"
+            snapshot.errorCode == 4 -> "integrity"
+            snapshot.state == NativeTransferClient.VERIFYING -> "verifying"
+            torrent && snapshot.downloadedBytes == 0L -> "metadata"
+            snapshot.downloadedBytes == 0L -> "probing"
+            else -> "transferring"
+        }
+        val effectiveHttp = snapshot.httpStatus.takeIf { it > 0 && it !in setOf(200, 206) }
         transferDetails[context.taskId] = downloadDetails(native, task, snapshot, started, torrent).copy(
-            failureStage = when {
-                mediaStage == 1 -> "resolving"
-                mediaStage == 2 -> "transferring"
-                mediaStage == 3 -> "processing"
-                mediaStage == 4 -> "saving"
-                snapshot.errorCode == 3 -> "storage"
-                snapshot.errorCode == 4 -> "integrity"
-                torrent && snapshot.downloadedBytes == 0L -> "metadata"
-                snapshot.downloadedBytes == 0L -> "probing"
-                else -> "transferring"
-            },
+            failureStage = stage,
+            lastHttpStatus = effectiveHttp,
+        )
+        DiagLog.w(
+            this.context,
+            DiagLog.Category.DOWNLOAD,
+            "native_fail id=${context.taskId} stage=$stage err=${snapshot.errorCode} http=${snapshot.httpStatus} " +
+                "dl=${snapshot.downloadedBytes}/${snapshot.totalBytes} conns=${snapshot.activeRequests}/${snapshot.peakActiveRequests} " +
+                "msg=${snapshot.message.replace('\n', ' ').trim().take(160)}",
         )
     }
 
@@ -594,11 +607,19 @@ internal class NativePreview(
         torrent: Boolean,
     ): DownloadDiagnostics {
         val metrics = if (torrent) null else native.httpMetrics(task)
+        val liveStage = when (snapshot.state) {
+            NativeTransferClient.VERIFYING -> "verifying"
+            NativeTransferClient.PROBING -> "probing"
+            else -> null
+        }
         return DownloadDiagnostics(
             firstByteMillis = metrics?.taskFirstByteMicroseconds?.takeIf { it > 0 }?.div(1_000),
             probeMillis = 0,
             transferMillis = (System.nanoTime() - started) / 1_000_000,
-            lastHttpStatus = snapshot.httpStatus.takeIf { it >= 400 },
+            lastHttpStatus = snapshot.httpStatus.takeIf {
+                it >= 400 || (snapshot.state == NativeTransferClient.FAILED && it > 0 && it !in setOf(200, 206))
+            },
+            failureStage = liveStage,
             negotiatedHttpVersions = metrics?.negotiatedVersionBits ?: 0,
         )
     }

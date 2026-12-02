@@ -42,7 +42,7 @@ var ManagedProviders = []ProviderProfile{
 	{Key: "tianyi", DisplayName: "天翼云盘", DefaultSafeCap: 64},
 	{Key: "wopan", DisplayName: "联通沃盘", DefaultSafeCap: 64},
 	{Key: "weiyun", DisplayName: "腾讯微云", DefaultSafeCap: 64},
-	{Key: "quark", DisplayName: "夸克网盘", DefaultSafeCap: 128},
+	{Key: "quark", DisplayName: "夸克网盘", DefaultSafeCap: 32},
 }
 
 var profileByKey = func() map[string]ProviderProfile {

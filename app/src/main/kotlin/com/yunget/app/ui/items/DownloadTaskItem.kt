@@ -291,6 +291,7 @@ private data class TaskProgress(
     val downloaded: Long,
     val averageSpeed: Long,
     val error: String,
+    val pipelineStage: String,
 )
 
 private fun DownloadTaskEntity.progressSnapshot() = TaskProgress(
@@ -298,6 +299,7 @@ private fun DownloadTaskEntity.progressSnapshot() = TaskProgress(
     downloaded = downloadedSize.coerceAtLeast(0),
     averageSpeed = avgSpeed,
     error = errorMsg,
+    pipelineStage = pipelineStage,
 )
 
 /** 字节更新仅重组这一块；动画值在进度条绘制 lambda 内读取，不逐帧重组任务行。 */
@@ -373,7 +375,7 @@ private fun DownloadTaskProgress(
             }
         }
         if (status == DownloadTaskEntity.STATUS_DOWNLOADING) {
-            DownloadLiveStatistics(id, stats)
+            DownloadLiveStatistics(id, progress.pipelineStage, stats)
         }
         if (status == DownloadTaskEntity.STATUS_FAILED && progress.error.isNotBlank()) {
             Text(
@@ -390,12 +392,57 @@ private fun DownloadTaskProgress(
 /** 独立订阅当前任务的统计，其他任务的速度变化不进入本任务的重组。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DownloadLiveStatistics(id: Long, stats: StateFlow<Map<Long, DownloadStats>>) {
+internal fun DownloadLiveStatistics(
+    id: Long,
+    pipelineStage: String,
+    stats: StateFlow<Map<Long, DownloadStats>>,
+) {
     val statsFlow = remember(stats, id) {
         stats.map { it[id] }.distinctUntilChanged()
     }
     val current by statsFlow.collectAsState(initial = stats.value[id])
     val value = current
+    val stage = value?.stageLabel?.takeIf { it.isNotBlank() } ?: pipelineStage
+    if (stage == "SAVING") {
+        val total = value?.stageTotalBytes ?: 0L
+        val copied = value?.stageCopiedBytes ?: 0L
+        val pct = if (total > 0L) (copied * 100L / total).toInt().coerceIn(0, 100) else -1
+        val title = if (pct >= 0) "正在保存到下载目录 · $pct%" else "正在保存到下载目录…"
+        val copySpeed = value?.stageSpeedBytesPerSec ?: 0L
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (copySpeed > 0L) {
+                Text(
+                    text = formatDownloadSpeed(copySpeed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (total > 0L && copied >= 0L) {
+                Text(
+                    text = "${formatDownloadSize(copied)} / ${formatDownloadSize(total)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+    if (stage == "VERIFYING") {
+        Text(
+            text = "正在校验文件完整性…",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        return
+    }
     if (value == null || value.speed <= 0) {
         Text(
             text = "等待下载数据…",

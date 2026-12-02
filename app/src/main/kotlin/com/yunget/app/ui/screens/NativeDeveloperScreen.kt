@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -45,16 +46,19 @@ import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ReportProblem
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -106,6 +110,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -114,6 +119,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.yunget.app.data.community.AdminAnalyticsReport
 import com.yunget.app.data.community.AdminAnnouncementItem
 import com.yunget.app.data.community.AdminAuthRequiredException
+import com.yunget.app.data.community.AdminVersionPolicyItem
+import com.yunget.app.data.community.AdminVersionPolicySimulateResult
 import com.yunget.app.data.community.CommunityApi
 import com.yunget.app.data.community.CommunityChatMessage
 import com.yunget.app.data.community.CommunityComment
@@ -141,6 +148,7 @@ private enum class DevTab(val title: String, val icon: ImageVector) {
     Feedback("工单", Icons.Outlined.ReportProblem),
     Announcements("公告", Icons.Outlined.Campaign),
     Chat("聊天", Icons.Outlined.Shield),
+    Policies("策略", Icons.Outlined.Security),
 }
 
 private val DEV_STATUS_OPTIONS = listOf(
@@ -218,6 +226,24 @@ fun NativeDeveloperScreen(
     var chatMessages by remember { mutableStateOf<List<CommunityChatMessage>>(emptyList()) }
     var chatLoading by remember { mutableStateOf(false) }
 
+    // 版本策略管理
+    var policyKillSwitch by remember { mutableStateOf(false) }
+    var policyList by remember { mutableStateOf<List<AdminVersionPolicyItem>>(emptyList()) }
+    var policiesLoading by remember { mutableStateOf(false) }
+    var policyLoadedOnce by remember { mutableStateOf(false) }
+    var policyKillSwitchUpdating by remember { mutableStateOf(false) }
+    var editingPolicy by remember { mutableStateOf<AdminVersionPolicyItem?>(null) }
+    var showNewPolicyDialog by remember { mutableStateOf(false) }
+    var savingPolicy by remember { mutableStateOf(false) }
+    var deleteConfirmPolicy by remember { mutableStateOf<AdminVersionPolicyItem?>(null) }
+    var deletingPolicy by remember { mutableStateOf(false) }
+    var simPlatform by remember { mutableStateOf("android") }
+    var simVersion by remember { mutableStateOf(api.appVersion) }
+    var simSeed by remember { mutableStateOf("") }
+    var simLoading by remember { mutableStateOf(false) }
+    var simResult by remember { mutableStateOf<AdminVersionPolicySimulateResult?>(null) }
+    var simError by remember { mutableStateOf<String?>(null) }
+
     fun handleAdminError(err: Throwable) {
         if (err is AdminAuthRequiredException) {
             authenticated = false
@@ -289,6 +315,20 @@ fun NativeDeveloperScreen(
         }
     }
 
+    fun loadPolicies() {
+        scope.launch {
+            policiesLoading = true
+            runCatching { api.adminFetchVersionPolicies() }
+                .onSuccess { res ->
+                    policyKillSwitch = res.globalKillSwitch
+                    policyList = res.items
+                    policyLoadedOnce = true
+                }
+                .onFailure(::handleAdminError)
+            policiesLoading = false
+        }
+    }
+
     fun refreshActiveTab() {
         loadInbox()
         when (activeTab) {
@@ -297,6 +337,7 @@ fun NativeDeveloperScreen(
             DevTab.Feedback -> loadFeedback()
             DevTab.Announcements -> loadAnnouncements()
             DevTab.Chat -> loadChat()
+            DevTab.Policies -> loadPolicies()
         }
     }
 
@@ -320,6 +361,7 @@ fun NativeDeveloperScreen(
                 DevTab.Feedback -> if (feedbackList.isEmpty()) loadFeedback()
                 DevTab.Announcements -> if (announcements.isEmpty()) loadAnnouncements()
                 DevTab.Chat -> if (chatMessages.isEmpty()) loadChat()
+                DevTab.Policies -> if (!policyLoadedOnce) loadPolicies()
             }
         }
     }
@@ -663,6 +705,13 @@ fun NativeDeveloperScreen(
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
+                                text = { Text("版本策略管理") },
+                                onClick = {
+                                    menuOpen = false
+                                    activeTab = DevTab.Policies
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("重新校验 Cloudflare Access") },
                                 onClick = {
                                     menuOpen = false
@@ -688,7 +737,7 @@ fun NativeDeveloperScreen(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
                         icon = { Icon(tab.icon, contentDescription = tab.title) },
-                        label = { Text(tab.title) },
+                        label = { Text(tab.title, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -700,6 +749,9 @@ fun NativeDeveloperScreen(
                 }
                 DevTab.Announcements -> FloatingActionButton(onClick = { showNewAnnouncement = true }) {
                     Icon(Icons.Outlined.Add, contentDescription = "新建公告")
+                }
+                DevTab.Policies -> FloatingActionButton(onClick = { showNewPolicyDialog = true }) {
+                    Icon(Icons.Outlined.Add, contentDescription = "新建版本策略")
                 }
                 else -> Unit
             }
@@ -787,8 +839,136 @@ fun NativeDeveloperScreen(
                         }
                     },
                 )
+
+                DevTab.Policies -> DeveloperVersionPoliciesTab(
+                    globalKillSwitch = policyKillSwitch,
+                    killSwitchUpdating = policyKillSwitchUpdating,
+                    items = policyList,
+                    loading = policiesLoading,
+                    simPlatform = simPlatform,
+                    simVersion = simVersion,
+                    simSeed = simSeed,
+                    simLoading = simLoading,
+                    simResult = simResult,
+                    simError = simError,
+                    onSimPlatformChange = { simPlatform = it },
+                    onSimVersionChange = { simVersion = it },
+                    onSimSeedChange = { simSeed = it },
+                    onRunSimulate = {
+                        if (simLoading) return@DeveloperVersionPoliciesTab
+                        scope.launch {
+                            simLoading = true
+                            simError = null
+                            runCatching {
+                                api.adminSimulateVersionPolicy(
+                                    platform = simPlatform,
+                                    version = simVersion,
+                                    seed = simSeed,
+                                )
+                            }.onSuccess { res ->
+                                simResult = res
+                            }.onFailure { err ->
+                                simError = err.message ?: "试跑失败"
+                                handleAdminError(err)
+                            }
+                            simLoading = false
+                        }
+                    },
+                    onToggleKillSwitch = { next ->
+                        if (policyKillSwitchUpdating) return@DeveloperVersionPoliciesTab
+                        scope.launch {
+                            policyKillSwitchUpdating = true
+                            runCatching { api.adminSetPolicyKillSwitch(next) }
+                                .onSuccess { effective ->
+                                    policyKillSwitch = effective
+                                    SnackbarController.show(
+                                        if (effective) "已开启全局一键放行（所有版本立即恢复正常）"
+                                        else "已关闭全局放行，策略按优先级恢复生效",
+                                    )
+                                }
+                                .onFailure(::handleAdminError)
+                            policyKillSwitchUpdating = false
+                        }
+                    },
+                    onToggleEnabled = { item ->
+                        scope.launch {
+                            runCatching { api.adminSaveVersionPolicy(item.copy(enabled = !item.enabled)) }
+                                .onSuccess {
+                                    loadPolicies()
+                                    SnackbarController.show(if (!item.enabled) "策略已启用" else "策略已停用")
+                                }
+                                .onFailure(::handleAdminError)
+                        }
+                    },
+                    onEdit = { editingPolicy = it },
+                    onDeleteRequest = { deleteConfirmPolicy = it },
+                )
             }
         }
+    }
+
+    if (showNewPolicyDialog || editingPolicy != null) {
+        DeveloperVersionPolicyEditorDialog(
+            initial = editingPolicy,
+            saving = savingPolicy,
+            onDismiss = {
+                if (!savingPolicy) {
+                    showNewPolicyDialog = false
+                    editingPolicy = null
+                }
+            },
+            onSave = { draft ->
+                if (savingPolicy) return@DeveloperVersionPolicyEditorDialog
+                scope.launch {
+                    savingPolicy = true
+                    runCatching { api.adminSaveVersionPolicy(draft) }
+                        .onSuccess {
+                            showNewPolicyDialog = false
+                            editingPolicy = null
+                            loadPolicies()
+                            SnackbarController.show("版本策略已保存")
+                        }
+                        .onFailure(::handleAdminError)
+                    savingPolicy = false
+                }
+            },
+        )
+    }
+
+    deleteConfirmPolicy?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!deletingPolicy) deleteConfirmPolicy = null },
+            title = { Text("删除版本策略") },
+            text = {
+                Text("确认删除策略「${target.id}」（${target.platform} · ${target.level}）？此操作不可撤销。")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !deletingPolicy,
+                    onClick = {
+                        scope.launch {
+                            deletingPolicy = true
+                            runCatching { api.adminDeleteVersionPolicy(target.id) }
+                                .onSuccess {
+                                    deleteConfirmPolicy = null
+                                    loadPolicies()
+                                    SnackbarController.show("已删除策略 ${target.id}")
+                                }
+                                .onFailure(::handleAdminError)
+                            deletingPolicy = false
+                        }
+                    },
+                ) {
+                    Text(if (deletingPolicy) "删除中…" else "确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deletingPolicy,
+                    onClick = { deleteConfirmPolicy = null },
+                ) { Text("取消") }
+            },
+        )
     }
 
     DeveloperDeletePostDialog(
@@ -2329,5 +2509,608 @@ private fun DevBadge(text: String, error: Boolean = false) {
             color = if (error) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+// =========================================================================
+// Tab 6: 版本策略管理
+// =========================================================================
+private val POLICY_PLATFORM_OPTIONS = listOf(
+    "all" to "全平台",
+    "android" to "Android",
+    "windows" to "Windows",
+)
+
+private val POLICY_LEVEL_OPTIONS = listOf(
+    "optional" to "可选更新",
+    "warn" to "风险提醒",
+    "restrict" to "功能受限",
+    "block" to "停服阻断",
+    "retire" to "彻底退役",
+)
+
+private fun policyLevelLabel(level: String): String =
+    POLICY_LEVEL_OPTIONS.firstOrNull { it.first == level.lowercase() }?.second ?: level
+
+private fun policyPlatformLabel(platform: String): String =
+    POLICY_PLATFORM_OPTIONS.firstOrNull { it.first == platform.lowercase() }?.second ?: platform
+
+@Composable
+private fun DeveloperVersionPoliciesTab(
+    globalKillSwitch: Boolean,
+    killSwitchUpdating: Boolean,
+    items: List<AdminVersionPolicyItem>,
+    loading: Boolean,
+    simPlatform: String,
+    simVersion: String,
+    simSeed: String,
+    simLoading: Boolean,
+    simResult: AdminVersionPolicySimulateResult?,
+    simError: String?,
+    onSimPlatformChange: (String) -> Unit,
+    onSimVersionChange: (String) -> Unit,
+    onSimSeedChange: (String) -> Unit,
+    onRunSimulate: () -> Unit,
+    onToggleKillSwitch: (Boolean) -> Unit,
+    onToggleEnabled: (AdminVersionPolicyItem) -> Unit,
+    onEdit: (AdminVersionPolicyItem) -> Unit,
+    onDeleteRequest: (AdminVersionPolicyItem) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (globalKillSwitch) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                ),
+                border = if (globalKillSwitch) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                } else {
+                    null
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "全局一键放行（紧急回滚开关）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (globalKillSwitch) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Text(
+                            if (globalKillSwitch) {
+                                "已开启：所有客户端实时放行（返回 ok · TTL 300s），用于紧急回滚误伤规则。"
+                            } else {
+                                "未开启：客户端按下方已启用策略规则匹配执行；误拦截时可一键秒级放行。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (globalKillSwitch) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = globalKillSwitch,
+                        enabled = !killSwitchUpdating,
+                        onCheckedChange = onToggleKillSwitch,
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "模拟试跑",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        POLICY_PLATFORM_OPTIONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = simPlatform == key,
+                                onClick = { onSimPlatformChange(key) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = simVersion,
+                            onValueChange = onSimVersionChange,
+                            modifier = Modifier.weight(1f),
+                            label = { Text("版本号（SemVer）") },
+                            placeholder = { Text("例如 2.7.50") },
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = simSeed,
+                            onValueChange = onSimSeedChange,
+                            modifier = Modifier.weight(0.8f),
+                            label = { Text("Seed（可选）") },
+                            placeholder = { Text("灰度分桶") },
+                            singleLine = true,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            enabled = !simLoading && simVersion.isNotBlank(),
+                            onClick = onRunSimulate,
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (simLoading) "试跑中…" else "模拟试跑")
+                        }
+                    }
+                    if (!simError.isNullOrBlank()) {
+                        Text(
+                            simError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    simResult?.let { res ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    "命中规则：${res.matchedRuleId ?: "无命中（默认放行）"} · 裁决：${res.verdict.status.wireName}（${policyLevelLabel(res.verdict.status.wireName)}）· TTL ${res.verdict.ttlSeconds}s",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (res.verdict.targetVersion.isNotBlank()) {
+                                    Text(
+                                        "目标版本：${res.verdict.targetVersion}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (res.verdict.title.isNotBlank() || res.verdict.message.isNotBlank()) {
+                                    Text(
+                                        "${res.verdict.displayTitle()}：${res.verdict.displayMessage()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (loading && items.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (!loading && items.isEmpty()) {
+            item {
+                DeveloperTabEmptyState(
+                    icon = Icons.Outlined.Security,
+                    title = "暂无版本策略规则",
+                    subtitle = "点击右下角 + 新建一条版本策略规则",
+                )
+            }
+        }
+
+        items(items, key = { it.id }) { policy ->
+            val severe = policy.level == "block" || policy.level == "retire" || policy.level == "restrict"
+            val rangeText = buildString {
+                val min = policy.minVersion.ifBlank { "0.0.0" }
+                val max = policy.maxVersion.ifBlank { "不限" }
+                append("$min ~ $max")
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                DevBadge(policyPlatformLabel(policy.platform))
+                                DevBadge(
+                                    "${policy.level} · ${policyLevelLabel(policy.level)}",
+                                    error = severe,
+                                )
+                                DevBadge("灰度 ${policy.rolloutPercent}%")
+                                if (policy.withdrawAssets) {
+                                    DevBadge("已标撤包", error = true)
+                                }
+                            }
+                            Text(
+                                "区间：$rangeText · 优先级 ${policy.priority}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Switch(
+                            checked = policy.enabled,
+                            onCheckedChange = { onToggleEnabled(policy) },
+                        )
+                    }
+
+                    Text(
+                        "ID：${policy.id}" + if (policy.targetVersion.isNotBlank()) " · 目标：${policy.targetVersion}" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (policy.effectiveAt > 0L) {
+                        val effectiveLabel = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .format(Date(policy.effectiveAt))
+                        Text(
+                            "生效时间：$effectiveLabel (${policy.effectiveAt})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (policy.title.isNotBlank() || policy.message.isNotBlank()) {
+                        Text(
+                            "${policy.title.ifBlank { "默认标题" }}：${policy.message.ifBlank { "默认等级文案" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (policy.internalNote.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "内部备注：${policy.internalNote}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = { onEdit(policy) }) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("编辑")
+                        }
+                        TextButton(onClick = { onDeleteRequest(policy) }) {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeveloperVersionPolicyEditorDialog(
+    initial: AdminVersionPolicyItem?,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (AdminVersionPolicyItem) -> Unit,
+) {
+    val isEdit = initial != null
+    var id by remember(initial) { mutableStateOf(initial?.id.orEmpty()) }
+    var enabled by remember(initial) { mutableStateOf(initial?.enabled ?: true) }
+    var platform by remember(initial) { mutableStateOf(initial?.platform ?: "android") }
+    var level by remember(initial) { mutableStateOf(initial?.level ?: "warn") }
+    var minVersion by remember(initial) { mutableStateOf(initial?.minVersion.orEmpty()) }
+    var maxVersion by remember(initial) { mutableStateOf(initial?.maxVersion.orEmpty()) }
+    var targetVersion by remember(initial) { mutableStateOf(initial?.targetVersion.orEmpty()) }
+    var rolloutText by remember(initial) { mutableStateOf((initial?.rolloutPercent ?: 100).toString()) }
+    var priorityText by remember(initial) { mutableStateOf((initial?.priority ?: 100).toString()) }
+    var effectiveAtText by remember(initial) { mutableStateOf((initial?.effectiveAt ?: 0L).toString()) }
+    var withdrawAssets by remember(initial) { mutableStateOf(initial?.withdrawAssets ?: false) }
+    var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
+    var message by remember(initial) { mutableStateOf(initial?.message.orEmpty()) }
+    var downloadUrl by remember(initial) { mutableStateOf(initial?.downloadUrl.orEmpty()) }
+    var internalNote by remember(initial) { mutableStateOf(initial?.internalNote.orEmpty()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    if (isEdit) "编辑版本策略" else "新建版本策略",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = id,
+                        onValueChange = { if (!isEdit) id = it },
+                        enabled = !isEdit,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("策略 ID（新建留空自动生成）") },
+                        singleLine = true,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("启用该规则", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    }
+
+                    Text("目标平台", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        POLICY_PLATFORM_OPTIONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = platform == key,
+                                onClick = { platform = key },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    Text("裁决等级", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        POLICY_LEVEL_OPTIONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = level == key,
+                                onClick = { level = key },
+                                label = { Text("$key · $label") },
+                            )
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = minVersion,
+                            onValueChange = { minVersion = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("最低版本（含）") },
+                            placeholder = { Text("如 2.0.0") },
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = maxVersion,
+                            onValueChange = { maxVersion = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("最高版本（含）") },
+                            placeholder = { Text("如 2.7.50") },
+                            singleLine = true,
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = targetVersion,
+                        onValueChange = { targetVersion = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("建议升级目标版本（可选）") },
+                        placeholder = { Text("如 2.8.0") },
+                        singleLine = true,
+                    )
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = rolloutText,
+                            onValueChange = { rolloutText = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("灰度比例（0-100）") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = priorityText,
+                            onValueChange = { priorityText = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("优先级（越大越优先）") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = effectiveAtText,
+                        onValueChange = { effectiveAtText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("生效时间戳（毫秒，0=立即）") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(onClick = { effectiveAtText = "0" }, label = { Text("立即生效 (0)") })
+                        AssistChip(
+                            onClick = { effectiveAtText = System.currentTimeMillis().toString() },
+                            label = { Text("填入当前毫秒") },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("撤包标记（withdraw_assets）", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "仅作后台标记与发布流水联动，不对外暴露",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = withdrawAssets, onCheckedChange = { withdrawAssets = it })
+                    }
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("对外提示标题（留空用默认安全标题）") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = message,
+                        onValueChange = { message = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("对外提示正文（留空用等级默认文案）") },
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                    OutlinedTextField(
+                        value = downloadUrl,
+                        onValueChange = { downloadUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("升级下载页（https://，可选）") },
+                        placeholder = { Text("https://yunget.yunl.us.ci/download/") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = internalNote,
+                        onValueChange = { internalNote = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("内部备注（仅后台可见，绝不下发客户端）") },
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                }
+
+                if (!validationError.isNullOrBlank()) {
+                    Text(
+                        validationError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(enabled = !saving, onClick = onDismiss) { Text("取消") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = !saving,
+                        onClick = {
+                            val rollout = rolloutText.trim().toIntOrNull()
+                            val priority = priorityText.trim().toIntOrNull()
+                            val effectiveAt = effectiveAtText.trim().ifBlank { "0" }.toLongOrNull()
+                            when {
+                                rollout == null || rollout !in 0..100 ->
+                                    validationError = "灰度比例必须为 0 到 100 的整数"
+                                priority == null || priority !in -10000..10000 ->
+                                    validationError = "优先级必须为 -10000 到 10000 的整数"
+                                effectiveAt == null || effectiveAt < 0L ->
+                                    validationError = "生效时间戳必须为非负整数"
+                                else -> {
+                                    validationError = null
+                                    onSave(
+                                        AdminVersionPolicyItem(
+                                            id = id.trim(),
+                                            enabled = enabled,
+                                            platform = platform,
+                                            minVersion = minVersion.trim(),
+                                            maxVersion = maxVersion.trim(),
+                                            level = level,
+                                            effectiveAt = effectiveAt,
+                                            rolloutPercent = rollout,
+                                            withdrawAssets = withdrawAssets,
+                                            targetVersion = targetVersion.trim(),
+                                            title = title.trim(),
+                                            message = message.trim(),
+                                            downloadUrl = downloadUrl.trim(),
+                                            internalNote = internalNote.trim(),
+                                            priority = priority,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (saving) "保存中…" else "保存策略")
+                    }
+                }
+            }
+        }
     }
 }

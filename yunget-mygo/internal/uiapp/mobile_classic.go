@@ -683,11 +683,26 @@ func (a *App) renderMobileClassicSettings(c *ui.Context, s M3Scheme, cfg store.S
 			if ok, _ := clsItem("mc-pconc", MatLayers, "分网盘并发策略", "按网盘平台分别配置安全并发上限", fmt.Sprintf("%d 项自定义", len(cfg.ProviderThreadOverrides))); ok {
 				a.pushMobilePage("provider_concurrency")
 			}
-			if ok, _ := clsItem("mc-pl", MatExtension, "插件", "导入或管理 moejs 扩展脚本", fmt.Sprintf("已装 %d · 启用 %d", pluginTotal, pluginEnabled)); ok {
-				a.pushMobilePage("plugins")
+			plDisabled := a.isPluginMarketDisabledLocked()
+			plBadge := fmt.Sprintf("已装 %d · 启用 %d", pluginTotal, pluginEnabled)
+			mktBadge := ""
+			if plDisabled {
+				plBadge = "已暂停"
+				mktBadge = "已暂停"
 			}
-			if ok, _ := clsItem("mc-mkt", MatStorefront, "插件市场", "浏览插件源并在线安装更新", ""); ok {
-				a.pushMobilePage("plugins")
+			if ok, _ := clsItem("mc-pl", MatExtension, "插件", "导入或管理 moejs 扩展脚本", plBadge); ok {
+				if plDisabled {
+					a.setToastLocked("当前版本处于安全受限状态，请先完成安全修复升级")
+				} else {
+					a.pushMobilePage("plugins")
+				}
+			}
+			if ok, _ := clsItem("mc-mkt", MatStorefront, "插件市场", "浏览插件源并在线安装更新", mktBadge); ok {
+				if plDisabled {
+					a.setToastLocked("当前版本处于安全受限状态，插件市场已暂不可用")
+				} else {
+					a.pushMobilePage("plugins")
+				}
 			}
 			if ok, _ := clsItem("mc-mir", MatDns, "GitHub 网络镜像", "加速插件源与更新检查", mirrorVal); ok {
 				a.pushMobilePage("network_config")

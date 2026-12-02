@@ -13,8 +13,8 @@ func TestEffectiveConnectionsDefaultsAndOverrides(t *testing.T) {
 	if got := EffectiveConnections("baidu", direct, 512, 0, true, nil, 512); got != 4 {
 		t.Fatalf("baidu default expected 4, got %d", got)
 	}
-	if got := EffectiveConnections("quark", direct, 512, 0, true, nil, 512); got != 128 {
-		t.Fatalf("quark default expected 128, got %d", got)
+	if got := EffectiveConnections("quark", direct, 512, 0, true, nil, 512); got != 32 {
+		t.Fatalf("quark default expected 32, got %d", got)
 	}
 	if got := EffectiveConnections("pikpak", direct, 512, 0, true, nil, 512); got != 8 {
 		t.Fatalf("pikpak default expected 8, got %d", got)

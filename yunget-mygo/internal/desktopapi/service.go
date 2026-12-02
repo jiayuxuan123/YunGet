@@ -570,10 +570,12 @@ func (s *Service) buildDrivesLocked() ([]DriveKindDTO, []store.Account) {
 		item.AccountCount = len(accs)
 		allAccs = append(allAccs, accs...)
 		if pri, ok := s.store.PrimaryAccount(k.Key); ok {
-			item.LoggedIn = true
-			item.PrimaryNickname = pri.DisplayLabel()
-			item.UsedBytes = pri.UsedBytes
-			item.TotalBytes = pri.TotalBytes
+			if _, sec, secOK := s.store.AccountSecret(k.Key); secOK && strings.TrimSpace(sec) != "" {
+				item.LoggedIn = true
+				item.PrimaryNickname = pri.DisplayLabel()
+				item.UsedBytes = pri.UsedBytes
+				item.TotalBytes = pri.TotalBytes
+			}
 		}
 		drives = append(drives, item)
 	}

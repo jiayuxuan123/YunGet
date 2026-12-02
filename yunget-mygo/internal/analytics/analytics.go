@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,7 +76,7 @@ func (c *Client) SetEnabled(v bool) {
 }
 
 var (
-	// 严格最小化白名单：仅统计版本活跃与解析/下载健康度，绝不采集任何隐私或行为轨迹。
+	// 严格最小化白名单：仅统计版本活跃、解析/下载健康度及黑匣子低基数告警，绝不采集任何隐私或行为轨迹。
 	allowedEvents = map[string]bool{
 		"app_open":           true,
 		"resolve_success":    true,
@@ -83,14 +84,97 @@ var (
 		"download_started":   true,
 		"download_completed": true,
 		"download_failed":    true,
+		"app_crash":          true,
+		"ui_freeze":          true,
+		"task_anomaly":       true,
+		"http_anomaly":       true,
 	}
 	allowedPropKeys = map[string]bool{
 		"source":      true,
 		"engine":      true,
 		"error":       true,
 		"http_status": true,
+		"stage":       true,
+	}
+	knownDownloadErrors = map[string]bool{
+		"unknown": true, "auth": true, "gone": true, "rate_limited": true,
+		"checksum": true, "storage": true, "timeout": true, "cancelled": true,
+		"network": true, "other": true, "tls": true, "range": true,
+		"short_read": true, "html": true, "permission": true, "processing": true,
+		"dns": true, "eof": true, "reset": true, "enospc": true, "policy_302": true,
+		"http_401": true, "http_403": true, "http_404": true, "http_405": true,
+		"http_407": true, "http_410": true, "http_429": true, "http_502": true,
+		"http_503": true, "http_5xx": true,
 	}
 )
+
+// ClassifyDownloadError 将下载失败信息与 HTTP 状态码细分为与服务端一致的低基数枚举错误码。
+func ClassifyDownloadError(httpStatus int, errMsg string) string {
+	low := strings.ToLower(strings.TrimSpace(errMsg))
+	switch {
+	case strings.Contains(low, "no space left") || strings.Contains(low, "disk full") ||
+		strings.Contains(low, "not enough space") || strings.Contains(low, "enospc") ||
+		strings.Contains(errMsg, "磁盘空间不足"):
+		return "enospc"
+	case strings.Contains(low, "permission denied") || strings.Contains(low, "access is denied") ||
+		strings.Contains(low, "eacces") || strings.Contains(low, "eperm"):
+		return "permission"
+	case strings.Contains(low, "sha256") || strings.Contains(low, "sha-256") ||
+		strings.Contains(low, "checksum") || strings.Contains(low, "hash mismatch") ||
+		strings.Contains(errMsg, "校验失败"):
+		return "checksum"
+	case strings.Contains(low, "cancel") || strings.Contains(errMsg, "已取消"):
+		return "cancelled"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") ||
+		strings.Contains(low, "deadline exceeded"):
+		return "timeout"
+	case strings.Contains(low, "no such host") || strings.Contains(low, "lookup ") ||
+		strings.Contains(low, "dns") || strings.Contains(low, "name resolution") ||
+		strings.Contains(low, "getaddrinfo"):
+		return "dns"
+	case strings.Contains(low, "tls") || strings.Contains(low, "x509") ||
+		strings.Contains(low, "certificate") || strings.Contains(low, "handshake") ||
+		strings.Contains(low, "ssl"):
+		return "tls"
+	case strings.Contains(low, "short_read") || strings.Contains(low, "short read") ||
+		strings.Contains(low, "unexpected eof") || strings.Contains(low, "eof"):
+		return "eof"
+	case strings.Contains(low, "connection reset") || strings.Contains(low, "reset by peer") ||
+		strings.Contains(low, "broken pipe") || strings.Contains(low, "forcibly closed") ||
+		strings.Contains(low, "connection aborted") || strings.Contains(low, "wsarecv") ||
+		strings.Contains(low, "econnreset"):
+		return "reset"
+	case httpStatus == 416 || strings.Contains(low, "range not satisfiable"):
+		return "range"
+	case httpStatus == 429 || strings.Contains(low, "rate limit") || strings.Contains(low, "too many requests"):
+		return "rate_limited"
+	case httpStatus == 401 || httpStatus == 403 || strings.Contains(low, "unauthorized") || strings.Contains(low, "forbidden"):
+		return "auth"
+	case httpStatus == 404 || httpStatus == 410:
+		return "gone"
+	case httpStatus == 405:
+		return "http_405"
+	case httpStatus == 407:
+		return "http_407"
+	case httpStatus == 502:
+		return "http_502"
+	case httpStatus == 503:
+		return "http_503"
+	case httpStatus >= 500 && httpStatus <= 699:
+		return "http_5xx"
+	case strings.Contains(low, "read-only file system") || strings.Contains(low, "mkdir ") ||
+		strings.Contains(low, "write ") || strings.Contains(low, "create file"):
+		return "storage"
+	case low == "" && httpStatus == 0:
+		return "network"
+	case strings.Contains(low, "connect") || strings.Contains(low, "dial") ||
+		strings.Contains(low, "socket") || strings.Contains(low, "http") ||
+		strings.Contains(low, "network"):
+		return "network"
+	default:
+		return "other"
+	}
+}
 
 func (c *Client) Track(event string, props map[string]any) {
 	if !allowedEvents[event] {
@@ -105,13 +189,19 @@ func (c *Client) Track(event string, props map[string]any) {
 		"schema_version": 2,
 		"abi":            runtime.GOARCH,
 	}
+	httpStatus := 0
+	if rawStatus, ok := props["http_status"].(int); ok && rawStatus >= 400 && rawStatus <= 699 {
+		httpStatus = rawStatus
+	}
 	for k, v := range props {
 		if !allowedPropKeys[k] {
 			continue
 		}
 		switch val := v.(type) {
 		case string:
-			if len(val) > 0 && len(val) <= 32 {
+			if event == "download_failed" && k == "error" && !knownDownloadErrors[val] {
+				clean[k] = ClassifyDownloadError(httpStatus, val)
+			} else if len(val) > 0 && len(val) <= 32 {
 				clean[k] = val
 			}
 		case int:

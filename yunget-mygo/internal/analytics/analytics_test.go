@@ -120,3 +120,57 @@ func TestFlushRetryOverflowCapAndCloseSyncFlush(t *testing.T) {
 		t.Fatalf("expected queue capped at %d, got %d", maxPending, qlen)
 	}
 }
+
+func TestBlackboxEventsAndDownloadErrorClassification(t *testing.T) {
+	var gotBody struct {
+		Events []Event `json:"events"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	cl := NewClient("install-uuid-bb-001", "3.0.0", true)
+	defer cl.Close()
+	cl.endpoint = srv.URL
+
+	cl.Track("app_crash", map[string]any{"source": "unknown", "stage": "startup", "error": "crash_other"})
+	cl.Track("ui_freeze", map[string]any{"source": "unknown", "stage": "ui", "error": "anr_freeze"})
+	cl.Track("task_anomaly", map[string]any{"source": "quark", "stage": "watchdog", "error": "stuck_99"})
+	cl.Track("http_anomaly", map[string]any{"source": "baidu", "stage": "http_wire", "error": "http_502", "http_status": 502})
+	cl.Track("download_failed", map[string]any{"source": "xunlei", "engine": "turbodl", "error": "write D:/big.iso: no space left on device"})
+
+	if !cl.Flush(context.Background()) {
+		t.Fatal("expected Flush to succeed")
+	}
+	if len(gotBody.Events) != 5 {
+		t.Fatalf("expected all 5 events flushed, got %d", len(gotBody.Events))
+	}
+	if gotBody.Events[2].Properties["stage"] != "watchdog" || gotBody.Events[2].Properties["error"] != "stuck_99" {
+		t.Fatalf("unexpected task_anomaly props: %+v", gotBody.Events[2].Properties)
+	}
+	if gotBody.Events[4].Properties["error"] != "enospc" {
+		t.Fatalf("expected auto-classified enospc for download_failed, got %+v", gotBody.Events[4].Properties)
+	}
+
+	cases := []struct {
+		status int
+		msg    string
+		want   string
+	}{
+		{0, "dial tcp: i/o timeout", "timeout"},
+		{0, "lookup pan.quark.cn: no such host", "dns"},
+		{0, "tls: failed to verify certificate: x509: certificate signed by unknown authority", "tls"},
+		{0, "unexpected EOF while reading body", "eof"},
+		{0, "read tcp: connection reset by peer", "reset"},
+		{0, "There is not enough space on the disk (enospc)", "enospc"},
+		{429, "HTTP 429", "rate_limited"},
+		{502, "bad gateway", "http_502"},
+	}
+	for _, tc := range cases {
+		if got := ClassifyDownloadError(tc.status, tc.msg); got != tc.want {
+			t.Fatalf("ClassifyDownloadError(%d, %q) = %q, want %q", tc.status, tc.msg, got, tc.want)
+		}
+	}
+}

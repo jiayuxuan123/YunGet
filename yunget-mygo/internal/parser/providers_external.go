@@ -1354,6 +1354,7 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 			fid = "-11"
 		}
 		var items []ResolvedItem
+		seen := map[string]bool{}
 		for page := 1; page <= 30; page++ {
 			u := fmt.Sprintf("https://cloud.189.cn/api/open/file/listFiles.action?pageSize=100&pageNum=%d&mediaType=0&folderId=%s&iconOption=5&orderBy=lastOpTime&descending=true&noCache=0.%d",
 				page, url.QueryEscape(fid), time.Now().UnixMilli())
@@ -1391,19 +1392,32 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 			if tr.ResCode != 0 {
 				return nil, fmt.Errorf("天翼云盘目录失败：%s (%d)", tr.ResMessage, tr.ResCode)
 			}
+			added := 0
 			for _, d := range tr.FileListAO.FolderList {
+				did := d.ID.String()
+				if did == "" || seen["d:"+did] {
+					continue
+				}
+				seen["d:"+did] = true
+				added++
 				if kw != "" && !strings.Contains(strings.ToLower(d.Name), strings.ToLower(kw)) {
 					continue
 				}
-				items = append(items, ResolvedItem{ID: d.ID.String(), Name: d.Name, IsDir: true, Platform: "tianyi", ParentID: fid})
+				items = append(items, ResolvedItem{ID: did, Name: d.Name, IsDir: true, Platform: "tianyi", ParentID: fid})
 			}
 			for _, f := range tr.FileListAO.FileList {
+				fidItem := f.ID.String()
+				if fidItem == "" || seen["f:"+fidItem] {
+					continue
+				}
+				seen["f:"+fidItem] = true
+				added++
 				if kw != "" && !strings.Contains(strings.ToLower(f.Name), strings.ToLower(kw)) {
 					continue
 				}
-				items = append(items, ResolvedItem{ID: f.ID.String(), Name: f.Name, Size: f.Size, IsDir: false, Platform: "tianyi", ParentID: fid})
+				items = append(items, ResolvedItem{ID: fidItem, Name: f.Name, Size: f.Size, IsDir: false, Platform: "tianyi", ParentID: fid})
 			}
-			if len(tr.FileListAO.FolderList)+len(tr.FileListAO.FileList) == 0 || len(items) >= tr.FileListAO.Count {
+			if len(tr.FileListAO.FolderList)+len(tr.FileListAO.FileList) == 0 || added == 0 {
 				break
 			}
 		}
@@ -1479,7 +1493,8 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 			if err != nil {
 				return nil, err
 			}
-			added := 0
+			addedTotal := 0
+			addedFiles := 0
 			if dirs, ok := res["dir_list"].([]any); ok {
 				for _, d := range dirs {
 					dm, ok := d.(map[string]any)
@@ -1492,7 +1507,7 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 						continue
 					}
 					seen["d:"+dk] = true
-					added++
+					addedTotal++
 					if kw != "" && !strings.Contains(strings.ToLower(dn), strings.ToLower(kw)) {
 						continue
 					}
@@ -1515,17 +1530,29 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 						continue
 					}
 					seen["f:"+fid] = true
-					added++
+					addedTotal++
+					addedFiles++
 					if kw != "" && !strings.Contains(strings.ToLower(fn), strings.ToLower(kw)) {
 						continue
 					}
 					items = append(items, ResolvedItem{ID: fid, Name: fn, Size: sz, IsDir: false, Platform: "weiyun", ParentID: mainDir, Path: mainDir})
 				}
 			}
-			if fin, ok := res["finish_flag"].(bool); ok && fin || added == 0 {
+			finished := false
+			switch fv := res["finish_flag"].(type) {
+			case bool:
+				finished = fv
+			case float64:
+				finished = fv != 0
+			case int:
+				finished = fv != 0
+			case string:
+				finished = fv == "1" || strings.EqualFold(fv, "true")
+			}
+			if finished || addedTotal == 0 || addedFiles == 0 {
 				break
 			}
-			start += added
+			start += addedFiles
 		}
 		return items, nil
 
