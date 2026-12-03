@@ -551,7 +551,7 @@ fun MainScreen(
     val baiduCloudViewModel: BaiduCloudViewModel = viewModel(
         factory = BaiduCloudViewModel.Factory(
             baiduApi,
-            { baiduRepository.getAccount()?.cookie },
+            baiduRepository::getAccount,
             downloadManager,
         )
     )

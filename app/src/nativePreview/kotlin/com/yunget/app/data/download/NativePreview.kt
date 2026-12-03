@@ -609,6 +609,7 @@ internal class NativePreview(
         val metrics = if (torrent) null else native.httpMetrics(task)
         val liveStage = when (snapshot.state) {
             NativeTransferClient.VERIFYING -> "verifying"
+            NativeTransferClient.QUEUED -> "queued"
             NativeTransferClient.PROBING -> "probing"
             else -> null
         }
@@ -621,6 +622,8 @@ internal class NativePreview(
             },
             failureStage = liveStage,
             negotiatedHttpVersions = metrics?.negotiatedVersionBits ?: 0,
+            liveNetworkActive = snapshot.state == NativeTransferClient.TRANSFERRING ||
+                (snapshot.state == NativeTransferClient.PROBING && snapshot.activeRequests > 0),
         )
     }
 

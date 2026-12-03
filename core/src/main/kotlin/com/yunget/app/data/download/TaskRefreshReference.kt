@@ -47,7 +47,7 @@ data class TaskRefreshReference(
         const val MODE_DRIVE = "drive"
         const val MODE_SHARE = "share"
 
-        private val supportedPlatforms = setOf("quark", "uc", "xunlei", "pan123", "c139")
+        private val supportedPlatforms = setOf("quark", "uc", "xunlei", "pan123", "c139", "baidu")
 
         fun forDrive(
             platform: String,

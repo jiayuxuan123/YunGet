@@ -3,15 +3,19 @@ package com.yunget.app.data.db
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DownloadTaskDao {
 
+    // 大列表会跨多个 CursorWindow，换窗期间也要读取同一份数据库快照。
+    @Transaction
     @Query("SELECT * FROM download_task ORDER BY createTime DESC")
     fun observeAll(): Flow<List<DownloadTaskEntity>>
 
     /** 一次性取全部任务（诊断等非响应式场景用，避免为拿一次快照而收集 Flow）。 */
+    @Transaction
     @Query("SELECT * FROM download_task ORDER BY createTime DESC")
     suspend fun getAllOnce(): List<DownloadTaskEntity>
 

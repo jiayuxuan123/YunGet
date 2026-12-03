@@ -4,13 +4,13 @@
 >
 > **本项目是 [CYQawa/YunX（云析）](https://github.com/CYQawa/YunX) 的二次开发版本**，在其协议与架构基础上进行功能扩展，并将下载能力逐步迁移至独立的 [TurboDL](https://github.com/jiayuxuan123/TurboDL) 下载引擎。遵循 GNU AGPL-3.0 协议开源。
 
-本版带来五项跨端实用升级：分网盘默认安全并发与快捷调节面板（支持自定义覆盖或关闭，更新后弹窗说明）、五网盘大文件直链过期自动换链续传、跨端 WebDAV 扩展同步（多账号+收藏+完整设置）、Windows 浏览器扩展一键接管/防休眠/完任务关机，以及 Android 空间预检、切网自动重连、带请求头 curl/aria2 导出与局域网推电脑下载。详见 [2.7.48 更新日志](engineering/releases/2.7.48.md)。
+本版更新了 Windows 与 Android 共享的 TurboDL 原生内核，改进高并发分片、写盘和限流恢复，并修复 Android 百度网盘换链、全选删除与下载诊断问题。详见 [2.8.2 更新日志](engineering/releases/2.8.2.md)。
 
-当前版本 **2.7.48**（versionCode 98）· Android 7.0+（minSdk 24，targetSdk 34）· Windows x64 · 内置 TurboDL 0.5.0.10
+当前版本 **2.8.2**（Android versionCode 108）。支持 Android 7.0+（minSdk 24，targetSdk 34）与 Windows x64。
 
-本次云取同步发布 Android 正式版 APK 与 Windows x64 安装包（MSI）。
+提供 Android APK、Windows x64 安装包和便携包，以及云取链接助手扩展。可在[官网下载页](https://yunget.yunl.us.ci/download/)或 [GitHub Releases](https://github.com/jiayuxuan123/YunGet/releases)获取。
 
-**官网**：[jiayuxuan123.github.io/YunGet](https://jiayuxuan123.github.io/YunGet/) —— 下载、使用说明、常见问题、隐私与条款
+**官网**：[yunget.yunl.us.ci](https://yunget.yunl.us.ci/) — 下载、使用说明、常见问题、隐私与条款
 
 **文档**：[使用说明](docs/GUIDE.md) · [常见问题](docs/FAQ.md) · [下载引擎](docs/ENGINES.md) · [从源码构建](docs/BUILD.md) · [隐私说明](docs/PRIVACY.md) · [使用条款](docs/TERMS.md) · [插件开发](docs/PLUGIN-DEV.md) · [插件 ABI 参考](docs/PLUGIN-API.md) · [插件发布](docs/PLUGIN-PUBLISH.md) · [插件安全模型](docs/PLUGIN-SECURITY.md)
 
@@ -176,7 +176,7 @@ TurboDL 保持内置，Gopeed 联网获取内核，aria2 拆成独立可选 ARM6
 - 支持暂停 / 继续 / 删除 / 打开
 - 支持动态并发调节
 - 支持自适应分块
-- 当前 TurboDL 单任务最高支持 **原生256 路并发本应用限制最高 64**
+- 内置 TurboDL 的单任务设置最高支持 **512 路连接**，实际并发受源站响应、内存预算和全局连接配额约束
 - 根据服务器实际能力调整有效并发，避免因为可用分片不足而创建大量无效线程
 - 支持服务器不支持 Range 时回退到单流下载
 

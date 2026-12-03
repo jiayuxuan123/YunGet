@@ -30,8 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.yunget.app.data.db.BaiduAccountEntity
 import com.yunget.app.data.download.DownloadManager
 import com.yunget.app.data.download.DownloadPlatform
+import com.yunget.app.data.download.DownloadSubmissionContext
+import com.yunget.app.data.download.TaskRefreshReference
 import com.yunget.app.data.network.BaiduApi
 import com.yunget.app.data.network.BaiduConstants
 import com.yunget.app.data.network.model.ShareExpire
@@ -64,7 +67,7 @@ sealed interface BaiduCloudUiState {
  */
 class BaiduCloudViewModel(
     private val api: BaiduApi,
-    private val cookieProvider: suspend () -> String?,
+    private val accountProvider: suspend () -> BaiduAccountEntity?,
     private val downloadManager: DownloadManager,
 ) : ViewModel() {
 
@@ -99,8 +102,10 @@ class BaiduCloudViewModel(
     private val moveDirStack = ArrayDeque<String>()
     private val moveNameStack = ArrayDeque<String>()
 
-    private suspend fun cookie(): String =
-        cookieProvider() ?: throw IllegalStateException("请先登录百度网盘")
+    private suspend fun account(): BaiduAccountEntity =
+        accountProvider() ?: throw IllegalStateException("请先登录百度网盘")
+
+    private suspend fun cookie(): String = account().cookie
 
     // ---------- 目录浏览 ----------
 
@@ -234,6 +239,17 @@ class BaiduCloudViewModel(
         "User-Agent" to BaiduConstants.UA_NETDISK
     )
 
+    private fun downloadSubmission(file: ShareFile, account: BaiduAccountEntity) = DownloadSubmissionContext(
+        sourceAccountId = account.id,
+        refreshReferenceJson = TaskRefreshReference.forDrive(
+            platform = DownloadPlatform.BAIDU,
+            fileId = file.fid,
+            fileName = file.fname,
+            expectedSize = file.fsize,
+            extra = mapOf("path" to file.fidToken),
+        ).encode(),
+    )
+
     /**
      * 递归收集文件夹内所有文件（保持目录结构）。
      * 百度目录用绝对路径（dirPath），文件夹路径在 fidToken 字段。
@@ -263,7 +279,8 @@ class BaiduCloudViewModel(
             folderProgress = "正在收集文件…"
             downloadCancelRequested = false
             try {
-                val cookie = cookie()
+                val owner = account()
+                val cookie = owner.cookie
                 val tasks = mutableListOf<Pair<ShareFile, String>>()
                 collectFolderFiles(folder.fidToken, folder.fname, cookie, tasks, 0)
                 if (tasks.isEmpty()) {
@@ -277,13 +294,14 @@ class BaiduCloudViewModel(
                     if (downloadCancelRequested) return@forEachIndexed
                     folderProgress = "正在加入下载 ${index + 1}/${tasks.size}"
                     runCatching {
-                        val link = api.locateDownload(file.fidToken, cookie)
+                        val link = api.locateDownload(file.fidToken, cookie, file.fid)
                         downloadManager.enqueue(
                             url = link,
                             fileName = relPath, // 相对路径：Download/文件夹A/子目录/文件.mp4
                             size = file.fsize,
                             platform = DownloadPlatform.BAIDU,
-                            headers = downloadHeaders(cookie)
+                            headers = downloadHeaders(cookie),
+                            submission = downloadSubmission(file, owner),
                         )
                         okCount++
                     }
@@ -319,7 +337,9 @@ class BaiduCloudViewModel(
         viewModelScope.launch {
             isOperating = true
             try {
-                val url = api.locateDownload(file.fidToken, cookie())
+                val owner = account()
+                val url = api.locateDownload(file.fidToken, owner.cookie, file.fid)
+                val submission = downloadSubmission(file, owner)
                 val link = DownloadLink(
                     fid = file.fidToken,
                     filename = file.fname,
@@ -330,10 +350,9 @@ class BaiduCloudViewModel(
                     url = url,
                     fileName = file.fname,
                     size = file.fsize,
-                    headers = mapOf(
-                        "Cookie" to cookie(),
-                        "User-Agent" to BaiduConstants.UA_NETDISK
-                    )
+                    headers = downloadHeaders(owner.cookie),
+                    refreshReferenceJson = submission.refreshReferenceJson,
+                    sourceAccountId = submission.sourceAccountId,
                 )
                 downloadLink = link // 弹下载确认弹窗（长按直链可复制）
             } catch (e: Exception) {
@@ -380,7 +399,11 @@ class BaiduCloudViewModel(
                     fileName = pd.fileName,
                     size = pd.size,
                     platform = DownloadPlatform.BAIDU,
-                    headers = pd.headers
+                    headers = pd.headers,
+                    submission = DownloadSubmissionContext(
+                        sourceAccountId = pd.sourceAccountId,
+                        refreshReferenceJson = pd.refreshReferenceJson,
+                    ),
                 )
                 cloudMessage = "已加入下载：${pd.fileName}"
                 actionFile = null
@@ -521,7 +544,8 @@ class BaiduCloudViewModel(
             folderProgress = "正在收集文件…"
             downloadCancelRequested = false
             try {
-                val cookie = cookie()
+                val owner = account()
+                val cookie = owner.cookie
                 // 展开选中项：文件直接加入，文件夹递归收集
                 val tasks = mutableListOf<Pair<ShareFile, String>>()
                 for (file in files) {
@@ -543,13 +567,14 @@ class BaiduCloudViewModel(
                     if (downloadCancelRequested) return@forEachIndexed
                     folderProgress = "正在加入下载 ${index + 1}/${tasks.size}"
                     runCatching {
-                        val link = api.locateDownload(file.fidToken, cookie)
+                        val link = api.locateDownload(file.fidToken, cookie, file.fid)
                         downloadManager.enqueue(
                             url = link,
                             fileName = if (relPath.contains('/')) relPath else file.fname,
                             size = file.fsize,
                             platform = DownloadPlatform.BAIDU,
-                            headers = downloadHeaders(cookie)
+                            headers = downloadHeaders(cookie),
+                            submission = downloadSubmission(file, owner),
                         )
                         okCount++
                     }
@@ -717,8 +742,7 @@ class BaiduCloudViewModel(
     fun uploadFiles(resolver: ContentResolver, uris: List<Uri>) {
         val dir = (uiState.value as? BaiduCloudUiState.Loaded)?.dirPath ?: "/"
         uploadRunner.start(resolver, uris) { io, source ->
-            val cookie = cookieProvider() ?: throw IllegalStateException("请先登录百度网盘")
-            api.upload(io, source, dir, cookie)
+            api.upload(io, source, dir, cookie())
         }
     }
 
@@ -727,11 +751,11 @@ class BaiduCloudViewModel(
 
     class Factory(
         private val api: BaiduApi,
-        private val cookieProvider: suspend () -> String?,
+        private val accountProvider: suspend () -> BaiduAccountEntity?,
         private val downloadManager: DownloadManager,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            BaiduCloudViewModel(api, cookieProvider, downloadManager) as T
+            BaiduCloudViewModel(api, accountProvider, downloadManager) as T
     }
 }

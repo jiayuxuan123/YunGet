@@ -36,14 +36,11 @@ YunGet 依赖 `dev.turbodl:turbodl-core`、`turbo-plugin-runtime`、`turbo-plugi
 git clone https://github.com/jiayuxuan123/YunGet.git
 cd YunGet
 # 配置 local.properties: sdk.dir=/path/to/Android/sdk
-./gradlew :app:assembleRelease
-# 产物：app/build/outputs/apk/release/ 下四种架构 APK
+./gradlew :app:assembleRelease :app:verifyApkVersion -PyungetNativePreviewLibraries=/path/to/turbodl-android-jniLibs
+# 产物在 app/build/outputs/apk/release/
 ```
 
-两点补充：
-
-- release 构建没有开混淆（`isMinifyEnabled = false`），不用操心混淆规则。
-- 构建完还有一个 `verifyApkVersion` 任务，会打开 APK 检查里面内嵌的版本号和源码里写的一致（需要 aapt2）。
+正式版使用同一份 TurboDL 原生源码构建。`yungetNativePreviewLibraries` 指向包含 `arm64-v8a`、`armeabi-v7a`、`x86` 和 `x86_64` 子目录的原生库目录，每个子目录都有 `libturbodl_engine.so`。发布包开启 R8，`verifyApkVersion` 会核对 APK 的版本和随包内核。
 
 ## 跑测试
 

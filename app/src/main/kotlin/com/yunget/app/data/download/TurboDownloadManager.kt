@@ -187,6 +187,8 @@ class TurboDownloadManager(
     private val pauseSerials = ConcurrentHashMap<Long, Long>()
     private val saveJobs = ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
     private val controlLocks = ConcurrentHashMap<Long, Mutex>()
+    private val pendingRemovals = ConcurrentHashMap.newKeySet<Long>()
+    private val removalLock = Mutex()
     private val saveLock = Mutex()
     private val sourceRefreshAttempts = ConcurrentHashMap<Long, Int>()
     private val rateLimitUntil = ConcurrentHashMap<Long, Long>()
@@ -292,6 +294,18 @@ class TurboDownloadManager(
             "http=${httpStatus ?: 0} dl=$dl/$total conns=$conns msg=${summarizeError(detail)}"
     }
 
+    private fun watchdogNetworkStage(roomId: Long): String? {
+        if (roomId in pendingRemovals || verifyingGenerations.containsKey(roomId) || saveJobs.containsKey(roomId)) return null
+        val engineId = turboIds[roomId] ?: return null
+        val request = submittedRequests[roomId] ?: return null
+        val native = nativePreview.diagnostics(engineId)
+        if (native?.liveNetworkActive == true) return if (native.failureStage == "probing") "probing" else "network"
+        if (native != null || (nativePreview.available && request.tags[NativePreviewRouting.TAG] == NativePreviewRouting.NATIVE)) {
+            return null
+        }
+        return "network"
+    }
+
     private fun ensureStallWatchdog() {
         if (stallWatchdogJob?.isActive == true) return
         stallWatchdogJob = scope.launch {
@@ -301,7 +315,7 @@ class TurboDownloadManager(
                 if (activeIds.isEmpty()) break
                 val now = System.currentTimeMillis()
                 for (roomId in activeIds) {
-                    if (verifyingGenerations.containsKey(roomId) || saveJobs.containsKey(roomId)) continue
+                    if (watchdogNetworkStage(roomId) == null) continue
                     val sample = lastProgressSample[roomId] ?: continue
                     val statsNow = _stats.value[roomId]
                     val speed = statsNow?.speed ?: 0L
@@ -342,11 +356,17 @@ class TurboDownloadManager(
         if (activeIds.isEmpty()) return
         val snapshots = activeIds.mapNotNull { roomId ->
             val sample = lastProgressSample[roomId] ?: return@mapNotNull null
+            val networkStage = watchdogNetworkStage(roomId)
             val stage = when {
                 saveJobs.containsKey(roomId) -> "saving"
                 verifyingGenerations.containsKey(roomId) -> "verifying"
-                else -> "network"
+                else -> networkStage
             }
+            if (networkStage == null) {
+                // 排队、退避与校验时间不能计入下一次有请求时的停滞时长。
+                lastProgressSample.computeIfPresent(roomId) { _, previous -> previous.first to maxOf(previous.second, nowMs) }
+            }
+            if (stage == null) return@mapNotNull null
             val recentFailures = taskRecentFailuresMs[roomId]?.let { list ->
                 synchronized(list) { list.toList() }
             }.orEmpty()
@@ -359,7 +379,7 @@ class TurboDownloadManager(
                 activeSinceMs = taskActiveSinceMs[roomId] ?: sample.second,
                 lastByteAdvanceAtMs = sample.second,
                 recentFailureTimestampsMs = recentFailures,
-                isActive = true,
+                isActive = networkStage != null,
             )
         }
         if (snapshots.isEmpty()) return
@@ -1289,6 +1309,7 @@ class TurboDownloadManager(
 
     /** 开始/恢复下载（断点续传）。 */
     override fun start(id: Long, headers: Map<String, String>) {
+        if (id in pendingRemovals) return
         val serialAtStart = pauseSerials[id] ?: 0L
         scope.launch {
             val task = dao.get(id) ?: return@launch
@@ -1342,7 +1363,7 @@ class TurboDownloadManager(
             if (handoffPending.compareAndSet(true, false)) onTaskFinished()
         }
         val expectedPauseSerial = requiredPauseSerial ?: (pauseSerials[id] ?: 0L)
-        if (isShutdown || (pauseSerials[id] ?: 0L) != expectedPauseSerial) {
+        if (isShutdown || id in pendingRemovals || (pauseSerials[id] ?: 0L) != expectedPauseSerial) {
             releaseHandoff()
             return
         }
@@ -1526,6 +1547,7 @@ class TurboDownloadManager(
 
     /** 暂停下载（保留断点）。 */
     override fun pause(id: Long) {
+        if (id in pendingRemovals) return
         Log.d(TAG, "pause: id=$id")
         // 引擎任务分流：内存索引命中说明该任务由 Gopeed 引擎执行 —— 转发引擎暂停后直接返回。
         // 引擎任务没有分片/临时文件，也不在 turboIds 里，下面的 TurboDL 清理对它全是无操作，
@@ -1585,7 +1607,31 @@ class TurboDownloadManager(
     }
 
     /** 删除任务（可选删除本地文件），并触发清理回调。 */
-    override fun remove(id: Long, deleteLocal: Boolean) {
+    override fun remove(id: Long, deleteLocal: Boolean) = removeBatch(listOf(id), deleteLocal)
+
+    override fun removeBatch(ids: Collection<Long>, deleteLocal: Boolean) {
+        val removals = ids.filter(pendingRemovals::add).associateWith { prepareRemoval(it, deleteLocal) }
+        if (removals.isEmpty()) return
+        scope.launch {
+            try {
+                removalLock.withLock {
+                    for ((id, finishRemoval) in removals) {
+                        try {
+                            finishRemoval()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "删除任务失败：id=$id", failure)
+                        }
+                    }
+                }
+            } finally {
+                pendingRemovals.removeAll(removals.keys)
+            }
+        }
+    }
+
+    private fun prepareRemoval(id: Long, deleteLocal: Boolean): suspend () -> Unit {
         Log.d(TAG, "remove: id=$id deleteLocal=$deleteLocal")
         // 引擎任务分流（只做「额外」的事）：通知引擎把任务删掉；本地清理（DB 记录、已下载文件、
         // 清理回调）继续走下面的原逻辑 —— 语义与内置路径完全一致。
@@ -1624,7 +1670,7 @@ class TurboDownloadManager(
         lastDbWriteBytes.remove(id)
         activeNotifyRows.remove(id)
         val cleanup = taskCallbacks.remove(id)
-        scope.launch {
+        return {
             if (engineId == null) {
                 refreshJob?.cancelAndJoin()
                 startJob?.cancelAndJoin()
@@ -2038,7 +2084,7 @@ class TurboDownloadManager(
                 val prevSample = lastProgressSample[roomId]
                 if (prevSample == null || p.downloadedBytes > prevSample.first || p.speedBytesPerSec > 0L) {
                     lastProgressSample[roomId] = p.downloadedBytes to nowMs
-                } else if (!isVerifying && nowMs - prevSample.second > 20_000L) {
+                } else if (!isVerifying && watchdogNetworkStage(roomId) != null && nowMs - prevSample.second > 20_000L) {
                     val elapsedSec = (nowMs - prevSample.second) / 1000L
                     diagWarnThrottled(
                         roomId = roomId,
@@ -2519,7 +2565,8 @@ class TurboDownloadManager(
                 (refreshRef != null && (
                     refreshRef.mode == TaskRefreshReference.MODE_DRIVE ||
                         task.sourceAccountId.isNotBlank() ||
-                        (refreshRef.platform == "quark" && refreshRef.mode == TaskRefreshReference.MODE_SHARE)
+                        ((refreshRef.platform == "quark" || refreshRef.platform == "baidu") &&
+                            refreshRef.mode == TaskRefreshReference.MODE_SHARE)
                     )) ||
                     (refreshRef == null && task.platform.equals("baidu", ignoreCase = true))
                 )
@@ -2570,6 +2617,11 @@ class TurboDownloadManager(
                     )
                     startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
                     return
+                }
+                if (renewed == null) {
+                    diagWarnThrottled(roomId, "refresh_missing_source", DiagLog.Category.DOWNLOAD,
+                        formatStructuredDiag(roomId, task, "refresh_failed", httpStatus = status,
+                            detail = "source refresh did not return a usable link"))
                 }
             }
             if (turboIds[roomId] != event.taskId) return

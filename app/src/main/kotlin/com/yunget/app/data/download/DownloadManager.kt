@@ -71,6 +71,11 @@ interface DownloadManager {
     /** 删除任务；[deleteLocal] 同时删除已保存的文件 */
     fun remove(id: Long, deleteLocal: Boolean = false)
 
+    /** 删除一组选中的下载任务。 */
+    fun removeBatch(ids: Collection<Long>, deleteLocal: Boolean = false) {
+        ids.forEach { remove(it, deleteLocal) }
+    }
+
     /**
      * 释放引擎持有的资源（连接池、线程池、常驻协程、WakeLock）。
      *

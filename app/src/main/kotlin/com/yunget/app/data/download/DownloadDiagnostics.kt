@@ -10,6 +10,7 @@ data class DownloadDiagnostics(
     val failureStage: String? = null,
     val negotiatedHttpVersions: Int = 0,
     val refinedError: String? = null,
+    val liveNetworkActive: Boolean? = null,
 ) {
     val httpProtocolDescription: String
         get() = buildList {

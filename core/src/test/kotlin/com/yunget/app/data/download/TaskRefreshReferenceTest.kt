@@ -43,6 +43,25 @@ class TaskRefreshReferenceTest {
     }
 
     @Test
+    fun roundTripsBaiduDrivePathAndLegacyShareReference() {
+        val drive = TaskRefreshReference.forDrive(
+            platform = "baidu",
+            fileId = "998877",
+            fileName = "sample.zip",
+            expectedSize = 512L,
+            extra = mapOf("path" to "/资料/sample.zip"),
+        )
+        assertEquals(drive, TaskRefreshReference.decode(drive.encode()))
+
+        val legacy = """{"version":1,"platform":"baidu","mode":"share","shareId":"abc","fileId":"998877","expectedSize":512}"""
+        val share = TaskRefreshReference.decode(legacy)!!
+        assertEquals(TaskRefreshReference.MODE_SHARE, share.mode)
+        assertEquals("abc", share.shareId)
+        assertEquals("998877", share.fileId)
+        assertEquals(512L, share.expectedSize)
+    }
+
+    @Test
     fun rejectsMalformedOrUnsupportedReferences() {
         assertNull(TaskRefreshReference.decode("{}"))
         assertNull(TaskRefreshReference.decode("""{"version":2,"platform":"quark","fileId":"a"}"""))

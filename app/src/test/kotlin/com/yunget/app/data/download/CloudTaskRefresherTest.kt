@@ -1,6 +1,7 @@
 package com.yunget.app.data.download
 
 import com.yunget.app.data.db.DownloadTaskEntity
+import com.yunget.app.data.network.BaiduConstants
 import com.yunget.app.data.network.model.DownloadLink
 import com.yunget.app.data.network.model.ShareFile
 import kotlinx.coroutines.runBlocking
@@ -16,8 +17,22 @@ class CloudTaskRefresherTest {
         private val xunleiLink: DownloadLink? = null,
         private val pan123Link: DownloadLink? = null,
         private val c139Link: DownloadLink? = null,
+        private val baiduLink: Pair<DownloadLink, String>? = null,
     ) : CloudDriveRefreshAccess {
         var lastPan123File: ShareFile? = null
+        var lastBaiduAccount: String? = null
+        var lastBaiduReference: TaskRefreshReference? = null
+
+        override suspend fun refreshBaidu(
+            accountId: String,
+            ref: TaskRefreshReference?,
+            task: DownloadTaskEntity,
+            headers: Map<String, String>,
+        ): Pair<DownloadLink, String>? {
+            lastBaiduAccount = accountId
+            lastBaiduReference = ref
+            return baiduLink
+        }
         override suspend fun refreshQuarkDrive(accountId: String, fileId: String) = quarkLink
         override suspend fun refreshUcDrive(accountId: String, fileId: String) = ucLink
         override suspend fun refreshXunleiDrive(accountId: String, fileId: String) = xunleiLink
@@ -69,6 +84,27 @@ class CloudTaskRefresherTest {
         val c139Task = task("c139", TaskRefreshReference.forDrive("c139", "c1", "doc.pdf", 512L).encode())
         val c139Res = refresher.refresh(c139Task, emptyMap())
         assertEquals("https://139.example/new", c139Res?.link?.downloadUrl)
+    }
+
+    @Test
+    fun refreshesBaiduDriveFromStoredOwnerAndPath() = runBlocking {
+        val link = DownloadLink("123", "file.bin", "https://baidu.example/new", 512L)
+        val access = FakeDriveAccess(baiduLink = link to "BDUSS=renewed")
+        val refresher = CloudTaskRefresher(unusedQuarkShare, access)
+        val ref = TaskRefreshReference.forDrive(
+            "baidu", "123", "file.bin", 512L, extra = mapOf("path" to "/docs/file.bin"),
+        )
+        val task = task("baidu", ref.encode()).copy(sourceAccountId = "original-owner")
+        val result = refresher.refresh(task, mapOf("cookie" to "old", "user-agent" to "old", "Referer" to "https://pan.baidu.com/"))
+
+        assertEquals("original-owner", access.lastBaiduAccount)
+        assertEquals(ref, access.lastBaiduReference)
+        assertEquals(link, result?.link)
+        assertEquals(
+            mapOf("Cookie" to "BDUSS=renewed", "User-Agent" to BaiduConstants.UA_NETDISK, "Referer" to "https://pan.baidu.com/"),
+            result?.headers,
+        )
+        assertNull(refresher.refresh(task.copy(refreshReferenceJson = ref.copy(expectedSize = 42).encode()), emptyMap()))
     }
 
     @Test

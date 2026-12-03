@@ -29,4 +29,5 @@ internal data class PendingDownload(
     val size: Long,
     val headers: Map<String, String>,
     val refreshReferenceJson: String = "{}",
+    val sourceAccountId: String = "",
 )

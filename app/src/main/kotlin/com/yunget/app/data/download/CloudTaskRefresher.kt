@@ -131,10 +131,13 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
         headers: Map<String, String>,
     ): Pair<DownloadLink, String>? {
         val dao = db.baiduAccountDao()
-        val owner = if (accountId.isNotBlank()) dao.getById(accountId) else dao.getAccount()
-        val cookie = owner?.cookie?.takeIf { it.isNotBlank() }
-            ?: headers.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value?.takeIf { it.isNotBlank() }
-            ?: return null
+        val persistedCookie = headers.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+            ?.value?.takeIf { it.isNotBlank() }
+        val cookie = if (accountId.isNotBlank()) {
+            dao.getById(accountId)?.cookie?.takeIf { it.isNotBlank() } ?: persistedCookie
+        } else {
+            persistedCookie ?: dao.getAccount()?.cookie?.takeIf { it.isNotBlank() }
+        } ?: return null
         if (ref != null && ref.mode == TaskRefreshReference.MODE_SHARE && ref.shareId.isNotBlank()) {
             val session = baiduResolveRepo.createSession(
                 "https://pan.baidu.com/s/1${ref.shareId}",
@@ -177,11 +180,9 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
         val targetDir = task.fileName.substringBeforeLast('/', "").let {
             if (it.isBlank()) "/" else "/$it"
         }
-        val candidates = runCatching { baiduApi.listCloudFiles(targetDir, cookie) }.getOrNull()
-            ?: runCatching { baiduApi.listCloudFiles("/", cookie) }.getOrNull()
-            ?: return null
+        val candidates = baiduApi.listCloudFiles(targetDir, cookie)
         val expected = task.totalSize.takeIf { it > 0L } ?: 0L
-        val matched = candidates.firstOrNull {
+        val matched = candidates.singleOrNull {
             !it.isdir && it.fname == targetName && (expected <= 0L || it.fsize == expected)
         } ?: return null
         val dlink = runCatching {

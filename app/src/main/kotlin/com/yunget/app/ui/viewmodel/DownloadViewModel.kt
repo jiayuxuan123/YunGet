@@ -132,6 +132,11 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
         manager.remove(id, deleteLocal)
     }
 
+    fun removeBatch(ids: Collection<Long>, deleteLocal: Boolean) {
+        ids.forEach(::clearSpeedHistory)
+        manager.removeBatch(ids, deleteLocal)
+    }
+
     /** 全部暂停：暂停所有正在下载（含等待中）的任务 */
     fun pauseAll() {
         tasks.value.filter {
@@ -150,10 +155,7 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
 
     /** 删除全部任务（可同时删除已保存到本地的文件） */
     fun removeAll(deleteLocal: Boolean = false) {
-        tasks.value.toList().forEach { task ->
-            clearSpeedHistory(task.id)
-            manager.remove(task.id, deleteLocal)
-        }
+        removeBatch(tasks.value.map { it.id }, deleteLocal)
         histories.clear()
         _speedSeries.value = emptyMap()
     }

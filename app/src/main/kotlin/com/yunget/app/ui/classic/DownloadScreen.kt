@@ -489,7 +489,7 @@ fun DownloadScreen(
             onDismiss = { showBatchDeleteConfirm = false },
             onConfirm = { deleteLocal ->
                 showBatchDeleteConfirm = false
-                selectedIds.forEach { viewModel.remove(it, deleteLocal) }
+                viewModel.removeBatch(selectedIds, deleteLocal)
                 selectionMode = false
                 selectedIds = emptyList()
             },

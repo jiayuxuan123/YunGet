@@ -2671,17 +2671,15 @@ class ResolveViewModel(
             }
             isBaidu && shareCtx != null -> {
                 val owner = baiduAccountRepository.getAccount()?.takeIf { it.cookie == effectiveCredential }
-                val refJson = org.json.JSONObject()
-                    .put("version", 1)
-                    .put("platform", "baidu")
-                    .put("mode", "share")
-                    .put("shareId", shareCtx.shareId)
-                    .put("password", shareCtx.password)
-                    .put("fileId", shareCtx.file.fid)
-                    .put("parentId", shareCtx.file.pdirFid)
-                    .put("fileName", shareCtx.file.fname.ifBlank { fileName })
-                    .put("expectedSize", shareCtx.file.fsize.takeIf { it > 0L } ?: link.size)
-                    .toString()
+                val refJson = com.yunget.app.data.download.TaskRefreshReference.forShare(
+                    platform = "baidu",
+                    shareId = shareCtx.shareId,
+                    password = shareCtx.password,
+                    fileId = shareCtx.file.fid,
+                    parentId = shareCtx.file.pdirFid,
+                    fileName = shareCtx.file.fname.ifBlank { fileName },
+                    expectedSize = shareCtx.file.fsize.takeIf { it > 0L } ?: link.size,
+                ).encode()
                 com.yunget.app.data.download.DownloadSubmissionContext(
                     sourceAccountId = owner?.id.orEmpty(),
                     refreshReferenceJson = refJson,

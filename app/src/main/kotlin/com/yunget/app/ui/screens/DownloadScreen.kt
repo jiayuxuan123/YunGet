@@ -242,9 +242,7 @@ fun DownloadScreen(
         onPauseAll = { viewModel.pauseAll() },
         onResumeAll = { viewModel.resumeAll() },
         onDeleteAll = { showDeleteAllConfirm = true },
-        onBatchRemove = { ids, deleteLocal ->
-            ids.forEach { viewModel.remove(it, deleteLocal) }
-        },
+        onBatchRemove = viewModel::removeBatch,
         onOpenDownloadFolder = { openDownloadFolder(context) },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         activeTabRequest = activeTabRequest + localActiveTabRequest,
