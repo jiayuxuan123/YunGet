@@ -131,18 +131,18 @@ plugin.registerParser({
 });`
 
 type App struct {
-	mu         sync.Mutex
-	store      *store.Store
-	engine     turbodl.Engine
-	resolver   *parser.Resolver
-	plugins    *plugin.Manager
-	pluginRepo *plugin.Repository
+	mu          sync.Mutex
+	store       *store.Store
+	engine      turbodl.Engine
+	resolver    *parser.Resolver
+	plugins     *plugin.Manager
+	pluginRepo  *plugin.Repository
 	analytics   *analytics.Client
 	blackbox    *diagnostics.FlightRecorder
 	quotaGate   *diagnostics.BlackboxQuotaGate
 	taskWatcher *diagnostics.TaskAnomalyDetector
 	relaySrv    *relay.Server
-	win        *mygo.Window
+	win         *mygo.Window
 
 	currentTab       int
 	toastText        string
@@ -214,6 +214,9 @@ type App struct {
 
 	// Downloads tab state
 	tasks                    []store.DownloadRecord
+	taskIndexByEngineID      map[uint64]int
+	taskProgressDirty        bool
+	nextTaskProgressSave     time.Time
 	speedHistory             map[string][]uint64
 	pendingForget            map[uint64]*pendingForgetEntry
 	pendingDeleteLocal       map[string]string
@@ -646,7 +649,14 @@ func (a *App) pollLoop() {
 		lastTick = now
 
 		a.mu.Lock()
+		select {
+		case <-a.stopCh:
+			a.mu.Unlock()
+			return
+		default:
+		}
 		changed := false
+		saveTasksNow := false
 		// 合并同一轮 Poll 中同一 TaskID 的多次进度事件，取最新快照再算速率，避免速度剧烈抖动/归零
 		latestByTask := map[uint64]turbodl.Snapshot{}
 		taskOrder := make([]uint64, 0, len(events))
@@ -669,10 +679,7 @@ func (a *App) pollLoop() {
 					}
 				}
 			}
-			for i := range a.tasks {
-				if a.tasks[i].EngineTaskID != tid {
-					continue
-				}
+			if i, ok := a.findTaskByEngineIDLocked(tid); ok {
 				prev, seen := lastBytes[tid]
 				var spd uint64
 				if seen && snap.DownloadedBytes >= prev && snap.State == turbodl.StateTransferring {
@@ -687,6 +694,7 @@ func (a *App) pollLoop() {
 				}
 				prevState := a.tasks[i].State
 				a.tasks[i].State = snap.State
+				saveTasksNow = saveTasksNow || prevState != snap.State
 				if snap.State == turbodl.StateTransferring || snap.State == turbodl.StateCompleted {
 					a.tasks[i].ErrorMessage = ""
 				} else if snap.Message != "" {
@@ -786,6 +794,7 @@ func (a *App) pollLoop() {
 			act, trig := a.checkScheduledQueueActionLocked(now, cfg)
 			if trig {
 				changed = true
+				saveTasksNow = true
 			}
 			if act == "end" {
 				schedulePaused = true
@@ -818,6 +827,7 @@ func (a *App) pollLoop() {
 		}
 		if a.handlePostDownloadCompletionLocked(active, schedulePaused, cfg) {
 			changed = true
+			saveTasksNow = true
 		}
 		if runtime.GOOS == "windows" && !a.versionPolicyCheckedAt.IsZero() && !a.versionPolicyChecking {
 			if time.Since(a.versionPolicyCheckedAt) >= a.policyTTLDurationLocked() {
@@ -825,9 +835,7 @@ func (a *App) pollLoop() {
 			}
 		}
 
-		if changed {
-			_ = a.store.SaveTasks(a.tasks)
-		}
+		a.persistPolledTasksLocked(now, changed, saveTasksNow)
 		toastExpired := a.toastText != "" && now.After(a.toastUntil)
 		if toastExpired {
 			a.toastText = ""
@@ -838,6 +846,20 @@ func (a *App) pollLoop() {
 			a.invalidate()
 		}
 	}
+}
+
+// 进度持续更新时合并整表写入，状态变化和退出仍立即保存。
+func (a *App) persistPolledTasksLocked(now time.Time, changed, flush bool) {
+	a.taskProgressDirty = a.taskProgressDirty || changed
+	if !a.taskProgressDirty || (!flush && now.Before(a.nextTaskProgressSave)) {
+		return
+	}
+	a.nextTaskProgressSave = now.Add(2 * time.Second)
+	if err := a.store.SaveTasks(a.tasks); err != nil {
+		a.store.AddLog("WARN", "download", "保存下载任务状态失败："+err.Error())
+		return
+	}
+	a.taskProgressDirty = false
 }
 
 func (a *App) handlePostDownloadCompletionLocked(active int, schedulePaused bool, cfg store.Settings) bool {
@@ -1032,12 +1054,41 @@ func (a *App) cancelAndScheduleCleanupLocked(row store.DownloadRecord, deleteLoc
 	}
 }
 
+// 列表增删会移动下标，下一条引擎事件到来时再重建索引。
+func (a *App) replaceTasksLocked(tasks []store.DownloadRecord) {
+	a.tasks = tasks
+	a.taskIndexByEngineID = nil
+}
+
+func (a *App) findTaskByEngineIDLocked(id uint64) (int, bool) {
+	if a.taskIndexByEngineID == nil {
+		a.taskIndexByEngineID = make(map[uint64]int)
+		for i := range a.tasks {
+			if taskID := a.tasks[i].EngineTaskID; taskID != 0 {
+				a.taskIndexByEngineID[taskID] = i
+			}
+		}
+	}
+	i, ok := a.taskIndexByEngineID[id]
+	return i, ok
+}
+
+func (a *App) setTaskEngineIDLocked(i int, id uint64) {
+	if a.taskIndexByEngineID != nil {
+		delete(a.taskIndexByEngineID, a.tasks[i].EngineTaskID)
+		if id != 0 {
+			a.taskIndexByEngineID[id] = i
+		}
+	}
+	a.tasks[i].EngineTaskID = id
+}
+
 func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 	for i := range a.tasks {
 		if a.tasks[i].ID == id {
 			row := a.tasks[i]
 			a.cancelAndScheduleCleanupLocked(row, deleteLocal)
-			a.tasks = append(a.tasks[:i], a.tasks[i+1:]...)
+			a.replaceTasksLocked(append(a.tasks[:i], a.tasks[i+1:]...))
 			_ = a.store.SaveTasks(a.tasks)
 			a.setToastLocked("已删除任务：" + row.FileName)
 			return
@@ -1050,7 +1101,7 @@ func (a *App) removeAllTasksLocked(deleteLocal bool) {
 	for _, row := range a.tasks {
 		a.cancelAndScheduleCleanupLocked(row, deleteLocal && row.State == turbodl.StateCompleted)
 	}
-	a.tasks = nil
+	a.replaceTasksLocked(nil)
 	_ = a.store.SaveTasks(a.tasks)
 	a.setToastLocked(fmt.Sprintf("已清空全部 %d 个任务", n))
 }
@@ -1754,6 +1805,7 @@ func Run() {
 			_ = app.engine.Close()
 		}
 		app.mu.Lock()
+		app.persistPolledTasksLocked(time.Now(), false, true)
 		app.closeInAppWebLoginLocked()
 		if app.communityWebView != nil {
 			app.communityWebView.Destroy()

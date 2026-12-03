@@ -310,7 +310,7 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
   const sinceDay = new Date((sinceSec + offset) * 1000).toISOString().slice(0, 10);
   const clause = 'day>=?' + (version ? ' AND app_version=?' : '');
   const params = version ? [sinceDay, version] : [sinceDay];
-  const all = async sql => (await db.prepare(sql).bind(...params).all()).results || [];
+  const all = async (sql, bindings = params) => (await db.prepare(sql).bind(...bindings).all()).results || [];
   const [summaryRow, installRow, dayInstalls, dayCounts, versions, platforms, events, errors, engines, sources] = await Promise.all([
     db.prepare(`SELECT
       COALESCE(SUM(count),0) AS events,
@@ -336,7 +336,7 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
       (SELECT COUNT(DISTINCT i.install_hash) FROM analytics_rollup_error_installs i
        WHERE i.day>=?${version ? ' AND i.app_version=?' : ''} AND i.event=e.event AND i.source=e.source AND i.engine=e.engine AND i.error=e.error AND i.stage=e.stage) AS installs
       FROM analytics_rollup_errors e WHERE ${clause}
-      GROUP BY e.event, e.source, e.engine, e.error, e.stage ORDER BY count DESC LIMIT 60`).catch(async () =>
+      GROUP BY e.event, e.source, e.engine, e.error, e.stage ORDER BY count DESC LIMIT 60`, [...params, ...params]).catch(async () =>
       all(`SELECT event, source, engine, error, MAX(http_status) AS http_status, stage, SUM(count) AS count, 0 AS installs
         FROM analytics_rollup_errors WHERE ${clause} GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 60`),
     ),

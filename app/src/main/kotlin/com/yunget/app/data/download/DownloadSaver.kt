@@ -27,6 +27,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.system.Os
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.File
@@ -79,7 +80,7 @@ class DownloadDestination internal constructor(
     fun open(): OutputStream? = openStream()
 
     /**
-     * 写入完成且大小校验通过后调用（MediaStore 置 IS_PENDING=0；其余实现为 no-op）。
+     * 写入完成且大小校验通过后调用，发布暂存结果或结束直接写入。
      *
      * 提交失败必须向上抛出，由 [DownloadSaver.save] 或直接使用目标的调用方负责 abort。
      */
@@ -676,6 +677,7 @@ object DownloadSaver {
         fileName: String,
         subDir: String,
         conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+        replace: (File, File) -> Unit = { staged, final -> Os.rename(staged.path, final.path) },
     ): DownloadDestination? {
         val canonicalRoot = rootDir.canonicalFile
         val destDir = (if (subDir.isBlank()) canonicalRoot else File(canonicalRoot, subDir)).canonicalFile
@@ -698,13 +700,12 @@ object DownloadSaver {
                 )
             }
             FileConflictPolicy.OVERWRITE -> {
-                val existedBefore = primary.exists()
-                if (!existedBefore && !primary.createNewFile()) return null
+                val staged = File.createTempFile(".yunget-", ".part", destDir)
                 return DownloadDestination(
                     path = primary.absolutePath,
-                    openStream = { FileOutputStream(primary, false) },
-                    onCommit = {},
-                    onAbort = { if (!existedBefore) primary.delete() },
+                    openStream = { FileOutputStream(staged) },
+                    onCommit = { replace(staged, primary) },
+                    onAbort = { staged.delete() },
                 )
             }
             FileConflictPolicy.RENAME -> Unit

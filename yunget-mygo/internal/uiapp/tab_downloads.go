@@ -260,7 +260,7 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		SourceMeta:   srcMeta,
 		CreatedAt:    time.Now().UnixMilli(),
 	}
-	a.tasks = append([]store.DownloadRecord{rec}, a.tasks...)
+	a.replaceTasksLocked(append([]store.DownloadRecord{rec}, a.tasks...))
 	_ = a.store.SaveTasks(a.tasks)
 	if a.analytics != nil {
 		engName := "turbodl"
@@ -360,60 +360,67 @@ func (a *App) refreshAndResumeTaskLocked(idx int) {
 			a.mu.Unlock()
 			a.invalidate()
 		}()
-		if err != nil {
-			a.setToastLocked("刷新直链失败：" + err.Error())
-			return
-		}
-		// 优先热替换原生引擎中的任务源（保留已下载断点），失败则以同一 StableKey 重新提交续传
-		if task.EngineTaskID > 0 {
-			if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, hdrs); repErr == nil {
-				_ = a.engine.Control(task.EngineTaskID, turbodl.CmdResume)
-				if curIdx := a.findTaskIndexByIDLocked(task.ID); curIdx >= 0 {
-					a.tasks[curIdx].URL = dl
-					if len(hdrs) > 0 {
-						a.tasks[curIdx].Headers = hdrs
-					}
-					a.tasks[curIdx].State = turbodl.StateQueued
-					a.tasks[curIdx].ErrorMessage = ""
-					_ = a.store.SaveTasks(a.tasks)
+		a.applyRefreshedSourceLocked(task, dl, hdrs, err)
+	}(rec)
+}
+
+func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, hdrs map[string]string, err error) {
+	curIdx := a.findTaskIndexByIDLocked(task.ID)
+	if curIdx < 0 || a.tasks[curIdx].EngineTaskID != task.EngineTaskID || a.tasks[curIdx].State != task.State {
+		return
+	}
+	if err != nil {
+		a.setToastLocked("刷新直链失败：" + err.Error())
+		return
+	}
+	// 优先热替换原生引擎中的任务源（保留已下载断点），失败则以同一 StableKey 重新提交续传
+	if task.EngineTaskID > 0 {
+		if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, hdrs); repErr == nil {
+			if resumeErr := a.engine.Control(task.EngineTaskID, turbodl.CmdResume); resumeErr == nil {
+				a.tasks[curIdx].URL = dl
+				if len(hdrs) > 0 {
+					a.tasks[curIdx].Headers = hdrs
 				}
+				a.tasks[curIdx].State = turbodl.StateQueued
+				a.tasks[curIdx].ErrorMessage = ""
+				_ = a.store.SaveTasks(a.tasks)
 				a.setToastLocked("直链已刷新，正在从断点续传：" + task.FileName)
 				return
 			}
-		}
-		cfg := a.store.Settings()
-		conns := policy.EffectiveConnections(task.Platform, dl, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
-		cg := policy.SourceKey(task.Platform, dl, task.SourceLabel)
-		if task.EngineTaskID > 0 {
-			_ = a.engine.Forget(task.EngineTaskID)
-		}
-		dlOpts := buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns)
-		lowDL := strings.ToLower(strings.TrimSpace(dl))
-		lowOrig := strings.ToLower(strings.TrimSpace(task.URL))
-		var (
-			newID  uint64
-			subErr error
-		)
-		if strings.Contains(lowDL, ".m3u8") || strings.Contains(lowOrig, ".m3u8") {
-			newID, subErr = a.engine.SubmitMedia(context.Background(), dlOpts, turbodl.MediaHLS, 4)
-		} else {
-			newID, subErr = a.engine.Submit(context.Background(), dlOpts)
-		}
-		if subErr != nil {
-			a.setToastLocked("断点续传提交失败：" + subErr.Error())
+			a.setToastLocked("引擎暂时无法从断点恢复：" + task.FileName)
 			return
 		}
-		if curIdx := a.findTaskIndexByIDLocked(task.ID); curIdx >= 0 {
-			a.tasks[curIdx].EngineTaskID = newID
-			a.tasks[curIdx].URL = dl
-			a.tasks[curIdx].Headers = hdrs
-			a.tasks[curIdx].Connections = conns
-			a.tasks[curIdx].State = turbodl.StateQueued
-			a.tasks[curIdx].ErrorMessage = ""
-		}
-		_ = a.store.SaveTasks(a.tasks)
-		a.setToastLocked("直链已刷新并重新接续下载：" + task.FileName)
-	}(rec)
+	}
+	cfg := a.store.Settings()
+	conns := policy.EffectiveConnections(task.Platform, dl, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
+	cg := policy.SourceKey(task.Platform, dl, task.SourceLabel)
+	if task.EngineTaskID > 0 {
+		_ = a.engine.Forget(task.EngineTaskID)
+	}
+	dlOpts := buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns)
+	lowDL := strings.ToLower(strings.TrimSpace(dl))
+	lowOrig := strings.ToLower(strings.TrimSpace(task.URL))
+	var (
+		newID  uint64
+		subErr error
+	)
+	if strings.Contains(lowDL, ".m3u8") || strings.Contains(lowOrig, ".m3u8") {
+		newID, subErr = a.engine.SubmitMedia(context.Background(), dlOpts, turbodl.MediaHLS, 4)
+	} else {
+		newID, subErr = a.engine.Submit(context.Background(), dlOpts)
+	}
+	if subErr != nil {
+		a.setToastLocked("断点续传提交失败：" + subErr.Error())
+		return
+	}
+	a.setTaskEngineIDLocked(curIdx, newID)
+	a.tasks[curIdx].URL = dl
+	a.tasks[curIdx].Headers = hdrs
+	a.tasks[curIdx].Connections = conns
+	a.tasks[curIdx].State = turbodl.StateQueued
+	a.tasks[curIdx].ErrorMessage = ""
+	_ = a.store.SaveTasks(a.tasks)
+	a.setToastLocked("直链已刷新并重新接续下载：" + task.FileName)
 }
 
 func isPathFree(path string, occupied map[string]struct{}) (bool, error) {
@@ -488,7 +495,7 @@ func (a *App) resumeTaskLocked(idx int) {
 			return
 		}
 		_ = a.engine.Forget(rec.EngineTaskID)
-		rec.EngineTaskID = 0
+		a.setTaskEngineIDLocked(idx, 0)
 	}
 	if len(rec.SourceMeta) > 0 {
 		a.refreshAndResumeTaskLocked(idx)
@@ -515,7 +522,7 @@ func (a *App) resumeTaskLocked(idx int) {
 		a.setToastLocked("恢复失败：" + err.Error())
 		return
 	}
-	rec.EngineTaskID = newID
+	a.setTaskEngineIDLocked(idx, newID)
 	rec.State = turbodl.StateQueued
 	_ = a.store.SaveTasks(a.tasks)
 }
@@ -568,7 +575,7 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							delete(a.speedHistory, t.ID)
 							delete(a.autoRefreshed, t.ID)
 						}
-						a.tasks = next
+						a.replaceTasksLocked(next)
 						_ = a.store.SaveTasks(a.tasks)
 						a.setToastLocked("已清理已完成记录")
 					}

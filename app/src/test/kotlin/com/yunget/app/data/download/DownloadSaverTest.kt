@@ -162,6 +162,27 @@ class DownloadSaverTest {
     }
 
     @Test
+    fun `cancelled legacy overwrite preserves the original file`() {
+        val root = temp.newFolder("overwrite-cancel")
+        val existing = File(root, "demo.bin").apply { writeText("original") }
+        val source = temp.newFile("replacement.bin").apply { writeText("replacement") }
+        val destination = DownloadSaver.legacyDestinationInDir(root, "demo.bin", "", FileConflictPolicy.OVERWRITE)!!
+        var copying = true
+
+        assertThrows(CancellationException::class.java) {
+            DownloadSaver.saveToDestination(
+                destination, source,
+                shouldContinue = { copying },
+                onProgress = { copied, _ -> if (copied > 0) copying = false },
+                onFailure = { fail("cancellation must propagate") },
+            )
+        }
+
+        assertEquals("original", existing.readText())
+        assertEquals(listOf("demo.bin"), root.list()!!.toList())
+    }
+
+    @Test
     fun `media store commit rejects zero updated rows`() {
         val failure = assertThrows(IOException::class.java) {
             DownloadSaver.ensureMediaStoreCommit(0)
@@ -193,7 +214,9 @@ class DownloadSaverTest {
         assertEquals("new-content", File(renamePath).readText())
 
         // OVERWRITE: 覆盖原文件
-        val overwriteDest = DownloadSaver.legacyDestinationInDir(root, "demo.txt", "", FileConflictPolicy.OVERWRITE)!!
+        val overwriteDest = DownloadSaver.legacyDestinationInDir(root, "demo.txt", "", FileConflictPolicy.OVERWRITE) { staged, final ->
+            java.nio.file.Files.move(staged.toPath(), final.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }!!
         assertFalse(overwriteDest.skipped)
         val overwritePath = DownloadSaver.saveToDestination(overwriteDest, source) { fail("overwrite should not fail") }
         assertEquals(existing.absolutePath, overwritePath)

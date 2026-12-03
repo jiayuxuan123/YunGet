@@ -96,7 +96,7 @@ internal fun DownloadTaskEntity.toDownloadListItem() = DownloadTaskListItem(
 @Composable
 internal fun DownloadTaskItem(
     item: DownloadTaskListItem,
-    tasks: StateFlow<List<DownloadTaskEntity>>,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
     stats: StateFlow<Map<Long, DownloadStats>>,
     onPause: (Long) -> Unit,
     onResume: (Long) -> Unit,
@@ -152,7 +152,7 @@ internal fun DownloadTaskItem(
             if (item.isCompleted && !item.hasSavedFile) {
                 DownloadCompletionBanner(item)
             }
-            DownloadTaskProgress(item.id, item.status, tasks, stats)
+            DownloadTaskProgress(item.id, item.status, tasksById, stats)
             DownloadTaskActions(
                 item = item,
                 onPause = onPause,
@@ -308,15 +308,14 @@ private fun DownloadTaskEntity.progressSnapshot() = TaskProgress(
 private fun DownloadTaskProgress(
     id: Long,
     status: Int,
-    tasks: StateFlow<List<DownloadTaskEntity>>,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
     stats: StateFlow<Map<Long, DownloadStats>>,
 ) {
-    val progressFlow = remember(tasks, id) {
-        tasks.map { list -> list.firstOrNull { it.id == id }?.progressSnapshot() }
-            .distinctUntilChanged()
+    val progressFlow = remember(tasksById, id) {
+        tasksById.map { index -> index[id]?.progressSnapshot() }.distinctUntilChanged()
     }
     val snapshot by progressFlow.collectAsState(
-        initial = tasks.value.firstOrNull { it.id == id }?.progressSnapshot(),
+        initial = tasksById.value[id]?.progressSnapshot(),
     )
     val progress = snapshot ?: return
     val completed = status == DownloadTaskEntity.STATUS_COMPLETED

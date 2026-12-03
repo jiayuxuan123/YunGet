@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {createHandler} from '../worker.mjs';
+import {readAnalyticsRollup} from '../analytics-data.mjs';
+import {database} from './social-fixture.mjs';
 
 function analyticsEngineEnv(extra = {}) {
   let d1Touches = 0;
@@ -78,6 +81,29 @@ test('GET /admin/api/analytics degrades gracefully when SQL token is not configu
   assert.equal(body.provider, 'cloudflare-analytics-engine');
   assert.match(body.methodology, /CF_AE_TOKEN/);
   assert.equal(setup.touches(), 0);
+});
+
+test('D1 rollup counts failing installs with and without a version filter', async t => {
+  const {sqlite, DB} = database(readFileSync(new URL('../migrations/0005_analytics_rollup.sql', import.meta.url), 'utf8'));
+  t.after(() => sqlite.close());
+  const failure = sqlite.prepare(`INSERT INTO analytics_rollup_errors
+    (day, app_version, event, error, count) VALUES (?, ?, 'download_failed', 'network', ?)`);
+  const install = sqlite.prepare(`INSERT INTO analytics_rollup_error_installs
+    (day, app_version, event, error, install_hash) VALUES (?, ?, 'download_failed', 'network', ?)`);
+  failure.run('2026-11-30', '2.8.1', 3);
+  failure.run('2026-12-01', '2.8.2', 4);
+  failure.run('2026-11-01', '2.8.2', 99);
+  install.run('2026-11-30', '2.8.1', 'shared-install');
+  install.run('2026-12-01', '2.8.2', 'shared-install');
+  install.run('2026-12-01', '2.8.2', 'new-install');
+  install.run('2026-11-01', '2.8.2', 'old-install');
+  const now = Date.parse('2026-12-02T00:00:00Z') / 1000;
+  const all = await readAnalyticsRollup(DB, {days: 7, now});
+  const version = await readAnalyticsRollup(DB, {days: 7, now, version: '2.8.1'});
+  assert.equal(all.errors[0].count, 7);
+  assert.equal(all.errors[0].installs, 2);
+  assert.equal(version.errors[0].count, 3);
+  assert.equal(version.errors[0].installs, 1);
 });
 
 test('POST /api/analytics accepts http_407 and new cloud drive sources without dropping events', async () => {

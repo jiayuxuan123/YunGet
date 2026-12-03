@@ -153,10 +153,14 @@ import com.yunget.app.ui.viewmodel.DownloadViewModel
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 internal fun shouldSwitchToActiveDownloadTab(requestId: Int, handledRequestId: Int): Boolean =
@@ -329,6 +333,12 @@ private fun DownloadPageContent(
         pageCount = { 2 },
     )
     val scope = rememberCoroutineScope()
+    // 同一快照只建一次索引，任务卡片和目录进度按 ID 读取。
+    val tasksById = remember(tasks, scope) {
+        tasks.map { list -> list.associateBy { it.id } }
+            .flowOn(Dispatchers.Default)
+            .stateIn(scope, SharingStarted.WhileSubscribed(), tasks.value.associateBy { it.id })
+    }
     var completedTab by rememberSaveable { mutableStateOf(if (pendingActiveSwitch) false else initialCompletedTab) }
     var collapsedFolders by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var selectionMode by rememberSaveable { mutableStateOf(false) }
@@ -468,7 +478,7 @@ private fun DownloadPageContent(
                     completedTab = pageCompleted,
                     listState = if (pageCompleted) completedListState else activeListState,
                     collapsedFolders = collapsedFolders,
-                    tasks = tasks,
+                    tasksById = tasksById,
                     stats = stats,
                     activeCount = activeCount,
                     completedCount = completedCount,
@@ -555,7 +565,7 @@ private fun DownloadTaskPage(
     completedTab: Boolean,
     listState: androidx.compose.foundation.lazy.LazyListState,
     collapsedFolders: List<String>,
-    tasks: StateFlow<List<DownloadTaskEntity>>,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
     stats: StateFlow<Map<Long, DownloadStats>>,
     activeCount: Int,
     completedCount: Int,
@@ -628,7 +638,7 @@ private fun DownloadTaskPage(
                 ),
             ) {
                 DownloadTaskItem(
-                    item = task, tasks = tasks, stats = stats,
+                    item = task, tasksById = tasksById, stats = stats,
                     onPause = onPause, onResume = onResume, onOpen = onOpen,
                     onInstall = onInstall, onDetails = onDetails, onRemove = onRemove,
                     onCheckHash = onCheckHash,
@@ -639,7 +649,7 @@ private fun DownloadTaskPage(
             val expanded = folder !in collapsedFolders
             item(key = "folder:$folder", contentType = "folder") {
                 DownloadFolderHeader(
-                    folder = folder, children = children, tasks = tasks, expanded = expanded,
+                    folder = folder, children = children, tasksById = tasksById, expanded = expanded,
                     onToggle = { onToggleFolder(folder) },
                     modifier = Modifier.animateItem(
                         fadeInSpec = null, fadeOutSpec = null, placementSpec = spatialDefault(),
@@ -659,7 +669,7 @@ private fun DownloadTaskPage(
                         ),
                     ) {
                         DownloadTaskItem(
-                            item = task, tasks = tasks, stats = stats,
+                            item = task, tasksById = tasksById, stats = stats,
                             onPause = onPause, onResume = onResume, onOpen = onOpen,
                             onInstall = onInstall, onDetails = onDetails, onRemove = onRemove,
                             inFolder = true,
@@ -953,7 +963,7 @@ private fun DownloadTotalSpeed(activeIds: Set<Long>, stats: StateFlow<Map<Long, 
 private fun DownloadFolderHeader(
     folder: String,
     children: List<DownloadTaskListItem>,
-    tasks: StateFlow<List<DownloadTaskEntity>>,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
@@ -987,7 +997,7 @@ private fun DownloadFolderHeader(
                     modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
                 )
             }
-            DownloadFolderProgress(children, tasks)
+            DownloadFolderProgress(children, tasksById)
         }
     }
 }
@@ -995,12 +1005,15 @@ private fun DownloadFolderHeader(
 private data class FolderProgress(val downloaded: Long, val total: Long, val hasUnknownSize: Boolean)
 
 @Composable
-private fun DownloadFolderProgress(children: List<DownloadTaskListItem>, tasks: StateFlow<List<DownloadTaskEntity>>) {
-    val ids = remember(children) { children.map { it.id }.toSet() }
-    val progressFlow = remember(tasks, ids) {
-        tasks.map { list -> folderProgress(list.filter { it.id in ids }) }.distinctUntilChanged()
+private fun DownloadFolderProgress(
+    children: List<DownloadTaskListItem>,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
+) {
+    val ids = remember(children) { children.map { it.id } }
+    val progressFlow = remember(tasksById, ids) {
+        tasksById.map { index -> folderProgress(ids.mapNotNull(index::get)) }.distinctUntilChanged()
     }
-    val progress by progressFlow.collectAsState(initial = folderProgress(tasks.value.filter { it.id in ids }))
+    val progress by progressFlow.collectAsState(initial = folderProgress(ids.mapNotNull(tasksById.value::get)))
     val fraction = if (!progress.hasUnknownSize && progress.total > 0) {
         (progress.downloaded.toDouble() / progress.total).toFloat().coerceIn(0f, 1f)
     } else 0f

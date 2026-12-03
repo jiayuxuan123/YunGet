@@ -4,9 +4,9 @@
 >
 > **本项目是 [CYQawa/YunX（云析）](https://github.com/CYQawa/YunX) 的二次开发版本**，在其协议与架构基础上进行功能扩展，并将下载能力逐步迁移至独立的 [TurboDL](https://github.com/jiayuxuan123/TurboDL) 下载引擎。遵循 GNU AGPL-3.0 协议开源。
 
-本版更新了 Windows 与 Android 共享的 TurboDL 原生内核，改进高并发分片、写盘和限流恢复，并修复 Android 百度网盘换链、全选删除与下载诊断问题。详见 [2.8.2 更新日志](engineering/releases/2.8.2.md)。
+2.8.3 改进了断点续传和 Windows 下载列表刷新，修复了删除任务后又被加回的问题。Android 上取消覆盖同名文件时会保留原文件。详见 [2.8.3 更新日志](engineering/releases/2.8.3.md)。
 
-当前版本 **2.8.2**（Android versionCode 108）。支持 Android 7.0+（minSdk 24，targetSdk 34）与 Windows x64。
+当前版本 **2.8.3**（Android versionCode 109）。支持 Android 7.0+（minSdk 24，targetSdk 34）与 Windows x64。
 
 提供 Android APK、Windows x64 安装包和便携包，以及云取链接助手扩展。可在[官网下载页](https://yunget.yunl.us.ci/download/)或 [GitHub Releases](https://github.com/jiayuxuan123/YunGet/releases)获取。
 

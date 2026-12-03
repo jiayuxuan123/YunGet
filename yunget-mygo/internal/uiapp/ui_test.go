@@ -582,6 +582,8 @@ func TestVersionPolicyUIEnforcementModes(t *testing.T) {
 
 	// 1. warn 模式：宽窗和窄窗均可渲染顶部安全提示条
 	a.mu.Lock()
+	// 此处验证固定的策略视图，启动时的远端刷新可能覆盖测试数据。
+	a.versionPolicyCheckedAt = time.Now()
 	a.versionPolicy = updater.VersionPolicyVerdict{
 		Status:            updater.PolicyStatusWarn,
 		Title:             "发现安全修复更新",
