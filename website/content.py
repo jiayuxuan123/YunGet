@@ -74,9 +74,27 @@ MIN_SDK = f"Android {_ANDROID_BY_API.get(_MIN_SDK_NUM, _MIN_SDK_NUM)}（API {_MI
 MIN_SDK_SHORT = f"{_ANDROID_BY_API.get(_MIN_SDK_NUM, _MIN_SDK_NUM)}+"
 TARGET_SDK = "API " + _read_gradle_fact(r"targetSdk\s*=\s*(\d+)", "34")
 
-#: YunGet 内置的下载引擎版本：**从 app/build.gradle.kts 的 dev.turbodl 依赖读**。
-#: 那五个 implementation("dev.turbodl:*:X") 是唯一来源，站上不再另抄一份。
-TURBODL_VERSION = _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+)', "0.0.0")
+#: YunGet 内置的下载引擎版本：优先读取同级 TurboDL 仓库的 build.gradle.kts，
+#: 若独立检出构建则回退到最新本地发布说明或 app/build.gradle.kts 的 dev.turbodl 坐标。
+def _read_turbodl_version() -> str:
+    sibling = ROOT.parent / "TurboDL" / "build.gradle.kts"
+    try:
+        m = re.search(r'^\s*version\s*=\s*"([0-9.]+)"', sibling.read_text(encoding="utf-8"), re.M)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    release_note = ROOT / "engineering" / "releases" / f"{VERSION}.md"
+    try:
+        m = re.search(r"TurboDL\s+([0-9.]+)", release_note.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+)', "0.5.0.12")
+
+
+TURBODL_VERSION = _read_turbodl_version()
 
 REPO = "https://github.com/jiayuxuan123/YunGet"
 BLOB = f"{REPO}/blob/main"
@@ -196,14 +214,14 @@ DOC_PAGES = [
         "key": "doc-build",
         "slug": "build",
         "title": "从源码构建",
-        "blurb": "需要的 JDK 与 SDK、签名怎么配、测试怎么跑，以及国内网络环境下的仓库镜像。",
+        "blurb": "需要准备的工具、Android 与 Windows 双端编译签名、测试命令以及国内仓库镜像。",
         "src": "docs/BUILD.md",
     },
     {
         "key": "doc-engines",
         "slug": "engines",
         "title": "下载引擎",
-        "blurb": "TurboDL 负责什么、应用里为什么不止一个引擎、什么时候会用到哪一个。",
+        "blurb": "内置 TurboDL C++20 统一原生引擎负责什么，以及什么时候会用到可选的 Gopeed 内核。",
         "src": "docs/ENGINES.md",
     },
     # ---- 插件四篇（`/developers` 上那张卡片墙就是这四个入口）----

@@ -35,8 +35,8 @@ YunGet 做的事是把网盘上你能访问的文件下到本地。它不提供�
 
 ## 第三方组件
 
-应用的下载能力基于 [TurboDL](https://github.com/jiayuxuan123/TurboDL)，
-并可选地使用 Gopeed 内核（由上游维护的公开构建）、aria2 可执行文件。
+应用的下载能力基于 [TurboDL](https://github.com/jiayuxuan123/TurboDL) 原生引擎，
+Android 端同时可选配 Gopeed 内核（由上游维护的公开构建）。
 这些组件各自的版权与许可归其作者所有，本项目只做集成。
 
 ## 条款的变更

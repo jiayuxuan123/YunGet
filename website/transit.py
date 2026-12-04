@@ -143,7 +143,7 @@ def _hero_showcase(facts: dict) -> str:
             f'<div class="phone-panel" role="tabpanel" id="{panel_id}" aria-labelledby="{tab_id}" data-preview-panel="{idx}"{hidden}>'
             f'<a href="{light_url}" aria-label="查看 {esc(screen["title"])} 原图">'
             f'<img src="{light_url}"{dark_attr} width="{light["width"]}" height="{light["height"]}" '
-            f'decoding="async" alt="云取 {esc(gallery["version"])} {esc(screen["title"])} 实机预览">'
+            f'decoding="async" alt="云取 Android {esc(screen["title"])} 界面预览">'
             "</a></div>"
         )
 
@@ -195,7 +195,7 @@ def _hero_showcase(facts: dict) -> str:
         '<div class="mock-progress"><i style="width:48%"></i></div>'
         '<div class="mock-task-meta mono"><span>248 / 512 MB</span><span>48%</span></div>'
         "</div>"
-        '<div class="desktop-foot-bar"><span>本机直连 · 无中转</span><span class="mono">17 网盘就绪</span></div>'
+        f'<div class="desktop-foot-bar"><span>本机直连 · 无中转</span><span class="mono">{len(facts["platforms"])} 网盘就绪</span></div>'
         "</div></div></div>"
     )
 
@@ -209,10 +209,10 @@ def _hero_showcase(facts: dict) -> str:
         + "".join(panels)
         + "</div></div></div>"
         '<div class="showcase-controls">'
-        '<div class="preview-tabs" role="tablist" aria-label="切换 Android 实机界面预览">'
+        '<div class="preview-tabs" role="tablist" aria-label="切换 Android 界面预览">'
         + "".join(tabs)
         + "</div>"
-        f'<span class="small muted">Windows 示意 + Android {esc(gallery["version"])} 实机预览</span>'
+        '<span class="small muted">Windows 桌面示意 + Android 界面脱敏预览</span>'
         "</div></div>"
     )
 
@@ -246,7 +246,7 @@ def _drive_wall_and_resolver(facts: dict) -> str:
         '<button class="button button-primary" type="submit">识别平台</button>'
         "</div>"
         '<div class="resolver-result" data-resolver-result aria-live="polite">'
-        '<p class="resolver-idle">支持检测以上全部 17 个网盘链接；实际目录浏览与高速下载在云取客户端本地完成。</p>'
+        f'<p class="resolver-idle">支持检测以上全部 {len(facts["platforms"])} 个网盘链接；实际目录浏览与高速下载在云取客户端本地完成。</p>'
         "</div></form>"
     )
     return '<div class="drive-wall">' + "".join(tiles) + "</div>" + resolver_html
@@ -257,8 +257,8 @@ def _bento_features(facts: dict, href) -> str:
         '<div class="bento-grid">'
         '<article class="bento-card bento-wide">'
         '<div class="bento-copy">'
-        f'<h3>内置 TurboDL {esc(facts["turbodl_version"])} 多线程直写引擎</h3>'
-        "<p>将目标文件切分为多段 HTTP Range 并发下载并直接按偏移定位写入，省去临时分片合并步骤，消除超大文件停在 99% 卡顿；下载前自动执行双倍峰值空间预检，并实时展示校验与保存进度。</p>"
+        f'<h3>内置 TurboDL {esc(facts["turbodl_version"])} C++20 统一原生引擎</h3>'
+        "<p>Android 四大架构与 Windows 桌面端共享同一份 C++20 原生内核，按偏移直接写入目标文件，消除 99% 合并等待；原生承载 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH 与 BT/磁力，支持快速断点校验与 SHA-256 完整性核验。</p>"
         f'<p class="small"><a href="{href("doc-engines")}">了解下载引擎原理 →</a></p>'
         "</div>"
         '<div class="segment-visual" aria-hidden="true">'
@@ -311,12 +311,12 @@ def _interface_gallery(facts: dict) -> str:
             '<figure class="gallery-card">'
             f'<a class="gallery-frame" href="{image_url}" aria-label="放大查看 {esc(screen["title"])} 界面">'
             f'<img src="{image_url}"{dark_attr} width="{image["width"]}" height="{image["height"]}" '
-            f'loading="lazy" decoding="async" alt="云取 {esc(gallery["version"])} {esc(screen["title"])} 界面预览">'
+            f'loading="lazy" decoding="async" alt="云取 Android {esc(screen["title"])} 界面预览">'
             f'</a><figcaption><span>{esc(screen["title"])}</span>{dark_link}</figcaption></figure>'
         )
     return _section(
         "完整界面一览",
-        f'云取 {esc(gallery["version"])} 实际界面脱敏预览，切换网站深浅色模式可同步预览暗黑界面，点击图片可查看原图。',
+        "Android 客户端界面脱敏预览（深浅色主题同步切换，点击可查看原图）。",
         '<div class="gallery-grid">' + "".join(figures) + "</div>",
         "screenshots",
         alt=True,
@@ -401,7 +401,7 @@ def home(facts: dict, href) -> str:
         f'<span>{esc(facts["latest"]["tag"])} 正式版 · Android &amp; Windows 双端同步</span>'
         "</a>"
         '<h1>把网盘分享链接，直接变成设备里的<span class="accent-text">本地文件</span></h1>'
-        "<p class=\"hero-lead\">开源跨平台网盘解析与下载客户端。支持 17 个主流网盘，内置 TurboDL 多线程引擎本地直连下载，不经中转服务器。</p>"
+        f'<p class="hero-lead">开源跨平台网盘解析与下载客户端。支持 {len(facts["platforms"])} 个主流网盘，内置 TurboDL {esc(facts["turbodl_version"])} 原生引擎本地直连下载，不经中转服务器。</p>'
         '<div class="hero-actions">'
         + "".join(hero_downloads)
         + "</div>"
@@ -431,7 +431,7 @@ def home(facts: dict, href) -> str:
         + _section(
             "网盘平台能力总表",
             "以下能力与客户端源码声明一致，实际可用性与速度以各网盘当前策略为准。",
-            table(["网盘平台", "登录方式", "支持能力", "状态"], platform_rows, "17 个网盘平台能力列表"),
+            table(["网盘平台", "登录方式", "支持能力", "状态"], platform_rows, f"{len(facts['platforms'])} 个网盘平台能力列表"),
             "platforms",
         )
         + _section(
@@ -518,12 +518,14 @@ def download(facts: dict, href) -> str:
         for item in facts["releases"][:10]
     ]
 
-    checksum_lines = [f"# Android 通用包\n{sha}  {universal['name']}"]
-    if win_installer and win_installer.get("sha256"):
-        checksum_lines.append(f"# Windows 安装版\n{win_installer['sha256']}  {win_installer['name']}")
-    if win_portable and win_portable.get("sha256"):
-        checksum_lines.append(f"# Windows 便携版\n{win_portable['sha256']}  {win_portable['name']}")
-    checksum = code_block("\n\n".join(checksum_lines), "SHA-256")
+    checksum_lines = [
+        f"{asset['sha256']}  {asset['name']}"
+        for asset in facts["latest"].get("assets") or []
+        if asset.get("sha256")
+    ]
+    if not checksum_lines and sha:
+        checksum_lines = [f"{sha}  {universal['name']}"]
+    checksum = code_block("\n".join(checksum_lines), "SHA-256（全部正式附件）")
 
     win_card = ""
     if win_installer:
