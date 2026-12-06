@@ -104,6 +104,8 @@ class CloudTaskRefresherTest {
             mapOf("Cookie" to "BDUSS=renewed", "User-Agent" to BaiduConstants.UA_NETDISK, "Referer" to "https://pan.baidu.com/"),
             result?.headers,
         )
+        val noRefererResult = refresher.refresh(task, mapOf("Cookie" to "old"))
+        assertEquals(BaiduConstants.DOWNLOAD_REFERER, noRefererResult?.headers?.get("Referer"))
         assertNull(refresher.refresh(task.copy(refreshReferenceJson = ref.copy(expectedSize = 42).encode()), emptyMap()))
     }
 

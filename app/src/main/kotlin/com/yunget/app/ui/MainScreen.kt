@@ -1734,27 +1734,32 @@ fun MainScreen(
             )
         } else {
             key(communityNativeRefreshKey) {
-                if (isDeveloperRoute) {
-                    com.yunget.app.ui.screens.NativeDeveloperScreen(
-                        onBack = {
-                            communityUnreadRefresh++
-                            showCommunity = false
-                            showAnnouncement = communityFromAnnouncement
-                        },
-                        onOpenWebFallback = { communityUseWeb = true },
-                        onUnreadChanged = { communityUnreadRefresh++ },
-                    )
-                } else {
-                    com.yunget.app.ui.screens.NativeCommunityScreen(
-                        openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
-                        onBack = {
-                            communityUnreadRefresh++
-                            showCommunity = false
-                            showAnnouncement = communityFromAnnouncement
-                        },
-                        onOpenWebFallback = { communityUseWeb = true },
-                        onUnreadChanged = { communityUnreadRefresh++ },
-                    )
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    if (isDeveloperRoute) {
+                        com.yunget.app.ui.screens.NativeDeveloperScreen(
+                            onBack = {
+                                communityUnreadRefresh++
+                                showCommunity = false
+                                showAnnouncement = communityFromAnnouncement
+                            },
+                            onOpenWebFallback = { communityUseWeb = true },
+                            onUnreadChanged = { communityUnreadRefresh++ },
+                        )
+                    } else {
+                        com.yunget.app.ui.screens.NativeCommunityScreen(
+                            openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
+                            onBack = {
+                                communityUnreadRefresh++
+                                showCommunity = false
+                                showAnnouncement = communityFromAnnouncement
+                            },
+                            onOpenWebFallback = { communityUseWeb = true },
+                            onUnreadChanged = { communityUnreadRefresh++ },
+                        )
+                    }
                 }
             }
         }

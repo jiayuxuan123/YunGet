@@ -149,11 +149,13 @@ fun BaiduCloudScreen(
     val scrollPositions = remember { mutableStateMapOf<String, Int>() }
     // 已应用滚动位置的目录：从在线预览返回时这一项随保存态恢复，同目录不再强制回顶
     var appliedDirKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val (sortOption, setSortOption) = com.yunget.app.ui.components.rememberCloudFileSortOption()
     val loadedState = state as? BaiduCloudUiState.Loaded
-    val displayFiles = remember(loadedState?.files, searchQuery) {
+    val displayFiles = remember(loadedState?.files, searchQuery, sortOption) {
         val files = loadedState?.files ?: emptyList()
         val q = searchQuery.trim()
-        if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        com.yunget.app.ui.components.sortShareFiles(filtered, sortOption)
     }
     val currentDirKey = remember(loadedState?.pathNames) {
         loadedState?.pathNames?.joinToString("/") ?: ""
@@ -325,6 +327,10 @@ fun BaiduCloudScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
+                                            com.yunget.app.ui.components.CloudSortMenuButton(
+                                                current = sortOption,
+                                                onSelect = setSortOption
+                                            )
                                             // 放大镜：点击展开/收起搜索框
                                             IconButton(onClick = { showSearch = !showSearch }) {
                                                 Icon(

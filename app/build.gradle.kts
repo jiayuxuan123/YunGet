@@ -552,9 +552,9 @@ android {
         if (nativePreviewLibraries != null) {
             exclude(group = "dev.turbodl", module = "turbodl-core")
         }
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib:2.1.0")
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.1.0")
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.1.0")
+        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib:2.2.10")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
     }
 }
 

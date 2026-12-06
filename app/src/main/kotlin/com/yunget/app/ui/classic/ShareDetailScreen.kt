@@ -2,6 +2,7 @@ package com.yunget.app.ui.classic
 
 import com.yunget.app.data.network.model.formatShareFileTime
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import com.yunget.app.ui.preview.CloudPreview
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Folder
@@ -36,10 +38,12 @@ import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -62,7 +66,10 @@ import com.yunget.app.ui.components.YunGetLoading
 import com.yunget.app.data.network.model.ShareFile
 import com.yunget.app.data.network.model.ShareSession
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.ui.components.CloudSortMenuButton
 import com.yunget.app.ui.components.ScrollToTopButton
+import com.yunget.app.ui.components.rememberCloudFileSortOption
+import com.yunget.app.ui.components.sortShareFiles
 import com.yunget.app.ui.items.MultiSelectAction
 import com.yunget.app.ui.items.MultiSelectBar
 import com.yunget.app.ui.screens.BaiduSaveSheet
@@ -125,6 +132,18 @@ fun ShareDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val pathNames = viewModel.pathNames
+    var searchQuery by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
+    val (sortOption, setSortOption) = rememberCloudFileSortOption()
+    LaunchedEffect(pathNames) {
+        searchQuery = ""
+        showSearch = false
+    }
+    val displayFiles = remember(files, searchQuery, sortOption) {
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        sortShareFiles(filtered, sortOption)
+    }
     // 百度 >300MB 限速提示（解析页百度分享下载）
     val context = LocalContext.current
     val baiduSettings = remember { SettingsRepository(context) }
@@ -174,7 +193,7 @@ fun ShareDetailScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Medium
                                 )
-                                val allSelected = files.isNotEmpty() && viewModel.selected.size == files.size
+                                val allSelected = displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size
                                 Text(
                                     text = if (allSelected) "已全选" else "点击选择更多文件",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -182,10 +201,10 @@ fun ShareDetailScreen(
                                 )
                             }
                             TextButton(
-                                onClick = { viewModel.toggleSelectAll(files) },
-                                enabled = files.isNotEmpty()
+                                onClick = { viewModel.toggleSelectAll(displayFiles) },
+                                enabled = displayFiles.isNotEmpty()
                             ) {
-                                Text(if (files.isNotEmpty() && viewModel.selected.size == files.size) "取消全选" else "全选")
+                                Text(if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
                             }
                         } else {
                             IconButton(onClick = onExit) {
@@ -200,11 +219,27 @@ fun ShareDetailScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "共 ${files.size} 项",
+                                    text = if (searchQuery.isBlank()) "共 ${files.size} 项"
+                                    else "匹配 ${displayFiles.size} / ${files.size} 项",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            IconButton(onClick = {
+                                showSearch = !showSearch
+                                if (!showSearch) searchQuery = ""
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = if (showSearch) "关闭搜索" else "搜索文件",
+                                    tint = if (showSearch) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            CloudSortMenuButton(current = sortOption, onSelect = setSortOption)
                         }
                     }
                     // 可点击面包屑（多选模式下隐藏）
@@ -214,6 +249,27 @@ fun ShareDetailScreen(
                             pathNames = pathNames,
                             onNavigate = { viewModel.navigateToLevel(it) }
                         )
+                        AnimatedVisibility(visible = showSearch) {
+                            Column {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = { Text("搜索当前目录文件") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.large
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -225,10 +281,10 @@ fun ShareDetailScreen(
                 }
             }
 
-            if (files.isEmpty()) {
+            if (displayFiles.isEmpty()) {
                 item {
                     Text(
-                        text = "此目录为空",
+                        text = if (files.isEmpty()) "此目录为空" else "未找到匹配「${searchQuery.trim()}」的文件",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -239,7 +295,7 @@ fun ShareDetailScreen(
                 }
             }
 
-            itemsIndexed(files, key = { idx, file -> "${idx}_${file.fid}" }) { _, file ->
+            itemsIndexed(displayFiles, key = { idx, file -> "${idx}_${file.fid}" }) { _, file ->
                 ShareFileRow(
                     file = file,
                     modifier = Modifier.animateItem(),

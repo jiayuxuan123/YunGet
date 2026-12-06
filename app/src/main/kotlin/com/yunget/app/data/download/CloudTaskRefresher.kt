@@ -164,9 +164,10 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
             ?: queryParam(task.url, "fs_id")
             ?: queryParam(task.url, "fid")
             ?: ""
+        val preferFallback = task.errorMsg.contains("403") && task.url.contains("baidupcs.com", ignoreCase = true)
         if (!path.isNullOrBlank() || fileId.isNotBlank()) {
             val dlink = runCatching {
-                baiduApi.locateDownload(path.orEmpty(), cookie, fileId)
+                baiduApi.locateDownload(path.orEmpty(), cookie, fileId, preferFallback = preferFallback)
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
             val expected = ref?.expectedSize?.takeIf { it > 0L } ?: task.totalSize.coerceAtLeast(0L)
             return DownloadLink(
@@ -186,7 +187,7 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
             !it.isdir && it.fname == targetName && (expected <= 0L || it.fsize == expected)
         } ?: return null
         val dlink = runCatching {
-            baiduApi.locateDownload(matched.fidToken, cookie, matched.fid)
+            baiduApi.locateDownload(matched.fidToken, cookie, matched.fid, preferFallback = preferFallback)
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         return DownloadLink(matched.fid, matched.fname, dlink, matched.fsize) to cookie
     }
@@ -229,8 +230,14 @@ internal class CloudTaskRefresher(
                 if (!sizeMatches(link)) return null
                 return RefreshedTaskSource(
                     link,
-                    headers.filterKeys { !it.equals("Cookie", true) && !it.equals("User-Agent", true) } +
-                        ("Cookie" to cookie) + ("User-Agent" to BaiduConstants.UA_NETDISK),
+                    headers.filterKeys {
+                        !it.equals("Cookie", true) &&
+                            !it.equals("User-Agent", true) &&
+                            !it.equals("Referer", true)
+                    } +
+                        ("Cookie" to cookie) +
+                        ("User-Agent" to BaiduConstants.UA_NETDISK) +
+                        ("Referer" to BaiduConstants.DOWNLOAD_REFERER),
                 )
             }
             return null
@@ -269,8 +276,14 @@ internal class CloudTaskRefresher(
                 if (!sizeMatches(link)) return null
                 RefreshedTaskSource(
                     link,
-                    headers.filterKeys { !it.equals("Cookie", true) && !it.equals("User-Agent", true) } +
-                        ("Cookie" to cookie) + ("User-Agent" to BaiduConstants.UA_NETDISK),
+                    headers.filterKeys {
+                        !it.equals("Cookie", true) &&
+                            !it.equals("User-Agent", true) &&
+                            !it.equals("Referer", true)
+                    } +
+                        ("Cookie" to cookie) +
+                        ("User-Agent" to BaiduConstants.UA_NETDISK) +
+                        ("Referer" to BaiduConstants.DOWNLOAD_REFERER),
                 )
             }
             "pan123" -> {

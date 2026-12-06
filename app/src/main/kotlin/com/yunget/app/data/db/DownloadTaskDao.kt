@@ -19,6 +19,24 @@ interface DownloadTaskDao {
     @Query("SELECT * FROM download_task ORDER BY createTime DESC")
     suspend fun getAllOnce(): List<DownloadTaskEntity>
 
+    /** 分页读取任务，避免千条以上任务一次性塞满 Android 2 MiB CursorWindow 导致崩溃。 */
+    @Query("SELECT * FROM download_task ORDER BY createTime DESC LIMIT :limit OFFSET :offset")
+    suspend fun getPage(limit: Int, offset: Int): List<DownloadTaskEntity>
+
+    @Transaction
+    suspend fun getAllSafe(pageSize: Int = 100): List<DownloadTaskEntity> {
+        val result = ArrayList<DownloadTaskEntity>()
+        var offset = 0
+        while (true) {
+            val page = getPage(pageSize, offset)
+            if (page.isEmpty()) break
+            result.addAll(page)
+            if (page.size < pageSize) break
+            offset += page.size
+        }
+        return result
+    }
+
     @Insert
     suspend fun insert(task: DownloadTaskEntity): Long
 
@@ -50,10 +68,10 @@ interface DownloadTaskDao {
     @Query("UPDATE download_task SET url = :url, requestHeadersJson = :headersJson WHERE id = :id AND attemptGeneration = :generation AND status = 1")
     suspend fun replaceSource(id: Long, generation: Long, url: String, headersJson: String): Int
 
-    @Query("UPDATE download_task SET status = 3, savePath = :savePath, downloadedSize = :size, totalSize = :total, pipelineStage = 'SAVED', completedCachePath = '', completedCacheSize = 0 WHERE id = :id AND attemptGeneration = :generation AND status = 1")
+    @Query("UPDATE download_task SET status = 3, savePath = :savePath, downloadedSize = :size, totalSize = :total, pipelineStage = 'SAVED', completedCachePath = '', completedCacheSize = 0, requestHeadersJson = '{}' WHERE id = :id AND attemptGeneration = :generation AND status = 1")
     suspend fun completeGeneration(id: Long, generation: Long, savePath: String, size: Long, total: Long): Int
 
-    @Query("UPDATE download_task SET status = 4, errorMsg = :errorMsg, pipelineStage = COALESCE(:stage, pipelineStage) WHERE id = :id AND attemptGeneration = :generation AND status = 1")
+    @Query("UPDATE download_task SET status = 4, errorMsg = substr(:errorMsg, 1, 512), pipelineStage = COALESCE(:stage, pipelineStage) WHERE id = :id AND attemptGeneration = :generation AND status = 1")
     suspend fun failGeneration(id: Long, generation: Long, errorMsg: String, stage: String? = null): Int
 
     @Query("UPDATE download_task SET pipelineStage = :stage, completedCachePath = :path, completedCacheSize = :size WHERE id = :id AND attemptGeneration = :generation AND status = 1")
@@ -81,7 +99,7 @@ interface DownloadTaskDao {
     @Query("UPDATE download_task SET downloadedSize = :size, totalSize = :total, pipelineStage = 'PROCESSING', completedCachePath = :path, completedCacheSize = :size WHERE id = :id AND attemptGeneration = :generation AND status = 1")
     suspend fun markDownloadedGeneration(id: Long, generation: Long, path: String, size: Long, total: Long): Int
 
-    @Query("UPDATE download_task SET errorMsg = :errorMsg WHERE id = :id")
+    @Query("UPDATE download_task SET errorMsg = substr(:errorMsg, 1, 512) WHERE id = :id")
     suspend fun updateError(id: Long, errorMsg: String)
 
     /**
@@ -97,7 +115,7 @@ interface DownloadTaskDao {
      */
     @Query(
         "UPDATE download_task SET status = :status, savePath = :savePath, " +
-            "downloadedSize = :downloadedSize, totalSize = :totalSize WHERE id = :id"
+            "downloadedSize = :downloadedSize, totalSize = :totalSize, requestHeadersJson = '{}' WHERE id = :id"
     )
     suspend fun complete(id: Long, status: Int, savePath: String, downloadedSize: Long, totalSize: Long)
 
@@ -160,4 +178,15 @@ interface DownloadTaskDao {
 
     @Query("DELETE FROM download_task WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("DELETE FROM download_task WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    /** 分片批量删除（每批 <= 400 条，规避 SQLite 999 变量上限并把千次 Room 重查合并为单事务）。 */
+    @Transaction
+    suspend fun deleteBatchChunked(ids: Collection<Long>) {
+        ids.distinct().chunked(400).forEach { chunk ->
+            if (chunk.isNotEmpty()) deleteByIds(chunk)
+        }
+    }
 }

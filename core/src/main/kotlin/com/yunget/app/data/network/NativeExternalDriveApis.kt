@@ -420,20 +420,23 @@ class AliyunDriveClient(
                     .put("expire_sec", 14400)
                 var url = ""
                 var size = file.fsize
-                runCatching {
-                    val resp = postSigned(
-                        "https://api.alipan.com/v2/file/get_download_url",
-                        body,
-                        s,
-                        canary = "client=Android,app=adrive,version=v4.1.0",
-                    )
-                    url = resp.optString("download_url")
-                        .ifBlank { resp.optString("cdn_url") }
-                        .ifBlank { resp.optString("url") }
-                        .ifBlank { resp.optString("internal_url") }
-                    size = resp.optLong("size", file.fsize)
-                }.onFailure { err ->
-                    if (err is UnauthorizedException) throw err
+                for (canary in listOf("client=web,app=adrive,version=v6.8.12", "client=Android,app=adrive,version=v4.1.0")) {
+                    if (url.startsWith("http://") || url.startsWith("https://")) break
+                    runCatching {
+                        val resp = postSigned(
+                            "https://api.alipan.com/v2/file/get_download_url",
+                            body,
+                            s,
+                            canary = canary,
+                        )
+                        url = resp.optString("download_url")
+                            .ifBlank { resp.optString("cdn_url") }
+                            .ifBlank { resp.optString("url") }
+                            .ifBlank { resp.optString("internal_url") }
+                        size = resp.optLong("size", file.fsize)
+                    }.onFailure { err ->
+                        if (err is UnauthorizedException) throw err
+                    }
                 }
                 if (!url.startsWith("http://") && !url.startsWith("https://")) {
                     // 回退 /v2/file/get，仅取 download_url 防止误把缩略图 url 当原文件
@@ -445,7 +448,7 @@ class AliyunDriveClient(
                             .put("fields", "*")
                             .put("url_expire_sec", 14400),
                         s,
-                        canary = "client=Android,app=adrive,version=v4.1.0",
+                        canary = "client=web,app=adrive,version=v6.8.12",
                     )
                     url = fallback.optString("download_url")
                     size = fallback.optLong("size", size)
@@ -459,7 +462,7 @@ class AliyunDriveClient(
                     size = size,
                     headers = mapOf(
                         "User-Agent" to DESKTOP_UA,
-                        "Referer" to "https://www.aliyundrive.com/",
+                        "Referer" to "https://www.alipan.com/",
                     ),
                 )
             }
@@ -521,11 +524,11 @@ class AliyunDriveClient(
             .put("modelName", "Windows网页版")
             .put("pubKey", signed.publicKey)
         val req = Request.Builder()
-            .url("https://api.aliyundrive.com/users/v1/users/device/create_session")
+            .url("https://api.alipan.com/users/v1/users/device/create_session")
             .header("User-Agent", DESKTOP_UA)
             .header("Authorization", "Bearer ${s.accessToken}")
-            .header("Origin", "https://www.aliyundrive.com")
-            .header("Referer", "https://www.aliyundrive.com/")
+            .header("Origin", "https://www.alipan.com")
+            .header("Referer", "https://www.alipan.com/")
             .header("X-Device-Id", s.deviceId)
             .header("X-Signature", signed.signature)
             .header("X-Canary", "client=web,app=adrive,version=v6.8.12")

@@ -136,9 +136,11 @@ fun NativeExternalDriveScreen(
         }.getOrNull()
     }
 
-    val displayFiles = remember(files, searchQuery) {
+    val (sortOption, setSortOption) = com.yunget.app.ui.components.rememberCloudFileSortOption()
+    val displayFiles = remember(files, searchQuery, sortOption) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        com.yunget.app.ui.components.sortShareFiles(filtered, sortOption)
     }
 
     LaunchedEffect(platform, currentFolderId, reloadSeq) {
@@ -282,6 +284,10 @@ fun NativeExternalDriveScreen(
                             }
                         ) { Text(if (allSelected) "取消全选" else "全选") }
                     } else {
+                        com.yunget.app.ui.components.CloudSortMenuButton(
+                            current = sortOption,
+                            onSelect = setSortOption
+                        )
                         IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                             Icon(Icons.Outlined.Search, contentDescription = "搜索文件")
                         }

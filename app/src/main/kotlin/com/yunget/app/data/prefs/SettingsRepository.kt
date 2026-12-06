@@ -585,6 +585,13 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("provider_concurrency_notice_ack_version", value).apply()
         }
 
+    /** 网盘与分享文件列表排序方式（name_asc / name_desc / size_asc / size_desc / time_asc / time_desc）。 */
+    var cloudFileSortOption: String
+        get() = prefs.getString("cloud_file_sort_option", "name_asc") ?: "name_asc"
+        set(value) {
+            prefs.edit().putString("cloud_file_sort_option", value).apply()
+        }
+
     companion object {
         const val DEFAULT_DOWNLOAD_THREADS = 16
 

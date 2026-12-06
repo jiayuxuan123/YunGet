@@ -1610,20 +1610,30 @@ class TurboDownloadManager(
     override fun remove(id: Long, deleteLocal: Boolean) = removeBatch(listOf(id), deleteLocal)
 
     override fun removeBatch(ids: Collection<Long>, deleteLocal: Boolean) {
-        val removals = ids.filter(pendingRemovals::add).associateWith { prepareRemoval(it, deleteLocal) }
+        val removals = ids.distinct().filter(pendingRemovals::add).associateWith { prepareRemoval(it, deleteLocal) }
         if (removals.isEmpty()) return
         scope.launch {
             try {
+                val postCleanups = ArrayList<suspend () -> Unit>()
                 removalLock.withLock {
+                    val readyToDelete = ArrayList<Long>(removals.size)
                     for ((id, finishRemoval) in removals) {
                         try {
-                            finishRemoval()
+                            finishRemoval()?.let { postCleanups.add(it) }
+                            readyToDelete.add(id)
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
-                            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "删除任务失败：id=$id", failure)
+                            DiagLog.e(context, DiagLog.Category.DOWNLOAD, "删除任务清理失败：id=$id", failure)
+                            readyToDelete.add(id)
                         }
                     }
+                    if (readyToDelete.isNotEmpty()) {
+                        dao.deleteBatchChunked(readyToDelete)
+                    }
+                }
+                for (postCleanup in postCleanups) {
+                    runCatching { postCleanup() }
                 }
             } finally {
                 pendingRemovals.removeAll(removals.keys)
@@ -1631,7 +1641,7 @@ class TurboDownloadManager(
         }
     }
 
-    private fun prepareRemoval(id: Long, deleteLocal: Boolean): suspend () -> Unit {
+    private fun prepareRemoval(id: Long, deleteLocal: Boolean): suspend () -> (suspend () -> Unit)? {
         Log.d(TAG, "remove: id=$id deleteLocal=$deleteLocal")
         // 引擎任务分流（只做「额外」的事）：通知引擎把任务删掉；本地清理（DB 记录、已下载文件、
         // 清理回调）继续走下面的原逻辑 —— 语义与内置路径完全一致。
@@ -1713,11 +1723,11 @@ class TurboDownloadManager(
                     Log.d(TAG, "remove: id=$id 删除本地文件 ${if (ok) "成功" else "失败/未找到"} ($it)")
                 }
             }
-            dao.delete(id)
-            if (cleanup != null) {
-                runCatching { cleanup() }
-            } else if (task != null && task.cleanupId.isNotBlank() && task.status != DownloadTaskEntity.STATUS_COMPLETED) {
-                runCatching { cleanupStoredCloudDir(task) }
+            when {
+                cleanup != null -> ({ cleanup() })
+                task != null && task.cleanupId.isNotBlank() && task.status != DownloadTaskEntity.STATUS_COMPLETED ->
+                    ({ cleanupStoredCloudDir(task) })
+                else -> null
             }
         }
     }

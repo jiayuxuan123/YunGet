@@ -798,7 +798,10 @@ fun ExternalDriveLoginScreen(
                                                     headers = buildMap {
                                                         if (userAgent.isNotBlank()) put("User-Agent", userAgent)
                                                         if (cookie.isNotBlank()) put("Cookie", cookie)
-                                                        put("Referer", startUrl)
+                                                        put(
+                                                            "Referer",
+                                                            if (platform == "aliyun") "https://www.alipan.com/" else startUrl,
+                                                        )
                                                     },
                                                     platform = platform,
                                                     submission = DownloadSubmissionContext(),

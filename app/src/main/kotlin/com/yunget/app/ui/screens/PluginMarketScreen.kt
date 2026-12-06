@@ -82,11 +82,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mikepenz.markdown.m3.Markdown
 import com.yunget.app.data.db.PluginInstalledEntity
 import com.yunget.app.data.db.PluginSourceEntity
 import com.yunget.app.data.plugin.InstalledPlugin
@@ -101,7 +103,6 @@ import com.yunget.app.data.plugin.PluginUpdateChecker
 import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.data.update.UpdateChecker
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.components.compactMarkdownTypography
 import com.yunget.app.ui.resolve.formatSize
 import com.yunget.app.ui.theme.effectsDefault
 import com.yunget.app.ui.theme.effectsFast
@@ -405,7 +406,8 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                 }
             }
-            items(sources, key = { "source:" + it.id }) { source ->
+            val uniqueSources = sources.distinctBy { it.id }
+            items(uniqueSources, key = { "source:" + it.id }) { source ->
                 SourceRow(
                     source = source,
                     loading = source.id in loadingSources,
@@ -500,7 +502,7 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             // 可更新项：每项一个「更新」按钮；要求更高版本应用的显式提示并禁用按钮
-            val updates = report?.updates.orEmpty()
+            val updates = report?.updates.orEmpty().distinctBy { it.installedId }
             items(updates, key = { "update:" + it.installedId }) { item ->
                 UpdateEntryCard(
                     available = item,
@@ -557,7 +559,7 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
             // 分类筛选行：从启用的源里现算候选。分类是"源声明什么就有什么"，
             // 宿主不维护全局清单，加了新分类不用发版。
-            val enabledSources = sources.filter { it.enabled }
+            val enabledSources = sources.distinctBy { it.id }.filter { it.enabled }
             val categories = enabledSources
                 .mapNotNull { indexes[it.id] }
                 .flatMap { it.plugins }
@@ -617,6 +619,7 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                 }
                 val plugins = index?.plugins.orEmpty()
+                    .distinctBy { it.id }
                     // 分类筛选在**展示层**生效：不影响"这个源有几个插件"的计数，
                     // 只影响这里列不列。筛选后为空时要给一句实话，不能是空白。
                     .filter { categoryFilter == null || it.category.trim() == categoryFilter }
@@ -1358,7 +1361,6 @@ private fun PluginMarketDetailSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val typography = remember { compactMarkdownTypography() }
     val plugin = target.plugin
     val newest = plugin.newestVersion()
     val newestLabel = newest?.version.orEmpty()
@@ -1427,19 +1429,13 @@ private fun PluginMarketDetailSheet(
                 Text(plugin.summary, style = MaterialTheme.typography.bodyMedium)
             }
 
-            // 说明正文走仓库里已有的 Markdown 渲染（与 README 预览同一套排版），不自己解析。
-            //
-            // **只渲染表格之外的部分**。markdown-renderer 0.35.0 是按 compose-bom
-            // 2025.12 编译的，而本项目用的是 2026.06 —— 它的 MarkdownTableHeader
-            // 调用了已被移除的 RowScope.weight 签名，**只要描述里含表格就必崩**
-            // （NoSuchMethodError，真机 2.7.5 上复现）。所以这里把表格降级成
-            // 等宽文本块：信息完整、不崩，等依赖对齐后再恢复表格渲染。
+            // 说明正文使用原生 Compose 轻量渲染器（标题/列表/粗体/行内代码/降级表格），
+            // 彻底规避 multiplatform-markdown-renderer 0.35.0 与 compose-bom 2026.06 / R8 组合在真机上的
+            // NoSuchMethodError 闪退（反馈 #17f68004）。
             if (plugin.description.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
-                val text = stripMarkdownTables(plugin.description)
-                Markdown(
-                    content = text,
-                    typography = typography,
+                SimpleMarkdownDescription(
+                    content = stripMarkdownTables(plugin.description),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1845,4 +1841,75 @@ internal fun stripMarkdownTables(md: String): String {
         out.add(line)
     }
     return out.joinToString(separator = System.lineSeparator()).trimEnd()
+}
+
+@Composable
+private fun SimpleMarkdownDescription(content: String, modifier: Modifier = Modifier) {
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val bodyColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (rawLine in content.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            when {
+                trimmed.startsWith("### ") -> Text(
+                    text = formatInlineMarkdown(trimmed.removePrefix("### ").trim(), codeBg),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = bodyColor,
+                )
+                trimmed.startsWith("## ") -> Text(
+                    text = formatInlineMarkdown(trimmed.removePrefix("## ").trim(), codeBg),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = bodyColor,
+                )
+                trimmed.startsWith("# ") -> Text(
+                    text = formatInlineMarkdown(trimmed.removePrefix("# ").trim(), codeBg),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = bodyColor,
+                )
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("•", style = MaterialTheme.typography.bodyMedium, color = mutedColor)
+                    Text(
+                        text = formatInlineMarkdown(trimmed.drop(2).trim(), codeBg),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = bodyColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                rawLine.startsWith("    ") -> Text(
+                    text = trimmed,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = mutedColor,
+                )
+                else -> Text(
+                    text = formatInlineMarkdown(trimmed, codeBg),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = bodyColor,
+                )
+            }
+        }
+    }
+}
+
+private fun formatInlineMarkdown(text: String, codeBg: Color) = buildAnnotatedString {
+    val tokenRegex = Regex("""\*\*([^*]+)\*\*|`([^`]+)`""")
+    var last = 0
+    for (m in tokenRegex.findAll(text)) {
+        if (m.range.first > last) append(text.substring(last, m.range.first))
+        val bold = m.groups[1]?.value
+        val code = m.groups[2]?.value
+        when {
+            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(bold) }
+            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(" $code ") }
+        }
+        last = m.range.last + 1
+    }
+    if (last < text.length) append(text.substring(last))
 }

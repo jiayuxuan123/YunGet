@@ -52,7 +52,8 @@
 -keep class dev.turbodl.core.DownloadRequest { *; }
 -keep class dev.turbodl.core.TurboConfig { *; }
 
-# 保留 Room 数据实体与诊断堆栈可读性
+# 保留 Markdown 渲染库与 Room 数据实体及诊断堆栈可读性
+-keep class com.mikepenz.markdown.** { *; }
 -keep class com.yunget.app.data.db.** { *; }
 -keepattributes Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable,RuntimeVisibleAnnotations
 -dontwarn okhttp3.**

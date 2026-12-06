@@ -188,7 +188,7 @@ object ProviderDownloadPolicy {
             Regex("""(?:^|\.)123(?:pan|\d+)\.(?:com|cn)$""").containsMatchIn(host) -> "pan123"
             under("139.com") || under("mcloud.139.com") || under("yun.139.com") -> "c139"
             under("mypikpak.com") || under("mypikpak.net") || under("pikpakdrive.com") -> "pikpak"
-            under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net") -> "aliyun"
+            under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net") || under("aliyundrive.cloud") -> "aliyun"
             under("189.cn") || under("cloud.189.cn") -> "tianyi"
             under("wo.cn") || under("wocloud.cn") -> "wopan"
             under("weiyun.com") || under("ftn.qq.com") -> "weiyun"

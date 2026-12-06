@@ -39,12 +39,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,8 +84,11 @@ import androidx.compose.ui.unit.dp
 import com.yunget.app.data.network.model.ShareFile
 import com.yunget.app.data.network.model.ShareSession
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.ui.components.CloudSortMenuButton
 import com.yunget.app.ui.components.ScrollToTopButton
 import com.yunget.app.ui.components.YunGetLoading
+import com.yunget.app.ui.components.rememberCloudFileSortOption
+import com.yunget.app.ui.components.sortShareFiles
 import com.yunget.app.ui.preview.CloudPreview
 import com.yunget.app.ui.screens.BaiduSaveSheet
 import com.yunget.app.ui.screens.C139SaveSheet
@@ -142,6 +148,18 @@ fun ShareDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val pathNames = viewModel.pathNames
+    var searchQuery by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
+    val (sortOption, setSortOption) = rememberCloudFileSortOption()
+    LaunchedEffect(pathNames) {
+        searchQuery = ""
+        showSearch = false
+    }
+    val displayFiles = remember(files, searchQuery, sortOption) {
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        sortShareFiles(filtered, sortOption)
+    }
     // 百度 >300MB 限速提示（解析页百度分享下载）
     val context = LocalContext.current
     val baiduSettings = remember { SettingsRepository(context) }
@@ -207,20 +225,41 @@ fun ShareDetailScreen(
                                         }
                                         Text(
                                             text = if (viewModel.multiSelectMode) {
-                                                if (files.isNotEmpty() && viewModel.selected.size == files.size) "已全选" else "点击文件继续选择"
-                                            } else "共 ${files.size} 项 · 长按文件可多选",
+                                                if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "已全选" else "点击文件继续选择"
+                                            } else if (searchQuery.isBlank()) {
+                                                "共 ${files.size} 项 · 长按文件可多选"
+                                            } else {
+                                                "匹配 ${displayFiles.size} / ${files.size} 项"
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    if (!viewModel.multiSelectMode) {
+                                        IconButton(onClick = {
+                                            showSearch = !showSearch
+                                            if (!showSearch) searchQuery = ""
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = if (showSearch) "关闭搜索" else "搜索文件",
+                                                tint = if (showSearch) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                        CloudSortMenuButton(current = sortOption, onSelect = setSortOption)
+                                    }
                                 }
                                 if (viewModel.multiSelectMode) {
                                     TextButton(
-                                        onClick = { viewModel.toggleSelectAll(files) },
-                                        enabled = files.isNotEmpty(),
+                                        onClick = { viewModel.toggleSelectAll(displayFiles) },
+                                        enabled = displayFiles.isNotEmpty(),
                                         modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
                                     ) {
-                                        Text(if (files.isNotEmpty() && viewModel.selected.size == files.size) "取消全选" else "全选")
+                                        Text(if (displayFiles.isNotEmpty() && viewModel.selected.size == displayFiles.size) "取消全选" else "全选")
                                     }
                                 } else {
                                     CrumbBar(
@@ -228,6 +267,31 @@ fun ShareDetailScreen(
                                         pathNames = pathNames,
                                         onNavigate = { viewModel.navigateToLevel(it) }
                                     )
+                                    AnimatedVisibility(
+                                        visible = showSearch,
+                                        enter = expandVertically(spatialDefault()) + fadeIn(effectsDefault()),
+                                        exit = shrinkVertically(spatialFast()) + fadeOut(effectsFast())
+                                    ) {
+                                        Column {
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            OutlinedTextField(
+                                                value = searchQuery,
+                                                onValueChange = { searchQuery = it },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                placeholder = { Text("搜索当前目录文件") },
+                                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                                trailingIcon = {
+                                                    if (searchQuery.isNotEmpty()) {
+                                                        IconButton(onClick = { searchQuery = "" }) {
+                                                            Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+                                                        }
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                shape = MaterialTheme.shapes.large
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -237,7 +301,7 @@ fun ShareDetailScreen(
                             BackToParentItem(onClick = onBack)
                         }
                     }
-                    if (files.isEmpty()) {
+                    if (displayFiles.isEmpty()) {
                         item(key = "share_empty", contentType = "empty") {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
@@ -245,12 +309,17 @@ fun ShareDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("此目录为空", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                                Text(
+                                    text = if (files.isEmpty()) "此目录为空" else "未找到匹配「${searchQuery.trim()}」的文件",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }
                     itemsIndexed(
-                        items = files,
+                        items = displayFiles,
                         key = { idx, file -> "${idx}_${file.fid}" },
                         contentType = { _, file -> if (file.isdir) "folder" else "file" }
                     ) { _, file ->

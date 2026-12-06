@@ -135,11 +135,13 @@ fun GuangYaCloudScreen(
 
     var appliedDirKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val (sortOption, setSortOption) = com.yunget.app.ui.components.rememberCloudFileSortOption()
     val loadedState = state as? GuangYaCloudUiState.Loaded
-    val displayFiles = remember(loadedState?.files, searchQuery) {
+    val displayFiles = remember(loadedState?.files, searchQuery, sortOption) {
         val files = loadedState?.files ?: emptyList()
         val q = searchQuery.trim()
-        if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        com.yunget.app.ui.components.sortShareFiles(filtered, sortOption)
     }
     val currentDirKey = remember(loadedState?.pathNames) {
         loadedState?.pathNames?.joinToString("/") ?: ""
@@ -330,6 +332,10 @@ fun GuangYaCloudScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
+                                            com.yunget.app.ui.components.CloudSortMenuButton(
+                                                current = sortOption,
+                                                onSelect = setSortOption
+                                            )
                                             IconButton(onClick = { showSearch = !showSearch }) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.Search,

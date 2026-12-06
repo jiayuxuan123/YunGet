@@ -1376,7 +1376,7 @@ class NativeCommunityClient(
             val tasks = runCatching {
                 runBlocking(Dispatchers.IO) {
                     withTimeout(1500L) {
-                        AppDatabase.get(appCtx).downloadTaskDao().getAllOnce()
+                        AppDatabase.get(appCtx).downloadTaskDao().getAllSafe()
                     }
                 }
             }.getOrDefault(emptyList())

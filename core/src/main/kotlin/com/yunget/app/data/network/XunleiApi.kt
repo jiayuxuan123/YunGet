@@ -1043,16 +1043,18 @@ class XunleiApi(
             }
             if (!response.isSuccessful || json.has("error")) {
                 val err = json.optString("error")
-                // access_token 过期（401/unauthenticated）：refresh_token 换新 → 重新 init captcha → 重试（对齐官方抓包）
+                // access_token 过期（401/unauthenticated）：清掉旧验证码缓存，refresh_token 换新 → 重新 init captcha → 重试
                 if (!anonymous && (response.code == 401 || err == "unauthenticated") && !tokenRefreshed && attempt < 2) {
                     tokenRefreshed = true
+                    refreshedCaptchas.remove(deviceId)
                     val originalBearer = request.header("Authorization")?.removePrefix("Bearer ")
                     val refreshed = originalBearer?.let { refreshTokenProvider(deviceId, it) }
                     if (refreshed != null) {
                         replacementBearer = refreshed.first
+                        val newUid = extractJwtClaim(refreshed.first, "sub").ifBlank { currentUserId }
                         val newCaptcha = webCaptchaRefresher(deviceId, action)
-                            ?: initPanCaptcha(deviceId, action, token)
-                                ?.let { PanCaptcha(it, Long.MAX_VALUE) }
+                            ?: initPanCaptcha(deviceId, action, token, newUid)
+                                ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
                         if (newCaptcha != null) {
                             refreshedCaptchas[deviceId] = newCaptcha
                             token = newCaptcha.token
@@ -1062,6 +1064,7 @@ class XunleiApi(
                 }
                 if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && !captchaRefreshed && attempt < 2) {
                     captchaRefreshed = true
+                    refreshedCaptchas.remove(deviceId)
                     // client_id 配错：回退网页会话也救不回来（网页会话同样只认网页 client_id），
                     // 只会白等十几秒再失败，所以直接报错。
                     if (isClientIdMismatch(json)) {
@@ -1071,7 +1074,7 @@ class XunleiApi(
                     val reqUid = extractJwtClaim(reqBearer, "sub").ifBlank { currentUserId }
                     val newCaptcha = webCaptchaRefresher(deviceId, action)
                         ?: initPanCaptcha(deviceId, action, token, reqUid)
-                            ?.let { PanCaptcha(it, Long.MAX_VALUE) }
+                            ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
                     if (newCaptcha != null) {
                         refreshedCaptchas[deviceId] = newCaptcha
                         token = newCaptcha.token

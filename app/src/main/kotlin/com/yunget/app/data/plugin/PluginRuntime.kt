@@ -118,15 +118,20 @@ class PluginRuntime(private val context: Context) {
      */
     suspend fun start(): Map<String, String?> = mutex.withLock {
         withContext(Dispatchers.IO) {
-            if (hostRef == null) hostRef = createHost()
-            val host = hostRef ?: return@withContext emptyMap()
+            runCatching {
+                if (hostRef == null) hostRef = createHost()
+                val host = hostRef ?: return@runCatching emptyMap()
 
-            val results = LinkedHashMap<String, String?>()
-            for (p in repo.installedNow()) {
-                if (!p.enabled) continue
-                results[p.id] = loadLocked(host, p)
+                val results = LinkedHashMap<String, String?>()
+                for (p in repo.installedNow()) {
+                    if (!p.enabled) continue
+                    results[p.id] = loadLocked(host, p)
+                }
+                results
+            }.getOrElse { t ->
+                android.util.Log.e("PluginRuntime", "启动插件宿主异常：${t.message}", t)
+                emptyMap()
             }
-            results
         }
     }
 
@@ -137,17 +142,22 @@ class PluginRuntime(private val context: Context) {
      */
     suspend fun load(id: String): String? = mutex.withLock {
         withContext(Dispatchers.IO) {
-            if (hostRef == null) hostRef = createHost()
-            val host = hostRef ?: return@withContext "插件宿主不可用"
-            val p = repo.installedNow(id).firstOrNull() ?: return@withContext "插件不存在"
-            loadLocked(host, p)
+            runCatching {
+                if (hostRef == null) hostRef = createHost()
+                val host = hostRef ?: return@runCatching "插件宿主不可用"
+                val p = repo.installedNow(id).firstOrNull() ?: return@runCatching "插件不存在"
+                loadLocked(host, p)
+            }.getOrElse { t ->
+                android.util.Log.e("PluginRuntime", "装载插件 $id 异常：${t.message}", t)
+                t.message ?: t.javaClass.simpleName
+            }
         }
     }
 
     /** 卸载单个插件（不删文件、不改库）。运行中卸载是安全的，见类注释。 */
     suspend fun unload(id: String) = mutex.withLock {
         withContext(Dispatchers.IO) {
-            hostRef?.uninstall(id)
+            runCatching { hostRef?.uninstall(id) }
             Unit
         }
     }
@@ -162,7 +172,7 @@ class PluginRuntime(private val context: Context) {
     }
 
     /** 当前真正在跑的脚本插件（引擎侧视角，含状态与已注册项）。 */
-    fun livePlugins(): List<JsScriptPlugin.Info> = loader()?.livePlugins() ?: emptyList()
+    fun livePlugins(): List<JsScriptPlugin.Info> = runCatching { loader()?.livePlugins() ?: emptyList() }.getOrDefault(emptyList())
 
     /**
      * 各插件声明的支持条目（P7）。
@@ -322,7 +332,7 @@ class PluginRuntime(private val context: Context) {
     }
 
     /** 引擎拒绝关闭的运行时数量（drain 超时的脚本）。 */
-    fun leakedRuntimeCount(): Int = loader()?.leakedRuntimeCount() ?: 0
+    fun leakedRuntimeCount(): Int = runCatching { loader()?.leakedRuntimeCount() ?: 0 }.getOrDefault(0)
 
     /**
      * 校验一份脚本（不执行），用于导入前与编辑器保存前。

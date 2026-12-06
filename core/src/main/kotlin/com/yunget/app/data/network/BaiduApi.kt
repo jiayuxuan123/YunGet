@@ -438,7 +438,12 @@ suspend fun listShare(surl: String, sekey: String, dir: String, cookie: String, 
      * 3. Tier 2（普通 locatedownload）：同设备号与 13.15.4 UA，不带预览签名；
      * 4. Tier 3（filemetas?dlink=1）：前两级均失败且有数字 fs_id 时兜底。
      */
-    suspend fun locateDownload(path: String, cookie: String, fileId: String = ""): String = withContext(Dispatchers.IO) {
+    suspend fun locateDownload(
+        path: String,
+        cookie: String,
+        fileId: String = "",
+        preferFallback: Boolean = false,
+    ): String = withContext(Dispatchers.IO) {
         val bduss = cookieValue(cookie, "BDUSS").orEmpty()
         if (bduss.isBlank()) throw BaiduApiException("请先登录百度网盘")
         val deviceId = appDeviceId(cookie)
@@ -464,33 +469,48 @@ suspend fun listShare(surl: String, sekey: String, dir: String, cookie: String, 
         }.getOrDefault("")
 
         var lastError: Throwable? = null
-        // Tier 1: SAPI getuinfo + report/user RC4 + SHA1 动态签名 locatedownload
-        if (path.startsWith("/")) {
+        fun tryTier1(): String? {
+            if (!path.startsWith("/")) return null
             val previewResult = catching {
                 val extra = buildPreviewLocateParams(bduss, deviceId, baseParams, vipType, cookie)
                 locateDownloadOnce(path, baseParams, extra, cookie)
             }
-            previewResult.getOrNull()?.let { return@withContext it }
+            previewResult.getOrNull()?.let { return it }
             lastError = previewResult.exceptionOrNull()
-            if (lastError is BaiduApiException && lastError.message?.contains("登录已失效") == true) {
-                throw lastError
+            if (lastError is BaiduApiException && lastError?.message?.contains("登录已失效") == true) {
+                throw lastError as BaiduApiException
             }
-
-            // Tier 2: 无预览签名的普通 locatedownload（仍使用 clienttype=1 / queryfree=2 / 13.15.4）
-            val plainExtra = if (vipType.isNotEmpty()) mapOf("vip" to vipType) else emptyMap()
-            val plainResult = catching { locateDownloadOnce(path, baseParams, plainExtra, cookie) }
-            plainResult.getOrNull()?.let { return@withContext it }
-            lastError = plainResult.exceptionOrNull()
-            if (lastError is BaiduApiException && lastError.message?.contains("登录已失效") == true) {
-                throw lastError
-            }
+            return null
         }
 
-        // Tier 3: filemetas?dlink=1 兜底
-        if (fileId.matches(Regex("""^\d{1,32}$"""))) {
+        fun tryTier2(): String? {
+            if (!path.startsWith("/")) return null
+            val plainExtra = if (vipType.isNotEmpty()) mapOf("vip" to vipType) else emptyMap()
+            val plainResult = catching { locateDownloadOnce(path, baseParams, plainExtra, cookie) }
+            plainResult.getOrNull()?.let { return it }
+            lastError = plainResult.exceptionOrNull()
+            if (lastError is BaiduApiException && lastError?.message?.contains("登录已失效") == true) {
+                throw lastError as BaiduApiException
+            }
+            return null
+        }
+
+        suspend fun tryTier3(): String? {
+            if (!fileId.matches(Regex("""^\d{1,32}$"""))) return null
             val dlinkResult = catching { fileMetasDlink(fileId, cookie) }
-            dlinkResult.getOrNull()?.let { return@withContext it }
+            dlinkResult.getOrNull()?.let { return it }
             lastError = dlinkResult.exceptionOrNull()
+            return null
+        }
+
+        if (preferFallback) {
+            tryTier2()?.let { return@withContext it }
+            tryTier3()?.let { return@withContext it }
+            tryTier1()?.let { return@withContext it }
+        } else {
+            tryTier1()?.let { return@withContext it }
+            tryTier2()?.let { return@withContext it }
+            tryTier3()?.let { return@withContext it }
         }
 
         throw (lastError as? BaiduApiException)

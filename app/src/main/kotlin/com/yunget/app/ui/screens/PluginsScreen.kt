@@ -190,14 +190,19 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     val refreshLive: () -> Unit = {
-        livePlugins = runtime.livePlugins()
-        leakedCount = runtime.leakedRuntimeCount()
+        livePlugins = runCatching { runtime.livePlugins() }.getOrDefault(emptyList())
+        leakedCount = runCatching { runtime.leakedRuntimeCount() }.getOrDefault(0)
     }
 
     // 引擎自检：probeAndLog 内部已切到 IO，并会把结论写进日志（随「导出日志」回传）
     LaunchedEffect(probeNonce) {
         probing = true
-        val result = JsEngineProbe.probeAndLog(context)
+        val result = runCatching { JsEngineProbe.probeAndLog(context) }.getOrElse { t ->
+            JsEngineProbe.Result(
+                available = false,
+                detail = "自检异常：${t.javaClass.simpleName} ${t.message.orEmpty()}".trim(),
+            )
+        }
         probe = result
         probing = false
         if (announceProbe) {
@@ -210,7 +215,7 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     // 进页面把已启用的插件装进引擎，并把加载失败的那些报出来
     LaunchedEffect(Unit) {
-        val results = runtime.start()
+        val results = runCatching { runtime.start() }.getOrDefault(emptyMap())
         refreshLive()
         val failed = results.filterValues { it != null }
         if (failed.isNotEmpty()) {
@@ -353,7 +358,8 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
             // 前缀是必须的：插件 id 的合法字符集里有纯小写字母，真出现一个叫 "engine" 或 "label" 的
             // 插件就会和上面的段 key 撞名（LazyColumn 撞 key 是直接抛异常）
-            items(installed, key = { "plugin:" + it.id }) { plugin ->
+            val uniqueInstalled = installed.distinctBy { it.id }
+            items(uniqueInstalled, key = { "plugin:" + it.id }) { plugin ->
                 PluginRow(
                     plugin = plugin,
                     live = livePlugins.firstOrNull { it.id == plugin.id },

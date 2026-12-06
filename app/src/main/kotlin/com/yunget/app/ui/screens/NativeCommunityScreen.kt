@@ -588,8 +588,9 @@ fun NativeCommunityScreen(
     val detailPost = activePost
     if (detailPost != null) {
         Scaffold(
-            modifier = modifier.fillMaxSize().imePadding(),
+            modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
             snackbarHost = { SnackbarHost(rememberGlobalSnackbarHostState()) },
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
                     title = { Text("帖子详情") },
@@ -862,8 +863,9 @@ fun NativeCommunityScreen(
     val detailFb = activeFeedback
     if (detailFb != null) {
         Scaffold(
-            modifier = modifier.fillMaxSize().imePadding(),
+            modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
             snackbarHost = { SnackbarHost(rememberGlobalSnackbarHostState()) },
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
                     title = { Text("反馈详情") },
@@ -1007,7 +1009,7 @@ fun NativeCommunityScreen(
     // =========================================================================
     val unreadCount = inbox?.unread ?: 0
     Scaffold(
-        modifier = modifier.fillMaxSize().imePadding(),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
         snackbarHost = { SnackbarHost(rememberGlobalSnackbarHostState()) },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -1456,7 +1458,7 @@ private fun CommunityPostComposerPage(
         (!enablePoll || pollDisabledReason == null)
 
     Scaffold(
-        modifier = modifier.fillMaxSize().imePadding(),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding(),
         snackbarHost = { SnackbarHost(rememberGlobalSnackbarHostState()) },
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -1806,7 +1808,7 @@ private fun CommunityFeedbackComposerPage(
     val canSubmit = !submitting && fbTitle.trim().length >= 3 && fbBody.trim().length >= 5
 
     Scaffold(
-        modifier = modifier.fillMaxSize().imePadding(),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding(),
         snackbarHost = { SnackbarHost(rememberGlobalSnackbarHostState()) },
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {

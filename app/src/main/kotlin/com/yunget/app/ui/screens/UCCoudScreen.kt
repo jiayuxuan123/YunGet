@@ -149,11 +149,13 @@ fun UCCoudScreen(
 
     var appliedDirKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val (sortOption, setSortOption) = com.yunget.app.ui.components.rememberCloudFileSortOption()
     val loadedState = state as? UCCloudUiState.Loaded
-    val displayFiles = remember(loadedState?.files, searchQuery) {
+    val displayFiles = remember(loadedState?.files, searchQuery, sortOption) {
         val files = loadedState?.files ?: emptyList()
         val q = searchQuery.trim()
-        if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        val filtered = if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
+        com.yunget.app.ui.components.sortShareFiles(filtered, sortOption)
     }
     val currentDirKey = remember(loadedState?.pathNames) {
         loadedState?.pathNames?.joinToString("/") ?: ""
@@ -357,6 +359,10 @@ fun UCCoudScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        com.yunget.app.ui.components.CloudSortMenuButton(
+                                            current = sortOption,
+                                            onSelect = setSortOption
+                                        )
                                         // 放大镜：点击展开/收起搜索框
                                         IconButton(onClick = { showSearch = !showSearch }) {
                                             Icon(

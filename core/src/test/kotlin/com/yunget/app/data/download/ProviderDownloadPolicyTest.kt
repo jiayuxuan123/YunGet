@@ -80,6 +80,7 @@ class ProviderDownloadPolicyTest {
         assertEquals("xunlei", ProviderDownloadPolicy.sourceKey("", "https://example.invalid/a", "迅雷云盘·个人盘"))
         assertEquals("pan123", ProviderDownloadPolicy.sourceKey("", "https://dl.123pan.cn/file"))
         assertEquals("c139", ProviderDownloadPolicy.sourceKey("", "https://mcloud.139.com/dl"))
+        assertEquals("aliyun", ProviderDownloadPolicy.sourceKey("", "https://dl1-v6.aliyundrive.cloud/f/test.bin"))
         assertNull(ProviderDownloadPolicy.sourceKey("generic", "https://github.com/org/repo/releases/download/v1/a.zip"))
     }
 
