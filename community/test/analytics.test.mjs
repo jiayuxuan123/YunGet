@@ -58,6 +58,15 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
     if (sqlCalls === 1) {
       return new Response(JSON.stringify({data: [{events: 42, installs: 9, app_opens: 15, download_successes: 12, download_failures: 3}]}), {status: 200});
     }
+    if (sqlCalls === 3) {
+      return new Response(JSON.stringify({data: [
+        {app_version: '2.8.3', installs: 2970, count: 120000},
+        {app_version: '2.7.55', installs: 1188, count: 48000},
+        {app_version: '2.8.4', installs: 20, count: 102},
+        {app_version: '2.8.4-beta.1', installs: 5, count: 10},
+        {app_version: 'unknown', installs: 3, count: 5},
+      ]}), {status: 200});
+    }
     return new Response(JSON.stringify({data: []}), {status: 200});
   };
   const handle = createHandler({fetchRemote: mockFetch, verifyAdmin: async () => ({developer: true})});
@@ -69,6 +78,7 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
   assert.equal(body.summary.events, 42);
   assert.equal(body.summary.installs, 9);
   assert.equal(body.summary.download_outcomes, 15);
+  assert.deepEqual(body.versions.map(v => v.app_version), ['2.8.4', '2.8.4-beta.1', '2.8.3', '2.7.55', 'unknown']);
   assert.equal(setup.touches(), 0);
 });
 

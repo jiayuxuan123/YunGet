@@ -436,7 +436,7 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
     db.prepare(`SELECT COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause}`).bind(...params).first(),
     all(`SELECT day, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY day ORDER BY day`),
     all(`SELECT day, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause} GROUP BY day ORDER BY day`),
-    all(`SELECT app_version, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY app_version ORDER BY installs DESC LIMIT 20`),
+    all(`SELECT app_version, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY app_version ORDER BY installs DESC LIMIT 100`),
     all(`SELECT platform, COUNT(DISTINCT install_hash) AS installs FROM analytics_rollup_installs WHERE ${clause} GROUP BY platform ORDER BY installs DESC LIMIT 10`),
     all(`SELECT event, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause} GROUP BY event ORDER BY count DESC`),
     all(`SELECT e.event, e.source, e.engine, e.error, MAX(e.http_status) AS http_status, e.stage, SUM(e.count) AS count,
@@ -485,7 +485,7 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
     provider: 'd1-daily-rollup',
     summary,
     daily,
-    versions: versions.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.installs)})),
+    versions: sortVersionRowsDesc(versions.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.installs)}))),
     platforms: platforms.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: events.map(r => ({event: r.event, count: num(r.count)})),
     errors: errors.map(r => ({
@@ -501,6 +501,36 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
 
 function sqlLiteral(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
+}
+
+function parseSemverKey(raw) {
+  const m = String(raw || '').trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-(.+))?$/i);
+  if (!m) return null;
+  return {
+    parts: [Number(m[1]), Number(m[2] || 0), Number(m[3] || 0), Number(m[4] || 0)],
+    prerelease: m[5] || '',
+  };
+}
+
+function sortVersionRowsDesc(rows) {
+  return [...rows].sort((a, b) => {
+    const va = parseSemverKey(a.app_version);
+    const vb = parseSemverKey(b.app_version);
+    if (va && vb) {
+      for (let i = 0; i < 4; i++) {
+        if (va.parts[i] !== vb.parts[i]) return vb.parts[i] - va.parts[i];
+      }
+      if (va.prerelease !== vb.prerelease) {
+        if (!va.prerelease) return -1;
+        if (!vb.prerelease) return 1;
+        return vb.prerelease.localeCompare(va.prerelease, 'en', {numeric: true});
+      }
+      return (b.installs || 0) - (a.installs || 0);
+    }
+    if (va) return -1;
+    if (vb) return 1;
+    return (b.installs || 0) - (a.installs || 0);
+  });
 }
 
 function emptyAnalyticsPayload(days, version, methodology) {
@@ -575,7 +605,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     runSql(`SELECT toStartOfInterval(timestamp + INTERVAL '8' HOUR, INTERVAL '1' DAY) AS day, COUNT(DISTINCT blob9) AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY day ORDER BY day FORMAT JSON`),
     runSql(`SELECT blob2 AS app_version, COUNT(DISTINCT blob9) AS installs, ${w} AS count
-      FROM ${dataset} WHERE ${where} GROUP BY app_version ORDER BY installs DESC LIMIT 20 FORMAT JSON`),
+      FROM ${dataset} WHERE ${where} GROUP BY app_version ORDER BY installs DESC LIMIT 100 FORMAT JSON`),
     runSql(`SELECT blob3 AS platform, COUNT(DISTINCT blob9) AS installs
       FROM ${dataset} WHERE ${where} GROUP BY platform ORDER BY installs DESC LIMIT 10 FORMAT JSON`),
     runSql(`SELECT blob1 AS event, ${w} AS count
@@ -627,7 +657,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     provider: 'cloudflare-analytics-engine',
     summary,
     daily,
-    versions: versionRows.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.count)})),
+    versions: sortVersionRowsDesc(versionRows.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.count)}))),
     platforms: platformRows.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: eventRows.map(r => ({event: r.event, count: num(r.count)})),
     errors: errorRows.map(r => ({
