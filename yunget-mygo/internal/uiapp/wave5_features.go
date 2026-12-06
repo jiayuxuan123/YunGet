@@ -515,7 +515,7 @@ func (a *App) batchRemoveSelectedLocked(deleteLocal bool) {
 		next = append(next, row)
 	}
 	a.replaceTasksLocked(next)
-	_ = a.store.SaveTasks(a.tasks)
+	a.saveTasksAsyncLocked()
 	a.setToastLocked(fmt.Sprintf("已批量移除 %d 个任务", removed))
 }
 

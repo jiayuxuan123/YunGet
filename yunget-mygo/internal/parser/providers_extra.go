@@ -178,9 +178,10 @@ func (r *Resolver) resolvePan123Share(ctx context.Context, parsed *ParsedLink) (
 			Name:     f.FileName,
 			Size:     f.Size,
 			IsDir:    f.Type == 1,
-			Platform: "pan123",
-			ShareID:  parsed.ShareID,
-			FIDToken: f.S3KeyFlag + "|" + f.Etag,
+			Platform:   "pan123",
+			ShareID:    parsed.ShareID,
+			ShareToken: parsed.Password,
+			FIDToken:   f.S3KeyFlag + "|" + f.Etag,
 		})
 	}
 	return items, fmt.Sprintf("123 云盘分享解析成功，共 %d 项", len(items)), nil

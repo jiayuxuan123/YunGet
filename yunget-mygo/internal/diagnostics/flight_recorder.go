@@ -262,7 +262,7 @@ func SourceFromHost(host string) string {
 		return "feijipan"
 	case h == "ctfile.com" || strings.HasSuffix(h, ".ctfile.com") || strings.HasSuffix(h, ".tv002.com"):
 		return "ctfile"
-	case h == "alipan.com" || strings.HasSuffix(h, ".alipan.com") || h == "aliyundrive.com" || strings.HasSuffix(h, ".aliyundrive.com"):
+	case h == "alipan.com" || strings.HasSuffix(h, ".alipan.com") || h == "aliyundrive.com" || strings.HasSuffix(h, ".aliyundrive.com") || h == "aliyundrive.net" || strings.HasSuffix(h, ".aliyundrive.net") || h == "aliyundrive.cloud" || strings.HasSuffix(h, ".aliyundrive.cloud"):
 		return "aliyun"
 	case h == "189.cn" || strings.HasSuffix(h, ".189.cn"):
 		return "tianyi"

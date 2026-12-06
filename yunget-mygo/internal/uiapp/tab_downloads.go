@@ -261,7 +261,7 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		CreatedAt:    time.Now().UnixMilli(),
 	}
 	a.replaceTasksLocked(append([]store.DownloadRecord{rec}, a.tasks...))
-	_ = a.store.SaveTasks(a.tasks)
+	a.saveTasksAsyncLocked()
 	if a.analytics != nil {
 		engName := "turbodl"
 		if !a.engine.NativeLoaded() {
@@ -383,7 +383,7 @@ func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, h
 				}
 				a.tasks[curIdx].State = turbodl.StateQueued
 				a.tasks[curIdx].ErrorMessage = ""
-				_ = a.store.SaveTasks(a.tasks)
+				a.saveTasksAsyncLocked()
 				a.setToastLocked("直链已刷新，正在从断点续传：" + task.FileName)
 				return
 			}
@@ -419,7 +419,7 @@ func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, h
 	a.tasks[curIdx].Connections = conns
 	a.tasks[curIdx].State = turbodl.StateQueued
 	a.tasks[curIdx].ErrorMessage = ""
-	_ = a.store.SaveTasks(a.tasks)
+	a.saveTasksAsyncLocked()
 	a.setToastLocked("直链已刷新并重新接续下载：" + task.FileName)
 }
 
@@ -524,7 +524,7 @@ func (a *App) resumeTaskLocked(idx int) {
 	}
 	a.setTaskEngineIDLocked(idx, newID)
 	rec.State = turbodl.StateQueued
-	_ = a.store.SaveTasks(a.tasks)
+	a.saveTasksAsyncLocked()
 }
 
 func (a *App) resumeAllLocked() {
@@ -576,7 +576,7 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							delete(a.autoRefreshed, t.ID)
 						}
 						a.replaceTasksLocked(next)
-						_ = a.store.SaveTasks(a.tasks)
+						a.saveTasksAsyncLocked()
 						a.setToastLocked("已清理已完成记录")
 					}
 					if OutlinedBtn(c.Key("dl-opendir"), p, "打开下载目录").Clicked() {

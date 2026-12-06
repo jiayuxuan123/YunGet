@@ -199,7 +199,7 @@ func SourceKey(platform, rawURL, sourceLabel string) string {
 		return "pan115"
 	case under("mypikpak.com") || under("mypikpak.net") || under("pikpakdrive.com"):
 		return "pikpak"
-	case under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net"):
+	case under("alipan.com") || under("aliyundrive.com") || under("aliyundrive.net") || under("aliyundrive.cloud"):
 		return "aliyun"
 	case under("189.cn") || under("cloud.189.cn"):
 		return "tianyi"

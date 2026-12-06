@@ -540,6 +540,7 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 				ShareID:    shareIDStr,
 				ShareToken: sekey,
 				UserID:     ukStr,
+				ParentID:   parsed.ShareID,
 			})
 		}
 		if len(lr.List) < 100 {

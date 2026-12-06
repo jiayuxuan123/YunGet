@@ -539,7 +539,9 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 				selCount := len(a.driveSelectedIDs)
 				CardSurface(c, p, 12, func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Textf(c, "共 %d 个文件 / 目录（已选 %d）", len(a.driveFiles), selCount).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+						ui.Textf(c, "共 %d 个文件 / 目录（已选 %d）", len(a.driveFiles), selCount).FontSize(12).TextColor(p.OnSurfaceVariant)
+						renderFileSortChips(c, p, "drv-sort", &a.driveSort)
+						ui.Box(c).Grow(1)
 						if OutlinedBtn(c.Key("drv-sel-all"), p, "全选").Clicked() {
 							for _, f := range a.driveFiles {
 								a.driveSelectedIDs[f.ID] = true
@@ -687,8 +689,10 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 						})
 					}
 					HDivider(c, p)
-					for i, f := range a.driveFiles {
-						item := f
+					sortedDriveOrder := SortedResolvedIndices(a.driveFiles, a.driveSort)
+					for _, origIdx := range sortedDriveOrder {
+						i := origIdx
+						item := a.driveFiles[i]
 						checked := a.driveSelectedIDs[item.ID]
 						rowEl := ui.Row(c.Key(fmt.Sprintf("df-%d", i))).FillWidth().Padding(8, 8).Gap(10).AlignItems(ui.Center).Wrap().Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
 							if FilterChip(c.Key(fmt.Sprintf("dfchk-%d", i)), p, map[bool]string{true: "✓", false: "○"}[checked], checked).Clicked() {

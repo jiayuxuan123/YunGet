@@ -325,12 +325,12 @@ func (r *Resolver) ensureAliyunDeviceSession(ctx context.Context, accessToken, u
 		"modelName":  "Windows网页版",
 		"pubKey":     pub,
 	})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.aliyundrive.com/users/v1/users/device/create_session", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.alipan.com/users/v1/users/device/create_session", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("User-Agent", uaChromeDesktop)
-	req.Header.Set("Origin", "https://www.aliyundrive.com")
-	req.Header.Set("Referer", "https://www.aliyundrive.com/")
+	req.Header.Set("Origin", "https://www.alipan.com")
+	req.Header.Set("Referer", "https://www.alipan.com/")
 	req.Header.Set("X-Device-Id", deviceID)
 	req.Header.Set("X-Signature", sig)
 	req.Header.Set("X-Canary", "client=web,app=adrive,version=v6.8.12")
@@ -1732,17 +1732,22 @@ func (r *Resolver) resolveExternalDriveDownload(ctx context.Context, secret stri
 		if item.ShareID != "" {
 			drv = item.ShareID
 		}
-		out, _, err := r.aliyunSignedPost(ctx, "https://api.alipan.com/v2/file/get_download_url", secret, map[string]any{
-			"drive_id":   drv,
-			"file_id":    item.ID,
-			"expire_sec": 14400,
-		}, "client=Android,app=adrive,version=v4.1.0")
 		dl := ""
-		if err == nil && out != nil {
-			for _, k := range []string{"download_url", "cdn_url", "url", "internal_url"} {
-				if v, ok := out[k].(string); ok && strings.HasPrefix(v, "http") {
-					dl = v
-					break
+		for _, canary := range []string{"client=web,app=adrive,version=v6.8.12", "client=Android,app=adrive,version=v4.1.0"} {
+			if dl != "" {
+				break
+			}
+			out, _, err := r.aliyunSignedPost(ctx, "https://api.alipan.com/v2/file/get_download_url", secret, map[string]any{
+				"drive_id":   drv,
+				"file_id":    item.ID,
+				"expire_sec": 14400,
+			}, canary)
+			if err == nil && out != nil {
+				for _, k := range []string{"download_url", "cdn_url", "url", "internal_url"} {
+					if v, ok := out[k].(string); ok && strings.HasPrefix(v, "http") {
+						dl = v
+						break
+					}
 				}
 			}
 		}
@@ -1753,7 +1758,7 @@ func (r *Resolver) resolveExternalDriveDownload(ctx context.Context, secret stri
 				"file_id":        item.ID,
 				"fields":         "*",
 				"url_expire_sec": 14400,
-			}, "client=Android,app=adrive,version=v4.1.0"); ferr == nil && fb != nil {
+			}, "client=web,app=adrive,version=v6.8.12"); ferr == nil && fb != nil {
 				if v, ok := fb["download_url"].(string); ok && strings.HasPrefix(v, "http") {
 					dl = v
 				}
@@ -1762,7 +1767,7 @@ func (r *Resolver) resolveExternalDriveDownload(ctx context.Context, secret stri
 		if dl == "" {
 			return "", nil, fmt.Errorf("阿里云盘未返回有效下载地址")
 		}
-		return dl, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://www.aliyundrive.com/"}, nil
+		return dl, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://www.alipan.com/"}, nil
 
 	case "tianyi":
 		u := "https://cloud.189.cn/api/open/file/getFileDownloadUrl.action?fileId=" + url.QueryEscape(item.ID) + "&noCache=0." + strconv.FormatInt(time.Now().UnixMilli(), 10)

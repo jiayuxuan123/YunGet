@@ -209,6 +209,41 @@ func (a *App) startResolve(input string) {
 	a.mu.Unlock()
 }
 
+// enterResolveDirLocked 进入解析结果中的子文件夹，并保存上级目录快照供面包屑瞬时返回。
+func (a *App) enterResolveDirLocked(dir parser.ResolvedItem) {
+	if !dir.IsDir || a.resolveBusy {
+		return
+	}
+	prevItems := append([]parser.ResolvedItem(nil), a.resolvedItems...)
+	dirCopy := dir
+	a.resolveBusy = true
+	a.resolveErr = ""
+	a.resolveNotice = "正在展开目录：" + dirCopy.Name + "…"
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cookies := a.store.AllSecrets()
+		subItems, err := a.resolver.ListShareDir(ctx, dirCopy, cookies)
+		a.mu.Lock()
+		a.resolveBusy = false
+		if err != nil {
+			a.resolveErr = err.Error()
+			a.resolveNotice = ""
+		} else {
+			a.resolveCrumbs = append(a.resolveCrumbs, resolveCrumb{
+				Name:      dirCopy.Name,
+				PrevItems: prevItems,
+			})
+			a.resolvedItems = subItems
+			a.selectedResIDs = map[string]bool{}
+			a.resolveFilter = ""
+			a.resolveNotice = fmt.Sprintf("目录「%s」共 %d 项", dirCopy.Name, len(subItems))
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
 func (a *App) startResolveLocked(inputOverride string) {
 	if a.isPolicyBlockedLocked() {
 		a.setToastLocked("请先完成安全修复升级或备份导出")
@@ -230,6 +265,7 @@ func (a *App) startResolveLocked(inputOverride string) {
 	a.resolveErr = ""
 	a.resolveNotice = "正在解析…"
 	a.resolvedItems = nil
+	a.resolveCrumbs = nil
 	a.selectedResIDs = map[string]bool{}
 	a.resolveFilter = ""
 
@@ -680,6 +716,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 						DesktopPill(c, p, a.resolvedSource)
 						ui.Textf(c, "共 %d 项（已选 %d）", len(a.resolvedItems), selCount).FontSize(13).Bold().TextColor(p.OnSurface)
+						renderFileSortChips(c, p, "res-sort", &a.resolveSort)
 						ui.Box(c).Grow(1)
 						ui.TextInput(c.Key("res-filter"), &a.resolveFilter).Placeholder("筛选结果文件名…").Width(180)
 						if OutlinedBtn(c.Key("res-sel-all"), p, "全选").Clicked() {
@@ -756,10 +793,43 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					HDivider(c, p)
+					if len(a.resolveCrumbs) > 0 {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							if OutlinedBtn(c.Key("res-crumb-back"), p, "返回上一级").Disabled(a.resolveBusy).Clicked() {
+								last := a.resolveCrumbs[len(a.resolveCrumbs)-1]
+								a.resolveCrumbs = a.resolveCrumbs[:len(a.resolveCrumbs)-1]
+								a.resolvedItems = last.PrevItems
+								a.selectedResIDs = map[string]bool{}
+								a.resolveFilter = ""
+								a.resolveErr = ""
+							}
+							if FilterChip(c.Key("res-crumb-root"), p, "根目录", false).Clicked() {
+								a.resolvedItems = a.resolveCrumbs[0].PrevItems
+								a.resolveCrumbs = nil
+								a.selectedResIDs = map[string]bool{}
+								a.resolveFilter = ""
+								a.resolveErr = ""
+							}
+							for ci, cr := range a.resolveCrumbs {
+								cIdx := ci
+								crumb := cr
+								ui.Text(c, "/").FontSize(12).TextColor(p.OnSurfaceVariant)
+								isLast := cIdx == len(a.resolveCrumbs)-1
+								if FilterChip(c.Key(fmt.Sprintf("res-crumb-%d", cIdx)), p, crumb.Name, isLast).Clicked() && !isLast {
+									a.resolvedItems = a.resolveCrumbs[cIdx+1].PrevItems
+									a.resolveCrumbs = a.resolveCrumbs[:cIdx+1]
+									a.selectedResIDs = map[string]bool{}
+									a.resolveFilter = ""
+									a.resolveErr = ""
+								}
+							}
+						})
+					}
 					q := strings.ToLower(strings.TrimSpace(a.resolveFilter))
-					for i, it := range a.resolvedItems {
-						idx := i
-						item := it
+					sortedOrder := SortedResolvedIndices(a.resolvedItems, a.resolveSort)
+					for _, origIdx := range sortedOrder {
+						idx := origIdx
+						item := a.resolvedItems[idx]
 						if q != "" && !strings.Contains(strings.ToLower(item.Name), q) {
 							continue
 						}
@@ -777,11 +847,22 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 								}
 							}
 							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(18, 18).TextColor(p.Primary)
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
+							infoCol := ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface)
-								ui.Textf(c, "大小：%s · 来源：%s", FormatBytes(item.Size), item.Platform).FontSize(11).TextColor(p.OnSurfaceVariant)
+								if item.IsDir {
+									ui.Textf(c, "文件夹 · 来源：%s（点击进入）", item.Platform).FontSize(11).TextColor(p.OnSurfaceVariant)
+								} else {
+									ui.Textf(c, "大小：%s · 来源：%s", FormatBytes(item.Size), item.Platform).FontSize(11).TextColor(p.OnSurfaceVariant)
+								}
 							})
-							if !item.IsDir {
+							if item.IsDir && infoCol.Clicked() {
+								a.enterResolveDirLocked(item)
+							}
+							if item.IsDir {
+								if OutlinedBtn(c.Key(fmt.Sprintf("ropen-%d", idx)), p, "进入目录").Disabled(a.resolveBusy).Clicked() {
+									a.enterResolveDirLocked(item)
+								}
+							} else {
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 									if isPreviewableImage(item.Name) {
 										if OutlinedBtn(c.Key(fmt.Sprintf("rprev-%d", idx)), p, "预览").Clicked() {

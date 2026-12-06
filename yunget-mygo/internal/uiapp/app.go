@@ -175,6 +175,8 @@ type App struct {
 	resolveNotice  string
 	resolveErr     string
 	resolvedItems  []parser.ResolvedItem
+	resolveCrumbs  []resolveCrumb
+	resolveSort    FileSortOption
 	resolvedSource string
 	resolveFilter  string
 	selectedResIDs map[string]bool
@@ -185,6 +187,7 @@ type App struct {
 	selectedWebDrive string
 	driveSearch      string
 	driveFileSearch  string
+	driveSort        FileSortOption
 	driveBusy        bool
 	driveErr         string
 	driveFiles       []parser.ResolvedItem
@@ -227,6 +230,8 @@ type App struct {
 	diagExportBusy           bool
 	stopCh                   chan struct{}
 	stopOnce                 sync.Once
+	taskSaveCh               chan []store.DownloadRecord
+	taskSaveDone             chan struct{}
 
 	// Settings input buffers
 	speedLimitInput string
@@ -464,6 +469,8 @@ func NewApp() *App {
 		dlSelectedIDs:      map[string]bool{},
 		extractedZipIDs:    map[string]bool{},
 		stopCh:             make(chan struct{}),
+		taskSaveCh:         make(chan []store.DownloadRecord, 1),
+		taskSaveDone:       make(chan struct{}),
 		speedLimitInput:    speedText,
 		proxyInput:         cfg.ProxyURL,
 		dohInput:           cfg.DoHURL,
@@ -517,8 +524,51 @@ func NewApp() *App {
 		}()
 	}
 
+	go a.taskSaveLoop()
 	go a.pollLoop()
 	return a
+}
+
+type resolveCrumb struct {
+	Name      string
+	PrevItems []parser.ResolvedItem
+}
+
+func (a *App) taskSaveLoop() {
+	defer close(a.taskSaveDone)
+	for {
+		select {
+		case snap := <-a.taskSaveCh:
+			if err := a.store.SaveTasks(snap); err != nil {
+				a.store.AddLog("WARN", "download", "保存下载任务状态失败："+err.Error())
+			}
+		case <-a.stopCh:
+			// 退出前刷盘最后一次挂起快照，避免丢状态。
+			select {
+			case snap := <-a.taskSaveCh:
+				_ = a.store.SaveTasks(snap)
+			default:
+			}
+			return
+		}
+	}
+}
+
+// saveTasksAsyncLocked 在持锁状态下拷贝任务快照并异步落盘，避免磁盘 I/O 阻塞 a.mu 引发 UI 卡顿。
+func (a *App) saveTasksAsyncLocked() {
+	if a.store == nil {
+		return
+	}
+	snap := append([]store.DownloadRecord(nil), a.tasks...)
+	if a.taskSaveCh == nil {
+		_ = a.store.SaveTasks(snap)
+		return
+	}
+	select {
+	case <-a.taskSaveCh:
+	default:
+	}
+	a.taskSaveCh <- snap
 }
 
 func (a *App) syncRelayServer(cfg store.Settings) {
@@ -598,6 +648,9 @@ func (a *App) stopPollLoop() {
 			close(a.stopCh)
 		}
 	})
+	if a.taskSaveDone != nil {
+		<-a.taskSaveDone
+	}
 }
 
 func isTerminalState(st uint32) bool {
@@ -848,17 +901,14 @@ func (a *App) pollLoop() {
 	}
 }
 
-// 进度持续更新时合并整表写入，状态变化和退出仍立即保存。
+// 进度持续更新时合并整表写入，状态变化和退出异步刷盘，避免磁盘 I/O 阻塞 UI 渲染锁。
 func (a *App) persistPolledTasksLocked(now time.Time, changed, flush bool) {
 	a.taskProgressDirty = a.taskProgressDirty || changed
 	if !a.taskProgressDirty || (!flush && now.Before(a.nextTaskProgressSave)) {
 		return
 	}
 	a.nextTaskProgressSave = now.Add(2 * time.Second)
-	if err := a.store.SaveTasks(a.tasks); err != nil {
-		a.store.AddLog("WARN", "download", "保存下载任务状态失败："+err.Error())
-		return
-	}
+	a.saveTasksAsyncLocked()
 	a.taskProgressDirty = false
 }
 
@@ -1089,7 +1139,7 @@ func (a *App) removeTaskByIDLocked(id string, deleteLocal bool) {
 			row := a.tasks[i]
 			a.cancelAndScheduleCleanupLocked(row, deleteLocal)
 			a.replaceTasksLocked(append(a.tasks[:i], a.tasks[i+1:]...))
-			_ = a.store.SaveTasks(a.tasks)
+			a.saveTasksAsyncLocked()
 			a.setToastLocked("已删除任务：" + row.FileName)
 			return
 		}
@@ -1102,7 +1152,7 @@ func (a *App) removeAllTasksLocked(deleteLocal bool) {
 		a.cancelAndScheduleCleanupLocked(row, deleteLocal && row.State == turbodl.StateCompleted)
 	}
 	a.replaceTasksLocked(nil)
-	_ = a.store.SaveTasks(a.tasks)
+	a.saveTasksAsyncLocked()
 	a.setToastLocked(fmt.Sprintf("已清空全部 %d 个任务", n))
 }
 
