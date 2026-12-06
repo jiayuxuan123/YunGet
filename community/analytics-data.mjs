@@ -188,93 +188,200 @@ function shanghaiDay(nowSec = Math.floor(Date.now() / 1000)) {
   return new Date((nowSec + 8 * 3600) * 1000).toISOString().slice(0, 10);
 }
 
+const rollupStates = new WeakMap();
+const ROLLUP_FLUSH_WINDOW_MS = 8000;
+const ROLLUP_MAX_PENDING_KEYS = 40;
+const ROLLUP_DEDUPE_MAX_ENTRIES = 10000;
+
+function getRollupState(db, day) {
+  let state = rollupStates.get(db);
+  if (!state) {
+    state = {
+      day,
+      seenInstalls: new Set(),
+      seenErrorInstalls: new Set(),
+      pendingInstalls: new Map(),
+      pendingDaily: new Map(),
+      pendingErrors: new Map(),
+      pendingErrorInstalls: new Map(),
+      flushPromise: null,
+    };
+    rollupStates.set(db, state);
+  }
+  if (state.day !== day) {
+    state.day = day;
+    state.seenInstalls.clear();
+    state.seenErrorInstalls.clear();
+  }
+  return state;
+}
+
+function getEdgeCache(env) {
+  if (env?.CACHE_DISABLED === '1') return null;
+  if (typeof caches === 'undefined' || !caches?.default) return null;
+  return caches.default;
+}
+
+async function isDedupeHit(cache, memSet, cachePath) {
+  if (memSet.has(cachePath)) return true;
+  if (cache) {
+    try {
+      const hit = await cache.match(new Request(`https://cache.yunget.internal/an-dedupe/${cachePath}`));
+      if (hit) {
+        if (memSet.size >= ROLLUP_DEDUPE_MAX_ENTRIES) memSet.clear();
+        memSet.add(cachePath);
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
+async function markDedupeSeen(cache, memSet, cachePath) {
+  if (memSet.size >= ROLLUP_DEDUPE_MAX_ENTRIES) memSet.clear();
+  memSet.add(cachePath);
+  if (cache) {
+    try {
+      await cache.put(
+        new Request(`https://cache.yunget.internal/an-dedupe/${cachePath}`),
+        new Response('1', {headers: {'Cache-Control': 'public,max-age=86400'}}),
+      );
+    } catch {}
+  }
+}
+
+export async function flushAnalyticsRollup(db) {
+  const state = rollupStates.get(db);
+  if (!state || !db || typeof db.batch !== 'function') return 0;
+  const installs = [...state.pendingInstalls.values()];
+  const daily = [...state.pendingDaily.values()];
+  const errors = [...state.pendingErrors.values()];
+  const errorInstalls = [...state.pendingErrorInstalls.values()];
+  state.pendingInstalls.clear();
+  state.pendingDaily.clear();
+  state.pendingErrors.clear();
+  state.pendingErrorInstalls.clear();
+
+  const statements = [];
+  for (const inst of installs) {
+    statements.push(
+      db.prepare('INSERT OR IGNORE INTO analytics_rollup_installs(day,app_version,platform,install_hash) VALUES(?,?,?,?)')
+        .bind(inst.day, inst.appVersion, inst.platform, inst.hashKey),
+    );
+  }
+  for (const d of daily) {
+    statements.push(
+      db.prepare(`INSERT INTO analytics_rollup_daily(day,app_version,platform,event,source,engine,count)
+        VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(day,app_version,platform,event,source,engine) DO UPDATE SET count=count+excluded.count`)
+        .bind(d.day, d.appVersion, d.platform, d.event, d.source, d.engine, d.count),
+    );
+  }
+  for (const e of errors) {
+    statements.push(
+      db.prepare(`INSERT INTO analytics_rollup_errors(day,app_version,platform,event,source,engine,error,http_status,stage,count)
+        VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(day,app_version,platform,event,source,engine,error,http_status,stage) DO UPDATE SET count=count+excluded.count`)
+        .bind(e.day, e.appVersion, e.platform, e.event, e.source, e.engine, e.errCode, e.httpStatus, e.stage, e.count),
+    );
+  }
+  for (const ei of errorInstalls) {
+    statements.push(
+      db.prepare(`INSERT OR IGNORE INTO analytics_rollup_error_installs(day,app_version,event,source,engine,error,http_status,stage,install_hash)
+        VALUES(?,?,?,?,?,?,?,?,?)`)
+        .bind(ei.day, ei.appVersion, ei.event, ei.source, ei.engine, ei.errCode, ei.httpStatus, ei.stage, ei.hashKey),
+    );
+  }
+  if (statements.length === 0) return 0;
+  // Cloudflare D1 单次 batch 保持较小分片，避免超限。
+  for (let i = 0; i < statements.length; i += 50) {
+    await db.batch(statements.slice(i, i + 50));
+  }
+  return statements.length;
+}
+
 /**
- * 轻量按日聚合落盘（批内先做内存合并降写、低噪音过滤 + 配合定时 TTL 与单日桶熔断，防止 D1 撑爆）。
+ * 轻量按日聚合落盘：
+ * 1. 对 installs / error_installs 做内存 + Cloudflare 边缘缓存 24h 双层去重，避免同一用户每发一次事件就触发 D1 写入；
+ * 2. 在生产 Worker（带 ctx.waitUntil）中按 8 秒窗口合并多请求的计数增量，把高频写入压缩一个数量级以上；
+ * 3. 未传 ctx（如单测或需立即落盘）或待刷键数达到阈值时立即刷盘。
  */
-export async function recordAnalyticsRollup(db, installHash, rawEvents, nowSec = Math.floor(Date.now() / 1000)) {
+export async function recordAnalyticsRollup(db, installHash, rawEvents, nowSec = Math.floor(Date.now() / 1000), {ctx = null, env = null, flushWindowMs = ROLLUP_FLUSH_WINDOW_MS} = {}) {
   const items = parseAnalyticsBatch(rawEvents);
   if (items.length === 0 || !db || typeof db.batch !== 'function') return 0;
   const day = shanghaiDay(nowSec);
   const hashKey = String(installHash).slice(0, 32);
+  const state = getRollupState(db, day);
+  const cache = getEdgeCache(env);
 
-  // 批内内存先按主键聚合，显著减少 D1 写入行数
-  const installsMap = new Set();
-  const dailyMap = new Map();
-  const errorsMap = new Map();
-  const errorInstallsMap = new Map();
+  const installsBatch = new Set();
+  const errorInstallsBatch = new Map();
 
   for (const item of items) {
-    installsMap.add(`${item.appVersion}\0${item.platform}`);
-    const dKey = `${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}`;
-    const prevD = dailyMap.get(dKey);
+    installsBatch.add(`${item.appVersion}\0${item.platform}`);
+    const dKey = `${day}\0${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}`;
+    const prevD = state.pendingDaily.get(dKey);
     if (prevD) prevD.count += item.occurrences;
-    else dailyMap.set(dKey, {
-      appVersion: item.appVersion, platform: item.platform, event: item.event,
+    else state.pendingDaily.set(dKey, {
+      day, appVersion: item.appVersion, platform: item.platform, event: item.event,
       source: item.source, engine: item.engine, count: item.occurrences,
     });
 
     if (BLACKBOX_ERROR_EVENTS.has(item.event) && item.error !== 'cancelled') {
       const errCode = item.error || 'unknown';
-      const eKey = `${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}`;
-      const prevE = errorsMap.get(eKey);
+      const eKey = `${day}\0${item.appVersion}\0${item.platform}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}`;
+      const prevE = state.pendingErrors.get(eKey);
       if (prevE) prevE.count += item.occurrences;
-      else errorsMap.set(eKey, {
-        appVersion: item.appVersion, platform: item.platform, event: item.event,
+      else state.pendingErrors.set(eKey, {
+        day, appVersion: item.appVersion, platform: item.platform, event: item.event,
         source: item.source, engine: item.engine, errCode, httpStatus: item.httpStatus,
         stage: item.stage, count: item.occurrences,
       });
 
-      // 对高价值故障记录按安装去重；低优先级 http_anomaly 慢请求跳过明细分表以节省 D1 体积
       if (!(item.event === 'http_anomaly' && errCode === 'slow_http')) {
-        const eiKey = `${item.appVersion}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}`;
-        if (!errorInstallsMap.has(eiKey)) {
-          errorInstallsMap.set(eiKey, {
-            appVersion: item.appVersion, event: item.event, source: item.source,
-            engine: item.engine, errCode, httpStatus: item.httpStatus, stage: item.stage,
+        const eiKey = `${day}\0${item.appVersion}\0${item.event}\0${item.source}\0${item.engine}\0${errCode}\0${item.httpStatus}\0${item.stage}\0${hashKey}`;
+        if (!errorInstallsBatch.has(eiKey)) {
+          errorInstallsBatch.set(eiKey, {
+            day, appVersion: item.appVersion, event: item.event, source: item.source,
+            engine: item.engine, errCode, httpStatus: item.httpStatus, stage: item.stage, hashKey,
           });
         }
       }
     }
   }
 
-  const statements = [];
-  for (const key of installsMap) {
+  for (const key of installsBatch) {
     const [appVersion, platform] = key.split('\0');
-    statements.push(
-      db.prepare('INSERT OR IGNORE INTO analytics_rollup_installs(day,app_version,platform,install_hash) VALUES(?,?,?,?)')
-        .bind(day, appVersion, platform, hashKey),
-    );
+    const dedupePath = `inst/${day}/${encodeURIComponent(appVersion)}/${platform}/${hashKey}`;
+    if (await isDedupeHit(cache, state.seenInstalls, dedupePath)) continue;
+    await markDedupeSeen(cache, state.seenInstalls, dedupePath);
+    state.pendingInstalls.set(`${day}\0${appVersion}\0${platform}\0${hashKey}`, {day, appVersion, platform, hashKey});
   }
-  let dailyAdded = 0;
-  for (const d of dailyMap.values()) {
-    if (++dailyAdded > 30) break;
-    statements.push(
-      db.prepare(`INSERT INTO analytics_rollup_daily(day,app_version,platform,event,source,engine,count)
-        VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(day,app_version,platform,event,source,engine) DO UPDATE SET count=count+excluded.count`)
-        .bind(day, d.appVersion, d.platform, d.event, d.source, d.engine, d.count),
-    );
-  }
-  let errAdded = 0;
-  for (const e of errorsMap.values()) {
-    if (++errAdded > 25) break;
-    statements.push(
-      db.prepare(`INSERT INTO analytics_rollup_errors(day,app_version,platform,event,source,engine,error,http_status,stage,count)
-        VALUES(?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(day,app_version,platform,event,source,engine,error,http_status,stage) DO UPDATE SET count=count+excluded.count`)
-        .bind(day, e.appVersion, e.platform, e.event, e.source, e.engine, e.errCode, e.httpStatus, e.stage, e.count),
-    );
-  }
+
   let eiAdded = 0;
-  for (const ei of errorInstallsMap.values()) {
+  for (const [eiKey, ei] of errorInstallsBatch.entries()) {
     if (++eiAdded > 20) break;
-    statements.push(
-      db.prepare(`INSERT OR IGNORE INTO analytics_rollup_error_installs(day,app_version,event,source,engine,error,http_status,stage,install_hash)
-        VALUES(?,?,?,?,?,?,?,?,?)`)
-        .bind(day, ei.appVersion, ei.event, ei.source, ei.engine, ei.errCode, ei.httpStatus, ei.stage, hashKey),
-    );
+    const dedupePath = `einst/${day}/${encodeURIComponent(ei.appVersion)}/${ei.event}/${ei.source}/${ei.engine}/${encodeURIComponent(ei.errCode)}/${ei.httpStatus}/${ei.stage}/${hashKey}`;
+    if (await isDedupeHit(cache, state.seenErrorInstalls, dedupePath)) continue;
+    await markDedupeSeen(cache, state.seenErrorInstalls, dedupePath);
+    state.pendingErrorInstalls.set(eiKey, ei);
   }
-  if (statements.length > 0) await db.batch(statements);
+
+  const totalPending = state.pendingInstalls.size + state.pendingDaily.size + state.pendingErrors.size + state.pendingErrorInstalls.size;
+  if (!ctx || typeof ctx.waitUntil !== 'function' || totalPending >= ROLLUP_MAX_PENDING_KEYS || flushWindowMs <= 0) {
+    await flushAnalyticsRollup(db);
+    return items.length;
+  }
+  if (!state.flushPromise) {
+    const run = new Promise(resolve => setTimeout(resolve, flushWindowMs))
+      .then(() => flushAnalyticsRollup(db))
+      .catch(() => {})
+      .finally(() => {
+        if (state.flushPromise === run) state.flushPromise = null;
+      });
+    state.flushPromise = run;
+    ctx.waitUntil(run);
+  }
   return items.length;
 }
 
@@ -465,7 +572,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
       SUM(IF(blob1 = 'save_failed', _sample_interval * double1, 0)) AS save_failures,
       SUM(IF(blob1 = 'processing_failed', _sample_interval * double1, 0)) AS processing_failures
       FROM ${dataset} WHERE ${where} FORMAT JSON`),
-    runSql(`SELECT toDate(timestamp + INTERVAL '8' HOUR) AS day, COUNT(DISTINCT blob9) AS installs, ${w} AS count
+    runSql(`SELECT toStartOfInterval(timestamp + INTERVAL '8' HOUR, INTERVAL '1' DAY) AS day, COUNT(DISTINCT blob9) AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY day ORDER BY day FORMAT JSON`),
     runSql(`SELECT blob2 AS app_version, COUNT(DISTINCT blob9) AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY app_version ORDER BY installs DESC LIMIT 20 FORMAT JSON`),
@@ -475,7 +582,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
       FROM ${dataset} WHERE ${where} GROUP BY event ORDER BY count DESC FORMAT JSON`),
     runSql(`SELECT blob1 AS event, blob4 AS source, blob5 AS engine, blob6 AS error, MAX(double2) AS http_status, blob7 AS stage,
       ${w} AS count, COUNT(DISTINCT blob9) AS installs
-      FROM ${dataset} WHERE ${where} AND blob1 IN ('resolve_fail','download_failed','save_failed','processing_failed') AND blob6 != 'cancelled'
+      FROM ${dataset} WHERE ${where} AND blob1 IN ('resolve_fail','download_failed','save_failed','processing_failed','app_crash','ui_freeze','task_anomaly','http_anomaly') AND blob6 != 'cancelled'
       GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 60 FORMAT JSON`),
     runSql(`SELECT blob5 AS engine, ${w} AS count, COUNT(DISTINCT blob9) AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('download_queued','download_started','download_resumed')

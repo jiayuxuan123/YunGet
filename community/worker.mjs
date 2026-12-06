@@ -200,7 +200,7 @@ async function enforceClientVersionPolicy(request, env, path, isAdmin) {
 }
 
 export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVerifier()} = {}) {
-  return async function handle(request, env) {
+  return async function handle(request, env, ctx = null) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const isAdmin = path === '/admin' || path.startsWith('/admin/');
@@ -265,8 +265,9 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (!installId || installId.length > 128) fail(422, '安装标识无效');
         const installHash = (await hash(`analytics:${env.COMMUNITY_VERIFICATION_SECRET || env.PUBLIC_ORIGIN}:${installId}`)).slice(0, 24);
         const accepted = writeAnalyticsBatch(env.ANALYTICS, installHash, body?.events);
-        if (env.ANALYTICS_D1_ROLLUP === '1') {
-          try { await recordAnalyticsRollup(env.DB, installHash, body?.events, stamp()); } catch {}
+        const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
+        if (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1') {
+          try { await recordAnalyticsRollup(env.DB, installHash, body?.events, stamp(), {ctx, env}); } catch {}
         }
         return secureResponse({accepted, provider: 'cloudflare-analytics-engine'}, 202);
       }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 import {createHandler} from '../worker.mjs';
@@ -269,6 +270,61 @@ test('GET /api/session skips session expiry DB write when more than 25 days rema
     const r2 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/session', {headers: {Cookie: user.cookie}}), env);
     assert.equal(r2.status, 200);
     assert.equal(metered.counts().writes, 1);
+  } finally {
+    fx.close();
+  }
+});
+
+test('POST /api/analytics deduplicates installs and switches to zero-D1 mode automatically when CF_AE_TOKEN is present', async () => {
+  const fx = socialFixture();
+  try {
+    fx.sqlite.exec(readFileSync(new URL('../migrations/0005_analytics_rollup.sql', import.meta.url), 'utf8'));
+    const env = {...fx.env, ANALYTICS_D1_ROLLUP: '1', CF_ACCOUNT_ID: 'acct-1'};
+    const handle = createHandler({verifyAdmin: async req => req.headers.get('X-Test-Admin') === 'local-fixture' ? {developer: true} : null});
+    let batchStatements = 0;
+    const origBatch = env.DB.batch.bind(env.DB);
+    env.DB.batch = async stmts => {
+      batchStatements += stmts.length;
+      return origBatch(stmts);
+    };
+
+    // 3 requests from the same install_id without CF_AE_TOKEN -> installs written only once, counts summed accurately
+    for (let i = 0; i < 3; i++) {
+      const res = await handle(new Request(env.PUBLIC_ORIGIN + '/api/analytics', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-YunGet-Analytics': '1'},
+        body: JSON.stringify({
+          install_id: '20000000-0000-4000-8000-000000000001',
+          events: [{event: 'app_open', app_version: '2.8.4', platform: 'android', properties: {occurrences: 2}}],
+        }),
+      }), env);
+      assert.equal(res.status, 202);
+    }
+    // 1st request: installs(1) + daily(1) = 2; 2nd & 3rd: daily(1) each = 2 -> total 4 (not 6)
+    assert.equal(batchStatements, 4);
+
+    const adminRes = await handle(new Request(env.PUBLIC_ORIGIN + '/admin/api/analytics?days=7', {
+      headers: {'X-Test-Admin': 'local-fixture'},
+    }), env);
+    assert.equal(adminRes.status, 200);
+    const data = await adminRes.json();
+    assert.equal(data.provider, 'd1-daily-rollup');
+    assert.equal(data.summary.installs, 1);
+    assert.equal(data.summary.app_opens, 6);
+
+    // Once CF_AE_TOKEN is set, POST /api/analytics does ZERO D1 writes
+    batchStatements = 0;
+    const aeEnv = {...env, CF_AE_TOKEN: 'dummy-ae-token', ANALYTICS: {writeDataPoint() {}}};
+    const aeRes = await handle(new Request(aeEnv.PUBLIC_ORIGIN + '/api/analytics', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-YunGet-Analytics': '1'},
+      body: JSON.stringify({
+        install_id: '20000000-0000-4000-8000-000000000002',
+        events: [{event: 'app_open', app_version: '2.8.4', platform: 'windows', properties: {occurrences: 1}}],
+      }),
+    }), aeEnv);
+    assert.equal(aeRes.status, 202);
+    assert.equal(batchStatements, 0);
   } finally {
     fx.close();
   }
