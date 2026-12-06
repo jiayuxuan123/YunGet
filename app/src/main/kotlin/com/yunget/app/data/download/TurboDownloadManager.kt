@@ -191,6 +191,7 @@ class TurboDownloadManager(
     private val removalLock = Mutex()
     private val saveLock = Mutex()
     private val sourceRefreshAttempts = ConcurrentHashMap<Long, Int>()
+    private val stallRecoveryAttempts = ConcurrentHashMap<Long, Int>()
     private val rateLimitUntil = ConcurrentHashMap<Long, Long>()
     private val rateLimitFailures = ConcurrentHashMap<Long, Int>()
     private val sourceRateLimitUntil = ConcurrentHashMap<String, Long>()
@@ -337,12 +338,92 @@ class TurboDownloadManager(
                                     detail = "no byte growth for ${elapsedSec}s",
                                 ),
                             )
+                            if (now - sample.second >= 45_000L &&
+                                (stallRecoveryAttempts[roomId] ?: 0) < 2 &&
+                                refreshJobs[roomId]?.isActive != true
+                            ) {
+                                triggerStallRecovery(roomId, task, elapsedSec)
+                            }
                         }
                     }
                 }
                 inspectActiveTasksThrottled(now)
             }
             stallWatchdogJob = null
+        }
+    }
+
+    /**
+     * 零进度停滞自愈：连续 >=45s 字节零增长且速率为 0 时（最多 2 次/停滞周期），
+     * 暂停挂死的引擎句柄（保留断点），若支持换链则优先换取新直链，随后从断点自动续传。
+     */
+    private fun triggerStallRecovery(roomId: Long, task: DownloadTaskEntity, elapsedSec: Long) {
+        val generation = sdkGenerations[roomId] ?: return
+        val activeTurboId = turboIds[roomId] ?: return
+        val pauseSerial = pauseSerials[roomId] ?: 0L
+        val attempt = stallRecoveryAttempts.compute(roomId) { _, prev ->
+            val next = (prev ?: 0) + 1
+            if (next <= 2) next else prev
+        } ?: return
+        if (attempt > 2) return
+        lastProgressSample[roomId] = (lastProgressSample[roomId]?.first ?: task.downloadedSize) to System.currentTimeMillis()
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            if ((pauseSerials[roomId] ?: 0L) != pauseSerial || sdkGenerations[roomId] != generation) return@launch
+            DiagLog.w(
+                context,
+                DiagLog.Category.DOWNLOAD,
+                formatStructuredDiag(
+                    roomId = roomId,
+                    task = task,
+                    stage = "stall_recover",
+                    detail = "auto recovering stalled task (${elapsedSec}s, attempt=$attempt)",
+                ),
+            )
+            val handoffHeld = sdkGenerations[roomId] == generation
+            if (handoffHeld) onTaskStarted(roomId)
+            try {
+                client.pause(activeTurboId)
+                client.awaitSettled(activeTurboId)
+                clearSdkMapping(roomId, generation)
+                sdkFinished(roomId, generation)
+                if ((pauseSerials[roomId] ?: 0L) != pauseSerial) {
+                    if (handoffHeld) onTaskFinished()
+                    return@launch
+                }
+                val headers = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
+                val refreshed = runCatching { sourceRefresher.refresh(task, headers) }.getOrNull()
+                val nextHeaders = if (refreshed != null &&
+                    dao.replaceSource(
+                        roomId,
+                        generation,
+                        refreshed.link.downloadUrl,
+                        JSONObject(refreshed.headers as Map<*, *>).toString(),
+                    ) > 0
+                ) {
+                    taskHeaders[roomId] = refreshed.headers
+                    refreshed.headers
+                } else {
+                    headers
+                }
+                startTransfer(
+                    roomId,
+                    nextHeaders,
+                    requiredPauseSerial = pauseSerial,
+                    handoffKeepAliveHeld = handoffHeld,
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                if (handoffHeld) onTaskFinished()
+                throw cancelled
+            } catch (err: Exception) {
+                if (handoffHeld) onTaskFinished()
+                DiagLog.w(context, DiagLog.Category.DOWNLOAD, "停滞自愈失败：id=$roomId ${err.message}")
+            }
+        }
+        if (refreshJobs.putIfAbsent(roomId, job) == null) {
+            job.invokeOnCompletion { refreshJobs.remove(roomId, job) }
+            job.start()
+        } else {
+            job.cancel()
         }
     }
 
@@ -1557,6 +1638,7 @@ class TurboDownloadManager(
             return
         }
         pauseSerials.merge(id, 1L, Long::plus)
+        stallRecoveryAttempts.remove(id)
         networkReconnectMonitor.clearTask(id)
         submittedRequests.remove(id)
         val oldStartJob = startJobs.remove(id)?.also { it.cancel() }
@@ -1653,6 +1735,7 @@ class TurboDownloadManager(
             if (engineKeepAliveIds.remove(id)) onTaskFinished()
         }
         pauseSerials.merge(id, 1L, Long::plus)
+        stallRecoveryAttempts.remove(id)
         networkReconnectMonitor.clearTask(id)
         submittedRequests.remove(id)
         val refreshJob = refreshJobs.remove(id)?.also { it.cancel() }
@@ -2093,6 +2176,9 @@ class TurboDownloadManager(
                 }
                 val prevSample = lastProgressSample[roomId]
                 if (prevSample == null || p.downloadedBytes > prevSample.first || p.speedBytesPerSec > 0L) {
+                    if (prevSample != null && p.downloadedBytes - prevSample.first >= 65_536L) {
+                        stallRecoveryAttempts.remove(roomId)
+                    }
                     lastProgressSample[roomId] = p.downloadedBytes to nowMs
                 } else if (!isVerifying && watchdogNetworkStage(roomId) != null && nowMs - prevSample.second > 20_000L) {
                     val elapsedSec = (nowMs - prevSample.second) / 1000L
@@ -2462,6 +2548,7 @@ class TurboDownloadManager(
               }
           }
           sourceRefreshAttempts.remove(roomId)
+          stallRecoveryAttempts.remove(roomId)
           rateLimitUntil.remove(roomId)
           rateLimitFailures.remove(roomId)
           dispatchToFileHandlers(task.copy(fileName = savedName), savedPath, actualSize)
@@ -2785,14 +2872,14 @@ class TurboDownloadManager(
         val destination = saveLock.withLock {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             withContext(Dispatchers.IO) {
-                DownloadSaver.openDestination(
+                DownloadSaver.openDestinationOrThrow(
                     context = context,
                     fileName = fileName,
                     targetDirUri = saveDirProvider(),
                     conflictPolicy = conflictPolicy,
                     categorySubDir = categorySubDir,
                 )
-            } ?: throw IllegalStateException("无法创建下载目标")
+            }
         }
         var saveError: Exception? = null
         var enteredSave = false

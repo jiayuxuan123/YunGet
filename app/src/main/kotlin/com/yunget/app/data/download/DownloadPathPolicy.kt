@@ -36,7 +36,9 @@ internal object DownloadPathPolicy {
         val rawName = parts.lastOrNull().orEmpty()
         val safeName = sanitizeName(rawName).ifBlank { fallbackName }
         val safeDirectory = parts.dropLast(1)
-            .joinToString("/") { sanitizeName(it) }
+            .map { sanitizeName(it) }
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .joinToString("/")
         return SafePath(safeName, safeDirectory)
     }
 
@@ -48,12 +50,16 @@ internal object DownloadPathPolicy {
 
     fun sanitizeName(name: String): String {
         var cleaned = name
-            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_")
+            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f\\u200B-\\u200F\\u202A-\\u202E\\uFEFF]"), "_")
             .trim()
+            .trimEnd('.', ' ')
+        if (cleaned.all { it == '.' }) {
+            cleaned = ""
+        }
         if (cleaned.length > 120) {
             val ext = cleaned.substringAfterLast('.', "").take(10)
-            val base = cleaned.substringBeforeLast('.').take(100)
-            cleaned = if (ext.isNotBlank() && ext != cleaned) "$base.$ext" else cleaned.take(120)
+            val base = cleaned.substringBeforeLast('.').take(100).trimEnd('.', ' ')
+            cleaned = if (ext.isNotBlank() && ext != cleaned) "$base.$ext" else cleaned.take(120).trimEnd('.', ' ')
         }
         return cleaned
     }

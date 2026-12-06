@@ -40,6 +40,15 @@ class TaskRefreshReferenceTest {
         )
         val decoded = TaskRefreshReference.decode(ref.encode())
         assertEquals(ref, decoded)
+
+        val aliyunRef = TaskRefreshReference.forDrive(
+            platform = "aliyun",
+            fileId = "ali-file-1",
+            fileName = "movie.mkv",
+            expectedSize = 1024L,
+            extra = mapOf("parentId" to "root"),
+        )
+        assertEquals(aliyunRef, TaskRefreshReference.decode(aliyunRef.encode()))
     }
 
     @Test

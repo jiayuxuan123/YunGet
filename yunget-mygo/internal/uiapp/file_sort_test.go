@@ -39,3 +39,12 @@ func TestSortResolvedItemsAllSixModes(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeDownloadFileNameStripsInvisibleAndReserved(t *testing.T) {
+	if got := sanitizeDownloadFileName("a\u200Bb\uFEFF:c.mp4. "); got != "ab_c.mp4" {
+		t.Fatalf("unexpected sanitized name: %q", got)
+	}
+	if got := sanitizeDownloadFileName("..."); got != "" {
+		t.Fatalf("expected pure dots rejected, got %q", got)
+	}
+}

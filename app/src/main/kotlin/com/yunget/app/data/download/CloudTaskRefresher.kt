@@ -6,12 +6,16 @@ import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.network.BaiduApi
 import com.yunget.app.data.network.BaiduConstants
 import com.yunget.app.data.network.C139Api
+import com.yunget.app.data.network.NativeExternalDriveRegistry
 import com.yunget.app.data.network.Pan123Api
 import com.yunget.app.data.network.QuarkApi
 import com.yunget.app.data.network.UCApi
+import com.yunget.app.data.network.WebCaptchaInit
 import com.yunget.app.data.network.XunleiApi
+import com.yunget.app.data.network.XunleiWebCredential
 import com.yunget.app.data.network.model.DownloadLink
 import com.yunget.app.data.network.model.ShareFile
+import com.yunget.app.data.account.ExternalAccountStore
 import com.yunget.app.data.repository.BaiduResolveRepository
 import com.yunget.app.data.repository.QuarkAccountRepository
 import com.yunget.app.data.repository.UCAccountRepository
@@ -33,10 +37,13 @@ internal interface CloudDriveRefreshAccess {
         task: DownloadTaskEntity,
         headers: Map<String, String>,
     ): Pair<DownloadLink, String>? = null
+    suspend fun refreshExternalDrive(platform: String, file: ShareFile): Pair<DownloadLink, Map<String, String>>? = null
 }
 
 private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefreshAccess {
-    private val db = AppDatabase.get(context)
+    private val appContext = context.applicationContext
+    private val db = AppDatabase.get(appContext)
+    private val externalStore = ExternalAccountStore(appContext)
     private val quarkApi = QuarkApi()
     private val quarkRepo = QuarkAccountRepository(db.quarkAccountDao(), quarkApi)
     private val ucApi = UCApi()
@@ -44,6 +51,21 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
     private val xunleiApi = XunleiApi()
     private val xunleiRepo = XunleiAccountRepository(db.xunleiAccountDao(), xunleiApi).also { repo ->
         xunleiApi.refreshTokenProvider = { deviceId, token -> repo.refreshSession(token, deviceId) }
+        xunleiApi.webCaptchaRefresher = { deviceId, action ->
+            val account = repo.getAccount()
+            if (account != null && account.authType == XunleiWebCredential.AUTH_TYPE) {
+                xunleiApi.cacheUserId(account.accessToken)
+                val effectiveDeviceId = deviceId.ifBlank {
+                    account.deviceId.ifBlank { XunleiApi.newDeviceId() }
+                }
+                when (val init = xunleiApi.initWebCaptcha(effectiveDeviceId, action)) {
+                    is WebCaptchaInit.Ok -> init.captcha
+                    else -> null
+                }
+            } else {
+                null
+            }
+        }
     }
     private val baiduApi = BaiduApi()
     private val baiduResolveRepo = BaiduResolveRepository(baiduApi)
@@ -104,6 +126,24 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
         val owner = if (accountId.isNotBlank()) dao.getById(accountId) else dao.getAccount()
         val cookie = owner?.cookie?.takeIf { it.isNotBlank() } ?: return null
         return c139Api.getDownloadUrl(fileId, cookie)?.takeIf { it.downloadUrl.isNotBlank() }
+    }
+
+    override suspend fun refreshExternalDrive(platform: String, file: ShareFile): Pair<DownloadLink, Map<String, String>>? {
+        val client = NativeExternalDriveRegistry.clientFor(platform) ?: return null
+        val account = externalStore.load(platform) ?: return null
+        val res = runCatching { client.getDownloadLink(account.payload, file) }.getOrNull() ?: return null
+        res.updatedPayloadJson?.let { updated ->
+            runCatching { externalStore.save(platform, account.nickname, updated) }
+        }
+        val url = res.download.url.takeIf { it.isNotBlank() } ?: return null
+        val link = DownloadLink(
+            fid = file.fid,
+            filename = res.download.fileName.ifBlank { file.fname },
+            downloadUrl = url,
+            size = if (res.download.size > 0L) res.download.size else file.fsize,
+            headers = res.download.headers,
+        )
+        return link to res.download.headers
     }
 
     override suspend fun refreshQuarkGuest(ref: TaskRefreshReference): DownloadLink? {
@@ -303,6 +343,24 @@ internal class CloudTaskRefresher(
                 val link = driveAccess.refreshC139Drive(task.sourceAccountId, ref.fileId) ?: return null
                 if (!sizeMatches(link)) return null
                 RefreshedTaskSource(link, headers)
+            }
+            "aliyun", "pikpak", "tianyi", "weiyun", "wopan", "ctfile" -> {
+                val stub = ShareFile(
+                    fid = ref.fileId,
+                    fname = ref.fileName.ifBlank { task.fileName },
+                    fsize = expected,
+                    isdir = false,
+                    pdirFid = ref.extra["parentId"] ?: ref.parentId,
+                    fidToken = ref.fidToken,
+                )
+                val (link, newHeaders) = driveAccess.refreshExternalDrive(ref.platform, stub) ?: return null
+                if (!sizeMatches(link)) return null
+                val mergedHeaders = if (newHeaders.isNotEmpty()) {
+                    headers.filterKeys { k -> newHeaders.keys.none { it.equals(k, ignoreCase = true) } } + newHeaders
+                } else {
+                    headers
+                }
+                RefreshedTaskSource(link, mergedHeaders)
             }
             else -> null
         }

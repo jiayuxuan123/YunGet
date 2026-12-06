@@ -25,9 +25,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateSystemMotionScale() {
-        motionScale.systemScale = Settings.Global.getFloat(
-            contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
-        )
+        motionScale.systemScale = runCatching {
+            Settings.Global.getFloat(
+                contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+            )
+        }.getOrDefault(1f)
     }
 
     /**
@@ -48,9 +50,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ThemeController.init(this)
         updateSystemMotionScale()
-        contentResolver.registerContentObserver(
-            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animationObserver,
-        )
+        runCatching {
+            contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animationObserver,
+            )
+        }
         // 只在**首次创建**时消费 intent：
         // 屏幕旋转 / 深色模式切换 / 进程重建都会重新走 onCreate，
         // 那时 savedInstanceState 非空，再解析一次会让用户莫名其妙被弹回解析页。
@@ -72,7 +76,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        contentResolver.unregisterContentObserver(animationObserver)
+        runCatching { contentResolver.unregisterContentObserver(animationObserver) }
         super.onDestroy()
     }
 

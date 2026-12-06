@@ -206,13 +206,23 @@ fun NativeExternalDriveScreen(
                 store.save(platform, account.nickname, updated)
                 stored = store.load(platform)
             }
+            val finalSize = if (res.download.size > 0) res.download.size else file.fsize
             downloadManager.enqueue(
                 url = res.download.url,
                 fileName = res.download.fileName.ifBlank { file.fname },
                 headers = res.download.headers,
-                size = if (res.download.size > 0) res.download.size else file.fsize,
+                size = finalSize,
                 platform = platform,
-                submission = DownloadSubmissionContext(),
+                submission = DownloadSubmissionContext(
+                    refreshReferenceJson = com.yunget.app.data.download.TaskRefreshReference.forDrive(
+                        platform = platform,
+                        fileId = file.fid,
+                        fileName = res.download.fileName.ifBlank { file.fname },
+                        expectedSize = finalSize,
+                        fidToken = file.fidToken,
+                        extra = if (file.pdirFid.isNotBlank()) mapOf("parentId" to file.pdirFid) else emptyMap(),
+                    ).encode(),
+                ),
             )
         } else {
             throw IllegalStateException("不支持的网盘类型")

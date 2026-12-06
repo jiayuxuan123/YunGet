@@ -139,7 +139,9 @@ object DownloadSaver {
         val safeDir = resolveEffectiveSubDir(safePath.relativeDirectory, categorySubDir)
         // 自定义 SAF 目录：优先走系统文档树（适配 Android 10/11+ 分区存储与 Android 9-，无需额外存储权限）
         if (!targetDirUri.isNullOrBlank()) {
-            return safDestination(context, safeName, safeDir, targetDirUri, conflictPolicy)
+            return runCatching {
+                safDestinationOrThrow(context, safeName, safeDir, targetDirUri, conflictPolicy)
+            }.onFailure { Log.e(TAG, "SAF 目标创建异常（$safeName）: ${it.message}") }.getOrNull()
         }
         // 默认目录：Android 10+ 优先 MediaStore；失败则回退传统文件路径（Android 9- 可用）
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -147,6 +149,35 @@ object DownloadSaver {
             Log.e(TAG, "MediaStore 目标创建失败，回退传统路径：$safeDir/$safeName")
         }
         return legacyDestination(safeName, safeDir, conflictPolicy)
+    }
+
+    /**
+     * 与 [openDestination] 相同，但保留 SAF 权限失效（[SecurityException]）等根因异常，
+     * 让下载器向用户展示「请重新选择保存目录」而不是笼统的「无法创建下载目标」。
+     */
+    fun openDestinationOrThrow(
+        context: Context,
+        fileName: String,
+        targetDirUri: String? = null,
+        conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
+        categorySubDir: String? = null,
+    ): DownloadDestination {
+        val safePath = DownloadPathPolicy.sanitize(
+            fileName,
+            fallbackName = "download_${System.currentTimeMillis()}"
+        ) ?: throw IOException("拒绝不安全的下载相对路径")
+        val safeName = safePath.fileName
+        val safeDir = resolveEffectiveSubDir(safePath.relativeDirectory, categorySubDir)
+        if (!targetDirUri.isNullOrBlank()) {
+            return safDestinationOrThrow(context, safeName, safeDir, targetDirUri, conflictPolicy)
+                ?: throw IOException("无法在自定义保存目录创建文件，请重新选择保存目录")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mediaStoreDestination(context, safeName, safeDir, conflictPolicy)?.let { return it }
+            Log.e(TAG, "MediaStore 目标创建失败，回退传统路径：$safeDir/$safeName")
+        }
+        return legacyDestination(safeName, safeDir, conflictPolicy)
+            ?: throw IOException("无法创建下载目标")
     }
 
     internal fun resolveEffectiveSubDir(safeDir: String, categorySubDir: String?): String {
@@ -419,13 +450,13 @@ object DownloadSaver {
      * - 相对路径子目录逐级查找/创建（MIME_TYPE_DIR）；
      * - 仅在创建文档失败/重名时换时间戳候选名。
      */
-    private fun safDestination(
+    private fun safDestinationOrThrow(
         context: Context,
         fileName: String,
         subDir: String,
         treeUriString: String,
         conflictPolicy: FileConflictPolicy = FileConflictPolicy.RENAME,
-    ): DownloadDestination? = runCatching {
+    ): DownloadDestination? {
         val resolver = context.contentResolver
         val treeUri = Uri.parse(treeUriString)
         // tree URI 不能直接作为 createDocument 的父目录（Android 10 抛 Invalid URI）：
@@ -435,13 +466,13 @@ object DownloadSaver {
         // 定位（或创建）目标目录：相对路径逐级解析
         if (subDir.isNotBlank()) {
             for (part in subDir.split('/').filter { it.isNotBlank() }) {
-                dirUri = getOrCreateSafDir(resolver, treeUri, dirUri, part) ?: return@runCatching null
+                dirUri = getOrCreateSafDir(resolver, treeUri, dirUri, part) ?: return null
             }
         }
         val existingUri = findSafChild(resolver, treeUri, dirUri, fileName)
         when (conflictPolicy) {
             FileConflictPolicy.SKIP -> if (existingUri != null) {
-                return@runCatching DownloadDestination(
+                return DownloadDestination(
                     path = existingUri.toString(),
                     openStream = { null },
                     onCommit = {},
@@ -451,9 +482,14 @@ object DownloadSaver {
             }
             FileConflictPolicy.OVERWRITE -> if (existingUri != null) {
                 val tempName = timestampedName(fileName, 0)
-                val tempUri = runCatching {
+                val tempUri = try {
                     DocumentsContract.createDocument(resolver, dirUri, mimeOf(fileName), tempName)
-                }.onFailure { Log.e(TAG, "SAF 创建临时覆盖文档失败（$tempName）: ${it.message}") }.getOrNull()
+                } catch (sec: SecurityException) {
+                    throw sec
+                } catch (e: Exception) {
+                    Log.e(TAG, "SAF 创建临时覆盖文档失败（$tempName）: ${e.message}")
+                    null
+                }
                 if (tempUri != null) {
                     lateinit var destination: DownloadDestination
                     destination = DownloadDestination(
@@ -479,7 +515,7 @@ object DownloadSaver {
                         },
                         onAbort = { runCatching { resolver.delete(tempUri, null, null) } },
                     )
-                    return@runCatching destination
+                    return destination
                 }
                 Log.w(TAG, "SAF 覆盖临时文档不可用，回退为重命名保存：$fileName")
             }
@@ -494,18 +530,23 @@ object DownloadSaver {
             if (candidate == fileName && existingUri != null) {
                 continue
             }
-            val docUri = runCatching {
+            val docUri = try {
                 DocumentsContract.createDocument(resolver, dirUri, mimeOf(candidate), candidate)
-            }.onFailure { Log.e(TAG, "SAF 创建文档失败（$candidate）: ${it.message}") }.getOrNull() ?: continue
-            return@runCatching DownloadDestination(
+            } catch (sec: SecurityException) {
+                throw sec
+            } catch (e: Exception) {
+                Log.e(TAG, "SAF 创建文档失败（$candidate）: ${e.message}")
+                null
+            } ?: continue
+            return DownloadDestination(
                 path = docUri.toString(),
                 openStream = { resolver.openOutputStream(docUri) },
                 onCommit = {},
                 onAbort = { resolver.delete(docUri, null, null) }
             )
         }
-        null
-    }.onFailure { Log.e(TAG, "SAF 目标创建异常（$fileName）: ${it.message}") }.getOrNull()
+        return null
+    }
 
     private fun findSafChild(
         resolver: ContentResolver,
@@ -652,6 +693,37 @@ object DownloadSaver {
                 Log.e(TAG, "MediaStore 目标创建异常（$candidate）: ${e.message}")
             }
         }
+        // 部分 OEM ROM 的 MediaStore 会拒绝特殊字符文件名或特定 MIME：兜底使用纯 ASCII 安全名 + octet-stream
+        val ext = fileName.substringAfterLast('.', "").take(10).filter { it.isLetterOrDigit() }
+        val asciiFallback = if (ext.isNotBlank() && ext != fileName) {
+            "download_${System.currentTimeMillis()}.$ext"
+        } else {
+            "download_${System.currentTimeMillis()}.bin"
+        }
+        runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, asciiFallback)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                return DownloadDestination(
+                    path = uri.toString(),
+                    openStream = { resolver.openOutputStream(uri) },
+                    onCommit = {
+                        val updated = resolver.update(
+                            uri,
+                            ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
+                            null, null,
+                        )
+                        ensureMediaStoreCommit(updated)
+                    },
+                    onAbort = { resolver.delete(uri, null, null) }
+                )
+            }
+        }.onFailure { Log.e(TAG, "MediaStore 兜底创建异常（$asciiFallback）: ${it.message}") }
         return null
     }
 

@@ -279,7 +279,8 @@ type App struct {
 	webdavPassIn  string
 	webdavStatus  string
 	webdavBusy    bool
-	autoRefreshed map[string]int
+	autoRefreshed      map[string]int
+	autoStallRecovered map[string]int
 	driveAutoInit bool
 
 	detailTaskID      string
@@ -466,6 +467,7 @@ func NewApp() *App {
 		pendingForget:      map[uint64]*pendingForgetEntry{},
 		pendingDeleteLocal: map[string]string{},
 		autoRefreshed:      map[string]int{},
+		autoStallRecovered: map[string]int{},
 		dlSelectedIDs:      map[string]bool{},
 		extractedZipIDs:    map[string]bool{},
 		stopCh:             make(chan struct{}),
@@ -679,6 +681,8 @@ func (a *App) pollLoop() {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	lastBytes := map[uint64]uint64{}
+	stallSince := map[string]time.Time{}
+	stallBytes := map[string]uint64{}
 	lastTick := time.Now()
 	var lastFGUpdate time.Time
 	var lastScheduleCheck time.Time
@@ -756,6 +760,7 @@ func (a *App) pollLoop() {
 				if isTerminalState(snap.State) {
 					delete(lastBytes, tid)
 					if snap.State == turbodl.StateCompleted {
+						delete(a.autoStallRecovered, a.tasks[i].ID)
 						if prevState != turbodl.StateCompleted {
 							a.hadCompletionSinceActive = true
 							if a.store.Settings().AutoExtractZip {
@@ -832,6 +837,37 @@ func (a *App) pollLoop() {
 				} else {
 					pf.NextRetryAt = now.Add(300 * time.Millisecond)
 				}
+			}
+		}
+		// 零进度停滞自愈：连续 >=45s 字节零增长且速率为 0 时（最多 2 次/停滞周期），
+		// 优先换链热替换（有 SourceMeta），否则暂停再续传重置半开连接。
+		for i := range a.tasks {
+			rec := a.tasks[i]
+			if rec.State == turbodl.StateProbing || rec.State == turbodl.StateTransferring {
+				prevDl, tracked := stallBytes[rec.ID]
+				if !tracked || rec.Downloaded > prevDl || rec.SpeedBytesSec > 0 {
+					if tracked && rec.Downloaded >= prevDl+65536 {
+						delete(a.autoStallRecovered, rec.ID)
+					}
+					stallBytes[rec.ID] = rec.Downloaded
+					stallSince[rec.ID] = now
+				} else if now.Sub(stallSince[rec.ID]) >= 45*time.Second && a.autoStallRecovered[rec.ID] < 2 {
+					if a.autoStallRecovered == nil {
+						a.autoStallRecovered = map[string]int{}
+					}
+					a.autoStallRecovered[rec.ID]++
+					stallSince[rec.ID] = now
+					a.store.AddLog("WARN", "download", fmt.Sprintf("检测到任务停滞 >=45s，触发第 %d 次自动恢复：%s", a.autoStallRecovered[rec.ID], rec.FileName))
+					if len(rec.SourceMeta) > 0 {
+						autoRefreshIdx = append(autoRefreshIdx, i)
+					} else if rec.EngineTaskID > 0 {
+						_ = a.engine.Control(rec.EngineTaskID, turbodl.CmdPause)
+						_ = a.engine.Control(rec.EngineTaskID, turbodl.CmdResume)
+					}
+				}
+			} else {
+				delete(stallSince, rec.ID)
+				delete(stallBytes, rec.ID)
 			}
 		}
 		for _, idx := range autoRefreshIdx {
@@ -1069,6 +1105,7 @@ func (a *App) activeStatsLocked() (active int, done int, issues int, totalSpeed 
 func (a *App) cancelAndScheduleCleanupLocked(row store.DownloadRecord, deleteLocal bool) {
 	delete(a.speedHistory, row.ID)
 	delete(a.autoRefreshed, row.ID)
+	delete(a.autoStallRecovered, row.ID)
 	delete(a.dlSelectedIDs, row.ID)
 	delete(a.extractedZipIDs, row.ID)
 	if row.EngineTaskID == 0 {

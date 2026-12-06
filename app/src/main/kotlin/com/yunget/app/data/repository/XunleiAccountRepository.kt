@@ -180,7 +180,6 @@ class XunleiAccountRepository(
             val account = dao.observeAll().first().firstOrNull { it.accessToken == token } ?: return@withLock null
             if (account.refreshToken.isBlank()) return@withLock null
             val deviceId = account.deviceId.ifBlank { requestDeviceId }.ifBlank { XunleiApi.newDeviceId() }
-            if (requestDeviceId.isNotBlank() && deviceId != requestDeviceId) return@withLock null
             val primaryAttempt = api.refreshToken(account.refreshToken, deviceId, account.authType)
             // 旧版备份未导出 authType：默认 App 客户端刷新失败时，自动回退尝试网页 OAuth 客户端。
             val (refreshed, resolvedAuthType) = if (primaryAttempt != null) {
@@ -215,7 +214,7 @@ class XunleiAccountRepository(
             }
             if (!persisted) return@withLock null
             val result = refreshed.first to refresh
-            if (recentlyRefreshed.size >= 8) {
+            if (recentlyRefreshed.size >= 32) {
                 recentlyRefreshed.entries.firstOrNull()?.let { recentlyRefreshed.remove(it.key) }
             }
             recentlyRefreshed[token] = result

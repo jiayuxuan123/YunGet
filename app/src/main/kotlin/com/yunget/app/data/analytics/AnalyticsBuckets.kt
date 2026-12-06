@@ -36,7 +36,9 @@ internal fun analyticsErrorCategory(raw: String, source: String? = null): String
         status == 412 || status == 429 || status == 503 ||
             message.contains("429/503") ||
             "too many" in message || "限流" in message -> "rate_limited"
-        "checksum" in message || "sha-256" in message || "sha256" in message || "校验" in message -> "checksum"
+        "checksum" in message || "sha-256" in message || "sha256" in message ||
+            "校验和" in message || "完整性校验" in message || "大小校验" in message || "哈希校验" in message ||
+            ("校验失败" in message && !("验证码" in message || "参数" in message || "签名" in message || "身份" in message)) -> "checksum"
         "handshake" in message || "ssl" in message || "tls" in message || "证书" in message -> "network"
         "content-range" in message || "range ignored" in message || "区间" in message -> "range"
         "短读" in message || "short read" in message || "不完整" in message -> "short_read"
