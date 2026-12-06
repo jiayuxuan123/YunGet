@@ -1,65 +1,124 @@
 {
   "repo": "jiayuxuan123/YunGet",
   "latest": {
-    "tag": "v2.8.3",
-    "name": "YunGet v2.8.3",
-    "published": "2026-12-03T14:51:57Z",
+    "tag": "v2.8.4",
+    "name": "YunGet v2.8.4",
+    "published": "2026-12-06T10:08:17Z",
     "prerelease": false,
-    "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.3",
-    "summary": "云取 2.8.3\n· **下载中断后继续，等待更少。** 云取恢复下载时会减少对已下载内容的重复检查。遇到链接返回不完整的内容，多次重试后会报告失败，避免任务一直卡着。\n· **Windows 上同时下载多个文件时，列表刷新更轻。** 降低了下载进度更新给界面和磁盘带来的负担。修复删除任务后，正在刷新的链接可能又把任务加回来的问题。\n· **Android 上覆盖同名文件更可靠。** 取消保存时会保留原文件。也减少了现代下载页在刷新任务进度时的重复工作。\nAndroid 手机不确定选哪个包时，可以下载通用版。Windows 提供安装包、便携包和云取链接助手。",
+    "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.4",
+    "summary": "云取 2.8.4\n· **网盘下载更稳，卡住会自动恢复。** 修复阿里云盘下载 403、百度网盘过期换链循环以及迅雷偶发 400/401 报错；阿里云盘、PikPak、天翼、微云、沃盘、城通等原生网盘支持直链过期自动续传。当下载长时间停在 0 速度时，双端会自动重新取链并从断点续传。\n· **浏览和查找文件更顺手。** 安卓与 Windows 双端所有网盘及解析结果新增 6 向排序（名称、大小、时间，支持正序与倒序且文件夹置顶）；安卓解析页支持当前目录即时搜索；Windows 解析分享结果里的文件夹现在可以直接点击进入子目录并按面包屑返回上一级。\n· **安卓多项闪退与界面问题修复。** 修复打开插件管理/插件市场闪退、下载列表全选批量删除崩溃、社区聊天弹出输入法时底部透出下载页等问题，并改进特殊文件名和自定义目录保存失败时的兜底与明确提示。\n· **Windows 端升级至新版 MyGo 桌面引擎。** 渲染与列表布局更流畅，下载时支持任务栏角标显示进行中任务数，最小化到托盘仍可保持全速下载，并消除高并发下载时的界面卡顿。\nAndroid 手机不确定选哪个包时，可以下载通用版。Windows 提供安装包、便携包和云取链接助手。",
     "assets": [
       {
         "name": "app-arm64-v8a-release.apk",
-        "size": 15172707,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-arm64-v8a-release.apk",
+        "size": 15312250,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-arm64-v8a-release.apk",
         "downloads": 0,
-        "sha256": "bac2452d0ecd72e663b50dd878c14910b37caf3088f6554b40e1b2d22fa5ace1"
+        "sha256": "22e8f132ee1e31f0a0f36ada0464bf4e390c43d320e663da2285a50320979389"
       },
       {
         "name": "app-armeabi-v7a-release.apk",
-        "size": 14598283,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-armeabi-v7a-release.apk",
+        "size": 14737824,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-armeabi-v7a-release.apk",
         "downloads": 0,
-        "sha256": "5fd1abdd22e7a4e29bd12fddfab04386949a36bdf37db8d159e313d42ebe6f17"
+        "sha256": "93138b0eab540724b7b403d05418bbb21e928d6acc1b24c3968d64e1654d96bb"
       },
       {
         "name": "app-universal-release.apk",
-        "size": 33970899,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-universal-release.apk",
+        "size": 34110434,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-universal-release.apk",
         "downloads": 0,
-        "sha256": "bf056044ff926ab762ebe5377b4c7e65516761718273beb7c2a5fcb686b1f1a6"
+        "sha256": "e76f27225fdaa2b5c6bbac420448b55f75b78921ea7069b6e374165ad1f1ebf4"
       },
       {
         "name": "app-x86_64-release.apk",
-        "size": 15369277,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-x86_64-release.apk",
+        "size": 15508819,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-x86_64-release.apk",
         "downloads": 0,
-        "sha256": "b0f512c263e2405bf6fb10e6afa6abeff7de28a3535cce17a324c2aa95c35fd6"
+        "sha256": "790c04e6db239f05df9a3aa0a8c3fec22a3cd0e6cbc3eabd61fd40a74e79ea96"
       },
       {
-        "name": "YunGet-2.8.3-windows-x64-portable.zip",
-        "size": 20521861,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-2.8.3-windows-x64-portable.zip",
+        "name": "YunGet-2.8.4-windows-x64-portable.zip",
+        "size": 20658487,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-2.8.4-windows-x64-portable.zip",
         "downloads": 0,
-        "sha256": "182469e77dbaf1d5fc592f536d1e5b3f8528eac34450294062c22c51ef427cdb"
+        "sha256": "df6bc54b0505183f630d63bae9581404b0f39b146874f3aa2821d4803a0b2f9d"
       },
       {
-        "name": "YunGet-2.8.3-x64-Setup.exe",
-        "size": 14764501,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-2.8.3-x64-Setup.exe",
+        "name": "YunGet-2.8.4-x64-Setup.exe",
+        "size": 14858463,
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-2.8.4-x64-Setup.exe",
         "downloads": 0,
-        "sha256": "ce9256b6aae8005fff134bdb97a2cad8295a76acfe53b5a9de38885284043ff3"
+        "sha256": "a91039df62fe71f9489ba2fde0f1cb3e375d0132502263807b3d26cccc69f607"
       },
       {
         "name": "YunGet-Link-Helper-Extension.zip",
         "size": 17825,
-        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-Link-Helper-Extension.zip",
+        "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-Link-Helper-Extension.zip",
         "downloads": 0,
         "sha256": "43d5fb7fced77e010702a5864aa4b332851124085344da1d11611490da539fbb"
       }
     ]
   },
   "releases": [
+    {
+      "tag": "v2.8.4",
+      "name": "YunGet v2.8.4",
+      "published": "2026-12-06T10:08:17Z",
+      "prerelease": false,
+      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.4",
+      "summary": "云取 2.8.4\n· **网盘下载更稳，卡住会自动恢复。** 修复阿里云盘下载 403、百度网盘过期换链循环以及迅雷偶发 400/401 报错；阿里云盘、PikPak、天翼、微云、沃盘、城通等原生网盘支持直链过期自动续传。当下载长时间停在 0 速度时，双端会自动重新取链并从断点续传。\n· **浏览和查找文件更顺手。** 安卓与 Windows 双端所有网盘及解析结果新增 6 向排序（名称、大小、时间，支持正序与倒序且文件夹置顶）；安卓解析页支持当前目录即时搜索；Windows 解析分享结果里的文件夹现在可以直接点击进入子目录并按面包屑返回上一级。\n· **安卓多项闪退与界面问题修复。** 修复打开插件管理/插件市场闪退、下载列表全选批量删除崩溃、社区聊天弹出输入法时底部透出下载页等问题，并改进特殊文件名和自定义目录保存失败时的兜底与明确提示。\n· **Windows 端升级至新版 MyGo 桌面引擎。** 渲染与列表布局更流畅，下载时支持任务栏角标显示进行中任务数，最小化到托盘仍可保持全速下载，并消除高并发下载时的界面卡顿。\nAndroid 手机不确定选哪个包时，可以下载通用版。Windows 提供安装包、便携包和云取链接助手。",
+      "assets": [
+        {
+          "name": "app-arm64-v8a-release.apk",
+          "size": 15312250,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-arm64-v8a-release.apk",
+          "downloads": 0,
+          "sha256": "22e8f132ee1e31f0a0f36ada0464bf4e390c43d320e663da2285a50320979389"
+        },
+        {
+          "name": "app-armeabi-v7a-release.apk",
+          "size": 14737824,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-armeabi-v7a-release.apk",
+          "downloads": 0,
+          "sha256": "93138b0eab540724b7b403d05418bbb21e928d6acc1b24c3968d64e1654d96bb"
+        },
+        {
+          "name": "app-universal-release.apk",
+          "size": 34110434,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-universal-release.apk",
+          "downloads": 0,
+          "sha256": "e76f27225fdaa2b5c6bbac420448b55f75b78921ea7069b6e374165ad1f1ebf4"
+        },
+        {
+          "name": "app-x86_64-release.apk",
+          "size": 15508819,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/app-x86_64-release.apk",
+          "downloads": 0,
+          "sha256": "790c04e6db239f05df9a3aa0a8c3fec22a3cd0e6cbc3eabd61fd40a74e79ea96"
+        },
+        {
+          "name": "YunGet-2.8.4-windows-x64-portable.zip",
+          "size": 20658487,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-2.8.4-windows-x64-portable.zip",
+          "downloads": 0,
+          "sha256": "df6bc54b0505183f630d63bae9581404b0f39b146874f3aa2821d4803a0b2f9d"
+        },
+        {
+          "name": "YunGet-2.8.4-x64-Setup.exe",
+          "size": 14858463,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-2.8.4-x64-Setup.exe",
+          "downloads": 0,
+          "sha256": "a91039df62fe71f9489ba2fde0f1cb3e375d0132502263807b3d26cccc69f607"
+        },
+        {
+          "name": "YunGet-Link-Helper-Extension.zip",
+          "size": 17825,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.4/YunGet-Link-Helper-Extension.zip",
+          "downloads": 0,
+          "sha256": "43d5fb7fced77e010702a5864aa4b332851124085344da1d11611490da539fbb"
+        }
+      ]
+    },
     {
       "tag": "v2.8.3",
       "name": "YunGet v2.8.3",
@@ -72,49 +131,49 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 15172707,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-arm64-v8a-release.apk",
-          "downloads": 0,
+          "downloads": 4949,
           "sha256": "bac2452d0ecd72e663b50dd878c14910b37caf3088f6554b40e1b2d22fa5ace1"
         },
         {
           "name": "app-armeabi-v7a-release.apk",
           "size": 14598283,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-armeabi-v7a-release.apk",
-          "downloads": 0,
+          "downloads": 28,
           "sha256": "5fd1abdd22e7a4e29bd12fddfab04386949a36bdf37db8d159e313d42ebe6f17"
         },
         {
           "name": "app-universal-release.apk",
           "size": 33970899,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-universal-release.apk",
-          "downloads": 0,
+          "downloads": 106,
           "sha256": "bf056044ff926ab762ebe5377b4c7e65516761718273beb7c2a5fcb686b1f1a6"
         },
         {
           "name": "app-x86_64-release.apk",
           "size": 15369277,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/app-x86_64-release.apk",
-          "downloads": 0,
+          "downloads": 45,
           "sha256": "b0f512c263e2405bf6fb10e6afa6abeff7de28a3535cce17a324c2aa95c35fd6"
         },
         {
           "name": "YunGet-2.8.3-windows-x64-portable.zip",
           "size": 20521861,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-2.8.3-windows-x64-portable.zip",
-          "downloads": 0,
+          "downloads": 120,
           "sha256": "182469e77dbaf1d5fc592f536d1e5b3f8528eac34450294062c22c51ef427cdb"
         },
         {
           "name": "YunGet-2.8.3-x64-Setup.exe",
           "size": 14764501,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-2.8.3-x64-Setup.exe",
-          "downloads": 0,
+          "downloads": 124,
           "sha256": "ce9256b6aae8005fff134bdb97a2cad8295a76acfe53b5a9de38885284043ff3"
         },
         {
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 17825,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.3/YunGet-Link-Helper-Extension.zip",
-          "downloads": 0,
+          "downloads": 21,
           "sha256": "43d5fb7fced77e010702a5864aa4b332851124085344da1d11611490da539fbb"
         }
       ]
@@ -131,7 +190,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 15174057,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.2/app-arm64-v8a-release.apk",
-          "downloads": 1083,
+          "downloads": 1108,
           "sha256": "353172b13a1eb91f60aebe8484e5bc201e9027368ad8446176c09ad1d9190cf2"
         },
         {
@@ -145,28 +204,28 @@
           "name": "app-universal-release.apk",
           "size": 33972298,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.2/app-universal-release.apk",
-          "downloads": 17,
+          "downloads": 22,
           "sha256": "f698e676ce82da5be1b5e04e8296ed460a646896ceab83b15247a409ae1b4e42"
         },
         {
           "name": "app-x86_64-release.apk",
           "size": 15371071,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.2/app-x86_64-release.apk",
-          "downloads": 10,
+          "downloads": 12,
           "sha256": "ddd20dc0050ea97491208f9cc1505937fa38c736a50f82d379cd65f4ce01d358"
         },
         {
           "name": "YunGet-2.8.2-windows-x64-portable.zip",
           "size": 20518642,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.2/YunGet-2.8.2-windows-x64-portable.zip",
-          "downloads": 28,
+          "downloads": 30,
           "sha256": "e48b64ef0b75f88b3aa8939a1668e5c89266329887db7871c6af81c667d3674d"
         },
         {
           "name": "YunGet-2.8.2-x64-Setup.exe",
           "size": 14756335,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.2/YunGet-2.8.2-x64-Setup.exe",
-          "downloads": 43,
+          "downloads": 47,
           "sha256": "0d7501fdd68bc017437c1dc890c1cc5c2d8d87bd3605014d948e4370422212a6"
         },
         {
@@ -190,21 +249,21 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 15168813,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.1/app-arm64-v8a-release.apk",
-          "downloads": 1623,
+          "downloads": 1641,
           "sha256": "075e8834eacb43105f54fa3c6e6f755670edf04096fc492d22927ad9749da146"
         },
         {
           "name": "app-armeabi-v7a-release.apk",
           "size": 14596304,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.1/app-armeabi-v7a-release.apk",
-          "downloads": 16,
+          "downloads": 17,
           "sha256": "7040b965fb86ef53f79f0090aff0d4a99fcf6a952f410360333a7f7e02b19d68"
         },
         {
           "name": "app-universal-release.apk",
           "size": 33963790,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.1/app-universal-release.apk",
-          "downloads": 49,
+          "downloads": 54,
           "sha256": "ef102e4b2c400419dc2de28c8c74a0bf5f5342493c749eef6f689b13db885064"
         },
         {
@@ -218,14 +277,14 @@
           "name": "YunGet-2.8.1-windows-x64-portable.zip",
           "size": 20050882,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.1/YunGet-2.8.1-windows-x64-portable.zip",
-          "downloads": 38,
+          "downloads": 40,
           "sha256": "4a9696595d18ac7c591f7d251842dd30e883deb7f532ee1401b81a37612903bc"
         },
         {
           "name": "YunGet-2.8.1-x64-Setup.exe",
           "size": 14764032,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.1/YunGet-2.8.1-x64-Setup.exe",
-          "downloads": 39,
+          "downloads": 41,
           "sha256": "ba9fdb1e4841eaec6bd2d98b455ca05ac683cd8a7d2508092431ee2b37b37e4a"
         },
         {
@@ -249,7 +308,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 15102290,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-arm64-v8a-release.apk",
-          "downloads": 449,
+          "downloads": 454,
           "sha256": "3e8d0cb09e922b8c02c1680766364484c2db070f618ae17231b5a14fb832d376"
         },
         {
@@ -263,7 +322,7 @@
           "name": "app-universal-release.apk",
           "size": 33897267,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/app-universal-release.apk",
-          "downloads": 21,
+          "downloads": 23,
           "sha256": "53916c7218d77cc8498e780c83c7655c653486ea53f6409e64340ce40b363ee0"
         },
         {
@@ -291,7 +350,7 @@
           "name": "YunGet-Link-Helper-Extension.zip",
           "size": 17615,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.0/YunGet-Link-Helper-Extension.zip",
-          "downloads": 4,
+          "downloads": 5,
           "sha256": "cec198704608351931924207b35083eec641d6521affd483d43c127a8237a86e"
         }
       ]
@@ -308,7 +367,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14871726,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-arm64-v8a-release.apk",
-          "downloads": 1538,
+          "downloads": 1539,
           "sha256": "349546b350fbf5e25c4f439bb55eaefe3d5f4b4e510573dceb12907ef6a665c8"
         },
         {
@@ -322,7 +381,7 @@
           "name": "app-universal-release.apk",
           "size": 33673712,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.55/app-universal-release.apk",
-          "downloads": 52,
+          "downloads": 53,
           "sha256": "163db96ac28d128a7998d6fb6fe17a84e71bce003d0ddcbd543bd00c1fda59e2"
         },
         {
@@ -367,7 +426,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 14845281,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/app-arm64-v8a-release.apk",
-          "downloads": 1670,
+          "downloads": 1672,
           "sha256": "37062a88d2dcda5a8fa683a150dfd87450e1423b2a0cc95dab0bd69efb91a09d"
         },
         {
@@ -381,7 +440,7 @@
           "name": "app-universal-release.apk",
           "size": 33647265,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.54/app-universal-release.apk",
-          "downloads": 53,
+          "downloads": 55,
           "sha256": "9fbc991c57bb7dec7b813657c3e306789af9bb18ec1ad48ccadbba8896e12a48"
         },
         {
@@ -565,7 +624,7 @@
           "name": "YunGet-2.7.51-arm64-v8a.apk",
           "size": 14662304,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.51/YunGet-2.7.51-arm64-v8a.apk",
-          "downloads": 1937,
+          "downloads": 1939,
           "sha256": "3c55320eb4bff0b4ed12ca67b9448a1bbaf1b52cb325ccce461e627ed976a8fd"
         },
         {
@@ -631,7 +690,7 @@
           "name": "YunGet-2.7.50-arm64-v8a.apk",
           "size": 34601696,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.50/YunGet-2.7.50-arm64-v8a.apk",
-          "downloads": 210,
+          "downloads": 213,
           "sha256": "365cc0b467f29f2cd452668bae49fd2ddbb45612869eec8e669a396797e82392"
         },
         {
@@ -697,7 +756,7 @@
           "name": "YunGet-2.7.49-arm64-v8a.apk",
           "size": 34594560,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.49/YunGet-2.7.49-arm64-v8a.apk",
-          "downloads": 174,
+          "downloads": 176,
           "sha256": "0a39b21add31aade9cad9a90594af686aee78c9bc23c00da9d01d5b143b2df75"
         },
         {
@@ -749,7 +808,7 @@
           "name": "0-YunGet-2.7.48-universal.apk",
           "size": 53388161,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.48/0-YunGet-2.7.48-universal.apk",
-          "downloads": 2030,
+          "downloads": 2032,
           "sha256": "4ee377a572710d26c3c9171ff35e37636c9857c48019d39ab0b5603dc1f2f8ca"
         },
         {
@@ -763,7 +822,7 @@
           "name": "YunGet-2.7.48-arm64-v8a.apk",
           "size": 34592343,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.48/YunGet-2.7.48-arm64-v8a.apk",
-          "downloads": 7603,
+          "downloads": 7610,
           "sha256": "0380c17c84c819383a9c90083e642a03d6ce781d6ec10790aa2541f81415f7a9"
         },
         {
@@ -822,7 +881,7 @@
           "name": "YunGet-2.7.47-arm64-v8a.apk",
           "size": 34523192,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.47/YunGet-2.7.47-arm64-v8a.apk",
-          "downloads": 2056,
+          "downloads": 2060,
           "sha256": "0299f15a355fccd437cccef574a203dbcd9341782e0d94a0c147f163a4b51aa8"
         },
         {
@@ -992,7 +1051,7 @@
           "name": "YunGet-2.7.44-arm64-v8a.apk",
           "size": 34481041,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.44/YunGet-2.7.44-arm64-v8a.apk",
-          "downloads": 5634,
+          "downloads": 5638,
           "sha256": "a067327de884a814f7b9298087ca516dd467e150638e7d92c75b13d0f8a44be4"
         },
         {
@@ -1051,7 +1110,7 @@
           "name": "YunGet-2.7.43-arm64-v8a.apk",
           "size": 34470038,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.43/YunGet-2.7.43-arm64-v8a.apk",
-          "downloads": 1393,
+          "downloads": 1395,
           "sha256": "d367ca2cc705135a8e9997e42eefffc5dae1dacb551aed88abf60b4c56562c42"
         },
         {
@@ -1065,7 +1124,7 @@
           "name": "YunGet-2.7.43-universal.apk",
           "size": 53264994,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.43/YunGet-2.7.43-universal.apk",
-          "downloads": 46,
+          "downloads": 47,
           "sha256": "330ab2d3f5a3fcd6536ed2e026a681d620d35ad32b529efe05aa6103b7c5e066"
         },
         {
@@ -1103,7 +1162,7 @@
           "name": "0-YunGet-2.7.42-universal.apk",
           "size": 53239881,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.42/0-YunGet-2.7.42-universal.apk",
-          "downloads": 176,
+          "downloads": 177,
           "sha256": "4ee201c361622c3b6809f7bedeb8ac21e1786dc203c898dfb898f36df9c4dec9"
         },
         {
@@ -1138,14 +1197,14 @@
           "name": "YunGet-2.7.42-x86_64.apk",
           "size": 34646787,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.42/YunGet-2.7.42-x86_64.apk",
-          "downloads": 11,
+          "downloads": 12,
           "sha256": "f89e67770f26251c0a1c0b62566e2da7465a7534a3008649e8e0cbd9a6ba7b50"
         },
         {
           "name": "YunGet-aria2-kernel-arm64-v8a.apk",
           "size": 8136971,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.42/YunGet-aria2-kernel-arm64-v8a.apk",
-          "downloads": 13,
+          "downloads": 14,
           "sha256": "3d93b53034f3e53817f980ed0d373be1a08d113e3d733ff2a1fe7462bac49bbd"
         }
       ]
@@ -1183,14 +1242,14 @@
           "name": "YunGet-2.7.41-armeabi-v7a.apk",
           "size": 33871222,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.41/YunGet-2.7.41-armeabi-v7a.apk",
-          "downloads": 5,
+          "downloads": 6,
           "sha256": "346d8e1e7bf3c65a75e87c497198b175623afcd4a1b494bfca829c37a49d9a51"
         },
         {
           "name": "YunGet-2.7.41-x86_64.apk",
           "size": 34642432,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.41/YunGet-2.7.41-x86_64.apk",
-          "downloads": 10,
+          "downloads": 11,
           "sha256": "f86d1e91457ed84a30556e3ec325dfeb02bee2c13762f97d718c70d84ecba400"
         },
         {
@@ -1235,7 +1294,7 @@
           "name": "YunGet-2.7.40-armeabi-v7a.apk",
           "size": 33869371,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.40/YunGet-2.7.40-armeabi-v7a.apk",
-          "downloads": 7,
+          "downloads": 8,
           "sha256": "dff2b7ce95afa1a655f46c5f9b17b5afb5e8082f3f641e512ffcb11733b01cc7"
         },
         {
@@ -1280,7 +1339,7 @@
           "name": "YunGet-2.7.39-arm64-v8a.apk",
           "size": 28553314,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.39/YunGet-2.7.39-arm64-v8a.apk",
-          "downloads": 3206,
+          "downloads": 3214,
           "sha256": "b33dcd5486b5318d0011533e84de809038eb58a0f37d199bbba43c09aa4496c7"
         },
         {
@@ -1294,7 +1353,7 @@
           "name": "YunGet-2.7.39-x86_64.apk",
           "size": 28566338,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.39/YunGet-2.7.39-x86_64.apk",
-          "downloads": 24,
+          "downloads": 25,
           "sha256": "43d2ca1f5b5ae7d4d8addfb497a197f414f6256171c383ad4efbbb4bf9a2bb54"
         },
         {
@@ -1488,7 +1547,7 @@
           "name": "YunGet-2.7.35-arm64-v8a.apk",
           "size": 28471694,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.35/YunGet-2.7.35-arm64-v8a.apk",
-          "downloads": 3141,
+          "downloads": 3142,
           "sha256": "aa5db05adbd3e803532317802f2fb1877bcdf2b62de232b51127e55f7c85dc17"
         },
         {
@@ -1526,7 +1585,7 @@
           "name": "0-YunGet-2.7.34-universal.apk",
           "size": 29782603,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.34/0-YunGet-2.7.34-universal.apk",
-          "downloads": 401,
+          "downloads": 403,
           "sha256": "1326e81e3e954c37851ebece38036b725973e6777a11f29e61bf062e17ad49fa"
         },
         {
@@ -1719,58 +1778,6 @@
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.31/YunGet-aria2-kernel-arm64-v8a.apk",
           "downloads": 14,
           "sha256": "7e67c1aa1b251d395abca50f772cc9a859f8787fe0ca59eb17422bd3f2495f26"
-        }
-      ]
-    },
-    {
-      "tag": "v2.7.30",
-      "name": "YunGet 2.7.30",
-      "published": "2026-11-11T14:44:26Z",
-      "prerelease": false,
-      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.30",
-      "summary": "云取 2.7.30\n版本：`2.7.30`（`versionCode 78`），内置 TurboDL `0.5.0.3`。本版相对 `2.7.29` 完善下载、续传、保存和任务详情流程；主界面风格和主要操作方式保持不变。\n下载与续传\n· 新任务会保存提交时的传输策略、下载参数和连接上限。恢复时继续使用保存值；如果当前用户允许的连接上限更低，则按较低值执行。\n· 续传使用任务保存的来源引用和传输策略，不依赖当前选中的账号或临时下载地址。\n· 仅当夸克任务同时具备来源账号和文件引用时，切换主账号后仍使用原账号恢复；识别到链接过期后，才经过受控流程由原账号重新获取下载链接。换链后会核对文件标识、预期大小和已有断点，验证不通过时不会把新来源数据写入无法确认的旧文件。\n· 原账号已退出时，不会使用缓存凭据重新提交任务。遇到 412/429 等限制时，也不会通过盲目反复刷新链接来绕过。\n· 暂停或重试…",
-      "assets": [
-        {
-          "name": "0-YunGet-2.7.30-universal.apk",
-          "size": 27763716,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/0-YunGet-2.7.30-universal.apk",
-          "downloads": 58,
-          "sha256": "e79a534926206325ea8c5620545721446900138d385a264d372a4d9db55c64bd"
-        },
-        {
-          "name": "SHA256SUMS.txt",
-          "size": 482,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/SHA256SUMS.txt",
-          "downloads": 2,
-          "sha256": "72064f92a362adf4513b291d3896def8d2381b8bf8ade7746261377225ca5cdb"
-        },
-        {
-          "name": "YunGet-2.7.30-arm64-v8a.apk",
-          "size": 26512008,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/YunGet-2.7.30-arm64-v8a.apk",
-          "downloads": 169,
-          "sha256": "3f6610b0c093809a5398d94aad11755719fd2090e2d25f00f714d42368c9f4ca"
-        },
-        {
-          "name": "YunGet-2.7.30-armeabi-v7a.apk",
-          "size": 26480410,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/YunGet-2.7.30-armeabi-v7a.apk",
-          "downloads": 2,
-          "sha256": "581971033b7c0f9bec133e8334434108085a751c268562d6206d44a3ce2b6ce6"
-        },
-        {
-          "name": "YunGet-2.7.30-x86_64.apk",
-          "size": 26517832,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/YunGet-2.7.30-x86_64.apk",
-          "downloads": 4,
-          "sha256": "f0d18e30ef68d4766c34b8a7df2488480a1a55f80121b3446057d206021683d1"
-        },
-        {
-          "name": "YunGet-aria2-kernel-arm64-v8a.apk",
-          "size": 8136975,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.30/YunGet-aria2-kernel-arm64-v8a.apk",
-          "downloads": 6,
-          "sha256": "6bc913d7aff2577e054546c524942c2c9995399fe14bd55b83c3235936f28bce"
         }
       ]
     }
