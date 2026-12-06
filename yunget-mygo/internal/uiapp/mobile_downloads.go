@@ -51,7 +51,7 @@ func (a *App) renderMobileDownloadsTab(c *ui.Context, s M3Scheme, cfg store.Sett
 				AppChoiceGroupProgress(c, s, "mdl-seg", []string{
 					fmt.Sprintf("下载  %d", inProgressCnt),
 					fmt.Sprintf("已完成  %d", doneCnt),
-				}, a.dlPageState.Page, a.dlPageState.Progress(), func(idx int) {
+				}, a.dlPageState.Page, float32(a.dlPageState.Page), func(idx int) {
 					a.dlPageState.Page = idx
 				})
 			})

@@ -226,6 +226,8 @@ type App struct {
 	dlFilter                 int
 	dlSearch                 string
 	prevActive               int
+	lastBadgeCount           int
+	keepRunningOff           func()
 	hadCompletionSinceActive bool
 	diagExportBusy           bool
 	stopCh                   chan struct{}
@@ -877,6 +879,20 @@ func (a *App) pollLoop() {
 		active, _, _, totalSpd := a.activeStatsLocked()
 		cfg := a.store.Settings()
 		a.syncTaskbarProgressLocked()
+		if a.win != nil {
+			if active != a.lastBadgeCount {
+				a.lastBadgeCount = active
+				mygo.App.SetBadgeCount(active)
+			}
+			if runtime.GOOS == "windows" {
+				if active > 0 && a.keepRunningOff == nil {
+					a.keepRunningOff = mygo.Power.KeepRunning("云取正在高速下载")
+				} else if active == 0 && a.keepRunningOff != nil {
+					a.keepRunningOff()
+					a.keepRunningOff = nil
+				}
+			}
+		}
 		schedulePaused := false
 		if now.Sub(lastScheduleCheck) >= 30*time.Second {
 			lastScheduleCheck = now
@@ -1729,6 +1745,14 @@ func Run() {
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
 		app.mu.Lock()
 		app.quitting = true
+		if app.keepRunningOff != nil {
+			app.keepRunningOff()
+			app.keepRunningOff = nil
+		}
+		if app.lastBadgeCount != 0 {
+			app.lastBadgeCount = 0
+			mygo.App.SetBadgeCount(0)
+		}
 		app.closeInAppWebLoginLocked()
 		if app.communityWebView != nil {
 			app.communityWebView.Destroy()
