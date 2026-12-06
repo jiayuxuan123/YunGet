@@ -1,3 +1,5 @@
+import {readCachedResponse, writeCachedResponse} from './cache.mjs';
+
 const MAX_IMAGE = 512 * 1024;
 const MAX_STORAGE = 96 * 1024 * 1024;
 const signature = bytes => String.fromCharCode(...bytes);
@@ -129,6 +131,16 @@ export function createMedia({fail, secureResponse, rate, stamp, uniqueKey}) {
       return secureResponse({ok: true});
     }
     if (request.method !== 'GET') return null;
+    if (!admin) {
+      const cached = await readCachedResponse(env, `media/${imageId}`);
+      if (cached) {
+        const etag = cached.headers.get('ETag');
+        if (etag && request.headers.get('If-None-Match') === etag) {
+          return new Response(null, {status: 304, headers: cached.headers});
+        }
+        return cached;
+      }
+    }
     const row = await env.DB.prepare('SELECT m.owner_id,m.mime,m.digest,m.data,a.post_id,p.hidden,c.hidden AS comment_hidden FROM community_media m LEFT JOIN community_attachments a ON a.media_id=m.id LEFT JOIN community_posts p ON p.id=a.post_id LEFT JOIN community_comments c ON c.id=a.comment_id WHERE m.id=?').bind(imageId).first();
     if (!row) fail(404, '图片不存在');
     const isPublic = row.post_id && row.hidden === 0 && (row.comment_hidden === null || row.comment_hidden === 0);
@@ -140,7 +152,9 @@ export function createMedia({fail, secureResponse, rate, stamp, uniqueKey}) {
     headers.set('ETag', '"' + row.digest + '"');
     if (request.headers.get('If-None-Match') === headers.get('ETag')) return new Response(null, {status: 304, headers});
     const bytes = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data);
-    return new Response(bytes, {headers});
+    const response = new Response(bytes, {headers});
+    if (isPublic && !admin) await writeCachedResponse(env, `media/${imageId}`, response, 300);
+    return response;
   }
   return {validate, attach, forComments, handle};
 }

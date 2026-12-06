@@ -1,8 +1,18 @@
+import {readCachedJson, writeCachedJson} from './cache.mjs';
+
 export function createInbox({fail, readJson, secureResponse, stamp}) {
   async function handle(request, env, {owner, path}) {
     if (!path.startsWith('/api/notifications')) return null;
     const url = new URL(request.url);
     if (request.method === 'GET') {
+      if (path === '/api/notifications/unread' && !owner) {
+        const cached = await readCachedJson(env, 'announcements-unread-anon');
+        if (cached) return secureResponse(cached);
+        const row = await env.DB.prepare('SELECT COUNT(*) AS count FROM (SELECT 1 FROM announcements WHERE published=1 LIMIT 20)').first();
+        const payload = {unread: 0, announcements: Number(row?.count || 0)};
+        await writeCachedJson(env, 'announcements-unread-anon', payload, 60);
+        return secureResponse(payload);
+      }
       const account = owner?.id_hash || '';
       const counts = await env.DB.batch([
         env.DB.prepare('SELECT COUNT(*) AS count,COALESCE(MAX(id),0) AS latest FROM community_notifications WHERE account_id=? AND read_at IS NULL').bind(account),

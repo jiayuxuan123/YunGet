@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS announcements (
   published INTEGER NOT NULL DEFAULT 1,
   updated_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS announcements_public ON announcements(published, pinned DESC, date DESC, updated_at DESC);
 CREATE TABLE IF NOT EXISTS feedback (
   id TEXT PRIMARY KEY,
   author_id TEXT NOT NULL,

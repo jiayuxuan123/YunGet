@@ -1,4 +1,12 @@
 import {createAdminVerifier} from './auth.mjs';
+import {
+  clearMemoryPolicy,
+  getMemoryPolicy,
+  purgeCachedKeys,
+  readCachedJson,
+  setMemoryPolicy,
+  writeCachedJson,
+} from './cache.mjs';
 import {html, style, script} from './web.mjs';
 import {analyticsHtml, analyticsScript, analyticsStyle} from './analytics.mjs';
 import {ANALYTICS_MAX_DAYS, pruneAnalyticsRollup, queryAnalyticsEngine, readAnalyticsRollup, recordAnalyticsRollup, writeAnalyticsBatch} from './analytics-data.mjs';
@@ -141,13 +149,38 @@ function gatedPolicyLevel(method, path) {
   return null;
 }
 
+const FEEDBACK_CACHE_KEYS = [
+  'feedback-list?p=0&s=',
+  'feedback-list?p=0&s=new',
+  'feedback-list?p=0&s=planned',
+  'feedback-list?p=0&s=working',
+  'feedback-list?p=0&s=resolved',
+  'feedback-list?p=0&s=closed',
+];
+
+async function loadCachedPolicyState(env) {
+  const mem = getMemoryPolicy(env.DB);
+  if (mem) return mem;
+  const cached = await readCachedJson(env, 'version-policy-enabled');
+  if (cached && Array.isArray(cached.rules)) {
+    setMemoryPolicy(env.DB, cached, 15_000);
+    return cached;
+  }
+  const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
+  if (!state.degraded) {
+    setMemoryPolicy(env.DB, state, 15_000);
+    await writeCachedJson(env, 'version-policy-enabled', state, 60);
+  }
+  return state;
+}
+
 async function enforceClientVersionPolicy(request, env, path, isAdmin) {
   if (isAdmin) return null;
   const gate = gatedPolicyLevel(request.method, path);
   if (!gate) return null;
   const version = request.headers.get('X-YunGet-Version')?.trim();
   if (!version) return null;
-  const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
+  const state = await loadCachedPolicyState(env);
   const verdict = evaluateVersionPolicy(state.rules, {
     globalKillSwitch: state.globalKillSwitch,
     platform: request.headers.get('X-YunGet-Platform') || 'all',
@@ -206,14 +239,18 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         catch (error) { if (error instanceof VerificationError) fail(error.status, error.message); throw error; }
       }
       if (request.method === 'GET' && path === '/api/announcements') {
+        const cached = await readCachedJson(env, 'announcements-public');
+        if (cached) return secureResponse(cached, 200, {'Cache-Control': 'public,max-age=60'});
         const {results} = await env.DB.prepare('SELECT id,title,body,date,pinned,important FROM announcements WHERE published=1 ORDER BY pinned DESC,date DESC,updated_at DESC LIMIT 40').all();
-        return secureResponse({items: results.map(row => ({...row, pinned: Boolean(row.pinned), important: Boolean(row.important)}))}, 200, {'Cache-Control': 'public,max-age=15'});
+        const payload = {items: results.map(row => ({...row, pinned: Boolean(row.pinned), important: Boolean(row.important)}))};
+        await writeCachedJson(env, 'announcements-public', payload, 60);
+        return secureResponse(payload, 200, {'Cache-Control': 'public,max-age=60'});
       }
       if (request.method === 'GET' && path === '/api/version-policy') {
         const platform = url.searchParams.get('platform') || request.headers.get('X-YunGet-Platform') || 'all';
         const version = url.searchParams.get('version') || request.headers.get('X-YunGet-Version') || '';
         const seed = url.searchParams.get('seed') || request.headers.get('X-YunGet-Seed') || '';
-        const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
+        const state = await loadCachedPolicyState(env);
         const verdict = evaluateVersionPolicy(state.rules, {
           globalKillSwitch: state.globalKillSwitch,
           platform,
@@ -272,6 +309,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
             .bind('version_policy:save', rule.id, stamp()),
         ]);
+        clearMemoryPolicy(env.DB);
+        await purgeCachedKeys(env, ['version-policy-enabled']);
         return secureResponse({id: rule.id, ok: true}, 201);
       }
       if (request.method === 'PATCH' && path === '/admin/api/version-policies/kill-switch') {
@@ -285,6 +324,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
             .bind(body.enabled ? 'version_policy:kill_switch_on' : 'version_policy:kill_switch_off', 'global_kill_switch', stamp()),
         ]);
+        clearMemoryPolicy(env.DB);
+        await purgeCachedKeys(env, ['version-policy-enabled']);
         return secureResponse({globalKillSwitch: body.enabled, ok: true});
       }
       if (request.method === 'POST' && path === '/admin/api/version-policies/simulate') {
@@ -314,6 +355,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)')
             .bind('version_policy:delete', policyId, stamp()),
         ]);
+        clearMemoryPolicy(env.DB);
+        await purgeCachedKeys(env, ['version-policy-enabled']);
         return secureResponse({ok: true});
       }
       if (request.method === 'GET' && path === '/admin/api/analytics') {
@@ -321,11 +364,15 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
         const version = url.searchParams.get('version') || undefined;
         if (version && !/^\d+(?:\.\d+){2,3}(?:-[A-Za-z0-9.]+)?$/.test(version)) fail(422, '版本筛选无效');
+        const cacheKey = `admin-analytics?d=${rawDays}&v=${encodeURIComponent(version || '')}`;
+        const cached = await readCachedJson(env, cacheKey);
+        if (cached) return secureResponse(cached);
         const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
-        if (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1') {
-          return secureResponse(await readAnalyticsRollup(env.DB, {days: rawDays, version}));
-        }
-        return secureResponse(await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version}));
+        const payload = (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1')
+          ? await readAnalyticsRollup(env.DB, {days: rawDays, version})
+          : await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version});
+        await writeCachedJson(env, cacheKey, payload, 60);
+        return secureResponse(payload);
       }
       const owner = await session(request, env);
       if (request.method === 'GET' && path === '/api/session') return await accounts.who(request, env, owner);
@@ -353,12 +400,21 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (status && !statuses.has(status)) fail(422, '状态无效');
         const mine = url.searchParams.get('mine') === '1';
         if (mine && !owner && !admin) fail(401, '请先设置昵称');
+        const feedbackCacheKey = (!owner && !admin && !mine)
+          ? `feedback-list?p=${page}&s=${status || ''}`
+          : null;
+        if (feedbackCacheKey) {
+          const cached = await readCachedJson(env, feedbackCacheKey);
+          if (cached) return secureResponse(cached);
+        }
         const conditions = admin ? ['1=1'] : ['hidden=0', '(private=0 OR author_id=?)'];
         const params = admin ? [] : [owner?.id_hash || ''];
         if (mine) {conditions.push('author_id=?'); params.push(owner?.id_hash || '');}
         if (status) {conditions.push('status=?'); params.push(status);}
         const {results} = await env.DB.prepare(`SELECT ${feedbackFields},author_id,hidden FROM feedback WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC,id DESC LIMIT 31 OFFSET ?`).bind(...params, page * 30).all();
-        return secureResponse({items: results.slice(0, 30).map(row => ({...publicFeedback(row, owner), ...(admin ? {hidden: Boolean(row.hidden)} : {})})), more: results.length > 30});
+        const payload = {items: results.slice(0, 30).map(row => ({...publicFeedback(row, owner), ...(admin ? {hidden: Boolean(row.hidden)} : {})})), more: results.length > 30};
+        if (feedbackCacheKey) await writeCachedJson(env, feedbackCacheKey, payload, 30);
+        return secureResponse(payload);
       }
       if (request.method === 'POST' && path === '/api/feedback') {
         if (!owner) fail(401, '请先设置昵称');
@@ -371,6 +427,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         await env.DB.prepare('INSERT INTO feedback(id,author_id,nickname,product,category,title,body,app_version,private,dedupe_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(author_id,dedupe_key) DO NOTHING')
           .bind(id, owner.id_hash, owner.nickname, enumValue(body.product, products), enumValue(body.category, categories), text(body.title, 100, 3), text(body.body, 6000, 5), text(body.app_version || '', 32, 0), flag(body.private), dedupe, now, now).run();
         const row = await env.DB.prepare('SELECT id FROM feedback WHERE author_id=? AND dedupe_key=?').bind(owner.id_hash, dedupe).first();
+        await purgeCachedKeys(env, FEEDBACK_CACHE_KEYS);
         return secureResponse({id: row.id}, 201);
       }
       const threadMatch = path.match(/^\/(?:admin\/)?api\/feedback\/([a-f0-9-]{36})(\/replies)?$/);
@@ -394,6 +451,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
             env.DB.prepare('INSERT INTO replies(id,feedback_id,author_id,nickname,developer,body,dedupe_key,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(author_id,dedupe_key) DO NOTHING').bind(replyId, id, author, admin ? '开发者' : owner.nickname, Number(Boolean(admin)), text(body.body, 3000), dedupe, now),
             env.DB.prepare('UPDATE feedback SET updated_at=? WHERE id=?').bind(now, id),
           ]);
+          await purgeCachedKeys(env, FEEDBACK_CACHE_KEYS);
           return secureResponse({ok: true}, 201);
         }
         if (request.method === 'PATCH' && admin && !threadMatch[2]) {
@@ -404,18 +462,26 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
             env.DB.prepare('UPDATE feedback SET status=?,hidden=?,updated_at=? WHERE id=?').bind(status, hidden, stamp(), id),
             env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)').bind(`feedback:${status}:${hidden}`, id, stamp()),
           ]);
+          await purgeCachedKeys(env, FEEDBACK_CACHE_KEYS);
           return secureResponse({ok: true});
         }
         if (request.method === 'DELETE' && !admin && row.author_id === owner?.id_hash) {
           await env.DB.prepare('UPDATE feedback SET hidden=1 WHERE id=?').bind(id).run();
+          await purgeCachedKeys(env, FEEDBACK_CACHE_KEYS);
           return secureResponse({ok: true});
         }
         fail(405, '请求方法不支持');
       }
       if (request.method === 'GET' && path === '/api/chat') {
         const since = Math.max(0, Number(url.searchParams.get('after')) || 0);
+        if (since === 0) {
+          const cached = await readCachedJson(env, 'chat-latest');
+          if (cached) return secureResponse(cached);
+        }
         const {results} = await env.DB.prepare('SELECT id,nickname,body,created_at FROM (SELECT id,nickname,body,created_at FROM messages WHERE hidden=0 AND id>? AND created_at>? ORDER BY id DESC LIMIT 60) ORDER BY id').bind(since, stamp() - 30 * 86400).all();
-        return secureResponse({items: results});
+        const payload = {items: results};
+        if (since === 0) await writeCachedJson(env, 'chat-latest', payload, 15);
+        return secureResponse(payload);
       }
       if (request.method === 'POST' && path === '/api/chat') {
         if (!owner) fail(401, '请先设置昵称');
@@ -423,6 +489,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         const body = await readJson(request);
         await botCheck(request, env, body, fetchRemote);
         await env.DB.prepare('INSERT INTO messages(author_id,nickname,body,dedupe_key,created_at) VALUES(?,?,?,?,?) ON CONFLICT(author_id,dedupe_key) DO NOTHING').bind(owner.id_hash, owner.nickname, text(body.body, 500), uniqueKey(request), stamp()).run();
+        await purgeCachedKeys(env, ['chat-latest']);
         return secureResponse({ok: true}, 201);
       }
       if (request.method === 'GET' && path === '/admin/api/announcements') return secureResponse({items: (await env.DB.prepare('SELECT * FROM announcements ORDER BY updated_at DESC LIMIT 100').all()).results});
@@ -435,6 +502,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           env.DB.prepare('INSERT INTO announcements(id,title,body,date,pinned,important,published,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,date=excluded.date,pinned=excluded.pinned,important=excluded.important,published=excluded.published,updated_at=excluded.updated_at').bind(id, text(body.title, 120), text(body.body, 10000), date, flag(body.pinned), flag(body.important), flag(body.published, true), stamp()),
           env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)').bind('announcement:save', id, stamp()),
         ]);
+        await purgeCachedKeys(env, ['announcements-public', 'announcements-unread-anon']);
         return secureResponse({id}, 201);
       }
       if (request.method === 'GET' && path === '/admin/api/chat') return secureResponse({items: (await env.DB.prepare('SELECT id,nickname,body,hidden,created_at FROM messages ORDER BY id DESC LIMIT 100').all()).results});
@@ -447,6 +515,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           env.DB.prepare(`UPDATE ${table} SET hidden=? WHERE id=?`).bind(flag(body.hidden), id),
           env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)').bind(`${table}:visibility`, id, stamp()),
         ]);
+        if (table === 'messages') await purgeCachedKeys(env, ['chat-latest']);
         return secureResponse({ok: true});
       }
       fail(404, '页面不存在');

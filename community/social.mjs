@@ -1,5 +1,6 @@
 import {createMedia} from './social-media.mjs';
 import {createInbox} from './social-notifications.mjs';
+import {purgeCachedKeys, readCachedJson, writeCachedJson} from './cache.mjs';
 
 const categories = new Set(['discussion', 'question', 'idea', 'bug']);
 const states = new Set(['new', 'planned', 'working', 'resolved', 'closed']);
@@ -11,6 +12,20 @@ const postJoin = 'community_posts p JOIN community_accounts a ON a.id=p.author_i
 export function createSocial(helpers) {
   const {fail, text, readJson, secureResponse, stamp, rate, botCheck, uniqueKey} = helpers;
   const media = createMedia(helpers), inbox = createInbox(helpers);
+  async function purgeFeedCache(env, postId = null) {
+    const keys = [
+      'posts-list?c=&u=&k=&l=10',
+      'posts-list?c=&u=&k=&l=20',
+      'posts-list?c=&u=&k=&l=30',
+      'posts-list?c=&u=&k=&l=50',
+      ...[...categories].map(c => `posts-list?c=${c}&u=&k=&l=30`),
+    ];
+    if (postId) {
+      keys.push(`post/${postId}`);
+      for (const s of [10, 20, 30, 50]) keys.push(`post-comments/${postId}?l=${s}`);
+    }
+    await purgeCachedKeys(env, keys);
+  }
   async function publish(env, statements) {
     try { return await env.DB.batch(statements); }
     catch (error) {
@@ -73,18 +88,26 @@ export function createSocial(helpers) {
     });
   }
   async function list(env, url, owner, admin) {
-    const size = limit(url), cursor = decode(url.searchParams.get('cursor'));
+    const size = limit(url), rawCursor = url.searchParams.get('cursor'), cursor = decode(rawCursor);
     const conditions = [admin && url.searchParams.get('include_hidden') === '1' ? '1=1' : 'p.hidden=0'], params = [];
     const category = url.searchParams.get('category');
     if (category) { if (!categories.has(category)) fail(422, '分类无效'); conditions.push('p.category=?'); params.push(category); }
-    if (url.searchParams.get('mine') === '1') {
+    const mine = url.searchParams.get('mine') === '1';
+    if (mine) {
       if (!owner) fail(401, '请先建立社区身份');
       conditions.push('p.author_id=?'); params.push(owner.id_hash);
     }
+    const uid = url.searchParams.get('uid');
     if (url.searchParams.has('uid')) {
-      const uid = url.searchParams.get('uid');
       if (!/^[a-f0-9]{12}$/.test(uid)) fail(422, 'UID 无效');
       conditions.push('a.uid=?'); params.push(uid);
+    }
+    const cacheKey = (!owner && !admin && !mine)
+      ? `posts-list?c=${category || ''}&u=${uid || ''}&k=${encodeURIComponent(rawCursor || '')}&l=${size}`
+      : null;
+    if (cacheKey) {
+      const cached = await readCachedJson(env, cacheKey);
+      if (cached) return secureResponse(cached);
     }
     if (cursor) {
       conditions.push('(p.pinned<? OR (p.pinned=? AND (p.created_at<? OR (p.created_at=? AND p.id<?))))');
@@ -93,7 +116,9 @@ export function createSocial(helpers) {
     const {results} = await env.DB.prepare(`SELECT ${postColumns} FROM ${postJoin} WHERE ${conditions.join(' AND ')} ORDER BY p.pinned DESC,p.created_at DESC,p.id DESC LIMIT ?`)
       .bind(...params, size + 1).all();
     const rows = results.slice(0, size);
-    return secureResponse({items: await decorate(env, rows, owner, admin), next: results.length > size ? encode(rows.at(-1)) : null});
+    const payload = {items: await decorate(env, rows, owner, admin), next: results.length > size ? encode(rows.at(-1)) : null};
+    if (cacheKey) await writeCachedJson(env, cacheKey, payload, 30);
+    return secureResponse(payload);
   }
   async function createPost(request, env, owner, admin) {
     const key = uniqueKey(request), body = await readJson(request);
@@ -121,13 +146,19 @@ export function createSocial(helpers) {
     }
     statements.push(...media.attach(env, owner, imageIds, postId));
     await publish(env, statements);
+    await purgeFeedCache(env);
     return secureResponse({id: postId}, 201);
   }
   async function comments(env, url, postId, owner, admin) {
-    await post(env, postId, owner, admin);
     const size = limit(url), after = decode(url.searchParams.get('after')), before = decode(url.searchParams.get('before'));
     let around = url.searchParams.get('around');
     if (Number(Boolean(after)) + Number(Boolean(before)) + Number(Boolean(around)) > 1) fail(422, '分页条件冲突');
+    const cacheKey = (!owner && !admin && !after && !before && !around) ? `post-comments/${postId}?l=${size}` : null;
+    if (cacheKey) {
+      const cached = await readCachedJson(env, cacheKey);
+      if (cached) return secureResponse(cached);
+    }
+    await post(env, postId, owner, admin);
     const columns = 'c.id,c.body,c.parent_id,c.created_at,c.developer,c.author_id,a.uid,a.nickname,pa.uid AS parent_uid,pa.nickname AS parent_nickname,CASE WHEN pc.hidden=0 THEN substr(pc.body,1,80) ELSE NULL END AS parent_preview';
     const join = 'community_comments c JOIN community_accounts a ON a.id=c.author_id LEFT JOIN community_comments pc ON pc.id=c.parent_id LEFT JOIN community_accounts pa ON pa.id=pc.author_id';
     const select = async (cursor, reverse, count) => {
@@ -156,10 +187,12 @@ export function createSocial(helpers) {
       if (newer.length) next = encode(last);
     }
     const images = await media.forComments(env, rows.map(x => x.id), admin);
-    return secureResponse({items: rows.map(row => ({id: row.id, body: row.body, author: publicAccount(row),
+    const payload = {items: rows.map(row => ({id: row.id, body: row.body, author: publicAccount(row),
       createdAt: row.created_at, mine: row.author_id === owner?.id_hash, developer: Boolean(row.developer),
       parent: row.parent_id ? {id: row.parent_id, uid: row.parent_uid, nickname: row.parent_nickname, preview: row.parent_preview} : null,
-      images: images.filter(x => x.comment_id === row.id).map(({comment_id, ...image}) => image)})), previous, next});
+      images: images.filter(x => x.comment_id === row.id).map(({comment_id, ...image}) => image)})), previous, next};
+    if (cacheKey) await writeCachedJson(env, cacheKey, payload, 30);
+    return secureResponse(payload);
   }
   async function createComment(request, env, postId, owner, admin) {
     const body = await readJson(request), key = uniqueKey(request);
@@ -182,6 +215,7 @@ export function createSocial(helpers) {
       ...media.attach(env, owner, images, postId, commentId)];
     const results = await publish(env, statements);
     if (!results[0].meta.changes) fail(409, '帖子已关闭评论');
+    await purgeFeedCache(env, postId);
     return secureResponse({id: commentId, postId}, 201);
   }
   async function handle(request, env, context) {
@@ -201,7 +235,15 @@ export function createSocial(helpers) {
     const [, postId, operation] = match;
     if (request.method === 'GET') {
       if (operation === 'comments') return comments(env, url, postId, owner, admin);
-      if (!operation) return secureResponse({post: (await decorate(env, [await post(env, postId, owner, admin)], owner, admin))[0]});
+      if (!operation) {
+        if (!owner && !admin) {
+          const cached = await readCachedJson(env, `post/${postId}`);
+          if (cached) return secureResponse(cached);
+        }
+        const payload = {post: (await decorate(env, [await post(env, postId, owner, admin)], owner, admin))[0]};
+        if (!owner && !admin) await writeCachedJson(env, `post/${postId}`, payload, 30);
+        return secureResponse(payload);
+      }
     }
     const writer = await actor(env, owner, admin), source = await post(env, postId, writer, admin);
     if (request.method === 'POST' && operation === 'comments') return createComment(request, env, postId, writer, admin);
@@ -211,6 +253,7 @@ export function createSocial(helpers) {
       await rate(request, env, 'like', 90, 60);
       if (body.liked) await env.DB.prepare('INSERT OR IGNORE INTO community_likes(post_id,account_id,created_at) VALUES(?,?,?)').bind(postId, writer.id_hash, stamp()).run();
       else await env.DB.prepare('DELETE FROM community_likes WHERE post_id=? AND account_id=?').bind(postId, writer.id_hash).run();
+      await purgeFeedCache(env, postId);
       return secureResponse({post: (await decorate(env, [await post(env, postId, writer, admin)], writer, admin))[0]});
     }
     if (request.method === 'POST' && operation === 'vote') {
@@ -220,11 +263,13 @@ export function createSocial(helpers) {
       const result = await env.DB.prepare('INSERT INTO community_votes(post_id,account_id,option_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM community_poll_options o JOIN community_polls p ON p.post_id=o.post_id WHERE o.id=? AND p.post_id=? AND p.expires_at>?) ON CONFLICT(post_id,account_id) DO UPDATE SET option_id=excluded.option_id,created_at=excluded.created_at')
         .bind(postId, writer.id_hash, String(body.optionId || ''), stamp(), String(body.optionId || ''), postId, stamp()).run();
       if (!result.meta.changes) fail(409, '投票已结束或选项无效');
+      await purgeFeedCache(env, postId);
       return secureResponse({post: (await decorate(env, [await post(env, postId, writer, admin)], writer, admin))[0]});
     }
     if (request.method === 'DELETE' && !operation) {
       if (!admin && source.author_id !== writer.id_hash) fail(403, '只能删除自己的帖子');
       await env.DB.prepare('UPDATE community_posts SET hidden=1,updated_at=? WHERE id=?').bind(stamp(), postId).run();
+      await purgeFeedCache(env, postId);
       return secureResponse({ok: true});
     }
     if (request.method === 'PATCH' && operation === 'moderate' && admin) {
@@ -239,6 +284,7 @@ export function createSocial(helpers) {
         env.DB.prepare(`UPDATE community_posts SET ${updates.join(',')},updated_at=? WHERE id=?`).bind(...params, stamp(), postId),
         env.DB.prepare('INSERT INTO moderation_log(action,target_id,created_at) VALUES(?,?,?)').bind('post:moderate', postId, stamp()),
       ]);
+      await purgeFeedCache(env, postId);
       return secureResponse({ok: true});
     }
     if (request.method === 'DELETE' && operation === 'comments') {
@@ -246,6 +292,7 @@ export function createSocial(helpers) {
       const comment = await env.DB.prepare('SELECT author_id FROM community_comments WHERE id=? AND post_id=?').bind(String(body.id || ''), postId).first();
       if (!comment || (!admin && comment.author_id !== writer.id_hash)) fail(403, '只能删除自己的评论');
       await env.DB.prepare('UPDATE community_comments SET hidden=1 WHERE id=? AND post_id=?').bind(body.id, postId).run();
+      await purgeFeedCache(env, postId);
       return secureResponse({ok: true});
     }
     return null;

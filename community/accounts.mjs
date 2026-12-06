@@ -33,7 +33,7 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
     const token = tokenFrom(request);
     if (!token) return null;
     const sessionHash = await hash(token);
-    const old = await env.DB.prepare('SELECT id_hash,nickname,account_id FROM sessions WHERE id_hash=? AND expires_at>?')
+    const old = await env.DB.prepare('SELECT id_hash,nickname,account_id,expires_at FROM sessions WHERE id_hash=? AND expires_at>?')
       .bind(sessionHash, stamp()).first();
     if (!old) return null;
     const accountId = old.account_id || old.id_hash;
@@ -47,12 +47,15 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
     if (!old.account_id) await env.DB.prepare('UPDATE sessions SET account_id=? WHERE id_hash=? AND account_id IS NULL')
       .bind(accountId, sessionHash).run();
     return {id_hash: account.id, uid: account.uid, nickname: account.nickname,
-      recoveryReady: Boolean(account.recovery_ready), session_hash: sessionHash};
+      recoveryReady: Boolean(account.recovery_ready), session_hash: sessionHash, expires_at: old.expires_at};
   }
   async function who(request, env, owner) {
     if (!owner) return secureResponse(identity(null));
-    await env.DB.prepare('UPDATE sessions SET expires_at=? WHERE id_hash=?')
-      .bind(stamp() + sessionLife, owner.session_hash).run();
+    const now = stamp();
+    if (!owner.expires_at || owner.expires_at < now + 25 * 86400) {
+      await env.DB.prepare('UPDATE sessions SET expires_at=? WHERE id_hash=?')
+        .bind(now + sessionLife, owner.session_hash).run();
+    }
     return secureResponse(identity(owner), 200, {'Set-Cookie': cookie(tokenFrom(request))});
   }
   async function register(env, owner, rawNickname, {includeToken = false} = {}) {
