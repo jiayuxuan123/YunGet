@@ -89,8 +89,12 @@ func applyUpdateInDir(mode, artifactPath, exeDir string, pid int, launch bool) e
 		if strings.TrimSpace(exeDir) == "" {
 			return errors.New("目标程序目录为空")
 		}
+		targetExe := filepath.Join(exeDir, "YunGet.exe")
+		if curExe, exeErr := os.Executable(); exeErr == nil && strings.TrimSpace(curExe) != "" && strings.EqualFold(filepath.Dir(curExe), exeDir) {
+			targetExe = curExe
+		}
 		scriptPath := filepath.Join(os.TempDir(), fmt.Sprintf("yunget-apply-exe-%d.cmd", pid))
-		script := buildSingleExeApplyScript(pid, artifactPath, filepath.Join(exeDir, "YunGet.exe"))
+		script := buildSingleExeApplyScript(pid, artifactPath, targetExe)
 		if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 			return fmt.Errorf("写入单文件更新脚本失败: %w", err)
 		}
@@ -166,12 +170,19 @@ if not errorlevel 1 (
 )
 :swapexe
 if exist "%%DST_EXE%%" copy /Y "%%DST_EXE%%" "%%BAK_EXE%%" >nul 2>&1
-copy /Y "%%SRC_EXE%%" "%%DST_EXE%%" >nul
-if errorlevel 1 (
-    if exist "%%BAK_EXE%%" copy /Y "%%BAK_EXE%%" "%%DST_EXE%%" >nul 2>&1
-    start "" "%%DST_EXE%%"
-    goto cleanup
-)
+set /a COPY_TRIES=0
+:copyloop
+copy /Y "%%SRC_EXE%%" "%%DST_EXE%%" >nul 2>&1
+if not errorlevel 1 goto copyok
+set /a COPY_TRIES+=1
+if %%COPY_TRIES%% GEQ 6 goto rollback
+ping -n 2 127.0.0.1 >nul
+goto copyloop
+:rollback
+if exist "%%BAK_EXE%%" copy /Y "%%BAK_EXE%%" "%%DST_EXE%%" >nul 2>&1
+start "" "%%DST_EXE%%"
+goto cleanup
+:copyok
 del /F /Q "%%BAK_EXE%%" >nul 2>&1
 del /F /Q "%%SRC_EXE%%" >nul 2>&1
 start "" "%%DST_EXE%%"

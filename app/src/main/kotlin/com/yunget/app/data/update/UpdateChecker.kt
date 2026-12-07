@@ -1,7 +1,10 @@
 package com.yunget.app.data.update
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -212,25 +215,54 @@ object UpdateChecker {
         return delta
     }
 
+    sealed interface DeltaMergeResult {
+        data class Success(val apkFile: File) : DeltaMergeResult
+        data class Failure(val reason: String) : DeltaMergeResult
+    }
+
+    sealed interface InstallLaunchResult {
+        data object Launched : InstallLaunchResult
+        data object NeedsUnknownSourcesPermission : InstallLaunchResult
+        data class Failed(val reason: String) : InstallLaunchResult
+    }
+
     /**
-     * 尝试执行 Android APK 二进制增量更新：
-     * 1. 查找匹配且明显小于全量包的 `.apk.ygdp` 差分补丁；
-     * 2. 下载补丁并校验 `patch.sha256`；
-     * 3. 读取本机 `applicationInfo.sourceDir`（旧 APK）流式合并输出完整新 APK；
-     * 4. 校验合并后 APK 的 SHA-256、包名、versionCode 与签名证书一致；
-     * 任意一步失败均清理临时文件并返回 null，由调用方无缝回退全量 APK 下载。
+     * 尝试执行 Android APK 二进制增量更新（兼容旧签名，直接返回合并后文件或 null）。
      */
     suspend fun tryDownloadAndMergeDeltaApk(
         context: Context,
         release: Release,
         targetApk: Asset,
         preferGhProxy: Boolean = false,
-    ): File? = withContext(Dispatchers.IO) {
+    ): File? = when (val res = tryDownloadAndMergeDeltaApkDetailed(context, release, targetApk, preferGhProxy)) {
+        is DeltaMergeResult.Success -> res.apkFile
+        is DeltaMergeResult.Failure -> null
+    }
+
+    /**
+     * 尝试执行 Android APK 二进制增量更新，支持实时下载进度/阶段回调并返回明确失败原因：
+     * 1. 查找匹配且明显小于全量包的 `.apk.ygdp` 差分补丁；
+     * 2. 下载补丁（回传实时字节/速度）并校验 `patch.sha256`；
+     * 3. 读取本机 `applicationInfo.sourceDir`（旧 APK）流式合并输出完整新 APK；
+     * 4. 校验合并后 APK 的 SHA-256、包名、versionCode 与签名证书一致；
+     * 任意一步失败均清理临时文件并返回可读原因，由调用方无缝回退全量 APK 下载。
+     */
+    suspend fun tryDownloadAndMergeDeltaApkDetailed(
+        context: Context,
+        release: Release,
+        targetApk: Asset,
+        preferGhProxy: Boolean = false,
+        onDownloadProgress: ((downloaded: Long, total: Long, speedBps: Long) -> Unit)? = null,
+        onStage: ((String) -> Unit)? = null,
+    ): DeltaMergeResult = withContext(Dispatchers.IO) {
         val currentVer = currentVersion(context)
-        val delta = selectDeltaPatch(release, targetApk, currentVer) ?: return@withContext null
+        val delta = selectDeltaPatch(release, targetApk, currentVer)
+            ?: return@withContext DeltaMergeResult.Failure("未匹配到增量补丁")
         val oldApkPath = runCatching { context.applicationInfo.sourceDir }.getOrNull().orEmpty()
         val oldApk = File(oldApkPath)
-        if (!oldApk.isFile || !oldApk.canRead()) return@withContext null
+        if (!oldApk.isFile || !oldApk.canRead()) {
+            return@withContext DeltaMergeResult.Failure("无法读取本机当前安装包")
+        }
 
         val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val patchFile = File(updateDir, "${delta.name}.part")
@@ -241,7 +273,7 @@ object UpdateChecker {
             if (plan.fallbackUrl.isNotBlank()) add(plan.fallbackUrl)
             plan.altSources.forEach { if (it.url.isNotBlank()) add(it.url) }
         }.distinct()
-        if (candidates.isEmpty()) return@withContext null
+        if (candidates.isEmpty()) return@withContext DeltaMergeResult.Failure("无可用补丁下载地址")
 
         val client = HttpClients.apiClient().newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -250,13 +282,24 @@ object UpdateChecker {
             .build()
 
         var downloadedOk = false
+        var lastDownloadErr = "补丁下载失败"
         for (url in candidates) {
-            val ok = runCatching {
+            val attempt = runCatching {
                 val req = Request.Builder().url(url).header("User-Agent", "YunGet").get().build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching false
-                    val body = resp.body ?: return@runCatching false
+                    if (!resp.isSuccessful) {
+                        error("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: error("响应体为空")
+                    val contentLen = body.contentLength().takeIf { it > 0L } ?: delta.size
                     val md = MessageDigest.getInstance("SHA-256")
+                    var totalRead = 0L
+                    var lastEmitMs = 0L
+                    var speedWindowBytes = 0L
+                    var speedWindowStartMs = System.nanoTime() / 1_000_000L
+                    var currentSpeedBps = 0L
+
+                    onDownloadProgress?.invoke(0L, contentLen, 0L)
                     FileOutputStream(patchFile).use { fos ->
                         body.byteStream().use { ins ->
                             val buf = ByteArray(64 * 1024)
@@ -266,28 +309,43 @@ object UpdateChecker {
                                 if (n > 0) {
                                     fos.write(buf, 0, n)
                                     md.update(buf, 0, n)
+                                    totalRead += n
+                                    speedWindowBytes += n
+                                    val nowMs = System.nanoTime() / 1_000_000L
+                                    val elapsedSpeed = nowMs - speedWindowStartMs
+                                    if (elapsedSpeed >= 400L) {
+                                        currentSpeedBps = (speedWindowBytes * 1000L) / elapsedSpeed
+                                        speedWindowBytes = 0L
+                                        speedWindowStartMs = nowMs
+                                    }
+                                    if (nowMs - lastEmitMs >= 120L) {
+                                        lastEmitMs = nowMs
+                                        onDownloadProgress?.invoke(totalRead, contentLen, currentSpeedBps)
+                                    }
                                 }
                             }
                         }
                     }
+                    onDownloadProgress?.invoke(totalRead, if (contentLen > 0L) contentLen else totalRead, currentSpeedBps)
                     val actualPatchSha = md.digest().joinToString("") { "%02x".format(it) }
                     val expectedPatchSha = plan.expectedSha256
                     if (!expectedPatchSha.isNullOrBlank() && !actualPatchSha.equals(expectedPatchSha, ignoreCase = true)) {
                         patchFile.delete()
-                        return@runCatching false
+                        error("补丁 SHA-256 校验不匹配")
                     }
-                    true
                 }
-            }.getOrDefault(false)
-            if (ok) {
+            }
+            if (attempt.isSuccess) {
                 downloadedOk = true
                 break
             }
+            lastDownloadErr = attempt.exceptionOrNull()?.message ?: "补丁下载失败"
             patchFile.delete()
         }
-        if (!downloadedOk) return@withContext null
+        if (!downloadedOk) return@withContext DeltaMergeResult.Failure(lastDownloadErr)
 
-        return@withContext runCatching {
+        return@withContext try {
+            onStage?.invoke("补丁下载完成，正在读取本机旧包并合并新安装包…")
             val targetExpectedSha = extractSha256(targetApk.sha256 ?: targetApk.digest)
             DeltaPatcher.applyPatch(
                 oldFile = oldApk,
@@ -295,38 +353,80 @@ object UpdateChecker {
                 outFile = mergedApk,
                 expectedTargetSha256 = targetExpectedSha,
             )
+            onStage?.invoke("正在校验合并后安装包的签名证书与版本…")
             if (!DeltaPatcher.verifyMergedApkIdentity(context, mergedApk)) {
                 mergedApk.delete()
-                return@runCatching null
+                DeltaMergeResult.Failure("合并后 APK 签名或版本校验未通过")
+            } else {
+                DeltaMergeResult.Success(mergedApk)
             }
-            mergedApk
-        }.onFailure {
+        } catch (t: Throwable) {
             mergedApk.delete()
-        }.getOrNull().also {
+            DeltaMergeResult.Failure(t.message ?: "增量合并失败")
+        } finally {
             patchFile.delete()
         }
     }
 
-    /** 拉起系统安装器安装本地已校验的合并 APK */
-    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
-        if (!apkFile.isFile) return false
+    /** 拉起系统安装器安装本地已校验的合并 APK（兼容布尔返回值） */
+    fun launchApkInstaller(context: Context, apkFile: File): Boolean =
+        launchApkInstallerDetailed(context, apkFile) == InstallLaunchResult.Launched
+
+    /**
+     * 直接拉起 Android 系统安装器安装本地已校验的合并 APK：
+     * - 避免使用 `Intent.createChooser` 包装 `package-archive`（Android 11+ / 定制 ROM 易丢 URI 读授权）；
+     * - 显式附加 `ClipData` 并按需向解析出的安装器包名授予 `FLAG_GRANT_READ_URI_PERMISSION`；
+     * - 尽量复用前台 Activity 上下文启动，避免后台启动限制导致静默无效；
+     * - 返回明确结果，绝不静默吞错。
+     */
+    fun launchApkInstallerDetailed(context: Context, apkFile: File): InstallLaunchResult {
+        if (!apkFile.isFile) return InstallLaunchResult.Failed("合并后的安装包文件不存在")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
-            return false
-        }
-        return runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            ).apply {
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "安装更新").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        }.getOrDefault(false)
+            runCatching { context.startActivity(intent) }
+            return InstallLaunchResult.NeedsUnknownSourcesPermission
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            val directIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("YunGetUpdateApk", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            // 显式向可处理安装请求的系统组件授予 URI 只读权限，兼容部分严格校验 FileProvider 权限的 ROM
+            runCatching {
+                val resInfos = context.packageManager.queryIntentActivities(directIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                for (ri in resInfos) {
+                    val pkg = ri.activityInfo?.packageName ?: continue
+                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            val launchedDirect = runCatching {
+                context.startActivity(directIntent)
+            }
+            if (launchedDirect.isSuccess) {
+                InstallLaunchResult.Launched
+            } else {
+                // 兜底尝试 ACTION_INSTALL_PACKAGE（部分老定制系统仅注册该 Action）
+                @Suppress("DEPRECATION")
+                val fallbackIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    data = uri
+                    clipData = ClipData.newRawUri("YunGetUpdateApk", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+                InstallLaunchResult.Launched
+            }
+        } catch (t: Throwable) {
+            InstallLaunchResult.Failed(t.message ?: t::class.java.simpleName)
+        }
     }
 
     /** 更新检测结果：失败时带上可读原因（HTTP 码 / 异常信息），既写 E 级日志也直接给用户提示 */

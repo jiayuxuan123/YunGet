@@ -1854,29 +1854,33 @@ fun MainScreen(
                     if (apk != null) {
                         val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                         val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = false)
-                        scope.launch {
-                            if (deltaAvailable) {
-                                SnackbarController.show("正在下载增量补丁并本地合并新包…")
-                                val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = false)
-                                if (merged != null) {
-                                    SnackbarController.show("增量更新校验通过，正在调起系统安装器")
-                                    UpdateChecker.launchApkInstaller(context, merged)
-                                    return@launch
+                        val enqueueFull: (String?) -> Unit = { fallbackReason ->
+                            scope.launch {
+                                if (!fallbackReason.isNullOrBlank()) {
+                                    SnackbarController.show("增量更新未命中（$fallbackReason），已自动回退下载完整安装包")
                                 }
-                                SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
-                            }
-                            downloadManager.enqueue(
-                                url = plan.primaryUrl,
-                                fileName = apk.name,
-                                fallbackUrl = plan.fallbackUrl,
-                                altSources = plan.altSources,
-                                submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
-                            )
-                            if (!policyVerdict.status.isHardBlocked) {
-                                openActiveDownloads()
+                                downloadManager.enqueue(
+                                    url = plan.primaryUrl,
+                                    fileName = apk.name,
+                                    fallbackUrl = plan.fallbackUrl,
+                                    altSources = plan.altSources,
+                                    submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
+                                )
+                                if (!policyVerdict.status.isHardBlocked) {
+                                    openActiveDownloads()
+                                }
                             }
                         }
-                        if (!deltaAvailable) {
+                        if (deltaAvailable) {
+                            com.yunget.app.data.update.DeltaUpdateCoordinator.start(
+                                context = context,
+                                release = release,
+                                targetApk = apk,
+                                preferGhProxy = false,
+                                onFallbackFullApk = { reason -> enqueueFull(reason) },
+                            )
+                        } else {
+                            enqueueFull(null)
                             SnackbarController.show(
                                 if (policyVerdict.status.isHardBlocked) "已加入后台下载，完成后请从系统通知栏点击安装"
                                 else "已加入下载，完成后点击「打开」即可安装"
@@ -1894,29 +1898,33 @@ fun MainScreen(
                     if (apk != null) {
                         val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                         val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = true)
-                        scope.launch {
-                            if (deltaAvailable) {
-                                SnackbarController.show("正在通过镜像站下载增量补丁并合并新包…")
-                                val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = true)
-                                if (merged != null) {
-                                    SnackbarController.show("增量更新校验通过，正在调起系统安装器")
-                                    UpdateChecker.launchApkInstaller(context, merged)
-                                    return@launch
+                        val enqueueFull: (String?) -> Unit = { fallbackReason ->
+                            scope.launch {
+                                if (!fallbackReason.isNullOrBlank()) {
+                                    SnackbarController.show("增量更新未命中（$fallbackReason），已自动回退通过镜像站下载完整包")
                                 }
-                                SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
-                            }
-                            downloadManager.enqueue(
-                                url = plan.primaryUrl,
-                                fileName = apk.name,
-                                fallbackUrl = plan.fallbackUrl,
-                                altSources = plan.altSources,
-                                submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
-                            )
-                            if (!policyVerdict.status.isHardBlocked) {
-                                openActiveDownloads()
+                                downloadManager.enqueue(
+                                    url = plan.primaryUrl,
+                                    fileName = apk.name,
+                                    fallbackUrl = plan.fallbackUrl,
+                                    altSources = plan.altSources,
+                                    submission = DownloadSubmissionContext(expectedSha256 = plan.expectedSha256),
+                                )
+                                if (!policyVerdict.status.isHardBlocked) {
+                                    openActiveDownloads()
+                                }
                             }
                         }
-                        if (!deltaAvailable) {
+                        if (deltaAvailable) {
+                            com.yunget.app.data.update.DeltaUpdateCoordinator.start(
+                                context = context,
+                                release = release,
+                                targetApk = apk,
+                                preferGhProxy = true,
+                                onFallbackFullApk = { reason -> enqueueFull(reason) },
+                            )
+                        } else {
+                            enqueueFull(null)
                             SnackbarController.show(
                                 if (policyVerdict.status.isHardBlocked) "已通过镜像站加入后台下载，完成后请从系统通知栏点击安装"
                                 else "已通过镜像站加入下载，完成后点击「打开」即可安装"
@@ -1935,6 +1943,107 @@ fun MainScreen(
                         .apply()
                     showUpdateDialog = false
                 }
+            )
+        }
+    }
+
+    // 全局增量更新进度与就绪安装弹窗（跨页面持久展示，防止黑盒等待或系统拦截自动调起后丢失安装包）
+    val deltaUpdateState by com.yunget.app.data.update.DeltaUpdateCoordinator.state.collectAsState()
+    when (val st = deltaUpdateState) {
+        com.yunget.app.data.update.DeltaUpdateCoordinator.State.Idle -> Unit
+        is com.yunget.app.data.update.DeltaUpdateCoordinator.State.Downloading -> {
+            val pct = if (st.totalBytes > 0L) (st.downloadedBytes.toFloat() / st.totalBytes.toFloat()).coerceIn(0f, 1f) else -1f
+            val dlText = android.text.format.Formatter.formatShortFileSize(context, st.downloadedBytes)
+            val totalText = if (st.totalBytes > 0L) android.text.format.Formatter.formatShortFileSize(context, st.totalBytes) else "未知大小"
+            val speedText = if (st.speedBps > 0L) " · ${android.text.format.Formatter.formatShortFileSize(context, st.speedBps)}/s" else ""
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("正在增量更新至 ${st.targetVersion}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "正在下载增量补丁：${st.patchName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (pct >= 0f) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { pct },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "已下载 $dlText / $totalText（${(pct * 100).toInt()}%）$speedText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "已下载 $dlText$speedText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { com.yunget.app.data.update.DeltaUpdateCoordinator.cancel() }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+        is com.yunget.app.data.update.DeltaUpdateCoordinator.State.Merging -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("正在合并安装包 ${st.targetVersion}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(text = st.stageText, style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { com.yunget.app.data.update.DeltaUpdateCoordinator.cancel() }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+        is com.yunget.app.data.update.DeltaUpdateCoordinator.State.ReadyToInstall -> {
+            AlertDialog(
+                onDismissRequest = { com.yunget.app.data.update.DeltaUpdateCoordinator.dismiss() },
+                title = { Text("增量更新已就绪（${st.targetVersion}）") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "新安装包已在本地合并完成并通过 SHA-256 与签名证书校验。",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (!st.launchError.isNullOrBlank()) {
+                            Text(
+                                text = st.launchError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else {
+                            Text(
+                                text = "若系统安装界面未自动弹出，请直接点击下方「立即安装」。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { com.yunget.app.data.update.DeltaUpdateCoordinator.retryInstall(context) }) {
+                        Text(if (st.needsUnknownSourcesPermission) "前往授权 / 立即安装" else "立即安装")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { com.yunget.app.data.update.DeltaUpdateCoordinator.dismiss() }) {
+                        Text("稍后")
+                    }
+                },
             )
         }
     }

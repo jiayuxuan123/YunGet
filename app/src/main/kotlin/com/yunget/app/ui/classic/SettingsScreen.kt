@@ -1217,17 +1217,18 @@ fun SettingsScreen(
                 if (apk != null) {
                     val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                     val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = false)
-                    scope.launch {
-                        if (deltaAvailable) {
-                            SnackbarController.show("正在下载增量补丁并本地合并新包…")
-                            val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = false)
-                            if (merged != null) {
-                                SnackbarController.show("增量更新校验通过，正在调起系统安装器")
-                                UpdateChecker.launchApkInstaller(context, merged)
-                                return@launch
-                            }
-                            SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
-                        }
+                    if (deltaAvailable) {
+                        com.yunget.app.data.update.DeltaUpdateCoordinator.start(
+                            context = context,
+                            release = release,
+                            targetApk = apk,
+                            preferGhProxy = false,
+                            onFallbackFullApk = { reason ->
+                                SnackbarController.show("增量更新未命中（$reason），已自动回退下载完整安装包")
+                                onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
+                            },
+                        )
+                    } else {
                         onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
                         SnackbarController.show("已加入下载 ${apk.name}")
                     }
@@ -1242,17 +1243,18 @@ fun SettingsScreen(
                 if (apk != null) {
                     val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                     val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = true)
-                    scope.launch {
-                        if (deltaAvailable) {
-                            SnackbarController.show("正在通过镜像站下载增量补丁并合并新包…")
-                            val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = true)
-                            if (merged != null) {
-                                SnackbarController.show("增量更新校验通过，正在调起系统安装器")
-                                UpdateChecker.launchApkInstaller(context, merged)
-                                return@launch
-                            }
-                            SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
-                        }
+                    if (deltaAvailable) {
+                        com.yunget.app.data.update.DeltaUpdateCoordinator.start(
+                            context = context,
+                            release = release,
+                            targetApk = apk,
+                            preferGhProxy = true,
+                            onFallbackFullApk = { reason ->
+                                SnackbarController.show("增量更新未命中（$reason），已自动回退镜像站下载完整安装包")
+                                onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
+                            },
+                        )
+                    } else {
                         onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
                         SnackbarController.show("已通过镜像站加入下载 ${apk.name}")
                     }
