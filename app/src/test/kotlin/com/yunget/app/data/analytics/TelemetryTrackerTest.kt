@@ -81,12 +81,17 @@ class TelemetryTrackerTest {
             "download_failed",
             tracker.observe(listOf(task(Task.STATUS_FAILED, error = "HTTP 503"))).single().name,
         )
+        // 同一次尝试内反复失败不重复打点
         tracker.observe(listOf(task(Task.STATUS_DOWNLOADING)))
         assertTrue(tracker.observe(listOf(task(Task.STATUS_FAILED, error = "HTTP 503"))).isEmpty())
+        // 同一任务跨 attempt 自动重试再次失败时，单任务首次错误锁定必须静默拦截，防止分母被刷大 N 倍
         tracker.observe(listOf(task(Task.STATUS_DOWNLOADING, 2)))
+        assertTrue(tracker.observe(listOf(task(Task.STATUS_FAILED, 2, error = "HTTP 503"))).isEmpty())
+        // 若后续重试成功，完成事件正常上报并解除锁定
+        tracker.observe(listOf(task(Task.STATUS_DOWNLOADING, 3)))
         assertEquals(
-            "download_failed",
-            tracker.observe(listOf(task(Task.STATUS_FAILED, 2, error = "HTTP 503"))).single().name,
+            "download_completed",
+            tracker.observe(listOf(task(Task.STATUS_COMPLETED, 3, "SAVED"))).single().name,
         )
     }
 }

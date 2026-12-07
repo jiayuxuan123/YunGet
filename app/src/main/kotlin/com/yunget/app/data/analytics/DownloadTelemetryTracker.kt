@@ -1,6 +1,7 @@
 package com.yunget.app.data.analytics
 
 import com.yunget.app.data.db.DownloadTaskEntity
+import com.yunget.app.util.FlightRecorder
 
 internal data class AnalyticsEvent(val name: String, val properties: Map<String, Any>)
 
@@ -13,6 +14,8 @@ internal class DownloadTelemetryTracker(
     private data class Observed(val status: Int, val generation: Long, var activeSince: Long?, var elapsed: Long)
     private val previous = mutableMapOf<Long, Observed>()
     private val terminalEmitted = mutableMapOf<Long, Pair<Long, String>>()
+    // 单任务生命周期内首次错误锁定：防止单条任务撞上 412/403/probing 后多次自动重试把分母放大 N 倍
+    private val taskErrorLocked = mutableSetOf<Long>()
     private var primed = false
 
     fun observe(tasks: List<DownloadTaskEntity>): List<AnalyticsEvent> {
@@ -39,7 +42,11 @@ internal class DownloadTelemetryTracker(
             when (task.status) {
                 DownloadTaskEntity.STATUS_DOWNLOADING -> events += AnalyticsEvent(
                     if (old?.status == DownloadTaskEntity.STATUS_PAUSED || old?.status == DownloadTaskEntity.STATUS_FAILED) "download_resumed" else "download_started", props)
-                DownloadTaskEntity.STATUS_COMPLETED -> events += AnalyticsEvent("download_completed", props)
+                DownloadTaskEntity.STATUS_COMPLETED -> {
+                    taskErrorLocked.remove(task.id)
+                    FlightRecorder.clearTaskErrorLock(task.id)
+                    events += AnalyticsEvent("download_completed", props)
+                }
                 DownloadTaskEntity.STATUS_FAILED -> {
                     val fallbackError = analyticsErrorCategory(task.errorMsg, source)
                     val name = when {
@@ -49,7 +56,8 @@ internal class DownloadTelemetryTracker(
                         else -> "download_failed"
                     }
                     val terminalKey = task.attemptGeneration to name
-                    if (terminalEmitted[task.id] != terminalKey) {
+                    val alreadyLocked = name != "download_cancelled" && taskErrorLocked.contains(task.id)
+                    if (!alreadyLocked && terminalEmitted[task.id] != terminalKey) {
                         val terminal = diagnostics(task.id)
                         val error = terminal?.refinedError
                             ?.takeIf { it.isNotBlank() && fallbackError in setOf("network", "other", "storage") }
@@ -62,14 +70,20 @@ internal class DownloadTelemetryTracker(
                             ?.let { put("stage", it) }
                         })
                         terminalEmitted[task.id] = terminalKey
+                        if (name != "download_cancelled") {
+                            taskErrorLocked.add(task.id)
+                            FlightRecorder.lockTaskError(task.id)
+                        }
                     }
                 }
             }
             previous[task.id] = Observed(task.status, task.attemptGeneration, if (active) now else null, elapsed)
         }
         primed = true
-        previous.keys.retainAll(tasks.mapTo(HashSet()) { it.id })
-        terminalEmitted.keys.retainAll(tasks.mapTo(HashSet()) { it.id })
+        val liveIds = tasks.mapTo(HashSet()) { it.id }
+        previous.keys.retainAll(liveIds)
+        terminalEmitted.keys.retainAll(liveIds)
+        taskErrorLocked.retainAll(liveIds)
         return events
     }
 }

@@ -695,6 +695,7 @@ type taskTrackState struct {
 	stuck99Since   time.Time
 	failTimes      []time.Time
 	lastAlerted    map[string]time.Time
+	errorLocked    bool
 }
 
 // TaskAnomalyDetector 通用下载任务状态机不变量巡检器（检测 stuck_99 / zero_progress / retry_loop）。
@@ -737,6 +738,40 @@ func isRunningDownloadState(st uint32) bool {
 		st == turbodl.StateVerifying
 }
 
+// LockTaskError 锁定单任务的首次错误上报，阻止同一任务后续重试/伴生 zero_progress/retry_loop 刷屏。
+func (d *TaskAnomalyDetector) LockTaskError(taskID string) {
+	if d == nil || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ts := d.ensureTaskLocked(taskID, turbodl.StateFailed, 0, time.Now())
+	ts.errorLocked = true
+}
+
+// ClearTaskErrorLock 在任务完成后解除单任务错误锁定。
+func (d *TaskAnomalyDetector) ClearTaskErrorLock(taskID string) {
+	if d == nil || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ts, ok := d.tasks[taskID]; ok {
+		ts.errorLocked = false
+	}
+}
+
+// IsTaskErrorLocked 返回该任务是否已触发过首次错误锁定。
+func (d *TaskAnomalyDetector) IsTaskErrorLocked(taskID string) bool {
+	if d == nil || strings.TrimSpace(taskID) == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ts, ok := d.tasks[taskID]
+	return ok && ts.errorLocked
+}
+
 // ObserveFailure 在检测到单次失败/自动重试时即时记录时间戳，防止 15s 轮询间隔漏掉快速重试循环。
 func (d *TaskAnomalyDetector) ObserveFailure(taskID, source, host string, now time.Time) []FlightEvent {
 	if d == nil || strings.TrimSpace(taskID) == "" {
@@ -752,6 +787,9 @@ func (d *TaskAnomalyDetector) ObserveFailure(taskID, source, host string, now ti
 	ts.lastSeenAt = now
 	ts.lastState = turbodl.StateFailed
 	ts.stuck99Since = time.Time{}
+	if ts.errorLocked {
+		return nil
+	}
 	ts.failTimes = append(ts.failTimes, now)
 	return d.checkRetryLoopLocked(ts, source, host, now)
 }
@@ -791,11 +829,13 @@ func (d *TaskAnomalyDetector) Inspect(snaps []TaskWatchSnapshot, now time.Time) 
 			}
 		}
 
-		if evs := d.checkRetryLoopLocked(ts, src, host, now); len(evs) > 0 {
-			anomalies = append(anomalies, evs...)
+		if !ts.errorLocked {
+			if evs := d.checkRetryLoopLocked(ts, src, host, now); len(evs) > 0 {
+				anomalies = append(anomalies, evs...)
+			}
 		}
 
-		if !isRunningDownloadState(snap.State) {
+		if !isRunningDownloadState(snap.State) || ts.errorLocked {
 			ts.stuck99Since = time.Time{}
 			ts.lastBytes = snap.Downloaded
 			ts.lastProgressAt = now

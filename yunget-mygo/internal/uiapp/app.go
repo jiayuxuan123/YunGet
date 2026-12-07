@@ -798,14 +798,23 @@ func (a *App) pollLoop() {
 						engName = "legacy"
 					}
 					if snap.State == turbodl.StateCompleted {
+						if a.taskWatcher != nil {
+							a.taskWatcher.ClearTaskErrorLock(a.tasks[i].ID)
+						}
 						a.analytics.Track("download_completed", map[string]any{"source": a.tasks[i].Platform, "engine": engName})
 					} else if snap.State == turbodl.StateFailed {
-						errCat := analytics.ClassifyDownloadError(int(snap.HTTPStatus), snap.Message)
-						props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": errCat}
-						if snap.HTTPStatus >= 400 && snap.HTTPStatus <= 699 {
-							props["http_status"] = int(snap.HTTPStatus)
+						// 单任务首次错误锁定：同一任务生命周期内只上报一次 download_failed，阻止重试风暴污染完成率分母
+						if a.taskWatcher == nil || !a.taskWatcher.IsTaskErrorLocked(a.tasks[i].ID) {
+							errCat := analytics.ClassifyDownloadError(int(snap.HTTPStatus), snap.Message)
+							props := map[string]any{"source": a.tasks[i].Platform, "engine": engName, "error": errCat}
+							if snap.HTTPStatus >= 400 && snap.HTTPStatus <= 699 {
+								props["http_status"] = int(snap.HTTPStatus)
+							}
+							a.analytics.Track("download_failed", props)
+							if a.taskWatcher != nil {
+								a.taskWatcher.LockTaskError(a.tasks[i].ID)
+							}
 						}
-						a.analytics.Track("download_failed", props)
 					}
 				}
 				if prevState != snap.State && snap.State == turbodl.StateFailed && a.taskWatcher != nil {

@@ -1161,19 +1161,22 @@ private fun DeveloperAnalyticsTab(
 
         item {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val resolveTotal = r.resolveSuccesses + r.resolveFailures
-            val resolveRate = if (resolveTotal > 0) "${(r.resolveSuccesses * 100 / resolveTotal)}%" else "—"
-            val dlTotal = r.downloadSuccesses + r.downloadFailures
-            val dlRate = if (dlTotal > 0) "${(r.downloadSuccesses * 100 / dlTotal)}%" else "—"
+            val resolveEffTotal = r.resolveSuccesses + r.resolveEffectiveFailures
+            val resolveRate = r.resolveEffectiveCompletionShare?.let { "${(it * 100).toInt()}%" }
+                ?: if (resolveEffTotal > 0) "${(r.resolveSuccesses * 100 / resolveEffTotal)}%" else "—"
+            val dlEffTotal = r.downloadSuccesses + r.downloadEffectiveFailures
+            val dlRate = r.downloadEffectiveCompletionShare?.let { "${(it * 100).toInt()}%" }
+                ?: if (dlEffTotal > 0) "${(r.downloadSuccesses * 100 / dlEffTotal)}%" else "—"
+            val rawDlHint = r.downloadRawCompletionShare?.let { " · 原始 ${(it * 100).toInt()}%" }.orEmpty()
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("活跃设备", "${r.installs}", "启动 ${r.appOpens} 次", Modifier.weight(1f))
-                    MetricCard("上报事件", "${r.events}", r.provider, Modifier.weight(1f))
+                    MetricCard("P0 稳定性", "${r.stabilityErrors.maxOfOrNull { it.installs } ?: 0} 台", "${r.stabilityErrors.size} 类崩溃/卡顿", Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricCard("解析成功率", resolveRate, "成 ${r.resolveSuccesses} / 败 ${r.resolveFailures}", Modifier.weight(1f))
-                    MetricCard("下载完成率", dlRate, "成 ${r.downloadSuccesses} / 败 ${r.downloadFailures}", Modifier.weight(1f))
+                    MetricCard("有效解析率", resolveRate, "成 ${r.resolveSuccesses} / 有效败 ${r.resolveEffectiveFailures} · 鉴权 ${r.resolveRiskFailures}", Modifier.weight(1f))
+                    MetricCard("有效下载率", dlRate, "成 ${r.downloadSuccesses} / 有效败 ${r.downloadEffectiveFailures}${rawDlHint}", Modifier.weight(1f))
                 }
             }
         }
@@ -1232,51 +1235,95 @@ private fun DeveloperAnalyticsTab(
 
         item {
             Text(
-                "错误明细 Top ${r.errors.size}",
+                "P0 稳定性池（崩溃 / 卡顿 · ${r.stabilityErrors.size} 类）",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-
-        if (r.errors.isEmpty()) {
+        if (r.stabilityErrors.isEmpty()) {
             item {
-                Text("当前筛选范围内暂无报错记录。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text("当前周期无崩溃或主线程卡顿记录。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         } else {
-            items(r.errors.take(30)) { e ->
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "${e.source} · ${e.event} · ${e.error}" + (e.httpStatus?.let { " (HTTP $it)" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                "阶段：${e.stage} · 引擎：${e.engine} · 影响 ${e.installs} 台",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Text(
-                                "${e.count} 次",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
+            items(r.stabilityErrors.take(15)) { e ->
+                DeveloperErrorPoolCard(e = e, isRiskPool = false)
+            }
+        }
+
+        item {
+            Text(
+                "P1 引擎与传输池（排除风控与噪声 · ${r.engineNetworkErrors.size} 类）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        if (r.engineNetworkErrors.isEmpty()) {
+            item {
+                Text("当前筛选范围内暂无引擎或传输故障。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            items(r.engineNetworkErrors.take(25)) { e ->
+                DeveloperErrorPoolCard(e = e, isRiskPool = false)
+            }
+        }
+
+        if (r.driveRiskErrors.isNotEmpty()) {
+            item {
+                Text(
+                    "P2 网盘风控与鉴权池（401/403/412 · 不扣健康分 · ${r.driveRiskErrors.size} 类）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            items(r.driveRiskErrors.take(20)) { e ->
+                DeveloperErrorPoolCard(e = e, isRiskPool = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperErrorPoolCard(
+    e: com.yunget.app.data.community.AdminAnalyticsErrorRow,
+    isRiskPool: Boolean,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "${e.source} · ${e.event} · ${e.error}" + (e.httpStatus?.let { " (HTTP $it)" } ?: ""),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    "阶段：${e.stage} · 引擎：${e.engine} · 累计 ${e.count} 次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Surface(
+                color = if (isRiskPool) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(999.dp),
+            ) {
+                Text(
+                    "${e.installs} 台",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isRiskPool) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

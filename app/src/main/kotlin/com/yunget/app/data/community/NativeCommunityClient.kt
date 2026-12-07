@@ -152,6 +152,7 @@ data class AdminAnalyticsErrorRow(
     val stage: String,
     val count: Int,
     val installs: Int,
+    val pool: String = "engine_network",
 )
 
 data class AdminAnalyticsReport(
@@ -163,12 +164,22 @@ data class AdminAnalyticsReport(
     val appOpens: Int,
     val resolveSuccesses: Int,
     val resolveFailures: Int,
+    val resolveEffectiveFailures: Int = resolveFailures,
+    val resolveRiskFailures: Int = 0,
     val downloadSuccesses: Int,
     val downloadFailures: Int,
+    val downloadEffectiveFailures: Int = downloadFailures,
+    val downloadRiskFailures: Int = 0,
+    val downloadEffectiveCompletionShare: Double? = null,
+    val downloadRawCompletionShare: Double? = null,
+    val resolveEffectiveCompletionShare: Double? = null,
     val versions: List<AdminAnalyticsVersionRow>,
     val platforms: List<AdminAnalyticsPlatformRow>,
     val daily: List<AdminAnalyticsDayRow>,
     val errors: List<AdminAnalyticsErrorRow>,
+    val stabilityErrors: List<AdminAnalyticsErrorRow> = emptyList(),
+    val engineNetworkErrors: List<AdminAnalyticsErrorRow> = emptyList(),
+    val driveRiskErrors: List<AdminAnalyticsErrorRow> = emptyList(),
 )
 
 class AdminAuthRequiredException(message: String = "请先完成开发者 Cloudflare Access 登录验证") : IllegalStateException(message)
@@ -952,6 +963,39 @@ class NativeCommunityClient(
             val platArr = json.optJSONArray("platforms") ?: JSONArray()
             val dayArr = json.optJSONArray("daily") ?: JSONArray()
             val errArr = json.optJSONArray("errors") ?: JSONArray()
+            val poolsObj = json.optJSONObject("error_pools")
+            fun parseErrorList(arr: JSONArray?, defaultPool: String): List<AdminAnalyticsErrorRow> = buildList {
+                if (arr == null) return@buildList
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    val status = if (r.isNull("http_status")) null else r.optInt("http_status").takeIf { it > 0 }
+                    add(
+                        AdminAnalyticsErrorRow(
+                            event = r.optString("event"),
+                            source = r.optString("source"),
+                            engine = r.optString("engine"),
+                            error = r.optString("error"),
+                            httpStatus = status,
+                            stage = r.optString("stage"),
+                            count = r.optInt("count"),
+                            installs = r.optInt("installs"),
+                            pool = r.optString("pool", defaultPool).ifBlank { defaultPool },
+                        ),
+                    )
+                }
+            }
+            fun optNullableDouble(obj: JSONObject, key: String): Double? =
+                if (!obj.has(key) || obj.isNull(key)) null else obj.optDouble(key).takeIf { !it.isNaN() }
+
+            val dlRawFail = sum.optInt("download_failures")
+            val resRawFail = sum.optInt("resolve_failures")
+            val allErrors = parseErrorList(errArr, "engine_network")
+            val stabilityErrors = parseErrorList(poolsObj?.optJSONArray("stability"), "stability")
+                .ifEmpty { allErrors.filter { it.pool == "stability" || it.event == "app_crash" || it.event == "ui_freeze" } }
+            val engineNetworkErrors = parseErrorList(poolsObj?.optJSONArray("engine_network"), "engine_network")
+                .ifEmpty { allErrors.filter { it.pool == "engine_network" && it.event != "app_crash" && it.event != "ui_freeze" } }
+            val driveRiskErrors = parseErrorList(poolsObj?.optJSONArray("drive_risk"), "drive_risk")
+
             AdminAnalyticsReport(
                 days = json.optInt("days", days),
                 versionFilter = json.optString("version").takeIf { it.isNotBlank() && it != "null" },
@@ -960,9 +1004,17 @@ class NativeCommunityClient(
                 events = sum.optInt("events"),
                 appOpens = sum.optInt("app_opens"),
                 resolveSuccesses = sum.optInt("resolve_successes"),
-                resolveFailures = sum.optInt("resolve_failures"),
+                resolveFailures = resRawFail,
+                resolveEffectiveFailures = if (sum.has("resolve_effective_failures")) sum.optInt("resolve_effective_failures") else resRawFail,
+                resolveRiskFailures = sum.optInt("resolve_risk_failures"),
                 downloadSuccesses = sum.optInt("download_successes"),
-                downloadFailures = sum.optInt("download_failures"),
+                downloadFailures = dlRawFail,
+                downloadEffectiveFailures = if (sum.has("download_effective_failures")) sum.optInt("download_effective_failures") else dlRawFail,
+                downloadRiskFailures = sum.optInt("download_risk_failures"),
+                downloadEffectiveCompletionShare = optNullableDouble(sum, "download_effective_completion_share")
+                    ?: optNullableDouble(sum, "download_completion_share"),
+                downloadRawCompletionShare = optNullableDouble(sum, "download_raw_completion_share"),
+                resolveEffectiveCompletionShare = optNullableDouble(sum, "resolve_effective_completion_share"),
                 versions = buildList {
                     for (i in 0 until verArr.length()) {
                         val r = verArr.optJSONObject(i) ?: continue
@@ -981,24 +1033,10 @@ class NativeCommunityClient(
                         add(AdminAnalyticsDayRow(r.optString("day"), r.optInt("installs"), r.optInt("count")))
                     }
                 },
-                errors = buildList {
-                    for (i in 0 until errArr.length()) {
-                        val r = errArr.optJSONObject(i) ?: continue
-                        val status = if (r.isNull("http_status")) null else r.optInt("http_status").takeIf { it > 0 }
-                        add(
-                            AdminAnalyticsErrorRow(
-                                event = r.optString("event"),
-                                source = r.optString("source"),
-                                engine = r.optString("engine"),
-                                error = r.optString("error"),
-                                httpStatus = status,
-                                stage = r.optString("stage"),
-                                count = r.optInt("count"),
-                                installs = r.optInt("installs"),
-                            ),
-                        )
-                    }
-                },
+                errors = allErrors,
+                stabilityErrors = stabilityErrors,
+                engineNetworkErrors = engineNetworkErrors,
+                driveRiskErrors = driveRiskErrors,
             )
         }
 

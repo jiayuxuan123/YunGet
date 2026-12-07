@@ -56,7 +56,11 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
   const mockFetch = async () => {
     sqlCalls += 1;
     if (sqlCalls === 1) {
-      return new Response(JSON.stringify({data: [{events: 42, installs: 9, app_opens: 15, download_successes: 12, download_failures: 3}]}), {status: 200});
+      return new Response(JSON.stringify({data: [{
+        events: 42, installs: 9, app_opens: 15,
+        resolve_successes: 30, resolve_failures: 10, resolve_risk_failures: 8, resolve_effective_failures: 2,
+        download_successes: 90, download_failures: 30, download_risk_failures: 20, download_noise_failures: 5, download_effective_failures: 5,
+      }]}), {status: 200});
     }
     if (sqlCalls === 3) {
       return new Response(JSON.stringify({data: [
@@ -72,7 +76,9 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
         {event: 'download_failed', source: 'quark', engine: 'turbodl', error: 'enospc', http_status: 0, stage: 'probing', count: 500, installs: 2},
         {event: 'http_anomaly', source: 'xunlei', engine: 'unknown', error: 'http_400', http_status: 400, stage: 'http_wire', count: 300, installs: 50},
         {event: 'app_crash', source: 'unknown', engine: 'unknown', error: 'crash_npe', http_status: 0, stage: 'startup', count: 4, installs: 4},
+        {event: 'download_failed', source: 'quark', engine: 'turbodl', error: 'network', http_status: 412, stage: 'transferring', count: 4474, installs: 393},
         {event: 'download_failed', source: 'baidu', engine: 'turbodl', error: 'auth', http_status: 403, stage: 'transferring', count: 20, installs: 15},
+        {event: 'download_failed', source: 'direct', engine: 'turbodl', error: 'short_read', http_status: 206, stage: 'transferring', count: 9, installs: 7},
       ]}), {status: 200});
     }
     return new Response(JSON.stringify({data: []}), {status: 200});
@@ -85,9 +91,17 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
   assert.equal(body.days, 30);
   assert.equal(body.summary.events, 42);
   assert.equal(body.summary.installs, 9);
-  assert.equal(body.summary.download_outcomes, 15);
+  assert.equal(body.summary.download_outcomes, 120);
+  assert.equal(body.summary.download_effective_failures, 5);
+  assert.equal(body.summary.download_risk_failures, 20);
+  assert.ok(body.summary.download_effective_completion_share > 0.94);
+  assert.ok(body.summary.download_raw_completion_share === 0.75);
   assert.deepEqual(body.versions.map(v => v.app_version), ['2.8.4', '2.8.4-beta.1', '2.8.3', '2.7.55', 'unknown']);
-  assert.deepEqual(body.errors.map(e => `${e.event}:${e.error}`), ['download_failed:auth', 'app_crash:crash_npe']);
+  // P0 稳定性置顶，P1 引擎网络在后，P2 网盘风控（403/412）不混入默认 errors
+  assert.deepEqual(body.errors.map(e => `${e.event}:${e.error}`), ['app_crash:crash_npe', 'download_failed:short_read']);
+  assert.deepEqual(body.error_pools.stability.map(e => e.error), ['crash_npe']);
+  assert.deepEqual(body.error_pools.engine_network.map(e => e.error), ['short_read']);
+  assert.deepEqual(body.error_pools.drive_risk.map(e => e.http_status), [412, 403]);
   assert.equal(body.noise_summary.rows, 2);
   assert.equal(body.noise_summary.events, 800);
   assert.equal(setup.touches(), 0);

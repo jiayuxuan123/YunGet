@@ -22,6 +22,7 @@ import android.content.Context
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import com.yunget.app.data.analytics.AnonymousAnalytics
@@ -479,6 +480,16 @@ object FlightRecorder : NetworkAnomalySink {
                     Thread.sleep(remaining)
                     if (ackSeq.get() < ticket && !Debug.isDebuggerConnected()) {
                         val blockedMs = (SystemClock.uptimeMillis() - postedAt).coerceAtLeast(ANR_FREEZE_THRESHOLD_MS)
+                        val interactive = runCatching {
+                            (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+                        }.getOrDefault(true)
+                        // 熄屏/Doze 或后台进程被系统冻结（>60s 跳变）不算前台主线程卡顿，避免误报 anr_freeze
+                        if (!interactive || blockedMs > 60_000L) {
+                            while (ackSeq.get() < ticket && !Thread.currentThread().isInterrupted) {
+                                Thread.sleep(1_000L)
+                            }
+                            continue
+                        }
                         val traceSummary = captureMainThreadTrace(Looper.getMainLooper().thread.stackTrace)
                         val msg = "主线程卡顿 ${blockedMs}ms | $traceSummary"
                         runCatching { DiagLog.w(app, DiagLog.Category.UI, msg) }
@@ -690,6 +701,29 @@ object FlightRecorder : NetworkAnomalySink {
         return hits
     }
 
+    // 单任务首次错误锁定集合：同一任务已报过首次失败（412/403/probing 等）后，后续伴生的 zero_progress/retry_loop 仅留本地缓冲，不重复远端打点
+    private val lockedTaskErrors = java.util.Collections.synchronizedSet(LinkedHashSet<Long>())
+
+    fun lockTaskError(taskId: Long) {
+        if (taskId <= 0L) return
+        synchronized(lockedTaskErrors) {
+            if (lockedTaskErrors.size >= 256) {
+                val it = lockedTaskErrors.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                }
+            }
+            lockedTaskErrors.add(taskId)
+        }
+    }
+
+    fun clearTaskErrorLock(taskId: Long) {
+        lockedTaskErrors.remove(taskId)
+    }
+
+    fun isTaskErrorLocked(taskId: Long): Boolean = lockedTaskErrors.contains(taskId)
+
     private fun recordAndEmitTaskAnomaly(hit: TaskAnomalyHit, nowMs: Long) {
         record(
             category = BlackboxCategory.TASK_ANOMALY,
@@ -699,8 +733,8 @@ object FlightRecorder : NetworkAnomalySink {
             detail = hit.detail,
             timestampMs = nowMs,
         )
-        // 用户设备存储空间不足属于本机环境问题，仅记本地诊断缓冲，不上报远端匿名统计。
-        if (hit.error == "enospc") return
+        // 用户设备存储空间不足属于本机环境问题，或该任务已触发过首次错误锁定：仅记本地诊断缓冲，不上报远端匿名统计。
+        if (hit.error == "enospc" || isTaskErrorLocked(hit.taskId)) return
         emitThroughGate(
             event = BlackboxQuotaGate.EVENT_TASK_ANOMALY,
             source = hit.source,

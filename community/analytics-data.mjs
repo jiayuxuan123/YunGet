@@ -483,7 +483,8 @@ export async function readAnalyticsRollup(db, {days = 7, version, includeNoise =
     http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
     stage: r.stage, count: num(r.count), installs: num(r.installs),
   }));
-  const {actionable, noise, noiseEvents} = partitionAnalyticsErrors(mappedErrors);
+  const partitioned = partitionAnalyticsErrors(mappedErrors);
+  enrichSummaryWithPools(summary, partitioned);
   return {
     days,
     version: version || null,
@@ -495,12 +496,18 @@ export async function readAnalyticsRollup(db, {days = 7, version, includeNoise =
     versions: sortVersionRowsDesc(versions.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.installs)}))),
     platforms: platforms.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: events.map(r => ({event: r.event, count: num(r.count)})),
-    errors: (includeNoise ? mappedErrors : actionable).slice(0, 60),
-    noise_errors: noise.slice(0, 40),
-    noise_summary: {rows: noise.length, events: noiseEvents},
+    errors: (includeNoise ? partitioned.all : partitioned.defaultVisible).slice(0, 60),
+    error_pools: {
+      stability: partitioned.stability.slice(0, 30),
+      engine_network: partitioned.engineNetwork.slice(0, 40),
+      drive_risk: partitioned.driveRisk.slice(0, 40),
+    },
+    pool_summary: partitioned.poolSummary,
+    noise_errors: partitioned.noise.slice(0, 40),
+    noise_summary: {rows: partitioned.noise.length, events: partitioned.noiseEvents},
     engines: engines.map(r => ({engine: r.engine, count: num(r.count), installs: 0})),
     sources: sources.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: 0})),
-    methodology: '按日聚合匿名统计（同步写入 Analytics Engine 与轻量 D1 按日计数表，保留 90 天，不含任何个人隐私或链接信息）。',
+    methodology: '按日聚合匿名统计（三池隔离：P0 稳定性 / P1 引擎网络 / P2 网盘风控；主指标按受影响设备数排序，有效完成率已剔除 401/403/412 鉴权与环境噪声）。',
   };
 }
 
@@ -512,41 +519,140 @@ const ENVIRONMENTAL_NOISE_ERRORS = new Set([
   'cancelled', 'enospc', 'gone', 'dns', 'slow_http', 'timeout', 'reset', 'eof', 'rate_limited',
 ]);
 
-/**
- * 判定一条聚合报错是否属于环境/外因/底层瞬态噪声：
- * - 磁盘满(enospc)、链接失效(gone)、断网/DNS(dns/timeout/reset/eof)、网盘限流(rate_limited)、慢请求(slow_http)
- * - 底层拦截器 http_anomaly（若导致最终失败，会以 download_failed / resolve_fail 上报）
- * - 无法识别的非分享文本/口令导致的 resolve_fail(source=unknown, error=other)
- */
-export function isAnalyticsNoiseRow(row) {
-  if (!row) return true;
-  if (row.event === 'app_crash' || row.event === 'ui_freeze' || row.event === 'save_failed' || row.event === 'processing_failed') {
-    return false;
-  }
-  if (ENVIRONMENTAL_NOISE_ERRORS.has(row.error)) return true;
-  if (row.event === 'http_anomaly') return true;
-  if (row.event === 'resolve_fail' && (row.source === 'unknown' || row.source === 'other') && row.error === 'other') {
-    return true;
-  }
+const STABILITY_ERRORS = new Set([
+  'anr_freeze', 'oom', 'crash_npe', 'crash_other',
+]);
+
+const DRIVE_RISK_ERRORS = new Set([
+  'auth', 'http_401', 'http_403', 'http_412',
+]);
+
+const DRIVE_RISK_HTTP = new Set([401, 403, 412]);
+
+export function isDriveRiskRow(row) {
+  if (!row) return false;
+  if (DRIVE_RISK_ERRORS.has(row.error)) return true;
+  if (DRIVE_RISK_HTTP.has(Number(row.http_status || 0))) return true;
   return false;
 }
 
+/**
+ * 判定一条聚合报错的所属池子：
+ * - stability（P0 必看）：app_crash / ui_freeze / anr_freeze / oom / crash_*
+ * - noise（环境噪声）：磁盘满 / 失效链接 / 断网 DNS / 限流 / 慢请求 / 底层 http_anomaly / 无效口令文本
+ * - drive_risk（P2 网盘风控）：auth / HTTP 401 / 403 / 412（不计入 App 健康度扣分）
+ * - engine_network（P1 排查）：其余真实传输/解析/保存/处理故障
+ */
+export function classifyAnalyticsErrorPool(row) {
+  if (!row) return 'noise';
+  if (row.event === 'app_crash' || row.event === 'ui_freeze' || STABILITY_ERRORS.has(row.error)) {
+    return 'stability';
+  }
+  if (row.event === 'save_failed' || row.event === 'processing_failed') {
+    return ENVIRONMENTAL_NOISE_ERRORS.has(row.error) ? 'noise' : 'engine_network';
+  }
+  if (ENVIRONMENTAL_NOISE_ERRORS.has(row.error)) return 'noise';
+  if (row.event === 'http_anomaly') return 'noise';
+  if (row.event === 'resolve_fail' && (row.source === 'unknown' || row.source === 'other') && row.error === 'other') {
+    return 'noise';
+  }
+  if (isDriveRiskRow(row)) return 'drive_risk';
+  return 'engine_network';
+}
+
+export function isAnalyticsNoiseRow(row) {
+  return classifyAnalyticsErrorPool(row) === 'noise';
+}
+
+function summarizePool(list) {
+  let events = 0;
+  let maxInstalls = 0;
+  for (const r of list) {
+    events += r.count || 0;
+    if ((r.installs || 0) > maxInstalls) maxInstalls = r.installs || 0;
+  }
+  return {rows: list.length, events, max_installs: maxInstalls};
+}
+
 function partitionAnalyticsErrors(rows) {
-  const actionable = [];
+  const stability = [];
+  const engineNetwork = [];
+  const driveRisk = [];
   const noise = [];
   let noiseEvents = 0;
-  for (const row of rows) {
-    if (isAnalyticsNoiseRow(row)) {
+  for (const raw of rows) {
+    const pool = classifyAnalyticsErrorPool(raw);
+    const row = {...raw, pool};
+    if (pool === 'stability') stability.push(row);
+    else if (pool === 'drive_risk') driveRisk.push(row);
+    else if (pool === 'noise') {
       noise.push(row);
       noiseEvents += row.count || 0;
     } else {
-      actionable.push(row);
+      engineNetwork.push(row);
     }
   }
   const byImpact = (a, b) => (b.installs - a.installs) || (b.count - a.count);
-  actionable.sort(byImpact);
+  stability.sort(byImpact);
+  engineNetwork.sort(byImpact);
+  driveRisk.sort(byImpact);
   noise.sort(byImpact);
-  return {actionable, noise, noiseEvents};
+  // 默认视图：P0 稳定性置顶，其次 P1 引擎网络；P2 网盘风控与环境噪声独立隔离
+  const defaultVisible = [...stability, ...engineNetwork];
+  const all = [...stability, ...engineNetwork, ...driveRisk, ...noise];
+  return {
+    stability,
+    engineNetwork,
+    driveRisk,
+    noise,
+    noiseEvents,
+    defaultVisible,
+    all,
+    poolSummary: {
+      stability: summarizePool(stability),
+      engine_network: summarizePool(engineNetwork),
+      drive_risk: summarizePool(driveRisk),
+      noise: summarizePool(noise),
+    },
+  };
+}
+
+function enrichSummaryWithPools(summary, partitioned) {
+  let dlRisk = 0;
+  let dlNoise = 0;
+  let resRisk = 0;
+  let resNoise = 0;
+  for (const r of partitioned.driveRisk) {
+    if (r.event === 'download_failed') dlRisk += r.count || 0;
+    else if (r.event === 'resolve_fail') resRisk += r.count || 0;
+  }
+  for (const r of partitioned.noise) {
+    if (r.event === 'download_failed') dlNoise += r.count || 0;
+    else if (r.event === 'resolve_fail') resNoise += r.count || 0;
+  }
+  if (summary.download_risk_failures === undefined) summary.download_risk_failures = dlRisk;
+  if (summary.download_noise_failures === undefined) summary.download_noise_failures = dlNoise;
+  if (summary.download_effective_failures === undefined) {
+    summary.download_effective_failures = Math.max(0, summary.download_failures - dlRisk - dlNoise);
+  }
+  if (summary.resolve_risk_failures === undefined) summary.resolve_risk_failures = resRisk;
+  if (summary.resolve_effective_failures === undefined) {
+    summary.resolve_effective_failures = Math.max(0, summary.resolve_failures - resRisk - resNoise);
+  }
+  summary.download_outcomes = summary.download_successes + summary.download_failures;
+  summary.download_raw_completion_share = summary.download_outcomes > 0 ? summary.download_successes / summary.download_outcomes : null;
+  const effDlOutcomes = summary.download_successes + summary.download_effective_failures;
+  summary.download_effective_outcomes = effDlOutcomes;
+  summary.download_effective_completion_share = effDlOutcomes > 0 ? summary.download_successes / effDlOutcomes : null;
+  summary.download_completion_share = summary.download_effective_completion_share;
+  summary.download_risk_share = summary.download_outcomes > 0 ? summary.download_risk_failures / summary.download_outcomes : null;
+
+  const rawResOutcomes = summary.resolve_successes + summary.resolve_failures;
+  summary.resolve_raw_completion_share = rawResOutcomes > 0 ? summary.resolve_successes / rawResOutcomes : null;
+  const effResOutcomes = summary.resolve_successes + summary.resolve_effective_failures;
+  summary.resolve_effective_completion_share = effResOutcomes > 0 ? summary.resolve_successes / effResOutcomes : null;
+  summary.stability_events = partitioned.poolSummary.stability.events;
+  summary.stability_max_installs = partitioned.poolSummary.stability.max_installs;
 }
 
 function parseSemverKey(raw) {
@@ -632,6 +738,10 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
   };
   const where = `timestamp >= NOW() - INTERVAL '${days}' DAY` + (version ? ` AND blob2 = ${sqlLiteral(version)}` : '');
   const w = `SUM(_sample_interval * double1)`;
+  const riskCond = `(blob6 IN ('auth','http_401','http_403','http_412') OR double2 = 401 OR double2 = 403 OR double2 = 412)`;
+  const nonRiskCond = `blob6 != 'auth' AND blob6 != 'http_401' AND blob6 != 'http_403' AND blob6 != 'http_412' AND double2 != 401 AND double2 != 403 AND double2 != 412`;
+  const noiseCond = `blob6 IN ('enospc','gone','dns','slow_http','timeout','reset','eof','rate_limited')`;
+  const nonNoiseCond = `blob6 != 'enospc' AND blob6 != 'gone' AND blob6 != 'dns' AND blob6 != 'slow_http' AND blob6 != 'timeout' AND blob6 != 'reset' AND blob6 != 'eof' AND blob6 != 'rate_limited'`;
   const [summaryRows, dayRows, versionRows, platformRows, eventRows, errorRows, engineRows, sourceRows] = await Promise.all([
     runSql(`SELECT
       ${w} AS events,
@@ -640,10 +750,15 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
       SUM(IF(blob1 = 'resolve_start', _sample_interval * double1, 0.0)) AS resolve_starts,
       SUM(IF(blob1 = 'resolve_success', _sample_interval * double1, 0.0)) AS resolve_successes,
       SUM(IF(blob1 = 'resolve_fail', _sample_interval * double1, 0.0)) AS resolve_failures,
+      SUM(IF(blob1 = 'resolve_fail' AND ${riskCond}, _sample_interval * double1, 0.0)) AS resolve_risk_failures,
+      SUM(IF(blob1 = 'resolve_fail' AND ${nonRiskCond} AND ${nonNoiseCond} AND (blob6 != 'other' OR (blob4 != 'unknown' AND blob4 != 'other')), _sample_interval * double1, 0.0)) AS resolve_effective_failures,
       SUM(IF(blob1 = 'download_started', _sample_interval * double1, 0.0)) AS download_starts,
       SUM(IF(blob1 = 'download_resumed', _sample_interval * double1, 0.0)) AS download_resumes,
       SUM(IF(blob1 = 'download_completed', _sample_interval * double1, 0.0)) AS download_successes,
       SUM(IF(blob1 = 'download_failed' AND blob6 != 'cancelled', _sample_interval * double1, 0.0)) AS download_failures,
+      SUM(IF(blob1 = 'download_failed' AND blob6 != 'cancelled' AND ${riskCond}, _sample_interval * double1, 0.0)) AS download_risk_failures,
+      SUM(IF(blob1 = 'download_failed' AND blob6 != 'cancelled' AND ${nonRiskCond} AND ${noiseCond}, _sample_interval * double1, 0.0)) AS download_noise_failures,
+      SUM(IF(blob1 = 'download_failed' AND blob6 != 'cancelled' AND ${nonRiskCond} AND ${nonNoiseCond}, _sample_interval * double1, 0.0)) AS download_effective_failures,
       SUM(IF(blob1 = 'download_cancelled' OR (blob1 = 'download_failed' AND blob6 = 'cancelled'), _sample_interval * double1, 0.0)) AS cancellations,
       SUM(IF(blob1 = 'save_failed', _sample_interval * double1, 0.0)) AS save_failures,
       SUM(IF(blob1 = 'processing_failed', _sample_interval * double1, 0.0)) AS processing_failures
@@ -681,12 +796,17 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     download_resumes: num(rawSummary.download_resumes),
     download_successes: num(rawSummary.download_successes),
     download_failures: num(rawSummary.download_failures),
+    download_success_installs: num(rawSummary.download_success_installs),
+    download_effective_fail_installs: num(rawSummary.download_effective_fail_installs),
     cancellations: num(rawSummary.cancellations),
     save_failures: num(rawSummary.save_failures),
     processing_failures: num(rawSummary.processing_failures),
   };
-  summary.download_outcomes = summary.download_successes + summary.download_failures;
-  summary.download_completion_share = summary.download_outcomes > 0 ? summary.download_successes / summary.download_outcomes : null;
+  if (rawSummary.download_risk_failures !== undefined) summary.download_risk_failures = num(rawSummary.download_risk_failures);
+  if (rawSummary.download_noise_failures !== undefined) summary.download_noise_failures = num(rawSummary.download_noise_failures);
+  if (rawSummary.download_effective_failures !== undefined) summary.download_effective_failures = num(rawSummary.download_effective_failures);
+  if (rawSummary.resolve_risk_failures !== undefined) summary.resolve_risk_failures = num(rawSummary.resolve_risk_failures);
+  if (rawSummary.resolve_effective_failures !== undefined) summary.resolve_effective_failures = num(rawSummary.resolve_effective_failures);
 
   const offset = 8 * 3600;
   const since = Math.floor((now + offset) / 86400) * 86400 - offset - (days - 1) * 86400;
@@ -701,7 +821,8 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
     stage: r.stage, count: num(r.count), installs: num(r.installs),
   }));
-  const {actionable, noise, noiseEvents} = partitionAnalyticsErrors(mappedErrors);
+  const partitioned = partitionAnalyticsErrors(mappedErrors);
+  enrichSummaryWithPools(summary, partitioned);
   return {
     days,
     version: version || null,
@@ -713,11 +834,17 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     versions: sortVersionRowsDesc(versionRows.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.count)}))),
     platforms: platformRows.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: eventRows.map(r => ({event: r.event, count: num(r.count)})),
-    errors: (includeNoise ? mappedErrors : actionable).slice(0, 60),
-    noise_errors: noise.slice(0, 40),
-    noise_summary: {rows: noise.length, events: noiseEvents},
+    errors: (includeNoise ? partitioned.all : partitioned.defaultVisible).slice(0, 60),
+    error_pools: {
+      stability: partitioned.stability.slice(0, 30),
+      engine_network: partitioned.engineNetwork.slice(0, 40),
+      drive_risk: partitioned.driveRisk.slice(0, 40),
+    },
+    pool_summary: partitioned.poolSummary,
+    noise_errors: partitioned.noise.slice(0, 40),
+    noise_summary: {rows: partitioned.noise.length, events: partitioned.noiseEvents},
     engines: engineRows.map(r => ({engine: r.engine, count: num(r.count), installs: num(r.installs)})),
     sources: sourceRows.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: num(r.installs)})),
-    methodology: '由 Cloudflare Workers Analytics Engine 驱动（零 D1 写入、保留 90 天）。报错按受影响安装数排序，默认已过滤磁盘满/链接失效/断网/限流及底层瞬态 HTTP 噪声。',
+    methodology: '由 Cloudflare Workers Analytics Engine 驱动（三池隔离：P0 稳定性 / P1 引擎网络 / P2 网盘风控；按影响设备数排序，有效完成率已剔除 401/403/412 鉴权风控与环境噪声）。',
   };
 }
