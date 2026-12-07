@@ -46,7 +46,8 @@ if (-not $SkipWindows) {
     $vMajor = if ($verParts.Length -ge 1 -and $verParts[0]) { $verParts[0] } else { "2" }
     $vMinor = if ($verParts.Length -ge 2 -and $verParts[1]) { $verParts[1] } else { "7" }
     $vPatch = if ($verParts.Length -ge 3 -and $verParts[2]) { $verParts[2] } else { "0" }
-    $verComma = "$vMajor,$vMinor,$vPatch,0"
+    $vBuild = if ($verParts.Length -ge 4 -and $verParts[3]) { $verParts[3] } else { "0" }
+    $verComma = "$vMajor,$vMinor,$vPatch,$vBuild"
     $sysoPath = Join-Path $Root "yunget_windows_amd64.syso"
     $windres = Join-Path $NdkBinDir "llvm-windres.exe"
     if (Test-Path $windres) {
