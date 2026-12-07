@@ -61,6 +61,8 @@ type CheckResult struct {
 	InstallMode    string        `json:"installMode"`
 	SelectedAsset  *ReleaseAsset `json:"selectedAsset,omitempty"`
 	DownloadURLs   []string      `json:"downloadUrls,omitempty"`
+	DeltaAsset     *ReleaseAsset `json:"deltaAsset,omitempty"`
+	DeltaURLs      []string      `json:"deltaUrls,omitempty"`
 	Error          string        `json:"error,omitempty"`
 }
 
@@ -150,9 +152,15 @@ func checkReleases(ctx context.Context, opts CheckOptions, ep checkEndpoints) Ch
 
 	res.Latest = best
 	res.HasUpdate = CompareVersion(best.Version, opts.CurrentVersion) > 0
+	var fullAssetSize int64
 	if asset := SelectAsset(*best, mode); asset != nil {
 		res.SelectedAsset = asset
+		fullAssetSize = asset.Size
 		res.DownloadURLs = buildDownloadURLsWithBase(ep.downloadBaseURL, best.Tag, *asset, opts.GitHubMirrorPrefix)
+	}
+	if delta := SelectWindowsDeltaAsset(*best, opts.CurrentVersion, fullAssetSize); delta != nil {
+		res.DeltaAsset = delta
+		res.DeltaURLs = buildDownloadURLsWithBase(ep.downloadBaseURL, best.Tag, *delta, opts.GitHubMirrorPrefix)
 	}
 	return res
 }

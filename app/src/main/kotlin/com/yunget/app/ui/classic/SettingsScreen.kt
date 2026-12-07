@@ -1215,9 +1215,22 @@ fun SettingsScreen(
                 updateRelease = null
                 val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                 if (apk != null) {
+                    val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                     val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = false)
-                    onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
-                    SnackbarController.show("已加入下载 ${apk.name}")
+                    scope.launch {
+                        if (deltaAvailable) {
+                            SnackbarController.show("正在下载增量补丁并本地合并新包…")
+                            val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = false)
+                            if (merged != null) {
+                                SnackbarController.show("增量更新校验通过，正在调起系统安装器")
+                                UpdateChecker.launchApkInstaller(context, merged)
+                                return@launch
+                            }
+                            SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
+                        }
+                        onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
+                        SnackbarController.show("已加入下载 ${apk.name}")
+                    }
                 } else {
                     val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
                     SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")
@@ -1227,9 +1240,22 @@ fun SettingsScreen(
                 updateRelease = null
                 val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList())
                 if (apk != null) {
+                    val deltaAvailable = UpdateChecker.selectDeltaPatch(release, apk, UpdateChecker.currentVersion(context)) != null
                     val plan = UpdateChecker.buildDownloadPlan(release, apk, preferGhProxy = true)
-                    onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
-                    SnackbarController.show("已通过镜像站加入下载 ${apk.name}")
+                    scope.launch {
+                        if (deltaAvailable) {
+                            SnackbarController.show("正在通过镜像站下载增量补丁并合并新包…")
+                            val merged = UpdateChecker.tryDownloadAndMergeDeltaApk(context, release, apk, preferGhProxy = true)
+                            if (merged != null) {
+                                SnackbarController.show("增量更新校验通过，正在调起系统安装器")
+                                UpdateChecker.launchApkInstaller(context, merged)
+                                return@launch
+                            }
+                            SnackbarController.show("增量补丁未命中，已自动回退下载完整安装包")
+                        }
+                        onDownloadUpdateApk(plan.primaryUrl, apk.name, plan.fallbackUrl, plan.altSources, plan.expectedSha256)
+                        SnackbarController.show("已通过镜像站加入下载 ${apk.name}")
+                    }
                 } else {
                     val hasAnyApk = release.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
                     SnackbarController.show(if (hasAnyApk) "当前设备架构暂无匹配 APK" else "未找到 APK 下载链接")

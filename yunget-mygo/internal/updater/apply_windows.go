@@ -85,6 +85,32 @@ func applyUpdateInDir(mode, artifactPath, exeDir string, pid int, launch bool) e
 		}
 		return nil
 
+	case InstallModeSingleExe:
+		if strings.TrimSpace(exeDir) == "" {
+			return errors.New("目标程序目录为空")
+		}
+		scriptPath := filepath.Join(os.TempDir(), fmt.Sprintf("yunget-apply-exe-%d.cmd", pid))
+		script := buildSingleExeApplyScript(pid, artifactPath, filepath.Join(exeDir, "YunGet.exe"))
+		if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+			return fmt.Errorf("写入单文件更新脚本失败: %w", err)
+		}
+		if !launch {
+			return nil
+		}
+		cmd := exec.Command("cmd.exe", "/C", scriptPath)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CreationFlags: windowsDetachedProcess | syscall.CREATE_NEW_PROCESS_GROUP,
+			HideWindow:    true,
+		}
+		if err := cmd.Start(); err != nil {
+			_ = os.Remove(scriptPath)
+			return fmt.Errorf("启动增量更新替换脚本失败: %w", err)
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Release()
+		}
+		return nil
+
 	default:
 		return fmt.Errorf("不支持的更新模式: %q", mode)
 	}
@@ -119,6 +145,39 @@ func hasExe(dir, targetName string) bool {
 		}
 	}
 	return false
+}
+
+func buildSingleExeApplyScript(pid int, mergedExePath, targetExePath string) string {
+	return fmt.Sprintf(`@echo off
+chcp 65001 >nul
+setlocal
+set "TARGET_PID=%d"
+set "SRC_EXE=%s"
+set "DST_EXE=%s"
+set "BAK_EXE=%s.bak"
+set /a TRIES=0
+:waitloop
+tasklist /NH /FI "PID eq %%TARGET_PID%%" 2>nul | find "%%TARGET_PID%%" >nul
+if not errorlevel 1 (
+    set /a TRIES+=1
+    if %%TRIES%% GEQ 40 goto swapexe
+    ping -n 2 127.0.0.1 >nul
+    goto waitloop
+)
+:swapexe
+if exist "%%DST_EXE%%" copy /Y "%%DST_EXE%%" "%%BAK_EXE%%" >nul 2>&1
+copy /Y "%%SRC_EXE%%" "%%DST_EXE%%" >nul
+if errorlevel 1 (
+    if exist "%%BAK_EXE%%" copy /Y "%%BAK_EXE%%" "%%DST_EXE%%" >nul 2>&1
+    start "" "%%DST_EXE%%"
+    goto cleanup
+)
+del /F /Q "%%BAK_EXE%%" >nul 2>&1
+del /F /Q "%%SRC_EXE%%" >nul 2>&1
+start "" "%%DST_EXE%%"
+:cleanup
+(goto) 2>nul & del "%%~f0"
+`, pid, mergedExePath, targetExePath, targetExePath)
 }
 
 func buildPortableApplyScript(pid int, copySrc, exeDir, stageDir string) string {

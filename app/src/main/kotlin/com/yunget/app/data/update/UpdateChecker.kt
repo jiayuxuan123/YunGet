@@ -1,7 +1,11 @@
 package com.yunget.app.data.update
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.yunget.app.data.download.DownloadSource
 import com.yunget.app.data.network.GitHubTokenStore
 import com.yunget.app.data.network.HttpClients
@@ -11,6 +15,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -186,6 +191,142 @@ object UpdateChecker {
         "arm64-v8a" -> listOf("armeabi-v7a", "armeabi")
         "x86_64" -> listOf("x86")
         else -> emptyList()
+    }
+
+    /**
+     * 筛选匹配「当前版本 -> 目标版本」及同一 ABI 的增量补丁资产（`.apk.ygdp`）。
+     * 动态阈值约束：若差分补丁体积 >= 全量包 80%，直接放弃差分、返回 null 走全量包。
+     */
+    fun selectDeltaPatch(release: Release, targetApk: Asset, currentVersion: String): Asset? {
+        val cur = currentVersion.trim().trimStart('v', 'V').lowercase()
+        val target = release.tagName.trim().trimStart('v', 'V').lowercase()
+        if (cur.isBlank() || target.isBlank() || cur == target) return null
+
+        val abi = knownAbis.firstOrNull { assetHasAbi(targetApk.name, it) }
+            ?: if (targetApk.name.contains("universal", ignoreCase = true)) "universal" else return null
+        val wantName = "app-$abi-$cur-to-$target.apk.ygdp"
+        val delta = release.assets.firstOrNull { it.name.equals(wantName, ignoreCase = true) } ?: return null
+        if (targetApk.size > 0L && delta.size > 0L && delta.size * 100L >= targetApk.size * 80L) {
+            return null
+        }
+        return delta
+    }
+
+    /**
+     * 尝试执行 Android APK 二进制增量更新：
+     * 1. 查找匹配且明显小于全量包的 `.apk.ygdp` 差分补丁；
+     * 2. 下载补丁并校验 `patch.sha256`；
+     * 3. 读取本机 `applicationInfo.sourceDir`（旧 APK）流式合并输出完整新 APK；
+     * 4. 校验合并后 APK 的 SHA-256、包名、versionCode 与签名证书一致；
+     * 任意一步失败均清理临时文件并返回 null，由调用方无缝回退全量 APK 下载。
+     */
+    suspend fun tryDownloadAndMergeDeltaApk(
+        context: Context,
+        release: Release,
+        targetApk: Asset,
+        preferGhProxy: Boolean = false,
+    ): File? = withContext(Dispatchers.IO) {
+        val currentVer = currentVersion(context)
+        val delta = selectDeltaPatch(release, targetApk, currentVer) ?: return@withContext null
+        val oldApkPath = runCatching { context.applicationInfo.sourceDir }.getOrNull().orEmpty()
+        val oldApk = File(oldApkPath)
+        if (!oldApk.isFile || !oldApk.canRead()) return@withContext null
+
+        val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val patchFile = File(updateDir, "${delta.name}.part")
+        val mergedApk = File(updateDir, targetApk.name)
+        val plan = buildDownloadPlan(release, delta, preferGhProxy = preferGhProxy)
+        val candidates = buildList {
+            if (plan.primaryUrl.isNotBlank()) add(plan.primaryUrl)
+            if (plan.fallbackUrl.isNotBlank()) add(plan.fallbackUrl)
+            plan.altSources.forEach { if (it.url.isNotBlank()) add(it.url) }
+        }.distinct()
+        if (candidates.isEmpty()) return@withContext null
+
+        val client = HttpClients.apiClient().newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS)
+            .build()
+
+        var downloadedOk = false
+        for (url in candidates) {
+            val ok = runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", "YunGet").get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching false
+                    val body = resp.body ?: return@runCatching false
+                    val md = MessageDigest.getInstance("SHA-256")
+                    FileOutputStream(patchFile).use { fos ->
+                        body.byteStream().use { ins ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n < 0) break
+                                if (n > 0) {
+                                    fos.write(buf, 0, n)
+                                    md.update(buf, 0, n)
+                                }
+                            }
+                        }
+                    }
+                    val actualPatchSha = md.digest().joinToString("") { "%02x".format(it) }
+                    val expectedPatchSha = plan.expectedSha256
+                    if (!expectedPatchSha.isNullOrBlank() && !actualPatchSha.equals(expectedPatchSha, ignoreCase = true)) {
+                        patchFile.delete()
+                        return@runCatching false
+                    }
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) {
+                downloadedOk = true
+                break
+            }
+            patchFile.delete()
+        }
+        if (!downloadedOk) return@withContext null
+
+        return@withContext runCatching {
+            val targetExpectedSha = extractSha256(targetApk.sha256 ?: targetApk.digest)
+            DeltaPatcher.applyPatch(
+                oldFile = oldApk,
+                patchFile = patchFile,
+                outFile = mergedApk,
+                expectedTargetSha256 = targetExpectedSha,
+            )
+            if (!DeltaPatcher.verifyMergedApkIdentity(context, mergedApk)) {
+                mergedApk.delete()
+                return@runCatching null
+            }
+            mergedApk
+        }.onFailure {
+            mergedApk.delete()
+        }.getOrNull().also {
+            patchFile.delete()
+        }
+    }
+
+    /** 拉起系统安装器安装本地已校验的合并 APK */
+    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
+        if (!apkFile.isFile) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+            return false
+        }
+        return runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "安装更新").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
     }
 
     /** 更新检测结果：失败时带上可读原因（HTTP 码 / 异常信息），既写 E 级日志也直接给用户提示 */

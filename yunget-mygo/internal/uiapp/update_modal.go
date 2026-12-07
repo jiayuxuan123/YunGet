@@ -3,6 +3,7 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -130,7 +131,7 @@ func (a *App) startInAppUpdateLocked() {
 	go func() {
 		defer cancel()
 		var lastInvalidate time.Time
-		dstPath, err := updater.DownloadAndVerifyWithTransport(ctx, ver, asset, urls, proxyURL, a.wrapHTTPTransport, func(p updater.DownloadProgress) {
+		emitProg := func(p updater.DownloadProgress) {
 			a.mu.Lock()
 			a.updateProgress = p
 			a.mu.Unlock()
@@ -138,7 +139,35 @@ func (a *App) startInAppUpdateLocked() {
 				lastInvalidate = time.Now()
 				a.invalidate()
 			}
-		})
+		}
+
+		var dstPath string
+		var err error
+		applyMode := mode
+		usedDelta := false
+
+		// 优先尝试二进制增量补丁：读取当前 YunGet.exe + 下载小体积 .ygdp 补丁 + 本地合成并校验 SHA-256；失败自动回退全量包
+		if runtime.GOOS == "windows" && res.DeltaAsset != nil && len(res.DeltaURLs) > 0 {
+			if curExe, exeErr := os.Executable(); exeErr == nil && curExe != "" {
+				emitProg(updater.DownloadProgress{Stage: fmt.Sprintf("检测到增量补丁（%s），正在下载并合并…", FormatBytes(res.DeltaAsset.Size))})
+				mergedPath, deltaErr := updater.DownloadAndMergeDelta(ctx, ver, *res.DeltaAsset, res.DeltaURLs, curExe, proxyURL, a.wrapHTTPTransport, emitProg)
+				if deltaErr == nil {
+					dstPath = mergedPath
+					applyMode = updater.InstallModeSingleExe
+					usedDelta = true
+					a.store.AddLog("INFO", "updater", fmt.Sprintf("增量更新补丁合并校验通过：%s", res.DeltaAsset.Name))
+				} else if ctx.Err() == nil {
+					a.store.AddLog("WARN", "updater", fmt.Sprintf("增量补丁不可用，已自动回退全量安装包：%v", deltaErr))
+					emitProg(updater.DownloadProgress{Stage: "增量补丁校验未命中，正在回退下载全量包…"})
+				} else {
+					err = ctx.Err()
+				}
+			}
+		}
+
+		if !usedDelta && err == nil {
+			dstPath, err = updater.DownloadAndVerifyWithTransport(ctx, ver, asset, urls, proxyURL, a.wrapHTTPTransport, emitProg)
+		}
 		if err != nil {
 			a.mu.Lock()
 			a.updateDownloading = false
@@ -154,17 +183,21 @@ func (a *App) startInAppUpdateLocked() {
 			return
 		}
 
+		doneSize := asset.Size
+		if usedDelta && res.DeltaAsset != nil {
+			doneSize = res.DeltaAsset.Size
+		}
 		a.mu.Lock()
 		a.updateDownloadedPath = dstPath
 		a.updateProgress = updater.DownloadProgress{
-			Downloaded: asset.Size,
-			Total:      asset.Size,
+			Downloaded: doneSize,
+			Total:      doneSize,
 			Stage:      "校验通过，正在启动安装/自更新程序…",
 		}
 		a.mu.Unlock()
 		a.invalidate()
 
-		if err := updater.ApplyUpdate(mode, dstPath); err != nil {
+		if err := updater.ApplyUpdate(applyMode, dstPath); err != nil {
 			a.mu.Lock()
 			a.updateDownloading = false
 			a.updateCancel = nil
@@ -246,7 +279,9 @@ func (a *App) renderUpdateModal(c *ui.Context, p Palette, cfg store.Settings) bo
 		if a.updateResult.SelectedAsset != nil {
 			as := a.updateResult.SelectedAsset
 			info := fmt.Sprintf("匹配安装包：%s（%s）", as.Name, FormatBytes(as.Size))
-			if as.SHA256 != "" {
+			if a.updateResult.DeltaAsset != nil {
+				info = fmt.Sprintf("支持增量补丁更新：%s（仅 %s，全量 %s，失败自动回退）", a.updateResult.DeltaAsset.Name, FormatBytes(a.updateResult.DeltaAsset.Size), FormatBytes(as.Size))
+			} else if as.SHA256 != "" {
 				shortSHA := as.SHA256
 				if len(shortSHA) > 16 {
 					shortSHA = shortSHA[:16] + "…"
