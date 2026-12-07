@@ -200,7 +200,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 			ui.TextInput(c.Key("drv-list-search"), &a.driveSearch).Placeholder("搜索网盘…").FillWidth()
 			term := strings.ToLower(strings.TrimSpace(a.driveSearch))
 
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Scroll(c.Key("drv-nav-scroll")).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					matchedNative := 0
 					for _, k := range AllDriveKinds {
@@ -326,7 +326,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 		})
 		return
 	}
-	ui.Scroll(c).Grow(1).Fill().Padding(20).Children(func() {
+	ui.Scroll(c.Key("drv-main-scroll")).Grow(1).Fill().Padding(20).Children(func() {
 
 		kind := FindDriveKind(a.selectedDrive)
 		curAcc, logged := a.store.PrimaryAccount(kind.Key)

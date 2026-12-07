@@ -44,6 +44,15 @@ func (a *App) syncNativeThemeSourceLocked(mode store.ThemeMode, force bool) {
 	mygo.Theme.SetSource(nativeThemeSourceForMode(mode))
 }
 
+// resolveSystemDarkLocked 获取真实的系统深浅色状态，避免被 c.SetTheme(...) 锁死旧值导致「跟随系统」失灵。
+func (a *App) resolveSystemDarkLocked(c *ui.Context, mode store.ThemeMode) bool {
+	if runtime.GOOS != "android" && a.win != nil {
+		a.syncNativeThemeSourceLocked(mode, false)
+		return mygo.Theme.IsDark()
+	}
+	return c.Theme().Dark
+}
+
 // navRailVibrantScrim 计算 Windows 11 Acrylic 穿透侧边栏的自适应半透明色罩，确保深色模式下不被浅色桌面壁纸洗白。
 func navRailVibrantScrim(p Palette) ui.Color {
 	if p.Dark {

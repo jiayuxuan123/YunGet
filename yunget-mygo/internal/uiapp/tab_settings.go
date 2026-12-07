@@ -104,7 +104,7 @@ func (a *App) runPluginTestAsyncLocked(loadFirst bool) {
 func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	caps := a.capabilitiesMap()
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
+	ui.Scroll(c.Key("set-scroll")).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
 				// Header

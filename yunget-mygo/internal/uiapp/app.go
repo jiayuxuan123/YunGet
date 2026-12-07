@@ -150,6 +150,7 @@ type App struct {
 	cmdPaletteState     *command.State
 	nativeToastMounted  bool
 	lastNativeThemeMode store.ThemeMode
+	themeWatchOff       func()
 
 	currentTab       int
 	toastText        string
@@ -1252,12 +1253,14 @@ func (a *App) view(c *ui.Context) {
 	}()
 
 	cfg := a.store.Settings()
-	a.syncNativeThemeSourceLocked(cfg.ThemeMode, false)
-	p := a.paletteFor(cfg, c.Theme().Dark)
+	sysDark := a.resolveSystemDarkLocked(c, cfg.ThemeMode)
+	p := a.paletteFor(cfg, sysDark)
 	p.ApplyTo(c)
 	vibrant := c.Vibrancy() && cfg.LiquidGlassEnabled
 	if vibrant {
 		c.Root().Background(ui.Transparent)
+	} else {
+		c.Root().Background(p.Background)
 	}
 
 	blockedByPolicy := a.isPolicyBlockedLocked()
@@ -1819,6 +1822,9 @@ func Run() {
 			app.clipWatchOff = mygo.Clipboard.OnChanged(func() {
 				app.triggerClipboardCheckAsync(true)
 			})
+			app.themeWatchOff = mygo.Theme.OnUpdated(func() {
+				app.invalidate()
+			})
 		} else if runtime.GOOS == "android" {
 			mygo.App.OnDidBecomeActive(func() {
 				app.triggerClipboardCheckAsync(false)
@@ -1940,6 +1946,9 @@ func Run() {
 		platform.SetTaskbarProgress(platform.TaskbarNone, 0, 0)
 		if app.clipWatchOff != nil {
 			app.clipWatchOff()
+		}
+		if app.themeWatchOff != nil {
+			app.themeWatchOff()
 		}
 		platform.SetPreventSleep(false)
 		if app.relaySrv != nil {

@@ -428,7 +428,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 	history := a.store.History()
 	favs := a.store.Favorites()
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
+	ui.Scroll(c.Key("res-scroll")).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
 			// Header 行（顶栏减负分组 + Wrap 防窄窗溢出）
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {

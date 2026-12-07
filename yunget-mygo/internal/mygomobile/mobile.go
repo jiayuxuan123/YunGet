@@ -44,9 +44,10 @@ func PageView(c *ui.Context, state *PageState, count int, build func(pageIdx int
 		}
 		cur = state.Page
 	}
-	pageSig := c.GetOrCreateIntSignal(fmt.Sprintf("mpv-%p", state), cur)
-	if pageSig.Peek() != cur {
-		pageSig.Set(cur)
+	key := fmt.Sprintf("mpv-%p", state)
+	pageSig, syncedPage, wasChanged := c.GetOrCreateIntSignal(key, cur)
+	if wasChanged && state != nil {
+		state.Page = syncedPage
 	}
 	first := true
 	realui.Watch(pageSig.Get, func(v, _ int) {
@@ -60,7 +61,7 @@ func PageView(c *ui.Context, state *PageState, count int, build func(pageIdx int
 		if state != nil {
 			state.Page = v
 		}
-		c.MarkDirty()
+		c.SetPendingInt(key, v)
 	})
 	el := realmobile.PageView(pageSig, count, func(idx int) {
 		if build != nil {
@@ -77,7 +78,7 @@ func Sheet(c *ui.Context, open *bool, opts SheetOptions, content func()) {
 		return
 	}
 	key := fmt.Sprintf("msheet-%p", open)
-	openSig := c.GetOrCreateBoolSignal(key, open)
+	openSig, _ := c.GetOrCreateBoolSignal(key, open)
 	first := true
 	realui.Watch(openSig.Get, func(v, _ bool) {
 		if first {
@@ -88,7 +89,7 @@ func Sheet(c *ui.Context, open *bool, opts SheetOptions, content func()) {
 			return
 		}
 		*open = v
-		c.MarkDirty()
+		c.SetPendingBool(key, v)
 	})
 	ro := realmobile.SheetOptions{
 		Detents:   opts.Detents,

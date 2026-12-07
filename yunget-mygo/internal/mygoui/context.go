@@ -134,6 +134,9 @@ type viewState struct {
 	autoSeq           int
 	pendingClick      string
 	pendingChange     string
+	pendingBoolVal    bool
+	pendingIntChange  string
+	pendingIntVal     int
 	pendingSubmit     string
 	pendingLongPress  string
 	pendingElShortcut string
@@ -144,13 +147,15 @@ type viewState struct {
 	followUpScheduled bool
 	inTester          bool
 	building          bool
+	draining          bool
 
-	// 持久化控件信号：避免动态重建时丢失文本框内容、开关状态与移动端弹层动画状态。
-	strSignals  map[string]*realui.Signal[string]
-	strPtrs     map[string]*string
-	boolSignals map[string]*realui.Signal[bool]
-	boolPtrs    map[string]*bool
-	intSignals  map[string]*realui.Signal[int]
+	// 持久化控件信号与滚动状态：避免动态重建时丢失文本框内容、开关状态、弹层动画与滚动位置。
+	strSignals   map[string]*realui.Signal[string]
+	strPtrs      map[string]*string
+	boolSignals  map[string]*realui.Signal[bool]
+	boolPtrs     map[string]*bool
+	intSignals   map[string]*realui.Signal[int]
+	scrollStates map[string]*realui.ScrollState
 
 	// 焦点与 IME 保护状态
 	focusedKey   string
@@ -181,6 +186,7 @@ func newViewState(ctrl *ViewController, raw *realui.Context, rev *realui.Signal[
 		boolSignals:  make(map[string]*realui.Signal[bool]),
 		boolPtrs:     make(map[string]*bool),
 		intSignals:   make(map[string]*realui.Signal[int]),
+		scrollStates: make(map[string]*realui.ScrollState),
 		activeInputs: make(map[string]*realui.TextInputElement),
 		activeAreas:  make(map[string]*realui.TextAreaElement),
 		anims:        make(map[string]*animSlot),
@@ -238,9 +244,64 @@ func (st *viewState) scheduleBump() {
 	st.ctrl.Invalidate()
 }
 
+// bumpFromHandler 在 UI 主线程事件处理器（OnClick/Watch/OnSubmit/Shortcut）中同步推进状态与紧邻 follow-up 帧，避免一帧延迟或点击失效。
+func (st *viewState) bumpFromHandler() {
+	if st.building {
+		st.needsFollowUp = true
+		return
+	}
+	if st.draining {
+		st.needsFollowUp = true
+		return
+	}
+	st.draining = true
+	defer func() { st.draining = false }()
+
+	st.rev.Update(func(v uint64) uint64 { return v + 1 })
+	for i := 0; i < 3 && st.needsFollowUp; i++ {
+		st.needsFollowUp = false
+		st.rev.Update(func(v uint64) uint64 { return v + 1 })
+	}
+}
+
+func (st *viewState) setPendingBool(key string, val bool) {
+	st.pendingChange = key
+	st.pendingBoolVal = val
+}
+
+func (st *viewState) consumePendingBool(key string) (bool, bool) {
+	if st.pendingChange == key {
+		st.pendingChange = ""
+		return st.pendingBoolVal, true
+	}
+	return false, false
+}
+
+func (st *viewState) setPendingInt(key string, val int) {
+	st.pendingIntChange = key
+	st.pendingIntVal = val
+}
+
+func (st *viewState) consumePendingInt(key string) (int, bool) {
+	if st.pendingIntChange == key {
+		st.pendingIntChange = ""
+		return st.pendingIntVal, true
+	}
+	return 0, false
+}
+
+func (st *viewState) getOrCreateScrollState(key string) *realui.ScrollState {
+	ss, ok := st.scrollStates[key]
+	if !ok {
+		ss = realui.NewScrollState()
+		st.scrollStates[key] = ss
+	}
+	return ss
+}
+
 func (st *viewState) scheduleFollowUp() {
 	st.needsFollowUp = true
-	if st.inTester || st.followUpScheduled {
+	if st.inTester || st.draining || st.followUpScheduled {
 		return
 	}
 	st.followUpScheduled = true
@@ -248,7 +309,7 @@ func (st *viewState) scheduleFollowUp() {
 		st.followUpScheduled = false
 		if st.needsFollowUp {
 			st.needsFollowUp = false
-			st.rev.Update(func(v uint64) uint64 { return v + 1 })
+			st.bumpFromHandler()
 		}
 	})
 }
@@ -371,33 +432,69 @@ func (c *Context) SetTooltipStyle(attrs ...s.Attr) {
 	c.raw.SetTooltipStyle(s.Of(attrs...))
 }
 
-// GetOrCreateBoolSignal 供内部/移动端组件挂载持久化 1.0 布尔信号。
-func (c *Context) GetOrCreateBoolSignal(key string, ptr *bool) *realui.Signal[bool] {
+// GetOrCreateBoolSignal 供内部/移动端组件挂载持久化 1.0 布尔信号；若存在待消费的用户切换值则优先写回调用方指针。
+func (c *Context) GetOrCreateBoolSignal(key string, ptr *bool) (*realui.Signal[bool], bool) {
 	st := c.state
+	pendingVal, wasChanged := st.consumePendingBool(key)
 	sig, ok := st.boolSignals[key]
 	if !ok {
 		initVal := false
-		if ptr != nil {
+		if wasChanged {
+			initVal = pendingVal
+		} else if ptr != nil {
 			initVal = *ptr
 		}
 		sig = realui.NewSignal(initVal)
 		st.boolSignals[key] = sig
+	}
+	if wasChanged {
+		if ptr != nil {
+			*ptr = pendingVal
+		}
+		if sig.Peek() != pendingVal {
+			sig.Set(pendingVal)
+		}
 	} else if ptr != nil && sig.Peek() != *ptr {
 		sig.Set(*ptr)
 	}
 	st.boolPtrs[key] = ptr
-	return sig
+	return sig, wasChanged
 }
 
-// GetOrCreateIntSignal 供移动端分页等组件挂载持久化 1.0 整型信号。
-func (c *Context) GetOrCreateIntSignal(key string, initVal int) *realui.Signal[int] {
+// SetPendingBool 记录用户通过 1.0 原生布尔控件触发的新值，确保下一帧写回调用方局部变量指针。
+func (c *Context) SetPendingBool(key string, val bool) {
+	c.state.setPendingBool(key, val)
+	c.state.bumpFromHandler()
+}
+
+// GetOrCreateIntSignal 供移动端分页等组件挂载持久化 1.0 整型信号；若存在待消费的用户滑页值则优先返回。
+func (c *Context) GetOrCreateIntSignal(key string, initVal int) (*realui.Signal[int], int, bool) {
 	st := c.state
+	pendingVal, wasChanged := st.consumePendingInt(key)
 	sig, ok := st.intSignals[key]
 	if !ok {
+		if wasChanged {
+			initVal = pendingVal
+		}
 		sig = realui.NewSignal(initVal)
 		st.intSignals[key] = sig
 	}
-	return sig
+	if wasChanged {
+		if sig.Peek() != pendingVal {
+			sig.Set(pendingVal)
+		}
+		return sig, pendingVal, true
+	}
+	if sig.Peek() != initVal {
+		sig.Set(initVal)
+	}
+	return sig, initVal, false
+}
+
+// SetPendingInt 记录用户通过 1.0 原生滑页控件触发的新页码并立即同步刷新。
+func (c *Context) SetPendingInt(key string, val int) {
+	c.state.setPendingInt(key, val)
+	c.state.bumpFromHandler()
 }
 
 // MarkDirty 触发下一帧增量刷新。
@@ -455,7 +552,7 @@ func mountReactiveView(view func(*Context), setup func(raw *realui.Context, ctrl
 				st.pendingShortcut = keyCombo
 				st.hasShortcut = true
 				st.shortcutRepeated = raw.ShortcutRepeated()
-				st.scheduleBump()
+				st.bumpFromHandler()
 			})
 		}
 
@@ -476,6 +573,7 @@ func mountReactiveView(view func(*Context), setup func(raw *realui.Context, ctrl
 				// 消费未命中的一次性点击/提交事件，防止残留到无关帧
 				st.pendingClick = ""
 				st.pendingChange = ""
+				st.pendingIntChange = ""
 				st.pendingSubmit = ""
 				st.pendingLongPress = ""
 				st.pendingElShortcut = ""

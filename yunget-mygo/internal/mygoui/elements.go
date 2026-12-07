@@ -431,7 +431,7 @@ func (e Element) OnClick(fn func()) Element {
 		if fn != nil {
 			fn()
 		}
-		st.scheduleBump()
+		st.bumpFromHandler()
 	})
 	return e
 }
@@ -598,7 +598,7 @@ func wireClickable(c *Context, el realui.Element, prefix string) Element {
 	}
 	el.OnClick(func() {
 		st.pendingClick = key
-		st.scheduleBump()
+		st.bumpFromHandler()
 	})
 	return Element{raw: el, ctx: c, key: key, clicked: wasClicked, longPressed: wasLong}
 }
@@ -618,14 +618,10 @@ func ButtonBase(c *Context) Element {
 func Checkbox(c *Context, checked *bool, label string) Element {
 	key := c.resolveKey("chk")
 	st := c.state
-	sig := c.GetOrCreateBoolSignal(key, checked)
-	wasChanged := st.pendingChange == key
-	if wasChanged {
-		st.pendingChange = ""
-	}
+	sig, wasChanged := c.GetOrCreateBoolSignal(key, checked)
 	el := realui.Checkbox(sig, label)
 	el.Key(key)
-	// 用 Watch 同步用户切换写回指针（忽略重建期同步写入）
+	// 用 Watch 捕获用户切换并记录到 pendingBoolVal，确保下一帧写回调用方的局部或字段指针
 	first := true
 	realui.Watch(sig.Get, func(v, _ bool) {
 		if first {
@@ -638,8 +634,8 @@ func Checkbox(c *Context, checked *bool, label string) Element {
 		if ptr := st.boolPtrs[key]; ptr != nil {
 			*ptr = v
 		}
-		st.pendingChange = key
-		st.scheduleBump()
+		st.setPendingBool(key, v)
+		st.bumpFromHandler()
 	})
 	return Element{raw: el, ctx: c, key: key, changed: wasChanged}
 }
@@ -647,11 +643,7 @@ func Checkbox(c *Context, checked *bool, label string) Element {
 func Switch(c *Context, on *bool, label ...string) Element {
 	key := c.resolveKey("sw")
 	st := c.state
-	sig := c.GetOrCreateBoolSignal(key, on)
-	wasChanged := st.pendingChange == key
-	if wasChanged {
-		st.pendingChange = ""
-	}
+	sig, wasChanged := c.GetOrCreateBoolSignal(key, on)
 	lbl := ""
 	if len(label) > 0 {
 		lbl = label[0]
@@ -670,8 +662,8 @@ func Switch(c *Context, on *bool, label ...string) Element {
 		if ptr := st.boolPtrs[key]; ptr != nil {
 			*ptr = v
 		}
-		st.pendingChange = key
-		st.scheduleBump()
+		st.setPendingBool(key, v)
+		st.bumpFromHandler()
 	})
 	return Element{raw: el, ctx: c, key: key, changed: wasChanged}
 }
@@ -694,21 +686,19 @@ func Scroll(c *Context) Element {
 }
 
 func ScrollHorizontal(c *Context) Element {
+	key := c.resolveKey("hscroll")
 	el := realui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX))
-	k := c.takeKey()
-	if k != "" {
-		el.Key(k)
-	}
-	return Element{raw: el, ctx: c, key: k}
+	el.Key(key)
+	el.TrackScroll(c.state.getOrCreateScrollState(key))
+	return Element{raw: el, ctx: c, key: key}
 }
 
 func ScrollView(c *Context) Element {
+	key := c.resolveKey("scroll")
 	el := realui.ScrollView()
-	k := c.takeKey()
-	if k != "" {
-		el.Key(k)
-	}
-	return Element{raw: el, ctx: c, key: k}
+	el.Key(key)
+	el.TrackScroll(c.state.getOrCreateScrollState(key))
+	return Element{raw: el, ctx: c, key: key}
 }
 
 func TextInput(c *Context, value *string) Element {
@@ -759,7 +749,7 @@ func TextInput(c *Context, value *string) Element {
 			*ptr = sig.Peek()
 		}
 		st.pendingSubmit = key
-		st.scheduleBump()
+		st.bumpFromHandler()
 	})
 	return Element{raw: inp.Element, inp: inp, ctx: c, key: key, submitted: wasSubmitted}
 }
@@ -812,7 +802,7 @@ func TextArea(c *Context, value *string) Element {
 			*ptr = sig.Peek()
 		}
 		st.pendingSubmit = key
-		st.scheduleBump()
+		st.bumpFromHandler()
 	})
 	return Element{raw: ar.Element, area: ar, ctx: c, key: key, submitted: wasSubmitted}
 }

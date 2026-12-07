@@ -540,7 +540,7 @@ func (a *App) resumeAllLocked() {
 func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	activeCount, doneCount, issueCount, totalSpeed := a.activeStatsLocked()
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
+	ui.Scroll(c.Key("dl-scroll")).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			// Header & 5 Global Buttons（1:1 对齐 L101-136）
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	realui "github.com/egoist/mygo/ui"
 
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -116,5 +117,127 @@ func TestNative10CommandPaletteZoomHiddenAndContextMenu(t *testing.T) {
 	}
 	if !tt.HasText("查看任务详情") || !tt.HasText("复制下载链接") || !tt.HasText("移除任务…") {
 		t.Fatalf("expected native 1.0 popover context menu items, got texts=%v", tt.Texts())
+	}
+}
+
+func TestSettingsThemeButtonsToggleSwitchesAndScrollPreservation(t *testing.T) {
+	a := newTestApp(t)
+	defer func() {
+		a.stopPollLoop()
+		if a.relaySrv != nil {
+			a.relaySrv.Stop()
+		}
+		if a.engine != nil {
+			_ = a.engine.Close()
+		}
+	}()
+
+	a.mu.Lock()
+	a.currentTab = TabSettings
+	a.mu.Unlock()
+
+	// 1. 高视口下逐一真实点击「深色 / 浅色 / 跟随系统 / 风格 / 强调色」与「液态玻璃 / 托盘 / 匿名统计」开关
+	tt := ui.NewTesterWithSetup(a.view, a.setupNative10Features, 1180, 2600)
+
+	if err := tt.Click("深色"); err != nil {
+		t.Fatalf("Click 深色 failed: %v", err)
+	}
+	if got := a.store.Settings().ThemeMode; got != store.ThemeDark {
+		t.Fatalf("after clicking 深色, ThemeMode=%q, want dark", got)
+	}
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatalf("Click 浅色 failed: %v", err)
+	}
+	if got := a.store.Settings().ThemeMode; got != store.ThemeLight {
+		t.Fatalf("after clicking 浅色, ThemeMode=%q, want light", got)
+	}
+	if err := tt.Click("跟随系统"); err != nil {
+		t.Fatalf("Click 跟随系统 failed: %v", err)
+	}
+	if got := a.store.Settings().ThemeMode; got != store.ThemeSystem {
+		t.Fatalf("after clicking 跟随系统, ThemeMode=%q, want system", got)
+	}
+
+	if err := tt.Click("经典风格"); err != nil {
+		t.Fatalf("Click 经典风格 failed: %v", err)
+	}
+	if got := a.store.Settings().UIStyle; got != "classic" {
+		t.Fatalf("after clicking 经典风格, UIStyle=%q, want classic", got)
+	}
+	if err := tt.Click("现代风格"); err != nil {
+		t.Fatalf("Click 现代风格 failed: %v", err)
+	}
+	if got := a.store.Settings().UIStyle; got != "modern" {
+		t.Fatalf("after clicking 现代风格, UIStyle=%q, want modern", got)
+	}
+
+	if err := tt.Click("绿"); err != nil {
+		t.Fatalf("Click 绿 failed: %v", err)
+	}
+	if got := a.store.Settings().ThemeColor; got != "green" {
+		t.Fatalf("after clicking 绿, ThemeColor=%q, want green", got)
+	}
+
+	clickSwitchByLabel := func(label string) {
+		t.Helper()
+		info, ok := tt.Raw().AccessByRole(realui.RoleSwitch, label)
+		if !ok {
+			t.Fatalf("switch %q not found in access tree", label)
+		}
+		pt := info.Bounds.Center()
+		tt.ClickAt(pt.X, pt.Y)
+	}
+
+	// 液态玻璃开关：连续点两次（关 -> 开）必须真实写入配置且不回弹
+	initGlass := a.store.Settings().LiquidGlassEnabled
+	glassLabel := "液态玻璃质感（Windows 11 原生 Acrylic + 悬浮透镜玻璃）"
+	clickSwitchByLabel(glassLabel)
+	if got := a.store.Settings().LiquidGlassEnabled; got == initGlass {
+		t.Fatalf("LiquidGlassEnabled stuck at %v after 1st click", got)
+	}
+	clickSwitchByLabel(glassLabel)
+	if got := a.store.Settings().LiquidGlassEnabled; got != initGlass {
+		t.Fatalf("LiquidGlassEnabled=%v after 2nd click, want %v", got, initGlass)
+	}
+
+	// 托盘开关与匿名统计开关：连续点两次均须真实切换
+	initTray := a.store.Settings().MinimizeToTray
+	trayLabel := "关闭窗口时最小化到系统托盘"
+	clickSwitchByLabel(trayLabel)
+	if got := a.store.Settings().MinimizeToTray; got == initTray {
+		t.Fatalf("MinimizeToTray stuck at %v after 1st click", got)
+	}
+	clickSwitchByLabel(trayLabel)
+	if got := a.store.Settings().MinimizeToTray; got != initTray {
+		t.Fatalf("MinimizeToTray=%v after 2nd click, want %v", got, initTray)
+	}
+
+	// 2. 正常窗口高度（1180x780）滚轮下滑到「外观与主题」后点击「深色」，确认滚动位置不重置回顶部
+	tt2 := ui.NewTesterWithSetup(a.view, a.setupNative10Features, 1180, 780)
+	for i := 0; i < 20; i++ {
+		if b, ok := tt2.Raw().AccessNamed("深色"); ok && b.Bounds.Y >= 80 && b.Bounds.Y+b.Bounds.H <= 740 {
+			break
+		}
+		tt2.Raw().Wheel(realui.Point{X: 600, Y: 400}, 0, 120, false, 0)
+	}
+	beforeBtn, ok := tt2.Raw().AccessNamed("深色")
+	if !ok {
+		t.Fatalf("expected 深色 button after scrolling settings")
+	}
+	beforeY := beforeBtn.Bounds.Y
+	if beforeY < 0 || beforeY > 780 {
+		t.Fatalf("expected 深色 button scrolled into viewport, got bounds=%+v", beforeBtn.Bounds)
+	}
+	pt := beforeBtn.Bounds.Center()
+	tt2.ClickAt(pt.X, pt.Y)
+	if got := a.store.Settings().ThemeMode; got != store.ThemeDark {
+		t.Fatalf("scrolled click 深色 did not switch ThemeMode, got %q (bounds=%+v)", got, beforeBtn.Bounds)
+	}
+	afterBtn, ok := tt2.Raw().AccessNamed("深色")
+	if !ok {
+		t.Fatalf("expected 深色 button to stay mounted after click")
+	}
+	if math.Abs(float64(afterBtn.Bounds.Y-beforeY)) > 40 {
+		t.Fatalf("settings scroll jumped on click: beforeY=%.1f afterY=%.1f", beforeY, afterBtn.Bounds.Y)
 	}
 }
