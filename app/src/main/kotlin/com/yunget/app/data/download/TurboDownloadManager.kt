@@ -196,6 +196,7 @@ class TurboDownloadManager(
     private val rateLimitFailures = ConcurrentHashMap<Long, Int>()
     private val sourceRateLimitUntil = ConcurrentHashMap<String, Long>()
     private val refreshJobs = ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
+    private val resumeResetAttempts = ConcurrentHashMap<Long, Int>()
     private val diagThrottleAt = ConcurrentHashMap<String, Long>()
     private val verifyingGenerations = ConcurrentHashMap<Long, Long>()
     private val lastProgressSample = ConcurrentHashMap<Long, Pair<Long, Long>>()
@@ -2722,6 +2723,43 @@ class TurboDownloadManager(
                 }
             }
             if (turboIds[roomId] != event.taskId) return
+            val isResumeIdentityErr = event.reason.contains("Resume identity cannot be verified", ignoreCase = true) ||
+                event.reason.contains("无法校验原生断点")
+            val currentBytes = lastSeenBytes[roomId] ?: task.downloadedSize
+            if (isResumeIdentityErr && currentBytes <= 10L * 1024L * 1024L &&
+                (resumeResetAttempts.putIfAbsent(roomId, 1) == null) &&
+                (pauseSerials[roomId] ?: 0L) == pauseSerial
+            ) {
+                val retryHeaders = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
+                diagWarnThrottled(
+                    roomId = roomId,
+                    reasonKey = "resume_identity_reset",
+                    category = DiagLog.Category.DOWNLOAD,
+                    message = formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = "resume_reset",
+                        httpStatus = status,
+                        conns = connsSummary,
+                        detail = "clearing incompatible resume sidecar (bytes=$currentBytes) and restarting once",
+                    ),
+                )
+                val output = turboOutputs[roomId] ?: File(turboCacheDir(), "task_${roomId}.part")
+                withContext(Dispatchers.IO) {
+                    runCatching { output.delete() }
+                    output.parentFile?.listFiles { f -> f.name.startsWith("${output.name}.") }?.forEach {
+                        runCatching { it.delete() }
+                    }
+                }
+                lastSeenBytes[roomId] = 0L
+                runCatching { dao.updateProgressGeneration(roomId, generation, 0L, task.totalSize) }
+                clearSdkMapping(roomId, generation)
+                val handoffHeld = sdkGenerations[roomId] == generation
+                if (handoffHeld) onTaskStarted(roomId)
+                sdkFinished(roomId, generation)
+                startTransfer(roomId, retryHeaders, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
+                return
+            }
             if (RateLimitCooldown.applies(event.reason, status)) {
                 val failures = rateLimitFailures.compute(roomId) { _, previous -> ((previous ?: 0) + 1).coerceAtMost(5) } ?: 1
                 if (failures == 1 && (pauseSerials[roomId] ?: 0L) == pauseSerial) {

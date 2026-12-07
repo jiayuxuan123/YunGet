@@ -104,6 +104,13 @@ class XunleiApi(
      *  client_id 也不同，串用会直接得到 client_id not match）。带过期时间，过期的不会被再用 */
     private val refreshedCaptchas = java.util.concurrent.ConcurrentHashMap<String, PanCaptcha>()
 
+    private fun captchaCacheKey(deviceId: String, action: String): String = "$deviceId|$action"
+
+    private fun clearDeviceCaptchas(deviceId: String) {
+        val prefix = "$deviceId|"
+        refreshedCaptchas.keys.removeIf { it == deviceId || it.startsWith(prefix) }
+    }
+
     fun resetSessionCache() {
         currentUserId = ""
         refreshedCaptchas.clear()
@@ -1019,18 +1026,40 @@ class XunleiApi(
         build: (String) -> Request,
         parse: (JSONObject) -> T
     ): T {
-        // 网页账号的 captcha 只有 300s：缓存里过期的绝不再用，直接换新的（本地签名，几百毫秒）。
-        // 不这么做的话，每次解析都会先拿死 token 撞一次 captcha_invalid 再重试。
+        val cacheKey = captchaCacheKey(deviceId, action)
+        // 网页账号的 captcha 只有 300s 且按 action 隔离：缓存必须按 deviceId|action 区分，
+        // 避免 /about 与 /files 复用同一 token 导致服务端返回 HTTP 400 captcha_invalid。
         var token = if (anonymous) {
             captchaToken
         } else {
-            val cached = refreshedCaptchas[deviceId]?.takeIf { it.isValid() }
-            (cached ?: webCaptchaRefresher(deviceId, action)?.also { refreshedCaptchas[deviceId] = it })
+            val cached = refreshedCaptchas[cacheKey]?.takeIf { it.isValid() }
+            (cached ?: webCaptchaRefresher(deviceId, action)?.also { refreshedCaptchas[cacheKey] = it })
                 ?.token ?: captchaToken
         }
         var replacementBearer: String? = null
         var tokenRefreshed = false
         var captchaRefreshed = false
+        if (!anonymous) {
+            val probeBearer = build(token).header("Authorization")?.removePrefix("Bearer ").orEmpty()
+            val expSec = jwtExp(probeBearer)
+            val nowSec = System.currentTimeMillis() / 1000L
+            if (probeBearer.isNotBlank() && expSec in 1L..(nowSec + 120L)) {
+                val refreshed = refreshTokenProvider(deviceId, probeBearer)
+                if (refreshed != null) {
+                    tokenRefreshed = true
+                    replacementBearer = refreshed.first
+                    clearDeviceCaptchas(deviceId)
+                    val newUid = extractJwtClaim(refreshed.first, "sub").ifBlank { currentUserId }
+                    val newCaptcha = webCaptchaRefresher(deviceId, action)
+                        ?: initPanCaptcha(deviceId, action, token, newUid)
+                            ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
+                    if (newCaptcha != null) {
+                        refreshedCaptchas[cacheKey] = newCaptcha
+                        token = newCaptcha.token
+                    }
+                }
+            }
+        }
         repeat(3) { attempt ->
             val request = build(token).let { original ->
                 replacementBearer?.let { original.newBuilder().header("Authorization", "Bearer $it").build() }
@@ -1046,7 +1075,7 @@ class XunleiApi(
                 // access_token 过期（401/unauthenticated）：清掉旧验证码缓存，refresh_token 换新 → 重新 init captcha → 重试
                 if (!anonymous && (response.code == 401 || err == "unauthenticated") && !tokenRefreshed && attempt < 2) {
                     tokenRefreshed = true
-                    refreshedCaptchas.remove(deviceId)
+                    clearDeviceCaptchas(deviceId)
                     val originalBearer = request.header("Authorization")?.removePrefix("Bearer ")
                     val refreshed = originalBearer?.let { refreshTokenProvider(deviceId, it) }
                     if (refreshed != null) {
@@ -1056,7 +1085,7 @@ class XunleiApi(
                             ?: initPanCaptcha(deviceId, action, token, newUid)
                                 ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
                         if (newCaptcha != null) {
-                            refreshedCaptchas[deviceId] = newCaptcha
+                            refreshedCaptchas[cacheKey] = newCaptcha
                             token = newCaptcha.token
                         }
                         return@repeat
@@ -1064,7 +1093,7 @@ class XunleiApi(
                 }
                 if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && !captchaRefreshed && attempt < 2) {
                     captchaRefreshed = true
-                    refreshedCaptchas.remove(deviceId)
+                    refreshedCaptchas.remove(cacheKey)
                     // client_id 配错：回退网页会话也救不回来（网页会话同样只认网页 client_id），
                     // 只会白等十几秒再失败，所以直接报错。
                     if (isClientIdMismatch(json)) {
@@ -1076,7 +1105,7 @@ class XunleiApi(
                         ?: initPanCaptcha(deviceId, action, token, reqUid)
                             ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
                     if (newCaptcha != null) {
-                        refreshedCaptchas[deviceId] = newCaptcha
+                        refreshedCaptchas[cacheKey] = newCaptcha
                         token = newCaptcha.token
                         return@repeat
                     }

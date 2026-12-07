@@ -3,7 +3,7 @@ package uiapp
 import (
 	"fmt"
 
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 )
 
 func navIcon(shapes string) *ui.SVG {

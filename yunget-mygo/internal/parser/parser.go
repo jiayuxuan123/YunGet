@@ -26,11 +26,12 @@ const (
 )
 
 type ParsedLink struct {
-	Kind     LinkKind
-	Platform string
-	ShareID  string
-	Password string
-	RawURL   string
+	Kind       LinkKind
+	Platform   string
+	ShareID    string
+	Password   string
+	RawURL     string
+	InitialDir string
 }
 
 type ResolvedItem struct {
@@ -170,7 +171,11 @@ func Detect(text string) *ParsedLink {
 					p = fm[1]
 				}
 			}
-			return &ParsedLink{Kind: KindShare, Platform: c.platform, ShareID: sid, Password: p, RawURL: raw}
+			initDir := ""
+			if c.platform == "baidu" {
+				initDir = extractBaiduShareInitialDir(raw)
+			}
+			return &ParsedLink{Kind: KindShare, Platform: c.platform, ShareID: sid, Password: p, RawURL: raw, InitialDir: initDir}
 		}
 	}
 
@@ -435,6 +440,31 @@ func replaceCookieKey(cookie, key, value string) string {
 	return strings.Join(parts, "; ")
 }
 
+var reBaiduFragmentPath = regexp.MustCompile(`(?i)(?:^|[#?&/])path=([^&#]+)`)
+
+func extractBaiduShareInitialDir(rawURL string) string {
+	idx := strings.IndexByte(rawURL, '#')
+	if idx < 0 {
+		return ""
+	}
+	m := reBaiduFragmentPath.FindStringSubmatch(rawURL[idx+1:])
+	if len(m) < 2 {
+		return ""
+	}
+	decoded, err := url.QueryUnescape(m[1])
+	if err != nil {
+		decoded = m[1]
+	}
+	decoded = strings.TrimSpace(decoded)
+	if decoded == "" || decoded == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(decoded, "/") {
+		decoded = "/" + decoded
+	}
+	return strings.TrimRight(decoded, "/")
+}
+
 func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, cookie string) ([]ResolvedItem, string, error) {
 	sekey := ""
 	if parsed.Password != "" {
@@ -479,10 +509,18 @@ func (r *Resolver) resolveBaiduShare(ctx context.Context, parsed *ParsedLink, co
 		return strings.Trim(s, `"`)
 	}
 
+	targetDir := strings.TrimSpace(parsed.InitialDir)
+	rootFlag := "1"
+	if targetDir == "" || targetDir == "/" {
+		targetDir = "/"
+	} else {
+		rootFlag = "0"
+	}
+
 	var items []ResolvedItem
 	for page := 1; page <= 20; page++ {
-		listURL := fmt.Sprintf("https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=%s&page=%d&num=100&root=1&dir=%%2F",
-			url.QueryEscape(parsed.ShareID), page)
+		listURL := fmt.Sprintf("https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=%s&page=%d&num=100&root=%s&dir=%s",
+			url.QueryEscape(parsed.ShareID), page, rootFlag, url.QueryEscape(targetDir))
 		if sekey != "" {
 			listURL += "&sekey=" + sekey
 		}

@@ -16,12 +16,20 @@ internal class ResolveTelemetryTracker(private val emit: (String, Map<String, An
     fun finish(success: Boolean, error: String = "", sourceOverride: String? = null) {
         if (!active) return
         active = false
-        if (analyticsErrorCategory(error) == "cancelled") return
+        val effectiveSource = sourceOverride?.let { analyticsSource(it) } ?: source
+        val category = analyticsErrorCategory(error, effectiveSource)
+        if (!success) {
+            // 过滤用户取消、链接已失效、以及粘贴非分享文本导致的无法识别噪声
+            if (category == "cancelled" || category == "gone") return
+            if (effectiveSource == "unknown" &&
+                (error.contains("无法识别") || error.contains("没有对应的网盘分享"))
+            ) return
+        }
         emit(if (success) "resolve_success" else "resolve_fail", buildMap {
             put("kind", kind)
-            put("source", sourceOverride?.let { analyticsSource(it) } ?: source)
+            put("source", effectiveSource)
             if (!success) {
-                put("error", analyticsErrorCategory(error))
+                put("error", category)
                 analyticsHttpStatus(error)?.takeIf { it >= 400 }?.let { put("http_status", it) }
             }
         })

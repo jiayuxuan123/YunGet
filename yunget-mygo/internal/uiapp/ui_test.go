@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"

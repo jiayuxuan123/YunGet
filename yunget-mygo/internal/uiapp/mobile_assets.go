@@ -4,7 +4,7 @@ import (
 	"embed"
 	"sync"
 
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 )
 
 //go:embed assets/*.png

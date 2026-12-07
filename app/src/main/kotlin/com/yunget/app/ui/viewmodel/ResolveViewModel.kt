@@ -1566,9 +1566,23 @@ class ResolveViewModel(
                 .onSuccess { s ->
                     kotlin.coroutines.coroutineContext.ensureActive()
                     session = s
-                    currentDirFid = currentDefaultDirFid()
+                    val initDir = if (parsed.platform == SharePlatform.BAIDU) {
+                        parsed.initialDir?.takeIf { it.isNotBlank() && it != "/" }
+                    } else null
                     dirStack.clear()
-                    pathNames = emptyList()
+                    if (initDir != null) {
+                        val segments = initDir.trim('/').split('/').filter { it.isNotBlank() }
+                        var acc = ""
+                        for (seg in segments) {
+                            acc = "$acc/$seg"
+                            dirStack.addLast(acc)
+                        }
+                        pathNames = segments
+                        currentDirFid = initDir
+                    } else {
+                        currentDirFid = currentDefaultDirFid()
+                        pathNames = emptyList()
+                    }
                     loadFiles(s, currentDirFid, credential, repo)
                 }
                 .onFailure { e ->

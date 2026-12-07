@@ -1,0 +1,514 @@
+package mygoui
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	realui "github.com/egoist/mygo/ui"
+)
+
+type shortcutKey struct {
+	mods Modifiers
+	key  Key
+}
+
+// ViewController 将外部 goroutine 刷新请求安全合并到 mygo 1.0 主线程信号，并在窗口不可见时自动停帧节电。
+type ViewController struct {
+	mu               sync.Mutex
+	rawCtx           *realui.Context
+	rev              *realui.Signal[uint64]
+	state            *viewState
+	pendingInv       atomic.Bool
+	hidden           atomic.Bool
+	dirtyWhileHidden atomic.Bool
+	deferredForIME   atomic.Bool
+}
+
+func (vc *ViewController) attach(raw *realui.Context, rev *realui.Signal[uint64], st *viewState) {
+	vc.mu.Lock()
+	vc.rawCtx = raw
+	vc.rev = rev
+	vc.state = st
+	vc.mu.Unlock()
+}
+
+// RawContext 返回底层 mygo 1.0 *ui.Context（窗口就绪前可能为 nil）。
+func (vc *ViewController) RawContext() *realui.Context {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	return vc.rawCtx
+}
+
+// Post 安全投递到 mygo 1.0 UI 主线程执行。
+func (vc *ViewController) Post(fn func()) {
+	if fn == nil {
+		return
+	}
+	vc.mu.Lock()
+	raw := vc.rawCtx
+	vc.mu.Unlock()
+	if raw != nil {
+		raw.Post(fn)
+	}
+}
+
+// SetHidden 由 mygo 1.0 raw.WindowHidden() 信号驱动：窗口最小化/遮挡时停帧节电，恢复显示时立即补刷最新状态。
+func (vc *ViewController) SetHidden(hidden bool) {
+	wasHidden := vc.hidden.Swap(hidden)
+	if wasHidden && !hidden && vc.dirtyWhileHidden.Swap(false) {
+		vc.bumpOnUIThread()
+	}
+}
+
+// IsHidden 报告当前窗口是否处于不可见节电态。
+func (vc *ViewController) IsHidden() bool {
+	return vc.hidden.Load()
+}
+
+// Invalidate 线程安全、自动合并的响应式刷新触发器。
+func (vc *ViewController) Invalidate() {
+	if vc == nil {
+		return
+	}
+	if vc.hidden.Load() {
+		vc.dirtyWhileHidden.Store(true)
+		return
+	}
+	if !vc.pendingInv.CompareAndSwap(false, true) {
+		return
+	}
+	vc.mu.Lock()
+	raw := vc.rawCtx
+	vc.mu.Unlock()
+	if raw == nil {
+		vc.pendingInv.Store(false)
+		return
+	}
+	raw.Post(func() {
+		vc.pendingInv.Store(false)
+		vc.bumpOnUIThread()
+	})
+}
+
+func (vc *ViewController) bumpOnUIThread() {
+	vc.mu.Lock()
+	rev := vc.rev
+	st := vc.state
+	vc.mu.Unlock()
+	if rev == nil {
+		return
+	}
+	// 中文/CJK 输入法组合态保护：组合未上屏时暂缓重建，避免打断候选词。
+	if st != nil && st.isComposing() {
+		vc.deferredForIME.Store(true)
+		return
+	}
+	vc.deferredForIME.Store(false)
+	rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (vc *ViewController) flushDeferredIME() {
+	if vc.deferredForIME.Swap(false) {
+		vc.bumpOnUIThread()
+	}
+}
+
+// BumpSync 供无头 Tester 在主线程同步推进一帧。
+func (vc *ViewController) BumpSync() {
+	vc.bumpOnUIThread()
+}
+
+type animSlot struct {
+	value   float32
+	target  float32
+	updated time.Time
+}
+
+type viewState struct {
+	ctrl              *ViewController
+	raw               *realui.Context
+	rev               *realui.Signal[uint64]
+	autoSeq           int
+	pendingClick      string
+	pendingChange     string
+	pendingSubmit     string
+	pendingLongPress  string
+	pendingElShortcut string
+	pendingShortcut   shortcutKey
+	hasShortcut       bool
+	shortcutRepeated  bool
+	needsFollowUp     bool
+	followUpScheduled bool
+	inTester          bool
+	building          bool
+
+	// 持久化控件信号：避免动态重建时丢失文本框内容、开关状态与移动端弹层动画状态。
+	strSignals  map[string]*realui.Signal[string]
+	strPtrs     map[string]*string
+	boolSignals map[string]*realui.Signal[bool]
+	boolPtrs    map[string]*bool
+	intSignals  map[string]*realui.Signal[int]
+
+	// 焦点与 IME 保护状态
+	focusedKey   string
+	selStart     int
+	selEnd       int
+	activeInputs map[string]*realui.TextInputElement
+	activeAreas  map[string]*realui.TextAreaElement
+	composingKey string
+
+	// 轻量平滑插值缓存（用于移动端胶囊/开关自定义绘制）
+	anims map[string]*animSlot
+
+	// 动态注册的快捷键集合
+	regShortcuts map[shortcutKey]bool
+
+	// 主题去重缓存，避免每帧重复触发 SetTheme 重建样式表
+	lastThemeSet *Theme
+}
+
+func newViewState(ctrl *ViewController, raw *realui.Context, rev *realui.Signal[uint64], inTester bool) *viewState {
+	return &viewState{
+		ctrl:         ctrl,
+		raw:          raw,
+		rev:          rev,
+		inTester:     inTester,
+		strSignals:   make(map[string]*realui.Signal[string]),
+		strPtrs:      make(map[string]*string),
+		boolSignals:  make(map[string]*realui.Signal[bool]),
+		boolPtrs:     make(map[string]*bool),
+		intSignals:   make(map[string]*realui.Signal[int]),
+		activeInputs: make(map[string]*realui.TextInputElement),
+		activeAreas:  make(map[string]*realui.TextAreaElement),
+		anims:        make(map[string]*animSlot),
+		regShortcuts: make(map[shortcutKey]bool),
+	}
+}
+
+func (st *viewState) isComposing() bool {
+	if st.focusedKey != "" {
+		if inp, ok := st.activeInputs[st.focusedKey]; ok && inp != nil && inp.Valid() && inp.Composing() {
+			return true
+		}
+		if ar, ok := st.activeAreas[st.focusedKey]; ok && ar != nil && ar.Valid() && ar.Composing() {
+			return true
+		}
+	}
+	for _, inp := range st.activeInputs {
+		if inp != nil && inp.Valid() && inp.Composing() {
+			return true
+		}
+	}
+	for _, ar := range st.activeAreas {
+		if ar != nil && ar.Valid() && ar.Composing() {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *viewState) captureFocusedSelection() {
+	if st.focusedKey == "" {
+		return
+	}
+	if inp, ok := st.activeInputs[st.focusedKey]; ok && inp != nil && inp.Valid() {
+		if inp.Focused() {
+			st.selStart, st.selEnd = inp.TextSelection()
+			return
+		}
+		st.focusedKey = ""
+	}
+	if ar, ok := st.activeAreas[st.focusedKey]; ok && ar != nil && ar.Valid() {
+		if ar.Focused() {
+			st.selStart, st.selEnd = ar.TextSelection()
+			return
+		}
+		st.focusedKey = ""
+	}
+}
+
+func (st *viewState) scheduleBump() {
+	if st.inTester {
+		st.rev.Update(func(v uint64) uint64 { return v + 1 })
+		return
+	}
+	st.ctrl.Invalidate()
+}
+
+func (st *viewState) scheduleFollowUp() {
+	st.needsFollowUp = true
+	if st.inTester || st.followUpScheduled {
+		return
+	}
+	st.followUpScheduled = true
+	st.raw.Post(func() {
+		st.followUpScheduled = false
+		if st.needsFollowUp {
+			st.needsFollowUp = false
+			st.rev.Update(func(v uint64) uint64 { return v + 1 })
+		}
+	})
+}
+
+func (st *viewState) nextAutoKey(prefix string) string {
+	st.autoSeq++
+	return fmt.Sprintf("%s#%d", prefix, st.autoSeq)
+}
+
+// Context 为单次视图构建提供 mygo 1.0 窗口服务与元素键作用域。
+type Context struct {
+	raw     *realui.Context
+	state   *viewState
+	key     string
+	keyUsed bool
+}
+
+func (c *Context) Raw() *realui.Context {
+	return c.raw
+}
+
+func (c *Context) Key(k any) *Context {
+	return &Context{
+		raw:   c.raw,
+		state: c.state,
+		key:   fmt.Sprint(k),
+	}
+}
+
+func (c *Context) takeKey() string {
+	if c.key == "" || c.keyUsed {
+		return ""
+	}
+	c.keyUsed = true
+	return c.key
+}
+
+func (c *Context) resolveKey(prefix string) string {
+	if k := c.takeKey(); k != "" {
+		return k
+	}
+	return c.state.nextAutoKey(prefix)
+}
+
+func (c *Context) Root() Element {
+	return Element{raw: c.raw.Root(), ctx: c}
+}
+
+func (c *Context) Size() (float32, float32) {
+	sz := c.raw.Size().Peek()
+	return sz.Width, sz.Height
+}
+
+func (c *Context) Vibrancy() bool {
+	return c.raw.Vibrancy().Peek()
+}
+
+func (c *Context) IsBuilding() bool {
+	return c.state != nil && c.state.building
+}
+
+func (c *Context) Theme() *Theme {
+	return fromRealTheme(c.raw.Theme())
+}
+
+func (c *Context) SetTheme(t *Theme) {
+	if t == nil {
+		return
+	}
+	if c.state.lastThemeSet != nil && *c.state.lastThemeSet == *t {
+		return
+	}
+	cp := *t
+	c.state.lastThemeSet = &cp
+	c.raw.SetTheme(toRealTheme(t))
+}
+
+func (c *Context) Shortcut(mods Modifiers, key Key) bool {
+	sk := shortcutKey{mods: mods, key: key}
+	if c.state.hasShortcut && c.state.pendingShortcut == sk {
+		c.state.hasShortcut = false
+		c.state.scheduleFollowUp()
+		return true
+	}
+	return false
+}
+
+func (c *Context) ShortcutRepeated() bool {
+	return c.state.shortcutRepeated
+}
+
+func (c *Context) AddToast(t Toast) string {
+	return c.raw.AddToast(t)
+}
+
+func (c *Context) Toast(msg string) {
+	c.raw.Toast(msg)
+}
+
+func (c *Context) ToastAction(msg, label string, action func()) {
+	c.raw.ToastAction(msg, label, action)
+}
+
+func (c *Context) SetZoom(z float32) {
+	c.raw.SetZoom(z)
+}
+
+func (c *Context) Zoom() float32 {
+	return c.raw.Zoom()
+}
+
+func (c *Context) SetMenuPresentation(p MenuPresentation) {
+	c.raw.SetMenuPresentation(p)
+}
+
+func (c *Context) SetTooltipStyle(attrs ...s.Attr) {
+	if len(attrs) == 0 {
+		return
+	}
+	c.raw.SetTooltipStyle(s.Of(attrs...))
+}
+
+// GetOrCreateBoolSignal 供内部/移动端组件挂载持久化 1.0 布尔信号。
+func (c *Context) GetOrCreateBoolSignal(key string, ptr *bool) *realui.Signal[bool] {
+	st := c.state
+	sig, ok := st.boolSignals[key]
+	if !ok {
+		initVal := false
+		if ptr != nil {
+			initVal = *ptr
+		}
+		sig = realui.NewSignal(initVal)
+		st.boolSignals[key] = sig
+	} else if ptr != nil && sig.Peek() != *ptr {
+		sig.Set(*ptr)
+	}
+	st.boolPtrs[key] = ptr
+	return sig
+}
+
+// GetOrCreateIntSignal 供移动端分页等组件挂载持久化 1.0 整型信号。
+func (c *Context) GetOrCreateIntSignal(key string, initVal int) *realui.Signal[int] {
+	st := c.state
+	sig, ok := st.intSignals[key]
+	if !ok {
+		sig = realui.NewSignal(initVal)
+		st.intSignals[key] = sig
+	}
+	return sig
+}
+
+// MarkDirty 触发下一帧增量刷新。
+func (c *Context) MarkDirty() {
+	c.state.scheduleFollowUp()
+}
+
+var defaultShortcuts = []shortcutKey{
+	{Ctrl, KeyK},
+	{Ctrl, Key1},
+	{Ctrl, Key2},
+	{Ctrl, Key3},
+	{Ctrl, Key4},
+	{Ctrl, KeyN},
+	{0, KeyEscape},
+}
+
+func mountReactiveView(view func(*Context), setup func(raw *realui.Context, ctrl *ViewController), ctrl *ViewController, inTester bool) func() {
+	return func() {
+		raw := realui.Current()
+		rev := realui.NewSignal(uint64(0))
+		st := newViewState(ctrl, raw, rev, inTester)
+		ctrl.attach(raw, rev, st)
+
+		// 1.0 原生窗口隐藏节电监听
+		hiddenReader := raw.WindowHidden()
+		realui.Watch(hiddenReader.Get, func(hidden, _ bool) {
+			ctrl.SetHidden(hidden)
+		})
+
+		// 窗口尺寸或毛玻璃材质变化时触发一次按需刷新（非重入）
+		sizeReader := raw.Size()
+		vibReader := raw.Vibrancy()
+		type viewportKey struct {
+			w, h    float32
+			vibrant bool
+		}
+		firstViewport := true
+		realui.Watch(func() viewportKey {
+			sz := sizeReader.Get()
+			return viewportKey{w: sz.Width, h: sz.Height, vibrant: vibReader.Get()}
+		}, func(_, _ viewportKey) {
+			if firstViewport {
+				firstViewport = false
+				return
+			}
+			st.scheduleBump()
+		})
+
+		// 注册全局快捷键（由 1.0 引擎原生分发，生命周期与窗口绑定）
+		for _, sk := range defaultShortcuts {
+			keyCombo := sk
+			st.regShortcuts[keyCombo] = true
+			realui.Shortcut(keyCombo.mods, keyCombo.key, func() {
+				st.pendingShortcut = keyCombo
+				st.hasShortcut = true
+				st.shortcutRepeated = raw.ShortcutRepeated()
+				st.scheduleBump()
+			})
+		}
+
+		// 动态内容树：使用 DynamicOn 仅追踪 rev 信号，彻底避免 SetTheme/控件同步触发响应式重入循环
+		realui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			realui.DynamicOn(rev.Get, func(_ uint64) {
+				st.building = true
+				defer func() { st.building = false }()
+
+				st.captureFocusedSelection()
+				st.autoSeq = 0
+				st.activeInputs = make(map[string]*realui.TextInputElement)
+				st.activeAreas = make(map[string]*realui.TextAreaElement)
+
+				ctx := &Context{raw: raw, state: st}
+				view(ctx)
+
+				// 消费未命中的一次性点击/提交事件，防止残留到无关帧
+				st.pendingClick = ""
+				st.pendingChange = ""
+				st.pendingSubmit = ""
+				st.pendingLongPress = ""
+				st.pendingElShortcut = ""
+				st.hasShortcut = false
+
+				// 重建后无缝恢复输入框焦点与光标位置
+				if st.focusedKey != "" {
+					if inp, ok := st.activeInputs[st.focusedKey]; ok && inp != nil && inp.Valid() {
+						inp.Focus()
+						inp.SetTextSelection(st.selStart, st.selEnd)
+					} else if ar, ok := st.activeAreas[st.focusedKey]; ok && ar != nil && ar.Valid() {
+						ar.Focus()
+						ar.SetTextSelection(st.selStart, st.selEnd)
+					}
+				}
+			})
+		})
+
+		// 1.0 原生常驻层（如 command.Palette、ToastViewportBase、全局缩放快捷键）只挂载一次
+		if setup != nil {
+			setup(raw, ctrl)
+		}
+	}
+}
+
+// View 创建 mygo 1.0 原生窗口内容。
+func View(view func(*Context)) *Content {
+	ctrl := &ViewController{}
+	return realui.View(mountReactiveView(view, nil, ctrl, false))
+}
+
+// ViewWithSetup 创建支持 1.0 常驻特性（命令面板/Toast/缩放/菜单样式）与外部信号刷新的窗口内容。
+func ViewWithSetup(view func(*Context), setup func(raw *realui.Context, ctrl *ViewController)) (*Content, *ViewController) {
+	ctrl := &ViewController{}
+	return realui.View(mountReactiveView(view, setup, ctrl, false)), ctrl
+}

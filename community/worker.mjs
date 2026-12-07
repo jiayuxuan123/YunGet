@@ -365,13 +365,14 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
         const version = url.searchParams.get('version') || undefined;
         if (version && !/^\d+(?:\.\d+){2,3}(?:-[A-Za-z0-9.]+)?$/.test(version)) fail(422, '版本筛选无效');
-        const cacheKey = `admin-analytics?d=${rawDays}&v=${encodeURIComponent(version || '')}`;
+        const includeNoise = url.searchParams.get('include_noise') === '1';
+        const cacheKey = `admin-analytics?d=${rawDays}&v=${encodeURIComponent(version || '')}&n=${includeNoise ? '1' : '0'}`;
         const cached = await readCachedJson(env, cacheKey);
         if (cached) return secureResponse(cached);
         const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
         const payload = (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1')
-          ? await readAnalyticsRollup(env.DB, {days: rawDays, version})
-          : await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version});
+          ? await readAnalyticsRollup(env.DB, {days: rawDays, version, includeNoise})
+          : await queryAnalyticsEngine(env, fetchRemote, {days: rawDays, version, includeNoise});
         await writeCachedJson(env, cacheKey, payload, 60);
         return secureResponse(payload);
       }

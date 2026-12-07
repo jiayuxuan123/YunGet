@@ -1,6 +1,6 @@
 package uiapp
 
-import "github.com/egoist/mygo/ui"
+import ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 func matIcon(paths string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`))

@@ -1,7 +1,7 @@
 package uiapp
 
 import (
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 )
 
 // Palette 与 shared-ui/src/main/kotlin/com/yunget/app/ui/theme/AstryxPalette.kt 1:1 逐色值对齐！

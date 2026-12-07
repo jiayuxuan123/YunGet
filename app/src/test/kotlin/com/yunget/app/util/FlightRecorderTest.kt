@@ -56,11 +56,13 @@ class FlightRecorderTest {
         val store = MemoryQuotaStore()
         val gate = BlackboxQuotaGate(store) { now }
 
-        // 先用 http_anomaly（每次需 3 次触发阈值）灌满其配额上限 18 条
+        // 先用 http_anomaly（每次需 5 次触发阈值）灌满其配额上限 18 条
         var httpAccepted = 0
         for (i in 0 until 25) {
             val err = "http_${400 + i}"
-            repeat(2) { assertFalse(gate.shouldEmit("http_anomaly", "quark", "http_wire", err, 400 + i)) }
+            repeat(BlackboxQuotaGate.HTTP_NOISE_THRESHOLD - 1) {
+                assertFalse(gate.shouldEmit("http_anomaly", "quark", "http_wire", err, 400 + i))
+            }
             if (gate.shouldEmit("http_anomaly", "quark", "http_wire", err, 400 + i)) {
                 httpAccepted++
             }
@@ -72,7 +74,7 @@ class FlightRecorderTest {
         val restartedGate = BlackboxQuotaGate(store) { now }
         assertEquals(18, restartedGate.currentDailyCount())
         // 低优先级 http_anomaly 已被截断，不再消耗高优先级配额
-        repeat(3) {
+        repeat(BlackboxQuotaGate.HTTP_NOISE_THRESHOLD) {
             assertFalse(restartedGate.shouldEmit("http_anomaly", "baidu", "http_wire", "http_502", 502))
         }
 
@@ -111,9 +113,11 @@ class FlightRecorderTest {
         now += BlackboxQuotaGate.HTTP_NOISE_WINDOW_MS + 1_000L
         assertFalse(gate.shouldEmit("http_anomaly", "xunlei", "http_wire", "timeout"))
 
-        // 2 分钟内补满 3 次 -> 第 3 次放行 1 条
-        now += 10_000L
-        assertFalse(gate.shouldEmit("http_anomaly", "xunlei", "http_wire", "timeout"))
+        // 2 分钟内补满 5 次 -> 第 5 次放行 1 条
+        repeat(BlackboxQuotaGate.HTTP_NOISE_THRESHOLD - 2) {
+            now += 10_000L
+            assertFalse(gate.shouldEmit("http_anomaly", "xunlei", "http_wire", "timeout"))
+        }
         now += 10_000L
         assertTrue(gate.shouldEmit("http_anomaly", "xunlei", "http_wire", "timeout"))
         assertEquals(1, gate.currentDailyCount())
@@ -198,15 +202,15 @@ class FlightRecorderTest {
                 activeSinceMs = now - 40_000L,
                 lastByteAdvanceAtMs = now - 35_000L,
             ),
-            // zero_progress: 活跃 >=25s 零字节增长（剩余字节小于可用缓存空间，避免同时命中 enospc）
+            // zero_progress: 活跃 >=65s 零字节增长（在 45s 自动恢复窗口之后仍停滞）
             TaskInspectionSnapshot(
                 taskId = 2,
                 source = "baidu",
                 stage = "network",
                 downloadedBytes = 0L,
                 totalBytes = 1_500L,
-                activeSinceMs = now - 30_000L,
-                lastByteAdvanceAtMs = now - 26_000L,
+                activeSinceMs = now - 70_000L,
+                lastByteAdvanceAtMs = now - 66_000L,
             ),
             // retry_loop: 60s 内失败 >=3 次
             TaskInspectionSnapshot(

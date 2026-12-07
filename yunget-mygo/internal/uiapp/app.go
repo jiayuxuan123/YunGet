@@ -17,8 +17,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
+	"github.com/egoist/mygo/ui/command"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
+	mobile "github.com/jiayuxuan123/yunget-mygo/internal/mygomobile"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/analytics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
@@ -143,6 +144,12 @@ type App struct {
 	taskWatcher *diagnostics.TaskAnomalyDetector
 	relaySrv    *relay.Server
 	win         *mygo.Window
+
+	// mygo 1.0 原生能力状态（细粒度信号控制器、原生命令面板、原生堆叠 Toast 与 DWM 主题源去重）
+	viewCtrl            *ui.ViewController
+	cmdPaletteState     *command.State
+	nativeToastMounted  bool
+	lastNativeThemeMode store.ThemeMode
 
 	currentTab       int
 	toastText        string
@@ -629,6 +636,9 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 }
 
 func (a *App) invalidate() {
+	if a.viewCtrl != nil {
+		a.viewCtrl.Invalidate()
+	}
 	if a.win != nil {
 		a.win.Invalidate()
 	}
@@ -637,6 +647,7 @@ func (a *App) invalidate() {
 func (a *App) setToastLocked(msg string) {
 	a.toastText = msg
 	a.toastUntil = time.Now().Add(4 * time.Second)
+	a.pushNativeToastSafe(msg, "", "", "", nil)
 }
 
 func (a *App) notify(msg string) {
@@ -972,6 +983,12 @@ func (a *App) handlePostDownloadCompletionLocked(active int, schedulePaused bool
 	if (a.prevActive > 0 || a.hadCompletionSinceActive) && active == 0 {
 		if a.hadCompletionSinceActive && !schedulePaused {
 			switch cfg.PostDownloadAction {
+			case store.PostActionNone:
+				dlDir := cfg.DownloadDir
+				a.setToastActionLocked("全部下载任务已完成", "打开目录", func() {
+					_ = platform.OpenFolder(dlDir)
+				})
+				changed = true
 			case store.PostActionOpenFolder:
 				_ = platform.OpenFolder(cfg.DownloadDir)
 				a.setToastLocked("全部下载已完成，已打开下载目录")
@@ -1217,11 +1234,13 @@ func vibrancyFor(cfg store.Settings) mygo.Vibrancy {
 }
 
 func (a *App) view(c *ui.Context) {
-	renderStart := time.Now()
 	a.mu.Lock()
+	renderStart := time.Now()
 	defer func() {
+		dur := time.Since(renderStart)
 		a.mu.Unlock()
-		if dur := time.Since(renderStart); dur > 400*time.Millisecond {
+		// 仅在单帧渲染真实卡顿 >=3s（对齐 Android ANR 阈值）且非系统休眠/唤醒跳变（<=30s）时上报
+		if dur >= 3*time.Second && dur <= 30*time.Second {
 			a.reportBlackboxEvent(diagnostics.FlightEvent{
 				Kind:      diagnostics.EventUIFreeze,
 				Source:    "unknown",
@@ -1233,6 +1252,7 @@ func (a *App) view(c *ui.Context) {
 	}()
 
 	cfg := a.store.Settings()
+	a.syncNativeThemeSourceLocked(cfg.ThemeMode, false)
 	p := a.paletteFor(cfg, c.Theme().Dark)
 	p.ApplyTo(c)
 	vibrant := c.Vibrancy() && cfg.LiquidGlassEnabled
@@ -1245,8 +1265,7 @@ func (a *App) view(c *ui.Context) {
 	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..4 / Ctrl+N / Esc
 	if !blockedByPolicy {
 		if c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
-			a.showCommandPalette = !a.showCommandPalette
-			a.cmdQuery = ""
+			a.toggleCommandPaletteLocked()
 		}
 		if c.Shortcut(ui.Ctrl, ui.Key1) {
 			a.currentTab = TabResolve
@@ -1355,7 +1374,11 @@ func (a *App) view(c *ui.Context) {
 				ui.Box(c).Width(1).FillHeight().Background(p.OutlineVariant)
 				pane := ui.Column(c).Grow(1).FillHeight()
 				if vibrant {
-					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: 214})
+					paneAlpha := uint8(214)
+					if p.Dark {
+						paneAlpha = 232
+					}
+					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: paneAlpha})
 				}
 				pane.Children(func() {
 					a.renderVersionPolicyBanner(c, p, cfg, false)
@@ -1382,8 +1405,8 @@ func (a *App) view(c *ui.Context) {
 			a.renderBottomBar(c, p, cfg.LiquidGlassEnabled, activeCount)
 		}
 
-		// Toast Snackbar（液态玻璃开启时采用真 GPU 着色器透镜折射）
-		if a.toastText != "" {
+		// Toast Snackbar（窗口挂载 1.0 原生 ToastViewportBase 后由原生堆叠 Toast 渲染，无头测试走旧兜底）
+		if a.toastText != "" && !a.nativeToastMounted {
 			toast := ui.Box(c).Absolute().Bottom(20).Right(24).Padding(10, 16).Radius(16)
 			if cfg.LiquidGlassEnabled {
 				toast.Material(glass.Glass{Interactive: true}).Border(1, p.OutlineVariant).Children(func() {
@@ -1416,12 +1439,14 @@ func (a *App) view(c *ui.Context) {
 func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, activeCount int, totalSpeed uint64) {
 	rail := ui.Column(c).Width(84).FillHeight().Padding(12, 8).Gap(8).AlignItems(ui.Center)
 	if vibrant {
-		// Windows 11 原生 Acrylic 穿透侧边栏（与 MyGo 官方 Vibrancy 示例 1:1 一致）
+		// Windows 11 原生 Acrylic + 主题自适应半透明色罩：保留亚克力穿透质感，同时防止浅色壁纸洗白深色侧边栏文字
+		rail.Background(navRailVibrantScrim(p))
 	} else if useGlass {
 		rail.Material(glass.Glass{Clarity: 0.72, Interactive: true})
 	} else {
 		rail.Background(p.Surface)
 	}
+	mutedFg := navRailMutedForeground(p, vibrant)
 	rail.Children(func() {
 		// 原版 Header：统一品牌图标 + 云取 + Windows
 		cfgNow := a.store.Settings()
@@ -1433,50 +1458,54 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			if runtime.GOOS == "android" {
 				osTag = "Android"
 			}
-			ui.Text(c, osTag).FontSize(10).TextColor(p.OnSurfaceVariant)
+			ui.Text(c, osTag).FontSize(10).TextColor(mutedFg)
 		})
 
 		tabs := []struct {
-			id    int
-			title string
-			icon  *ui.SVG
+			id      int
+			title   string
+			tooltip string
+			icon    *ui.SVG
 		}{
-			{TabResolve, "解析", IconLink},
-			{TabDrive, "网盘", IconCloud},
-			{TabDownload, "下载", IconDownload},
-			{TabSettings, "设置", IconSettings},
+			{TabResolve, "解析", "智能解析 (Ctrl+1)", IconLink},
+			{TabDrive, "网盘", "个人网盘 (Ctrl+2)", IconCloud},
+			{TabDownload, "下载", "下载队列 (Ctrl+3)", IconDownload},
+			{TabSettings, "设置", "设置与运维 (Ctrl+4)", IconSettings},
 		}
 		for _, tb := range tabs {
 			selected := a.currentTab == tb.id
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("rail-%d", tb.id))).Width(68).Padding(4).Radius(12).Children(func() {
-				ui.Column(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-					pill := ui.Row(c).Width(56).Height(32).Center().Gap(3).Radius(16)
-					if selected {
-						pill.Background(p.PrimaryContainer)
-					}
-					pill.Children(func() {
-						ic := ui.Icon(c, tb.icon).Size(20, 20)
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("rail-%d", tb.id))).Width(68).Padding(4).Radius(12).
+				Tooltip(tb.tooltip).
+				HoverBackground(ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.14)).
+				Children(func() {
+					ui.Column(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+						pill := ui.Row(c).Width(56).Height(32).Center().Gap(3).Radius(16)
 						if selected {
-							ic.TextColor(p.Primary)
-						} else {
-							ic.TextColor(p.OnSurfaceVariant)
+							pill.Background(p.PrimaryContainer)
 						}
-						if tb.id == TabDownload && activeCount > 0 {
-							ui.Box(c).Padding(1, 5).Radius(8).Background(p.Error).Children(func() {
-								ui.Textf(c, "%d", activeCount).FontSize(10).Bold().TextColor(p.OnPrimary)
-							})
-						} else if tb.id == TabSettings && hasUpd {
-							ui.Box(c).Width(8).Height(8).Radius(4).Background(p.Error)
+						pill.Children(func() {
+							ic := ui.Icon(c, tb.icon).Size(20, 20)
+							if selected {
+								ic.TextColor(p.Primary)
+							} else {
+								ic.TextColor(mutedFg)
+							}
+							if tb.id == TabDownload && activeCount > 0 {
+								ui.Box(c).Padding(1, 5).Radius(8).Background(p.Error).Children(func() {
+									ui.Textf(c, "%d", activeCount).FontSize(10).Bold().TextColor(p.OnPrimary)
+								})
+							} else if tb.id == TabSettings && hasUpd {
+								ui.Box(c).Width(8).Height(8).Radius(4).Background(p.Error)
+							}
+						})
+						lbl := ui.Text(c, tb.title).FontSize(12)
+						if selected {
+							lbl.Bold().TextColor(p.Primary)
+						} else {
+							lbl.TextColor(mutedFg)
 						}
 					})
-					lbl := ui.Text(c, tb.title).FontSize(12)
-					if selected {
-						lbl.Bold().TextColor(p.Primary)
-					} else {
-						lbl.TextColor(p.OnSurfaceVariant)
-					}
 				})
-			})
 			if btn.Clicked() {
 				a.currentTab = tb.id
 			}
@@ -1496,22 +1525,21 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			} else {
 				throttleLbl = fmt.Sprintf("限速%.1fM", qmb)
 			}
-			if TonalButton(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 8).Clicked() {
+			if TonalButton(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 8).Tooltip("当前已开启快捷限速，点击恢复全速").Clicked() {
 				a.toggleQuickThrottleLocked()
 			}
 		} else {
-			if OutlinedBtn(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 10).Clicked() {
+			if OutlinedBtn(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 10).Tooltip(fmt.Sprintf("当前全速下载，点击切换为 %.1f MB/s 低占用限速", qmb)).Clicked() {
 				a.toggleQuickThrottleLocked()
 			}
 		}
-		if OutlinedBtn(c.Key("rail-cmdk"), p, "Ctrl+K").Padding(5, 10).Clicked() {
-			a.showCommandPalette = true
-			a.cmdQuery = ""
+		if OutlinedBtn(c.Key("rail-cmdk"), p, "Ctrl+K").Padding(5, 10).Tooltip("打开命令面板 (Ctrl+K)").Clicked() {
+			a.openCommandPaletteLocked()
 		}
 		if activeCount > 0 {
 			ui.Column(c).Padding(4, 0, 4, 0).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(11).Bold().TextColor(p.Primary)
-				ui.Textf(c, "%d 个活跃", activeCount).FontSize(10).TextColor(p.OnSurfaceVariant)
+				ui.Textf(c, "%d 个活跃", activeCount).FontSize(10).TextColor(mutedFg)
 			})
 		}
 	})
@@ -1767,17 +1795,22 @@ func Run() {
 		app.mu.Unlock()
 	})
 	mygo.App.WhenReady(func() {
+		// 窗口创建前即同步系统深浅色外观，防止深色模式下标题栏与 Windows 11 Acrylic 首帧闪白
+		app.syncNativeThemeSourceLocked(cfg.ThemeMode, true)
 		initVib := vibrancyFor(cfg)
 		if runtime.GOOS == "windows" && initVib == mygo.VibrancyNone {
 			// Windows 仅允许对创建时启用材质的窗口动态 SetVibrancy，先申请 Acrylic 再按需即时关闭
 			initVib = mygo.VibrancyAcrylic
 		}
+		content, ctrl := ui.ViewWithSetup(app.view, app.setupNative10Features)
+		app.viewCtrl = ctrl
 		app.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:    "云取 YunGet " + version.Current,
 			Width:    cfg.WindowWidth,
 			Height:   cfg.WindowHeight,
+			StateKey: "main",
 			Vibrancy: initVib,
-			Content:  ui.View(app.view),
+			Content:  content,
 		})
 		if !cfg.LiquidGlassEnabled && runtime.GOOS == "windows" {
 			app.win.SetVibrancy(mygo.VibrancyNone)

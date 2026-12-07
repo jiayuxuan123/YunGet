@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
@@ -645,7 +645,7 @@ func (a *App) renderWave5Modals(c *ui.Context, p Palette, cfg store.Settings) bo
 		return false
 	}
 
-	if a.showCommandPalette {
+	if a.showCommandPalette && a.cmdPaletteState == nil {
 		a.renderWave5CommandPalette(c, p, cfg)
 		return true
 	}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 )

@@ -411,7 +411,7 @@ export async function pruneAnalyticsRollup(db, nowSec = Math.floor(Date.now() / 
   ]);
 }
 
-export async function readAnalyticsRollup(db, {days = 7, version, now = Math.floor(Date.now() / 1000)} = {}) {
+export async function readAnalyticsRollup(db, {days = 7, version, includeNoise = false, now = Math.floor(Date.now() / 1000)} = {}) {
   const offset = 8 * 3600;
   const sinceSec = Math.floor((now + offset) / 86400) * 86400 - offset - (days - 1) * 86400;
   const sinceDay = new Date((sinceSec + offset) * 1000).toISOString().slice(0, 10);
@@ -443,9 +443,9 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
       (SELECT COUNT(DISTINCT i.install_hash) FROM analytics_rollup_error_installs i
        WHERE i.day>=?${version ? ' AND i.app_version=?' : ''} AND i.event=e.event AND i.source=e.source AND i.engine=e.engine AND i.error=e.error AND i.stage=e.stage) AS installs
       FROM analytics_rollup_errors e WHERE ${clause}
-      GROUP BY e.event, e.source, e.engine, e.error, e.stage ORDER BY count DESC LIMIT 60`, [...params, ...params]).catch(async () =>
+      GROUP BY e.event, e.source, e.engine, e.error, e.stage ORDER BY installs DESC, count DESC LIMIT 120`, [...params, ...params]).catch(async () =>
       all(`SELECT event, source, engine, error, MAX(http_status) AS http_status, stage, SUM(count) AS count, 0 AS installs
-        FROM analytics_rollup_errors WHERE ${clause} GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 60`),
+        FROM analytics_rollup_errors WHERE ${clause} GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 120`),
     ),
     all(`SELECT engine, SUM(count) AS count FROM analytics_rollup_daily WHERE ${clause}
       AND event IN ('download_queued','download_started','download_resumed','download_completed','download_failed') AND engine<>'unknown'
@@ -478,9 +478,16 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
     const day = new Date((sinceSec + i * 86400 + offset) * 1000).toISOString().slice(0, 10);
     return {day, installs: instByDay.get(day) || 0, count: cntByDay.get(day) || 0};
   });
+  const mappedErrors = errors.map(r => ({
+    event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',
+    http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
+    stage: r.stage, count: num(r.count), installs: num(r.installs),
+  }));
+  const {actionable, noise, noiseEvents} = partitionAnalyticsErrors(mappedErrors);
   return {
     days,
     version: version || null,
+    include_noise: Boolean(includeNoise),
     timezone: 'Asia/Shanghai',
     provider: 'd1-daily-rollup',
     summary,
@@ -488,11 +495,9 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
     versions: sortVersionRowsDesc(versions.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.installs)}))),
     platforms: platforms.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: events.map(r => ({event: r.event, count: num(r.count)})),
-    errors: errors.map(r => ({
-      event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',
-      http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
-      stage: r.stage, count: num(r.count), installs: num(r.installs),
-    })),
+    errors: (includeNoise ? mappedErrors : actionable).slice(0, 60),
+    noise_errors: noise.slice(0, 40),
+    noise_summary: {rows: noise.length, events: noiseEvents},
     engines: engines.map(r => ({engine: r.engine, count: num(r.count), installs: 0})),
     sources: sources.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: 0})),
     methodology: '按日聚合匿名统计（同步写入 Analytics Engine 与轻量 D1 按日计数表，保留 90 天，不含任何个人隐私或链接信息）。',
@@ -501,6 +506,47 @@ export async function readAnalyticsRollup(db, {days = 7, version, now = Math.flo
 
 function sqlLiteral(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
+}
+
+const ENVIRONMENTAL_NOISE_ERRORS = new Set([
+  'cancelled', 'enospc', 'gone', 'dns', 'slow_http', 'timeout', 'reset', 'eof', 'rate_limited',
+]);
+
+/**
+ * 判定一条聚合报错是否属于环境/外因/底层瞬态噪声：
+ * - 磁盘满(enospc)、链接失效(gone)、断网/DNS(dns/timeout/reset/eof)、网盘限流(rate_limited)、慢请求(slow_http)
+ * - 底层拦截器 http_anomaly（若导致最终失败，会以 download_failed / resolve_fail 上报）
+ * - 无法识别的非分享文本/口令导致的 resolve_fail(source=unknown, error=other)
+ */
+export function isAnalyticsNoiseRow(row) {
+  if (!row) return true;
+  if (row.event === 'app_crash' || row.event === 'ui_freeze' || row.event === 'save_failed' || row.event === 'processing_failed') {
+    return false;
+  }
+  if (ENVIRONMENTAL_NOISE_ERRORS.has(row.error)) return true;
+  if (row.event === 'http_anomaly') return true;
+  if (row.event === 'resolve_fail' && (row.source === 'unknown' || row.source === 'other') && row.error === 'other') {
+    return true;
+  }
+  return false;
+}
+
+function partitionAnalyticsErrors(rows) {
+  const actionable = [];
+  const noise = [];
+  let noiseEvents = 0;
+  for (const row of rows) {
+    if (isAnalyticsNoiseRow(row)) {
+      noise.push(row);
+      noiseEvents += row.count || 0;
+    } else {
+      actionable.push(row);
+    }
+  }
+  const byImpact = (a, b) => (b.installs - a.installs) || (b.count - a.count);
+  actionable.sort(byImpact);
+  noise.sort(byImpact);
+  return {actionable, noise, noiseEvents};
 }
 
 function parseSemverKey(raw) {
@@ -562,7 +608,7 @@ function emptyAnalyticsPayload(days, version, methodology) {
 /**
  * 通过 Cloudflare Analytics Engine SQL API 查询近 N 天统计（零 D1 读写）。
  */
-export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version, now = Math.floor(Date.now() / 1000)} = {}) {
+export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version, includeNoise = false, now = Math.floor(Date.now() / 1000)} = {}) {
   const dataset = (env && env.ANALYTICS_DATASET) || ANALYTICS_DATASET;
   const accountId = env && env.CF_ACCOUNT_ID ? String(env.CF_ACCOUNT_ID).trim() : '';
   const token = env && env.CF_AE_TOKEN ? String(env.CF_AE_TOKEN).trim() : '';
@@ -613,7 +659,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     runSql(`SELECT blob1 AS event, blob4 AS source, blob5 AS engine, blob6 AS error, MAX(double2) AS http_status, blob7 AS stage,
       ${w} AS count, COUNT(DISTINCT blob9) AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('resolve_fail','download_failed','save_failed','processing_failed','app_crash','ui_freeze','task_anomaly','http_anomaly') AND blob6 != 'cancelled'
-      GROUP BY event, source, engine, error, stage ORDER BY count DESC LIMIT 60 FORMAT JSON`),
+      GROUP BY event, source, engine, error, stage ORDER BY installs DESC, count DESC LIMIT 120 FORMAT JSON`),
     runSql(`SELECT blob5 AS engine, ${w} AS count, COUNT(DISTINCT blob9) AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('download_queued','download_started','download_resumed')
       GROUP BY engine ORDER BY installs DESC LIMIT 12 FORMAT JSON`),
@@ -650,9 +696,16 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     return dayMap.get(day) || {day, installs: 0, count: 0};
   });
 
+  const mappedErrors = errorRows.map(r => ({
+    event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',
+    http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
+    stage: r.stage, count: num(r.count), installs: num(r.installs),
+  }));
+  const {actionable, noise, noiseEvents} = partitionAnalyticsErrors(mappedErrors);
   return {
     days,
     version: version || null,
+    include_noise: Boolean(includeNoise),
     timezone: 'Asia/Shanghai',
     provider: 'cloudflare-analytics-engine',
     summary,
@@ -660,13 +713,11 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
     versions: sortVersionRowsDesc(versionRows.map(r => ({app_version: r.app_version, installs: num(r.installs), count: num(r.count)}))),
     platforms: platformRows.map(r => ({platform: r.platform, installs: num(r.installs)})),
     events: eventRows.map(r => ({event: r.event, count: num(r.count)})),
-    errors: errorRows.map(r => ({
-      event: r.event, source: r.source, engine: r.engine, error: r.error || 'unknown',
-      http_status: num(r.http_status) > 0 ? num(r.http_status) : null,
-      stage: r.stage, count: num(r.count), installs: num(r.installs),
-    })),
+    errors: (includeNoise ? mappedErrors : actionable).slice(0, 60),
+    noise_errors: noise.slice(0, 40),
+    noise_summary: {rows: noise.length, events: noiseEvents},
     engines: engineRows.map(r => ({engine: r.engine, count: num(r.count), installs: num(r.installs)})),
     sources: sourceRows.map(r => ({source: r.source, event: r.event, count: num(r.count), installs: num(r.installs)})),
-    methodology: '由 Cloudflare Workers Analytics Engine 驱动（零 D1 写入、保留 90 天）。完成占比按已上报的完成/失败结果计算，排除取消；客户端同窗合并计数已自动还原权重。',
+    methodology: '由 Cloudflare Workers Analytics Engine 驱动（零 D1 写入、保留 90 天）。报错按受影响安装数排序，默认已过滤磁盘满/链接失效/断网/限流及底层瞬态 HTTP 噪声。',
   };
 }

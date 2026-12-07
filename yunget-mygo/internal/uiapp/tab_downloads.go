@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
@@ -705,9 +705,9 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					if row.SourceLabel != "" {
 						DesktopPill(c, p, row.SourceLabel)
 					}
-					ui.Text(c, row.FileName).FontSize(14).Bold().TextColor(p.OnSurface)
+					ui.Text(c, row.FileName).FontSize(14).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 				})
-				ui.Text(c, filepath.Dir(row.SavePath)).FontSize(11).TextColor(p.OnSurfaceVariant)
+				ui.Text(c, filepath.Dir(row.SavePath)).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).TooltipTruncated()
 			})
 			ui.Row(c).Gap(6).Wrap().Children(func() {
 				switch row.State {
@@ -794,107 +794,75 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 		}
 		a.renderTaskCardSpeedStrip(c, p, row)
 	})
-	if cardEl.RightClicked() && a.win != nil {
-		recCopy := row
-		var mItems []*mygo.MenuItem
+	recCopy := row
+	cardEl.HoverBorder(p.Primary).ContextMenu(func(m *ui.Menu) {
 		switch recCopy.State {
 		case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
-			mItems = append(mItems, &mygo.MenuItem{
-				Label: "暂停任务",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					a.mu.Lock()
-					tid := recCopy.EngineTaskID
-					if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
-						tid = a.tasks[curIdx].EngineTaskID
-					}
-					if tid > 0 {
-						_ = a.engine.Control(tid, turbodl.CmdPause)
-					}
-					a.mu.Unlock()
-				},
+			m.Item("暂停任务").OnClick(func() {
+				a.mu.Lock()
+				tid := recCopy.EngineTaskID
+				if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+					tid = a.tasks[curIdx].EngineTaskID
+				}
+				if tid > 0 {
+					_ = a.engine.Control(tid, turbodl.CmdPause)
+				}
+				a.mu.Unlock()
+				a.invalidate()
 			})
 		case turbodl.StateCompleted:
-			mItems = append(mItems,
-				&mygo.MenuItem{
-					Label: "打开文件",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						_ = platform.OpenFile(recCopy.SavePath)
-					},
-				},
-				&mygo.MenuItem{
-					Label: "在资源管理器中定位",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						_ = platform.RevealInExplorer(recCopy.SavePath)
-					},
-				},
-				&mygo.MenuItem{
-					Label: "校验文件哈希…",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						a.mu.Lock()
-						a.openHashVerifyLocked(recCopy)
-						a.mu.Unlock()
-						a.invalidate()
-					},
-				},
-			)
+			m.Item("打开文件").Trailing(FormatBytes(recCopy.TotalBytes)).OnClick(func() {
+				_ = platform.OpenFile(recCopy.SavePath)
+			})
+			m.Item("在资源管理器中定位").OnClick(func() {
+				_ = platform.RevealInExplorer(recCopy.SavePath)
+			})
+			m.Item("校验文件哈希…").OnClick(func() {
+				a.mu.Lock()
+				a.openHashVerifyLocked(recCopy)
+				a.mu.Unlock()
+				a.invalidate()
+			})
 		default:
-			mItems = append(mItems, &mygo.MenuItem{
-				Label: "继续 / 重试",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			m.Item("继续 / 重试").OnClick(func() {
+				a.mu.Lock()
+				if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+					a.resumeTaskLocked(curIdx)
+				}
+				a.mu.Unlock()
+				a.invalidate()
+			})
+			if len(recCopy.SourceMeta) > 0 {
+				m.Item("刷新过期直链并续传").OnClick(func() {
 					a.mu.Lock()
 					if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
-						a.resumeTaskLocked(curIdx)
+						a.refreshAndResumeTaskLocked(curIdx)
 					}
 					a.mu.Unlock()
 					a.invalidate()
-				},
-			})
-			if len(recCopy.SourceMeta) > 0 {
-				mItems = append(mItems, &mygo.MenuItem{
-					Label: "刷新过期直链并续传",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						a.mu.Lock()
-						if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
-							a.refreshAndResumeTaskLocked(curIdx)
-						}
-						a.mu.Unlock()
-						a.invalidate()
-					},
 				})
 			}
 		}
-		mItems = append(mItems,
-			&mygo.MenuItem{
-				Label: "查看任务详情",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					a.mu.Lock()
-					a.detailTaskID = recCopy.ID
-					a.mu.Unlock()
-					a.invalidate()
-				},
-			},
-			&mygo.MenuItem{
-				Label: "复制下载链接",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					mygo.Clipboard.WriteText(recCopy.URL)
-					a.mu.Lock()
-					a.setToastLocked("已复制任务源地址")
-					a.mu.Unlock()
-					a.invalidate()
-				},
-			},
-			mygo.Separator(),
-			&mygo.MenuItem{
-				Label: "移除任务…",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					a.mu.Lock()
-					a.removeTaskID = recCopy.ID
-					a.removeDeleteLocal = false
-					a.mu.Unlock()
-					a.invalidate()
-				},
-			},
-		)
-		go mygo.NewMenu(mItems).Popup(a.win)
-	}
+		m.Item("查看任务详情").OnClick(func() {
+			a.mu.Lock()
+			a.detailTaskID = recCopy.ID
+			a.mu.Unlock()
+			a.invalidate()
+		})
+		m.Item("复制下载链接").OnClick(func() {
+			mygo.Clipboard.WriteText(recCopy.URL)
+			a.mu.Lock()
+			a.setToastLocked("已复制任务源地址")
+			a.mu.Unlock()
+			a.invalidate()
+		})
+		m.Separator()
+		m.Item("移除任务…").Danger().OnClick(func() {
+			a.mu.Lock()
+			a.removeTaskID = recCopy.ID
+			a.removeDeleteLocal = false
+			a.mu.Unlock()
+			a.invalidate()
+		})
+	})
 }

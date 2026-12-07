@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/export"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
@@ -836,7 +836,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 						selKey := resItemSelectKey(idx, item)
 						downloadable := isDownloadableResolvedItem(item)
 						checked := downloadable && a.selectedResIDs[selKey]
-						ui.Row(c.Key(fmt.Sprintf("ritem-%d", idx))).FillWidth().Padding(8, 6).Gap(10).AlignItems(ui.Center).Wrap().Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+						resRow := ui.Row(c.Key(fmt.Sprintf("ritem-%d", idx))).FillWidth().Padding(8, 6).Gap(10).AlignItems(ui.Center).Wrap().Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).HoverBackground(p.SurfaceContainerLow).Children(func() {
 							if downloadable {
 								if ui.Checkbox(c.Key(fmt.Sprintf("rchk-%d", idx)), &checked, "").Changed() {
 									if checked {
@@ -848,7 +848,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(18, 18).TextColor(p.Primary)
 							infoCol := ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface)
+								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 								if item.IsDir {
 									ui.Textf(c, "文件夹 · 来源：%s（点击进入）", item.Platform).FontSize(11).TextColor(p.OnSurfaceVariant)
 								} else {
@@ -916,6 +916,58 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 									}
 								})
 							}
+						})
+						itMenuCopy := item
+						resRow.ContextMenu(func(m *ui.Menu) {
+							if itMenuCopy.IsDir {
+								m.Item("进入目录").OnClick(func() {
+									a.mu.Lock()
+									a.enterResolveDirLocked(itMenuCopy)
+									a.mu.Unlock()
+									a.invalidate()
+								})
+							} else {
+								m.Item("高速下载").Trailing(FormatBytes(itMenuCopy.Size)).OnClick(func() {
+									a.mu.Lock()
+									a.resolveAndEnqueueLocked(itMenuCopy, true, nil)
+									a.mu.Unlock()
+									a.invalidate()
+								})
+								if isPreviewableImage(itMenuCopy.Name) {
+									m.Item("在线预览").OnClick(func() {
+										a.mu.Lock()
+										a.openMediaPreviewLocked(itMenuCopy)
+										a.mu.Unlock()
+										a.invalidate()
+									})
+								}
+								if itMenuCopy.ShareID != "" {
+									m.Item("转存到我的网盘").OnClick(func() {
+										go func() {
+											_, sec, _ := a.store.AccountSecret(itMenuCopy.Platform)
+											ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+											defer cancel()
+											err := a.resolver.SaveShareToDrive(ctx, itMenuCopy.Platform, sec, itMenuCopy, "")
+											a.mu.Lock()
+											if err != nil {
+												a.setToastLocked("转存失败：" + err.Error())
+											} else {
+												a.setToastLocked("已转存到个人网盘根目录：" + itMenuCopy.Name)
+											}
+											a.mu.Unlock()
+											a.invalidate()
+										}()
+									})
+								}
+							}
+							m.Separator()
+							m.Item("复制文件名").OnClick(func() {
+								mygo.Clipboard.WriteText(itMenuCopy.Name)
+								a.mu.Lock()
+								a.setToastLocked("已复制文件名：" + itMenuCopy.Name)
+								a.mu.Unlock()
+								a.invalidate()
+							})
 						})
 					}
 				})

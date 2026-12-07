@@ -103,6 +103,8 @@ fun BaiduLoginScreen(
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.setSupportZoom(true)
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
@@ -111,7 +113,18 @@ fun BaiduLoginScreen(
             settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NARROW_COLUMNS
             setInitialScale(0)
             settings.userAgentString = BaiduConstants.UA_WEB
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                    // 拦截 baiduboxapp:// / baidunetdisk:// / intent:// 等客户端唤起协议，避免 WebView 报 ERR_UNKNOWN_URL_SCHEME 打不开登录页
+                    return scheme.isNotEmpty() && scheme != "http" && scheme != "https"
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     isLoading = true
                 }

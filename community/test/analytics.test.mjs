@@ -67,6 +67,14 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
         {app_version: 'unknown', installs: 3, count: 5},
       ]}), {status: 200});
     }
+    if (sqlCalls === 6) {
+      return new Response(JSON.stringify({data: [
+        {event: 'download_failed', source: 'quark', engine: 'turbodl', error: 'enospc', http_status: 0, stage: 'probing', count: 500, installs: 2},
+        {event: 'http_anomaly', source: 'xunlei', engine: 'unknown', error: 'http_400', http_status: 400, stage: 'http_wire', count: 300, installs: 50},
+        {event: 'app_crash', source: 'unknown', engine: 'unknown', error: 'crash_npe', http_status: 0, stage: 'startup', count: 4, installs: 4},
+        {event: 'download_failed', source: 'baidu', engine: 'turbodl', error: 'auth', http_status: 403, stage: 'transferring', count: 20, installs: 15},
+      ]}), {status: 200});
+    }
     return new Response(JSON.stringify({data: []}), {status: 200});
   };
   const handle = createHandler({fetchRemote: mockFetch, verifyAdmin: async () => ({developer: true})});
@@ -79,6 +87,9 @@ test('GET /admin/api/analytics queries Analytics Engine SQL API without touching
   assert.equal(body.summary.installs, 9);
   assert.equal(body.summary.download_outcomes, 15);
   assert.deepEqual(body.versions.map(v => v.app_version), ['2.8.4', '2.8.4-beta.1', '2.8.3', '2.7.55', 'unknown']);
+  assert.deepEqual(body.errors.map(e => `${e.event}:${e.error}`), ['download_failed:auth', 'app_crash:crash_npe']);
+  assert.equal(body.noise_summary.rows, 2);
+  assert.equal(body.noise_summary.events, 800);
   assert.equal(setup.touches(), 0);
 });
 

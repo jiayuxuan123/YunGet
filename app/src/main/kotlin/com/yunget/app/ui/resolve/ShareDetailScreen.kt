@@ -39,8 +39,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -150,6 +152,7 @@ fun ShareDetailScreen(
     val pathNames = viewModel.pathNames
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
+    var bookmarked by remember(session.shareId) { mutableStateOf(false) }
     val (sortOption, setSortOption) = rememberCloudFileSortOption()
     LaunchedEffect(pathNames) {
         searchQuery = ""
@@ -236,6 +239,23 @@ fun ShareDetailScreen(
                                         )
                                     }
                                     if (!viewModel.multiSelectMode) {
+                                        IconButton(onClick = {
+                                            viewModel.addCurrentToBookmark(
+                                                title = session.title.ifBlank { "分享内容" },
+                                                category = com.yunget.app.data.db.BookmarkEntity.DEFAULT_CATEGORY,
+                                            )
+                                            bookmarked = true
+                                        }) {
+                                            Icon(
+                                                imageVector = if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                                contentDescription = if (bookmarked) "已收藏" else "加入收藏",
+                                                tint = if (bookmarked) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
                                         IconButton(onClick = {
                                             showSearch = !showSearch
                                             if (!showSearch) searchQuery = ""

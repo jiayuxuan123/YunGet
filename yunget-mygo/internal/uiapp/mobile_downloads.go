@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
+	mobile "github.com/jiayuxuan123/yunget-mygo/internal/mygomobile"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"

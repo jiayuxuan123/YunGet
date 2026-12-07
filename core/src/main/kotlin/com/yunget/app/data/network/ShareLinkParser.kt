@@ -26,12 +26,13 @@ enum class SharePlatform {
 }
 
 /**
- * 解析结果：share_id + 提取码 + 平台。
+ * 解析结果：share_id + 提取码 + 平台 + 可选初始子目录（如百度 `#list/path=%2F素材`）。
  */
 data class ParsedShare(
     val shareId: String,
     val pwd: String?,
-    val platform: SharePlatform
+    val platform: SharePlatform,
+    val initialDir: String? = null
 )
 
 /**
@@ -122,18 +123,28 @@ object ShareLinkParser {
                 ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.XUNLEI)
         }
-        // 百度链接：https://pan.baidu.com/s/1xxxxx?pwd=xxxx 或 ?surl=xxxxx
+        // 百度链接：https://pan.baidu.com/s/1xxxxx?pwd=xxxx#list/path=%2F... 或 ?surl=xxxxx
         baiduShareIdRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val surl = if (sid.startsWith("1") && sid.length > 1) sid.substring(1) else sid
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
                 ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
-            return ParsedShare(shareId = surl, pwd = pwd, platform = SharePlatform.BAIDU)
+            return ParsedShare(
+                shareId = surl,
+                pwd = pwd,
+                platform = SharePlatform.BAIDU,
+                initialDir = extractBaiduShareInitialDir(url),
+            )
         }
         baiduSurlQueryRegex.find(url)?.groupValues?.getOrNull(1)?.let { sid ->
             val surl = if (sid.startsWith("1") && sid.length > 22) sid.substring(1) else sid
             val pwd = pwdInUrlRegex.find(url)?.groupValues?.getOrNull(1)
                 ?: pwdInTextRegex.find(cleaned)?.groupValues?.getOrNull(1)
-            return ParsedShare(shareId = surl, pwd = pwd, platform = SharePlatform.BAIDU)
+            return ParsedShare(
+                shareId = surl,
+                pwd = pwd,
+                platform = SharePlatform.BAIDU,
+                initialDir = extractBaiduShareInitialDir(url),
+            )
         }
         // 139（和彩云）链接：支持 /shareweb/#/w/i/、/m/i?、?linkID=、/w/
         c139ShareIdRegex.find(url)?.let { match ->
@@ -207,5 +218,21 @@ object ShareLinkParser {
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.LANZOU)
         }
         return null
+    }
+
+    private val baiduFragmentPathRegex = Regex("""(?:^|[#?&/])path=([^&#]+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 提取百度分享链接 `#list/path=%2F%E7%B4%A0%E6%9D%90&...` 中的初始子目录路径。
+     * 根目录（`/`）或空值返回 null，交给默认根目录流程处理。
+     */
+    internal fun extractBaiduShareInitialDir(url: String): String? {
+        val fragment = url.substringAfter('#', "")
+        if (fragment.isBlank()) return null
+        val raw = baiduFragmentPathRegex.find(fragment)?.groupValues?.getOrNull(1) ?: return null
+        val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull()?.trim().orEmpty()
+        if (decoded.isBlank() || decoded == "/") return null
+        val normalized = if (decoded.startsWith("/")) decoded else "/$decoded"
+        return normalized.trimEnd('/').takeIf { it.isNotBlank() }
     }
 }

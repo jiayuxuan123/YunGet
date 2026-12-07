@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
@@ -347,12 +347,15 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						ui.Row(c).Gap(8).Children(func() {
 							if FilterChip(c.Key("tm-sys"), p, "跟随系统", cfg.ThemeMode == store.ThemeSystem).Clicked() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeSystem })
+								a.syncNativeThemeSourceLocked(store.ThemeSystem, false)
 							}
 							if FilterChip(c.Key("tm-lt"), p, "浅色", cfg.ThemeMode == store.ThemeLight).Clicked() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeLight })
+								a.syncNativeThemeSourceLocked(store.ThemeLight, false)
 							}
 							if FilterChip(c.Key("tm-dk"), p, "深色", cfg.ThemeMode == store.ThemeDark).Clicked() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeDark })
+								a.syncNativeThemeSourceLocked(store.ThemeDark, false)
 							}
 						})
 					})

@@ -116,6 +116,10 @@ fun CloudDriveScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
+    // 每次进入夸克云盘自动静默刷新当前目录，确保外部或解析页刚转存的文件立刻可见（反馈 c5b069b3）
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+    }
     // 系统返回键：多选模式下先退出多选；否则子目录返回上一级，根目录返回账号列表
     BackHandler {
         if (viewModel.multiSelectMode) {

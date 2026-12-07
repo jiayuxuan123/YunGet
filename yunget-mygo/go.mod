@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/MoeForge/moejs v0.1.1
-	github.com/egoist/mygo v0.11.2-0.20261204000232-e577a4d76f94
+	github.com/egoist/mygo v1.0.0-beta.4
 )
 
 require (

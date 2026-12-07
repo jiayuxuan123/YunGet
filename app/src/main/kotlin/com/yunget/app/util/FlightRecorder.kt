@@ -162,7 +162,7 @@ class BlackboxQuotaGate(
         const val DAY_WINDOW_MS = 24 * 3600_000L
         const val DAILY_HARD_LIMIT = 30
         const val HTTP_NOISE_WINDOW_MS = 2 * 60_000L
-        const val HTTP_NOISE_THRESHOLD = 3
+        const val HTTP_NOISE_THRESHOLD = 5
 
         // 按优先级预留日上限配额，防止低价值网络抖动把高价值崩溃/冻屏配额耗尽
         const val HTTP_ANOMALY_CEILING = 18
@@ -218,7 +218,7 @@ object FlightRecorder : NetworkAnomalySink {
     private const val ANR_POLL_INTERVAL_MS = 2_000L
     private const val ANR_FREEZE_THRESHOLD_MS = 3_000L
     private const val STUCK_99_THRESHOLD_MS = 30_000L
-    private const val ZERO_PROGRESS_THRESHOLD_MS = 25_000L
+    private const val ZERO_PROGRESS_THRESHOLD_MS = 65_000L
     private const val RETRY_LOOP_WINDOW_MS = 60_000L
     private const val RETRY_LOOP_THRESHOLD = 3
     private const val LOGCAT_TIMEOUT_SEC = 2L
@@ -397,13 +397,15 @@ object FlightRecorder : NetworkAnomalySink {
             httpStatus = status,
             detail = detail,
         )
-        emitThroughGate(
-            event = BlackboxQuotaGate.EVENT_HTTP_ANOMALY,
-            source = source,
-            stage = "http_wire",
-            error = errCode,
-            httpStatus = status,
-        )
+        if (!isNoisyRemoteHttpError(errCode)) {
+            emitThroughGate(
+                event = BlackboxQuotaGate.EVENT_HTTP_ANOMALY,
+                source = source,
+                stage = "http_wire",
+                error = errCode,
+                httpStatus = status,
+            )
+        }
     }
 
     override fun onSlowHttp(host: String, method: String, status: Int, durationMs: Long) {
@@ -418,13 +420,7 @@ object FlightRecorder : NetworkAnomalySink {
             httpStatus = null,
             detail = detail,
         )
-        emitThroughGate(
-            event = BlackboxQuotaGate.EVENT_HTTP_ANOMALY,
-            source = source,
-            stage = "http_wire",
-            error = "slow_http",
-            httpStatus = null,
-        )
+        // 慢请求仅保留在本地黑匣子环形缓冲（供导出诊断日志），不上报远端匿名统计避免弱网噪声刷屏。
     }
 
     override fun onHttpFailure(host: String, method: String, error: Throwable, durationMs: Long) {
@@ -439,14 +435,23 @@ object FlightRecorder : NetworkAnomalySink {
             httpStatus = null,
             detail = detail,
         )
-        emitThroughGate(
-            event = BlackboxQuotaGate.EVENT_HTTP_ANOMALY,
-            source = source,
-            stage = "http_wire",
-            error = errCode,
-            httpStatus = null,
-        )
+        if (!isNoisyRemoteHttpError(errCode)) {
+            emitThroughGate(
+                event = BlackboxQuotaGate.EVENT_HTTP_ANOMALY,
+                source = source,
+                stage = "http_wire",
+                error = errCode,
+                httpStatus = null,
+            )
+        }
     }
+
+    private fun isNoisyRemoteHttpError(errCode: String): Boolean =
+        errCode in REMOTE_NOISY_HTTP_ERRORS
+
+    private val REMOTE_NOISY_HTTP_ERRORS = setOf(
+        "slow_http", "dns", "timeout", "reset", "eof", "network", "http_404", "http_410",
+    )
 
     private fun isSelfAnalyticsRequest(host: String, encodedPath: String): Boolean {
         val targetHost = analyticsHost ?: return false
@@ -694,6 +699,8 @@ object FlightRecorder : NetworkAnomalySink {
             detail = hit.detail,
             timestampMs = nowMs,
         )
+        // 用户设备存储空间不足属于本机环境问题，仅记本地诊断缓冲，不上报远端匿名统计。
+        if (hit.error == "enospc") return
         emitThroughGate(
             event = BlackboxQuotaGate.EVENT_TASK_ANOMALY,
             source = hit.source,

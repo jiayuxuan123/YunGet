@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -704,7 +704,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 							}
 							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(18, 18).TextColor(p.Primary)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface)
+								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 								sub := FormatBytes(item.Size)
 								if item.IsDir {
 									sub = "文件夹"
@@ -741,114 +741,99 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 								}
 							})
 						})
-						if rowEl.RightClicked() && a.win != nil {
-							itCopy := item
-							drvKey := kind.Key
-							var menuItems []*mygo.MenuItem
+						itCopy := item
+						drvKey := kind.Key
+						rowEl.HoverBackground(p.SurfaceContainerLow).ContextMenu(func(m *ui.Menu) {
 							if itCopy.IsDir {
-								menuItems = append(menuItems, &mygo.MenuItem{
-									Label: "进入目录",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										a.mu.Lock()
-										nextID := itCopy.ID
-										if itCopy.Platform == "baidu" && itCopy.Path != "" {
-											nextID = itCopy.Path
-										}
-										a.driveBreadcrumbs = append(a.driveBreadcrumbs, driveCrumb{ID: nextID, Name: itCopy.Name})
-										a.driveFileSearch = ""
-										a.loadDriveFilesLocked()
-										a.mu.Unlock()
-										a.invalidate()
-									},
+								m.Item("进入目录").OnClick(func() {
+									a.mu.Lock()
+									nextID := itCopy.ID
+									if itCopy.Platform == "baidu" && itCopy.Path != "" {
+										nextID = itCopy.Path
+									}
+									a.driveBreadcrumbs = append(a.driveBreadcrumbs, driveCrumb{ID: nextID, Name: itCopy.Name})
+									a.driveFileSearch = ""
+									a.loadDriveFilesLocked()
+									a.mu.Unlock()
+									a.invalidate()
 								})
 							} else {
-								menuItems = append(menuItems, &mygo.MenuItem{
-									Label: "高速下载",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										a.mu.Lock()
-										a.resolveAndEnqueueLocked(itCopy, true, nil)
-										a.mu.Unlock()
-										a.invalidate()
-									},
+								m.Item("高速下载").Trailing(FormatBytes(itCopy.Size)).OnClick(func() {
+									a.mu.Lock()
+									a.resolveAndEnqueueLocked(itCopy, true, nil)
+									a.mu.Unlock()
+									a.invalidate()
 								})
+								if isPreviewableImage(itCopy.Name) {
+									m.Item("在线预览").OnClick(func() {
+										a.mu.Lock()
+										a.openMediaPreviewLocked(itCopy)
+										a.mu.Unlock()
+										a.invalidate()
+									})
+								}
 							}
-							menuItems = append(menuItems,
-								&mygo.MenuItem{
-									Label: "重命名",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										a.mu.Lock()
-										a.renameItemID = itCopy.ID
-										a.renameInput = itCopy.Name
-										a.mu.Unlock()
-										a.invalidate()
-									},
-								},
-								&mygo.MenuItem{
-									Label: "移动到…",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										a.mu.Lock()
-										a.driveSelectedIDs = map[string]bool{itCopy.ID: true}
-										a.showMoveBar = true
-										if a.moveTargetInput == "" {
-											if drvKey == "baidu" || drvKey == "c139" {
-												a.moveTargetInput = "/"
-											} else {
-												a.moveTargetInput = "0"
-											}
+							m.Item("重命名").OnClick(func() {
+								a.mu.Lock()
+								a.renameItemID = itCopy.ID
+								a.renameInput = itCopy.Name
+								a.mu.Unlock()
+								a.invalidate()
+							})
+							m.Item("移动到…").OnClick(func() {
+								a.mu.Lock()
+								a.driveSelectedIDs = map[string]bool{itCopy.ID: true}
+								a.showMoveBar = true
+								if a.moveTargetInput == "" {
+									if drvKey == "baidu" || drvKey == "c139" {
+										a.moveTargetInput = "/"
+									} else {
+										a.moveTargetInput = "0"
+									}
+								}
+								a.mu.Unlock()
+								a.invalidate()
+							})
+							m.Item("创建分享链接").OnClick(func() {
+								go func() {
+									_, sec, _ := a.store.AccountSecret(drvKey)
+									ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+									defer cancel()
+									res, err := a.resolver.CreateShareLink(ctx, drvKey, sec, []parser.ResolvedItem{itCopy}, "", 7)
+									a.mu.Lock()
+									if err != nil {
+										a.setToastLocked("创建分享失败：" + err.Error())
+									} else {
+										txt := res.URL
+										if res.Passcode != "" {
+											txt += " 提取码: " + res.Passcode
 										}
-										a.mu.Unlock()
-										a.invalidate()
-									},
-								},
-								&mygo.MenuItem{
-									Label: "创建分享链接",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										go func() {
-											_, sec, _ := a.store.AccountSecret(drvKey)
-											ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-											defer cancel()
-											res, err := a.resolver.CreateShareLink(ctx, drvKey, sec, []parser.ResolvedItem{itCopy}, "", 7)
-											a.mu.Lock()
-											if err != nil {
-												a.setToastLocked("创建分享失败：" + err.Error())
-											} else {
-												txt := res.URL
-												if res.Passcode != "" {
-													txt += " 提取码: " + res.Passcode
-												}
-												mygo.Clipboard.WriteText(txt)
-												a.setToastLocked("分享已创建并复制到剪贴板：" + txt)
-											}
-											a.mu.Unlock()
-											a.invalidate()
-										}()
-									},
-								},
-								mygo.Separator(),
-								&mygo.MenuItem{
-									Label: "删除此项",
-									Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-										go func() {
-											_, sec, _ := a.store.AccountSecret(drvKey)
-											ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-											defer cancel()
-											err := a.resolver.DeleteDriveItems(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})
-											a.mu.Lock()
-											if err != nil {
-												a.setToastLocked("删除失败：" + err.Error())
-											} else {
-												a.setToastLocked("已删除：" + itCopy.Name)
-												a.loadDriveFilesLocked()
-											}
-											a.mu.Unlock()
-											a.invalidate()
-										}()
-									},
-								},
-							)
-							menu := mygo.NewMenu(menuItems)
-							go menu.Popup(a.win)
-						}
+										mygo.Clipboard.WriteText(txt)
+										a.setToastLocked("分享已创建并复制到剪贴板：" + txt)
+									}
+									a.mu.Unlock()
+									a.invalidate()
+								}()
+							})
+							m.Separator()
+							m.Item("删除此项").Danger().OnClick(func() {
+								go func() {
+									_, sec, _ := a.store.AccountSecret(drvKey)
+									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+									defer cancel()
+									err := a.resolver.DeleteDriveItems(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})
+									a.mu.Lock()
+									if err != nil {
+										a.setToastLocked("删除失败：" + err.Error())
+									} else {
+										a.setToastLocked("已删除：" + itCopy.Name)
+										a.loadDriveFilesLocked()
+									}
+									a.mu.Unlock()
+									a.invalidate()
+								}()
+							})
+						})
 					}
 				})
 			}

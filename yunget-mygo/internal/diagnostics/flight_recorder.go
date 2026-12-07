@@ -593,6 +593,9 @@ func (g *BlackboxQuotaGate) Admit(event, source, stage, errCode string, httpStat
 	if httpStatus < 400 || httpStatus > 699 {
 		httpStatus = 0
 	}
+	if event == "http_anomaly" && isNoisyRemoteHTTPError(errCode) {
+		return false
+	}
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -706,11 +709,20 @@ type TaskAnomalyDetector struct {
 	staleTaskCleanup time.Duration
 }
 
+func isNoisyRemoteHTTPError(errCode string) bool {
+	switch errCode {
+	case "slow_http", "dns", "timeout", "reset", "eof", "network", "http_404", "http_410":
+		return true
+	default:
+		return false
+	}
+}
+
 func NewTaskAnomalyDetector() *TaskAnomalyDetector {
 	return &TaskAnomalyDetector{
 		tasks:            make(map[string]*taskTrackState),
 		stuck99Thresh:    30 * time.Second,
-		zeroProgThresh:   25 * time.Second,
+		zeroProgThresh:   65 * time.Second,
 		retryWindow:      60 * time.Second,
 		retryMinCount:    3,
 		alertCooldown:    5 * time.Minute,

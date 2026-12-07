@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
+	mobile "github.com/jiayuxuan123/yunget-mygo/internal/mygomobile"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"

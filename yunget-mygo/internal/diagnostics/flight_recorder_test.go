@@ -406,14 +406,14 @@ func TestTaskAnomalyDetectorInvariants(t *testing.T) {
 		if evs := det.Inspect([]TaskWatchSnapshot{snap}, t0.Add(15*time.Second)); len(evs) != 0 {
 			t.Fatalf("expected no zero_progress when bytes grow, got %+v", evs)
 		}
-		// 20s 无增长仍不触发
-		if evs := det.Inspect([]TaskWatchSnapshot{snap}, t0.Add(35*time.Second)); len(evs) != 0 {
-			t.Fatalf("expected no zero_progress at 20s (<25s), got %+v", evs)
+		// 45s 无增长仍不触发（等待 45s 自动恢复窗口结束）
+		if evs := det.Inspect([]TaskWatchSnapshot{snap}, t0.Add(60*time.Second)); len(evs) != 0 {
+			t.Fatalf("expected no zero_progress at 45s (<65s), got %+v", evs)
 		}
-		// >=25s 无增长触发 zero_progress
-		evs := det.Inspect([]TaskWatchSnapshot{snap}, t0.Add(41*time.Second))
+		// >=65s 无增长触发 zero_progress
+		evs := det.Inspect([]TaskWatchSnapshot{snap}, t0.Add(81*time.Second))
 		if len(evs) != 1 || evs[0].Error != "zero_progress" || evs[0].Stage != "watchdog" {
-			t.Fatalf("expected zero_progress after >=25s, got %+v", evs)
+			t.Fatalf("expected zero_progress after >=65s, got %+v", evs)
 		}
 	})
 

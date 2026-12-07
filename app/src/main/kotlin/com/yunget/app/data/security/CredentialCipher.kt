@@ -226,7 +226,7 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
                     Base64.encodeToString(ciphertext, Base64.NO_WRAP)
                 ).joinToString(":")
             }
-        } catch (error: CredentialKeyException.PermanentlyInvalid) {
+        } catch (error: CredentialKeyException) {
             val swKey = softwareKeyOrNull() ?: throw error
             Log.w(TAG, "AndroidKeyStore 不可用，降级为应用私有软件密钥加密：$purpose (${error.message})")
             encryptWithSoftwareKey(swKey, plain, aad)
@@ -257,9 +257,9 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
         val iv = Base64.decode(parts[2], Base64.NO_WRAP)
         val ciphertext = Base64.decode(parts[3], Base64.NO_WRAP)
         val aad = purpose.toByteArray(Charsets.UTF_8)
-        return withRetry {
+        return withDecryptRetry {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, existingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(aad)
             cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
         }
@@ -304,6 +304,71 @@ internal class AndroidKeystoreCredentialCipher : CredentialCipher {
                 SecretKeySpec(bytes, "AES").also { cachedSoftwareKey = it }
             }.getOrNull()
         }
+    }
+
+    /**
+     * 解密专用重试：绝不删除 `KEY_ALIAS`，也绝不在解密途中生成新密钥！
+     *
+     * 原因：新生成的随机 AES 密钥永远解不开旧密文；部分机型（如荣耀 MagicOS / Android 15）
+     * 冷启动时 Keystore HAL/Keymaster 会出现瞬态异常，若像加密路径那样删键重建，
+     * 重试必抛 `AEADBadTagException`，进而触发 DAO 清空全部已登录账号（GitHub #21）。
+     *
+     * 策略：
+     * 1. 首次遇密钥异常 → 仅清内存缓存 `cachedKey = null`，短暂停顿 50ms 后重读原密钥再试一次；
+     * 2. 二次仍失败 → 仅当异常明确为 `KeyPermanentlyInvalidatedException` / `UnrecoverableKeyException`
+     *    或确认 `containsAlias == false` 时才判为 [CredentialKeyException.PermanentlyInvalid]；
+     *    其余一律抛 [CredentialKeyException.Unavailable]，保留数据库中的加密账号，下次冷启动/恢复即可正常解密。
+     */
+    private inline fun <T> withDecryptRetry(block: () -> T): T = try {
+        block()
+    } catch (first: Throwable) {
+        if (!isKeyProblem(first)) throw first
+        cachedKey = null
+        runCatching { Thread.sleep(50L) }
+        try {
+            block()
+        } catch (second: Throwable) {
+            if (!isKeyProblem(second)) throw second
+            if (isDefinitivelyLost(second)) throw PermanentlyInvalid(second)
+            throw CredentialKeyException.Unavailable(describe(second), second)
+        }
+    }
+
+    /** 仅加载已存在的 Keystore 密钥，不新建（解密专用）。 */
+    private fun existingKey(): SecretKey {
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val keyStore = try {
+                openKeyStore()
+            } catch (error: Throwable) {
+                throw CredentialKeyException.Unavailable(describe(error), error)
+            }
+            val loaded = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            if (loaded != null) {
+                cachedKey = loaded
+                return loaded
+            }
+            val exists = runCatching { keyStore.containsAlias(KEY_ALIAS) }.getOrDefault(true)
+            if (!exists) {
+                throw CredentialKeyException.PermanentlyInvalid("Keystore 密钥条目不存在")
+            }
+            throw CredentialKeyException.Unavailable("Keystore 暂时无法读取密钥")
+        }
+    }
+
+    private fun isDefinitivelyLost(error: Throwable): Boolean {
+        if (error is CredentialKeyException.PermanentlyInvalid) return true
+        if (error is android.security.keystore.KeyPermanentlyInvalidatedException) return true
+        if (error is java.security.UnrecoverableKeyException) return true
+        val msg = error.message.orEmpty()
+        if (msg.contains("Key permanently invalidated", ignoreCase = true) ||
+            msg.contains("Key not found", ignoreCase = true)
+        ) {
+            return true
+        }
+        val exists = runCatching { openKeyStore().containsAlias(KEY_ALIAS) }.getOrDefault(true)
+        return !exists
     }
 
     /**
