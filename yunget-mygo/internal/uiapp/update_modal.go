@@ -260,7 +260,9 @@ func (a *App) renderUpdateModal(c *ui.Context, p Palette, cfg store.Settings) bo
 	}
 	a.renderModalShell(c, p, "app-update", 620, fmt.Sprintf("发现新版本 v%s", rel.Version), onClose, func() {
 		modeText := "便携版（自动解压覆盖并重启）"
-		if a.updateResult.InstallMode == "installer" {
+		if a.updateResult.DeltaAsset != nil {
+			modeText = "增量补丁（仅替换主程序并自动重启）"
+		} else if a.updateResult.InstallMode == "installer" {
 			modeText = "安装版（拉起安装器无损覆盖升级）"
 		}
 		srcText := "Cloudflare 官网镜像"

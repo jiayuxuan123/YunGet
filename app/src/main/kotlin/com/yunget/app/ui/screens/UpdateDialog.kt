@@ -1,5 +1,7 @@
 package com.yunget.app.ui.screens
 
+import android.os.Build
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,8 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -139,7 +143,36 @@ fun UpdateDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                // ---------- 增量更新提示条（命中本机版本与 ABI 差分补丁时展示节省流量） ----------
+                val context = LocalContext.current
+                val deltaSummary = remember(release, currentVersion) {
+                    val apk = UpdateChecker.selectApk(release, Build.SUPPORTED_ABIS.toList()) ?: return@remember null
+                    val delta = UpdateChecker.selectDeltaPatch(release, apk, currentVersion) ?: return@remember null
+                    if (delta.size > 0L && apk.size > 0L) {
+                        val deltaText = Formatter.formatShortFileSize(context, delta.size)
+                        val fullText = Formatter.formatShortFileSize(context, apk.size)
+                        "支持增量更新 · 本次仅需下载 $deltaText（全量 $fullText）"
+                    } else {
+                        "支持增量更新 · 优先下载小体积差分补丁"
+                    }
+                }
+                if (deltaSummary != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = deltaSummary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // ---------- 正文 ----------
                 // 关键改动：不再套 Surface 小框、不再用 bodySmall。
