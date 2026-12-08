@@ -1044,6 +1044,7 @@ class ResolveViewModel(
             SharePlatform.C139 -> c139AccountRepository.allCredentials()
             SharePlatform.PAN115 -> pan115AccountRepository.allCredentials()
             SharePlatform.LANZOU -> lanzouAccountRepository.allCredentials()
+            SharePlatform.FEIJIPAN -> externalAccounts.loadAll("feijipan").map { it.payload }
             else -> emptyList()
         }.filter { it.isNotBlank() }
         return credentials.ifEmpty { listOf(fallback) }

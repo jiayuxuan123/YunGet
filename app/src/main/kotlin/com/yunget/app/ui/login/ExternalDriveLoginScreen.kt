@@ -27,6 +27,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -223,6 +235,7 @@ fun ExternalDriveLoginScreen(
     downloadManager: DownloadManager,
     initialUrl: String? = null,
     browseMode: Boolean = false,
+    initialAddNew: Boolean = false,
     onBack: () -> Unit,
     onSaved: () -> Unit,
     onDownloaded: () -> Unit,
@@ -234,6 +247,14 @@ fun ExternalDriveLoginScreen(
     var saving by remember { mutableStateOf(false) }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var remark by remember { mutableStateOf("") }
+    val existingFeijipanAccounts = remember(platform) {
+        if (platform == "feijipan") store.loadAll("feijipan") else emptyList()
+    }
+    var addAsNew by remember(platform, initialAddNew, existingFeijipanAccounts.size) {
+        mutableStateOf(initialAddNew || existingFeijipanAccounts.isNotEmpty())
+    }
 
     val drive = externalDrives[platform]
     val webUrl = drive?.url
@@ -287,9 +308,17 @@ fun ExternalDriveLoginScreen(
                     .put("used", login.account.usedBytes)
                     .put("total", login.account.totalBytes)
                     .toString()
-                store.save("feijipan", login.account.nickname, payload)
-            }.onSuccess {
-                SnackbarController.show("小飞机登录成功")
+                store.saveAccount(
+                    platform = "feijipan",
+                    nickname = login.account.nickname,
+                    payload = payload,
+                    addNew = addAsNew,
+                    remark = remark.trim(),
+                    makePrimary = true,
+                )
+            }.onSuccess { saved ->
+                val verb = if (existingFeijipanAccounts.isNotEmpty() && addAsNew) "已添加并切换" else "登录成功"
+                SnackbarController.show("小飞机$verb：${saved.displayLabel}")
                 onSaved()
             }.onFailure {
                 SnackbarController.show(it.message ?: "登录失败")
@@ -522,14 +551,59 @@ fun ExternalDriveLoginScreen(
     ) { padding ->
         if (platform == "feijipan") {
             Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("使用小飞机账号登录后，可浏览个人文件和分享文件。")
+                Text(
+                    text = "支持多账号登录与一键切换。登录后可浏览个人文件、切换不同小飞机账号以及解析分享文件。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (existingFeijipanAccounts.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "保存为新增账号（当前已有 ${existingFeijipanAccounts.size} 个）",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = if (addAsNew) {
+                                        "新登录的账号将追加到列表并设为主账号；登录同一账号会自动刷新令牌"
+                                    } else {
+                                        "关闭时将覆盖当前主账号凭证"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = addAsNew,
+                                onCheckedChange = { addAsNew = it },
+                                enabled = !saving,
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = user,
                     onValueChange = { user = it },
                     label = { Text("账号") },
+                    placeholder = { Text("手机号 / 用户名") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -538,17 +612,45 @@ fun ExternalDriveLoginScreen(
                     onValueChange = { password = it },
                     label = { Text("密码") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) {
+                                    Icons.Outlined.Visibility
+                                } else {
+                                    Icons.Outlined.VisibilityOff
+                                },
+                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = remark,
+                    onValueChange = { remark = it },
+                    label = { Text("账号备注（可选）") },
+                    placeholder = { Text("如：主号 / 备用号 / 资源号") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(2.dp))
                 Button(
                     onClick = { saveFeijipan() },
                     enabled = !saving && user.isNotBlank() && password.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text("登录小飞机")
+                    else Text(
+                        if (existingFeijipanAccounts.isNotEmpty() && addAsNew) "登录并添加小飞机账号"
+                        else "登录小飞机"
+                    )
                 }
             }
         } else if (startUrl != null) {

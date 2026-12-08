@@ -25,23 +25,31 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -66,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunget.app.data.account.ExternalAccountStore
+import com.yunget.app.data.account.StoredExternalAccount
 import com.yunget.app.data.download.DownloadManager
 import com.yunget.app.data.download.DownloadSubmissionContext
 import com.yunget.app.data.network.FeijipanApi
@@ -98,6 +107,8 @@ fun NativeExternalDriveScreen(
     onDownloaded: () -> Unit,
     onRelogin: () -> Unit,
     onOpenWebFallback: (() -> Unit)? = null,
+    onAddAccount: (() -> Unit)? = null,
+    onAccountsChanged: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -106,8 +117,13 @@ fun NativeExternalDriveScreen(
     val driveTitle = driveMeta?.title ?: platform
     val nativeClient = remember(platform) { NativeExternalDriveRegistry.clientFor(platform) }
     val feijipanApi = remember(platform) { if (platform == "feijipan") FeijipanApi() else null }
+    val supportsMultiAccount = platform == "feijipan"
 
-    var stored by remember(platform) { mutableStateOf(store.load(platform)) }
+    var accounts by remember(platform) { mutableStateOf(store.loadAll(platform)) }
+    var stored by remember(platform) { mutableStateOf(accounts.firstOrNull { it.isPrimary } ?: accounts.firstOrNull()) }
+    var showAccountSheet by remember(platform) { mutableStateOf(false) }
+    var editingRemarkTarget by remember(platform) { mutableStateOf<StoredExternalAccount?>(null) }
+    var editingRemarkInput by remember(platform) { mutableStateOf("") }
     val rootId = remember(platform) { nativeClient?.rootFolderId ?: "0" }
     val crumbs = remember(platform) { mutableStateListOf(rootId to driveTitle) }
     val currentFolderId = crumbs.lastOrNull()?.first ?: rootId
@@ -127,6 +143,28 @@ fun NativeExternalDriveScreen(
     val selected = remember(platform) { mutableStateMapOf<String, ShareFile>() }
     val listState = rememberLazyListState()
 
+    fun reloadAccountsFromStore() {
+        val loaded = store.loadAll(platform)
+        accounts = loaded
+        stored = loaded.firstOrNull { it.isPrimary } ?: loaded.firstOrNull()
+    }
+
+    fun switchToAccount(account: StoredExternalAccount) {
+        if (account.id == stored?.id) return
+        if (store.setPrimary(platform, account.id)) {
+            reloadAccountsFromStore()
+            crumbs.clear()
+            crumbs.add(rootId to driveTitle)
+            files = emptyList()
+            selected.clear()
+            multiSelect = false
+            searchQuery = ""
+            reloadSeq++
+            onAccountsChanged?.invoke()
+            SnackbarController.show("已切换账号：${account.displayLabel}")
+        }
+    }
+
     val quotaInfo = remember(stored) {
         runCatching {
             val j = JSONObject(stored?.payload.orEmpty())
@@ -144,8 +182,8 @@ fun NativeExternalDriveScreen(
     }
 
     LaunchedEffect(platform, currentFolderId, reloadSeq) {
-        val account = store.load(platform)
-        stored = account
+        reloadAccountsFromStore()
+        val account = stored
         if (account == null || account.payload.isBlank()) {
             errorMsg = "尚未登录$driveTitle，请先登录后浏览个人文件"
             loading = false
@@ -253,7 +291,11 @@ fun NativeExternalDriveScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val subtitle = buildString {
-                            stored?.nickname?.takeIf { it.isNotBlank() && it != driveTitle }?.let { append(it) }
+                            stored?.displayLabel?.takeIf { it.isNotBlank() && it != driveTitle }?.let { append(it) }
+                            if (supportsMultiAccount && accounts.size > 1) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${accounts.size} 个账号")
+                            }
                             quotaInfo?.let { (u, t) ->
                                 if (isNotEmpty()) append(" · ")
                                 append("${formatExternalSize(u)} / ${formatExternalSize(t)}")
@@ -294,6 +336,11 @@ fun NativeExternalDriveScreen(
                             }
                         ) { Text(if (allSelected) "取消全选" else "全选") }
                     } else {
+                        if (supportsMultiAccount) {
+                            IconButton(onClick = { showAccountSheet = true }) {
+                                Icon(Icons.Outlined.ManageAccounts, contentDescription = "切换或管理账号")
+                            }
+                        }
                         com.yunget.app.ui.components.CloudSortMenuButton(
                             current = sortOption,
                             onSelect = setSortOption
@@ -308,6 +355,16 @@ fun NativeExternalDriveScreen(
                             Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (supportsMultiAccount) {
+                                DropdownMenuItem(text = { Text("切换 / 管理账号 (${accounts.size})") }, onClick = {
+                                    menuOpen = false
+                                    showAccountSheet = true
+                                })
+                                DropdownMenuItem(text = { Text("添加小飞机账号") }, onClick = {
+                                    menuOpen = false
+                                    (onAddAccount ?: onRelogin).invoke()
+                                })
+                            }
                             DropdownMenuItem(text = { Text("多选批量下载") }, onClick = {
                                 menuOpen = false
                                 multiSelect = true
@@ -378,6 +435,42 @@ fun NativeExternalDriveScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (supportsMultiAccount && accounts.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    accounts.forEach { acc ->
+                        FilterChip(
+                            selected = acc.id == stored?.id,
+                            onClick = { switchToAccount(acc) },
+                            label = {
+                                Text(
+                                    text = acc.displayLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                    AssistChip(
+                        onClick = { (onAddAccount ?: onRelogin).invoke() },
+                        label = { Text("添加账号") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+                HorizontalDivider()
+            }
             if (showSearch) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -556,6 +649,175 @@ fun NativeExternalDriveScreen(
                 }
             }
         }
+    }
+
+    if (supportsMultiAccount && showAccountSheet) {
+        ModalBottomSheet(onDismissRequest = { showAccountSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "小飞机账号管理（${accounts.size}）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            showAccountSheet = false
+                            (onAddAccount ?: onRelogin).invoke()
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("添加账号")
+                    }
+                }
+                if (accounts.isEmpty()) {
+                    Text(
+                        text = "尚未登录任何小飞机账号",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    accounts.forEach { acc ->
+                        val isCurrent = acc.id == stored?.id
+                        val detail = ExternalAccountStore.extractAccountDetail(platform, acc.payload)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            onClick = {
+                                showAccountSheet = false
+                                switchToAccount(acc)
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrent) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.displayLabel,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta = buildString {
+                                        if (isCurrent) append("当前主账号")
+                                        if (detail.isNotBlank()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(detail)
+                                        }
+                                    }
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingRemarkTarget = acc
+                                        editingRemarkInput = acc.remark
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "修改备注",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val deletingCurrent = acc.id == stored?.id
+                                        if (store.deleteAccount(platform, acc.id)) {
+                                            reloadAccountsFromStore()
+                                            onAccountsChanged?.invoke()
+                                            SnackbarController.show("已移除账号：${acc.displayLabel}")
+                                            if (accounts.isEmpty()) {
+                                                showAccountSheet = false
+                                                files = emptyList()
+                                                errorMsg = "尚未登录$driveTitle，请先登录后浏览个人文件"
+                                            } else if (deletingCurrent) {
+                                                crumbs.clear()
+                                                crumbs.add(rootId to driveTitle)
+                                                files = emptyList()
+                                                reloadSeq++
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Delete,
+                                        contentDescription = "移除账号",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingRemarkTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingRemarkTarget = null },
+            title = { Text("修改账号备注") },
+            text = {
+                OutlinedTextField(
+                    value = editingRemarkInput,
+                    onValueChange = { editingRemarkInput = it },
+                    label = { Text("备注（留空清除）") },
+                    placeholder = { Text("如：主力号 / 备用号") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        store.updateRemark(platform, target.id, editingRemarkInput)
+                        reloadAccountsFromStore()
+                        onAccountsChanged?.invoke()
+                        editingRemarkTarget = null
+                        SnackbarController.show("账号备注已更新")
+                    }
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingRemarkTarget = null }) { Text("取消") }
+            },
+        )
     }
 }
 

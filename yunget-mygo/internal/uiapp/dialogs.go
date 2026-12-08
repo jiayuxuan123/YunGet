@@ -186,8 +186,13 @@ func (a *App) submitNewDownloadLocked() {
 func (a *App) openAccountDialogLocked(key string) {
 	a.accountDialogKey = key
 	a.accErr = ""
-	a.accAddAsNew = false
-	a.accMode = 0
+	accs := a.store.AccountsOf(key)
+	a.accAddAsNew = key == "feijipan" && len(accs) > 0
+	if key == "feijipan" {
+		a.accMode = 2
+	} else {
+		a.accMode = 0
+	}
 	a.accUserInput = ""
 	a.accPassInput = ""
 	a.accPwdBusy = false
@@ -351,6 +356,11 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 						} else if OutlinedBtn(c.Key("acc-pri-"+acc.ID), p, "设为主账号").Clicked() {
 							_ = a.store.SetPrimaryAccount(kind.Key, acc.ID)
 							a.setToastLocked("已切换主账号：" + acc.DisplayLabel())
+							if a.selectedDrive == kind.Key {
+								a.driveBreadcrumbs = nil
+								a.driveFiles = nil
+								a.loadDriveFilesLocked()
+							}
 						}
 						if OutlinedBtn(c.Key("acc-del-"+acc.ID), p, "移除").Clicked() {
 							_ = a.store.DeleteAccountByID(acc.ID)
@@ -408,6 +418,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				}
 				if ui.TextInput(c.Key("acc-pwd-pass"), &a.accPassInput).Password().Placeholder("密码").FillWidth().Submitted() {
 					a.submitPasswordLoginLocked(kind)
+				}
+				ui.TextInput(c.Key("acc-pwd-rem"), &a.accRemarkInput).Placeholder("账号备注（可选，如：主号 / 小号）").FillWidth()
+				if len(accs) > 0 {
+					ToggleRow(c, p, "acc-pwd-addnew", "作为新增账号保存", "开启后保留已有账号并添加新号；关闭则覆盖当前主账号", &a.accAddAsNew)
 				}
 				if PrimaryBtn(c.Key("acc-pwd-submit"), p, "登录并加密保存").Disabled(a.accPwdBusy || strings.TrimSpace(a.accUserInput) == "" || a.accPassInput == "").Clicked() {
 					a.submitPasswordLoginLocked(kind)

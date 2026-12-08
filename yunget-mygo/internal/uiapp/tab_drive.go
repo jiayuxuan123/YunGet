@@ -375,6 +375,8 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 								ac := acc
 								if FilterChip(c.Key("dacc-"+ac.ID), p, ac.DisplayLabel(), ac.IsPrimary).Clicked() && !ac.IsPrimary {
 									_ = a.store.SetPrimaryAccount(kind.Key, ac.ID)
+									a.driveBreadcrumbs = nil
+									a.driveFiles = nil
 									a.setToastLocked("已切换账号：" + ac.DisplayLabel())
 									a.loadDriveFilesLocked()
 								}

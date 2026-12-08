@@ -755,15 +755,18 @@ fun MainScreen(
     val lanzouAccounts by lanzouViewModel.allAccounts.collectAsState()
     var showAccountManager by rememberSaveable { mutableStateOf(false) }
     var externalLoginPlatform by rememberSaveable { mutableStateOf<String?>(null) }
+    var externalLoginAddNew by rememberSaveable { mutableStateOf(false) }
     var externalBrowsePlatform by rememberSaveable { mutableStateOf<String?>(null) }
     var externalBrowseUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var externalAccountRefresh by remember { mutableStateOf(0) }
     val externalAccountStore = remember(context) {
         com.yunget.app.data.account.ExternalAccountStore(context)
     }
-    val externalFeijipan = remember(externalAccountRefresh, externalAccountStore) {
-        externalAccountStore.load("feijipan")
+    val externalFeijipanAccounts = remember(externalAccountRefresh, externalAccountStore) {
+        externalAccountStore.loadAll("feijipan")
     }
+    val externalFeijipan = externalFeijipanAccounts.firstOrNull { it.isPrimary }
+        ?: externalFeijipanAccounts.firstOrNull()
     val externalCtfile = remember(externalAccountRefresh, externalAccountStore) {
         externalAccountStore.load("ctfile")
     }
@@ -1225,7 +1228,14 @@ fun MainScreen(
                         onLanzouLogin = { showLanzouLogin = true },
                         onLanzouLogout = { lanzouViewModel.logout() },
                         externalAccountLabels = buildMap {
-                            externalFeijipan?.let { put("feijipan", it.nickname) }
+                            externalFeijipan?.let { primary ->
+                                val label = if (externalFeijipanAccounts.size > 1) {
+                                    "${primary.displayLabel} · 共 ${externalFeijipanAccounts.size} 个账号"
+                                } else {
+                                    primary.displayLabel
+                                }
+                                put("feijipan", label)
+                            }
                             externalCtfile?.let { put("ctfile", it.nickname) }
                             externalWebAccounts.forEach { (id, account) ->
                                 account?.let { put(id, it.nickname) }
@@ -1237,6 +1247,7 @@ fun MainScreen(
                         },
                         onLoginExternalDrive = { platform ->
                             externalBrowseUrl = null
+                            externalLoginAddNew = false
                             externalLoginPlatform = platform
                         },
                     )
@@ -1454,16 +1465,15 @@ fun MainScreen(
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "feijipan", "小飞机网盘",
-                    listOfNotNull(
-                        externalFeijipan?.let {
-                            com.yunget.app.ui.items.MultiAccountRow(
-                                id = "primary",
-                                remark = "",
-                                nickname = it.nickname,
-                                isPrimary = true,
-                            )
-                        }
-                    ),
+                    externalFeijipanAccounts.map {
+                        com.yunget.app.ui.items.MultiAccountRow(
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("feijipan", it.payload),
+                        )
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
@@ -1539,7 +1549,12 @@ fun MainScreen(
                     "guangya" -> guangyaViewModel.setPrimary(id)
                     "ilanzou" -> ilanzouViewModel.setPrimary(id)
                     "lanzou" -> lanzouViewModel.setPrimary(id)
-                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> Unit
+                    "feijipan" -> {
+                        if (externalAccountStore.setPrimary("feijipan", id)) {
+                            externalAccountRefresh++
+                        }
+                    }
+                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> Unit
                 }
             },
             onDeleteAccount = { platform, id ->
@@ -1554,7 +1569,12 @@ fun MainScreen(
                     "guangya" -> guangyaViewModel.removeAccount(id)
                     "ilanzou" -> ilanzouViewModel.removeAccount(id)
                     "lanzou" -> lanzouViewModel.removeAccount(id)
-                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                    "feijipan" -> {
+                        if (externalAccountStore.deleteAccount("feijipan", id)) {
+                            externalAccountRefresh++
+                        }
+                    }
+                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
                         externalAccountStore.delete(platform)
                         externalAccountRefresh++
                         com.yunget.app.ui.login.clearExternalDriveSession(platform) { cleared ->
@@ -1588,8 +1608,14 @@ fun MainScreen(
                     "guangya" -> showGuangYaLogin = true
                     "ilanzou" -> showILanzouLogin = true
                     "lanzou" -> showLanzouLogin = true
-                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                    "feijipan" -> {
                         loginAddNew = false
+                        externalLoginAddNew = true
+                        externalLoginPlatform = "feijipan"
+                    }
+                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                        loginAddNew = false
+                        externalLoginAddNew = false
                         externalLoginPlatform = platform
                     }
                 }
@@ -1617,14 +1643,20 @@ fun MainScreen(
             com.yunget.app.ui.login.ExternalDriveLoginScreen(
                 platform = platform,
                 downloadManager = downloadManager,
-                onBack = { externalLoginPlatform = null },
+                initialAddNew = externalLoginAddNew,
+                onBack = {
+                    externalLoginPlatform = null
+                    externalLoginAddNew = false
+                },
                 onSaved = {
                     externalLoginPlatform = null
+                    externalLoginAddNew = false
                     externalAccountRefresh++
                     showAccountManager = true
                 },
                 onDownloaded = {
                     externalLoginPlatform = null
+                    externalLoginAddNew = false
                     openActiveDownloads()
                 },
             )
@@ -1657,11 +1689,19 @@ fun MainScreen(
                 onRelogin = {
                     externalBrowsePlatform = null
                     externalBrowseUrl = null
+                    externalLoginAddNew = false
                     externalLoginPlatform = browsePlatform
                 },
                 onOpenWebFallback = webFallbackUrl?.let { fallbackUrl ->
                     { externalBrowseUrl = fallbackUrl }
                 },
+                onAddAccount = {
+                    externalBrowsePlatform = null
+                    externalBrowseUrl = null
+                    externalLoginAddNew = true
+                    externalLoginPlatform = browsePlatform
+                },
+                onAccountsChanged = { externalAccountRefresh++ },
             )
         } else {
             externalBrowsePlatform?.let { platform ->

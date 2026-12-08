@@ -285,13 +285,29 @@ class AuthBackupManager(
         if (ctx != null) {
             val externalStore = ExternalAccountStore(ctx)
             for (platform in EXTERNAL_PLATFORMS) {
-                runCatching { externalStore.load(platform) }.getOrNull()?.let { acc ->
-                    if (!onlyLoggedIn || acc.payload.isNotBlank()) {
-                        externalAccounts.put(
+                val all = runCatching { externalStore.loadAll(platform) }.getOrDefault(emptyList())
+                val primary = all.firstOrNull { it.isPrimary } ?: all.firstOrNull()
+                if (primary != null && (!onlyLoggedIn || primary.payload.isNotBlank())) {
+                    externalAccounts.put(
+                        JSONObject()
+                            .put("id", primary.id)
+                            .put("platform", primary.platform)
+                            .put("nickname", primary.nickname)
+                            .put("remark", primary.remark)
+                            .put("payload", primary.payload)
+                            .put("updatedAt", primary.updatedAt)
+                    )
+                }
+                all.filter { it.id != primary?.id }.forEach { extra ->
+                    if (!onlyLoggedIn || extra.payload.isNotBlank()) {
+                        extraAccounts.put(
                             JSONObject()
-                                .put("platform", acc.platform)
-                                .put("nickname", acc.nickname)
-                                .put("payload", acc.payload)
+                                .put("id", extra.id)
+                                .put("platform", extra.platform)
+                                .put("nickname", extra.nickname)
+                                .put("remark", extra.remark)
+                                .put("payload", extra.payload)
+                                .put("updatedAt", extra.updatedAt)
                         )
                     }
                 }
@@ -501,6 +517,39 @@ class AuthBackupManager(
                 }
             }
         }
+        // 先恢复外置平台主账号，再恢复 extraAccounts 中的副账号，避免空库导入时副账号被误判为主账号覆盖
+        val ctx = resolveContext()
+        if (ctx != null) {
+            val externalArr = root.optJSONArray("externalAccounts")
+            if (externalArr != null) {
+                val externalStore = ExternalAccountStore(ctx)
+                for (i in 0 until externalArr.length()) {
+                    val obj = externalArr.optJSONObject(i) ?: continue
+                    val platform = obj.optString("platform").trim()
+                    val payload = obj.optString("payload")
+                    if (platform in EXTERNAL_PLATFORMS && payload.isNotBlank()) {
+                        val nickname = obj.optString("nickname").ifBlank { "已登录账号" }
+                        val remark = obj.optString("remark")
+                        val restoredId = obj.optString("id").trim().ifBlank { null }
+                        runCatching {
+                            externalStore.saveAccount(
+                                platform = platform,
+                                nickname = nickname,
+                                payload = payload,
+                                addNew = false,
+                                remark = remark,
+                                accountId = restoredId,
+                                makePrimary = true,
+                            )
+                        }.onSuccess { count++ }
+                    }
+                }
+            }
+            val githubToken = root.optString("githubToken").trim()
+            if (githubToken.isNotBlank()) {
+                runCatching { GitHubTokenStore.setToken(ctx, githubToken) }
+            }
+        }
         // 恢复副账号（不覆盖主账号，保留原 id 并按凭证/主键去重）
         val extras = root.optJSONArray("extraAccounts")
         if (extras != null) {
@@ -606,27 +655,35 @@ class AuthBackupManager(
                             count++
                         }
                     }
-                }
-            }
-        }
-        val ctx = resolveContext()
-        if (ctx != null) {
-            val externalArr = root.optJSONArray("externalAccounts")
-            if (externalArr != null) {
-                val externalStore = ExternalAccountStore(ctx)
-                for (i in 0 until externalArr.length()) {
-                    val obj = externalArr.optJSONObject(i) ?: continue
-                    val platform = obj.optString("platform").trim()
-                    val payload = obj.optString("payload")
-                    if (platform in EXTERNAL_PLATFORMS && payload.isNotBlank()) {
-                        val nickname = obj.optString("nickname").ifBlank { "已登录账号" }
-                        runCatching { externalStore.save(platform, nickname, payload) }.onSuccess { count++ }
+                    else -> {
+                        val ctxForExtra = resolveContext()
+                        if (ctxForExtra != null && platform in EXTERNAL_PLATFORMS) {
+                            val payload = obj.optString("payload")
+                                .ifBlank { obj.optString("cookie") }
+                                .ifBlank { obj.optString("secret") }
+                            if (payload.isNotBlank()) {
+                                val externalStore = ExternalAccountStore(ctxForExtra)
+                                val existing = runCatching { externalStore.loadAll(platform) }.getOrDefault(emptyList())
+                                val sameId = existing.firstOrNull { it.id == restoredId }
+                                val samePayload = existing.any { it.payload == payload }
+                                if (sameId?.isPrimary != true && (sameId != null || !samePayload)) {
+                                    val nickname = obj.optString("nickname").ifBlank { "已登录账号" }
+                                    runCatching {
+                                        externalStore.saveAccount(
+                                            platform = platform,
+                                            nickname = nickname,
+                                            payload = payload,
+                                            addNew = true,
+                                            remark = remark,
+                                            accountId = restoredId,
+                                            makePrimary = false,
+                                        )
+                                    }.onSuccess { count++ }
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            val githubToken = root.optString("githubToken").trim()
-            if (githubToken.isNotBlank()) {
-                runCatching { GitHubTokenStore.setToken(ctx, githubToken) }
             }
         }
         count
