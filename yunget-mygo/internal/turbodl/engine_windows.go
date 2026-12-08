@@ -293,7 +293,7 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		opts.MaxTotalConnections = 4096
 	}
 	if opts.BufferBudgetBytes == 0 {
-		opts.BufferBudgetBytes = 64 << 20
+		opts.BufferBudgetBytes = 128 << 20
 	}
 
 	var cpBytes []byte
@@ -464,6 +464,7 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 		ReadTimeoutMs:      normalizeTimeoutMs(opts.ReadTimeout),
 		Network:            netOpts,
 		Policy:             pol,
+		TransferFlags:      opts.TransferFlags,
 	}
 	return cOpts, keepAlive, headers, netOpts, pol
 }

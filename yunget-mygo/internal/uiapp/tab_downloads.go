@@ -71,6 +71,13 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 	if httpVer == 0 && conns > 1 {
 		httpVer = 1
 	}
+	var xferFlags uint32
+	if strings.TrimSpace(expectedSHA) == "" {
+		xferFlags |= turbodl.TransferSkipFinalHash
+	}
+	if conns >= 8 {
+		xferFlags |= turbodl.TransferAutoConcurrency
+	}
 	return turbodl.TaskOptions{
 		URL:                urlStr,
 		Destination:        dst,
@@ -78,7 +85,7 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 		ExpectedSHA256:     strings.TrimSpace(expectedSHA),
 		Headers:            headers,
 		Connections:        uint32(conns),
-		RequestWindowBytes: 4 << 20,
+		RequestWindowBytes: 16 << 20,
 		CooldownGroup:      cooldownGroup,
 		RetryCount:         retry,
 		ConnectTimeout:     connMs,
@@ -91,6 +98,7 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 		SFTPKnownHosts:     cfg.SFTPKnownHosts,
 		SFTPPublicKey:      cfg.SFTPPublicKey,
 		SFTPPrivateKey:     cfg.SFTPPrivateKey,
+		TransferFlags:      xferFlags,
 	}
 }
 

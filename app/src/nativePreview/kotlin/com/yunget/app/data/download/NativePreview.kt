@@ -86,8 +86,8 @@ internal class NativePreview(
                 checkpointDirectory = File(context.filesDir, "native-checkpoints"),
                 maxTasks = 16,
                 maxConnections = SettingsRepository.MAX_DOWNLOAD_THREADS,
-                // 原生核心每个活动请求至少占 80 KiB，512 个请求需要 40 MiB。
-                bufferBudgetBytes = 40L * 1024 * 1024,
+                // 提高原生内核缓冲预算至 64 MiB，支撑高并发大窗无停顿异步写盘。
+                bufferBudgetBytes = 64L * 1024 * 1024,
             ).also {
                 it.setSpeedLimit(speedLimit())
                 engineRef.set(it)
@@ -256,7 +256,13 @@ internal class NativePreview(
                             knownSize = null,
                             mirrors = mirrorSources,
                             policy = policy(config, connections, request.url),
-                            network = network(config, request.url, connections),
+                            network = network(
+                                config,
+                                request.url,
+                                connections,
+                                skipFinalHash = request.expectedSha256.isNullOrBlank(),
+                                autoConcurrency = config.adaptiveConcurrency && connections >= 8,
+                            ),
                         )
                     }
 
@@ -308,7 +314,13 @@ internal class NativePreview(
                             expectedSha256 = request.expectedSha256,
                             knownSize = null,
                             policy = policy(config, connections, candidate.url),
-                            network = network(config, candidate.url, connections),
+                            network = network(
+                                config,
+                                candidate.url,
+                                connections,
+                                skipFinalHash = request.expectedSha256.isNullOrBlank(),
+                                autoConcurrency = config.adaptiveConcurrency && connections >= 8,
+                            ),
                         )
                         native.setSpeedLimit(cap)
                         snapshot = native.query(task)
@@ -465,7 +477,7 @@ internal class NativePreview(
         url: String,
     ): NativeTransferClient.Policy = NativeTransferClient.Policy(
         connections = connections,
-        requestWindowBytes = config.blockSize.coerceIn(256L * 1024, 4L * 1024 * 1024),
+        requestWindowBytes = config.blockSize.coerceIn(512L * 1024, 16L * 1024 * 1024),
         retries = config.maxRetries,
         maxConnectionsPerHost = config.maxConnectionsPerHost.takeIf { it > 0 }
             ?: maxOf(SettingsRepository.COMPAT_DOWNLOAD_THREADS, connections),
@@ -492,6 +504,8 @@ internal class NativePreview(
         config: dev.turbodl.core.TurboConfig,
         url: String,
         connections: Int = 1,
+        skipFinalHash: Boolean = false,
+        autoConcurrency: Boolean = false,
     ): NativeTransferClient.Network {
         // AUTO 策略下，多连接分片走 HTTP/1.1 以为每路分配独立 TCP 与拥塞窗口，
         // 避免 libcurl 默认 HTTP/2 把几十个分片多路复用到单条受限速 TCP 连接上。
@@ -519,6 +533,8 @@ internal class NativePreview(
             dohUrl = (config.dns as? DnsMode.DoH)?.dohUrl.orEmpty(),
             httpVersion = httpVersion,
             insecureTls = config.trustAllCerts,
+            skipFinalHash = skipFinalHash,
+            autoConcurrency = autoConcurrency,
         )
     }
 

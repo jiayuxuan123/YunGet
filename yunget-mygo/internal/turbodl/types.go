@@ -34,6 +34,11 @@ const (
 	MediaAuto uint32 = 0
 	MediaHLS  uint32 = 1
 	MediaDASH uint32 = 2
+
+	TransferWholeFile                uint32 = 1
+	TransferRestartUnverifiableCache uint32 = 2
+	TransferSkipFinalHash            uint32 = 4
+	TransferAutoConcurrency          uint32 = 8
 )
 
 type EngineOptions struct {
@@ -65,6 +70,7 @@ type TaskOptions struct {
 	SFTPKnownHosts     string
 	SFTPPublicKey      string
 	SFTPPrivateKey     string
+	TransferFlags      uint32
 }
 
 type Snapshot struct {
