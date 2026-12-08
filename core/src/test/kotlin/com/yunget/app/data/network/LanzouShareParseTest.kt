@@ -335,4 +335,34 @@ class LanzouShareParseTest {
         assertEquals(FolderPageAction.FAIL_OTHER, folderPageAction(zt = 9, firstPageDone = false, pwdPresent = false))
         assertEquals(FolderPageAction.DONE, folderPageAction(zt = 9, firstPageDone = true, pwdPresent = false))
     }
+
+    // ---------------------------------------------------------------- 文件名提取（防占位词「文件.xxx」）
+
+    @Test
+    fun `蓝奏提取标题与候选文件名拒绝通用占位词文件`() {
+        val mobileHtml = """
+            <html>
+            <head><title>文件 - 蓝奏云</title></head>
+            <body><div class="b">YunGet_2.8.6.1_arm64.apk</div></body>
+            </html>
+        """.trimIndent()
+        assertEquals("YunGet_2.8.6.1_arm64.apk", api.extractTitle(mobileHtml))
+
+        val genericOnlyHtml = """<html><head><title>文件 - 蓝奏云</title></head><body></body></html>"""
+        assertEquals("", api.extractTitle(genericOnlyHtml))
+
+        assertEquals(
+            "MyArchive.7z",
+            api.pickBestLanzouFileName("文件.7z", "文件", "0", "MyArchive.7z")
+        )
+        assertEquals(
+            "中文安装包.apk",
+            api.extractFilenameFromContentDisposition("""attachment; filename*=UTF-8''%E4%B8%AD%E6%96%87%E5%AE%89%E8%A3%85%E5%8C%85.apk""")
+        )
+        assertEquals(
+            "demo_tool.zip",
+            api.extractFilenameFromUrl("https://cdn.example.com/file?e=123&fn=demo_tool.zip")
+        )
+        assertNull(api.extractFilenameFromContentDisposition("""attachment; filename="文件.apk""""))
+    }
 }

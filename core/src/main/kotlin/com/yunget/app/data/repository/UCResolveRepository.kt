@@ -70,13 +70,28 @@ class UCResolveRepository(private val api: UCApi) : ShareResolveRepository {
     override suspend fun ensureTempDir(cookie: String): Result<String> = runCatching {
         val rootFiles = api.getFileList(UCConstants.DEFAULT_PDIR_FID, cookie)
             ?: throw IllegalStateException("获取网盘目录失败")
-        rootFiles.firstOrNull { it.isdir && it.fname == UCConstants.TEMP_DIR_NAME }?.fid
+        rootFiles.firstOrNull { it.isdir && (it.fname == UCConstants.TEMP_DIR_NAME || it.fname == "YunX临时转存") }?.fid
             ?: api.createFolder(UCConstants.TEMP_DIR_NAME, UCConstants.DEFAULT_PDIR_FID, cookie)
             ?: throw IllegalStateException("创建临时目录失败")
     }.fold(
         onSuccess = { Result.success(it) },
         onFailure = { Result.failure(it) }
     )
+
+    override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
+        if (dirFid.isBlank()) return
+        runCatching { api.deleteFile(dirFid, cookie) }
+        runCatching {
+            val rootFiles = api.getFileList(UCConstants.DEFAULT_PDIR_FID, cookie).orEmpty()
+            val tempRoot = rootFiles.firstOrNull {
+                it.isdir && (it.fname == UCConstants.TEMP_DIR_NAME || it.fname == "YunX临时转存")
+            } ?: return@runCatching
+            val children = api.getFileList(tempRoot.fid, cookie)
+            if (children != null && children.isEmpty()) {
+                api.deleteFile(tempRoot.fid, cookie)
+            }
+        }
+    }
 
     override suspend fun transferFile(
         session: ShareSession,

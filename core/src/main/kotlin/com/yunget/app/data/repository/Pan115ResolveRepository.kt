@@ -122,7 +122,7 @@ class Pan115ResolveRepository(private val api: Pan115Api) : ShareResolveReposito
         onFailure = { Result.failure(it) }
     )
 
-    /** 下载完成（或用户取消）后清理：删掉本次转存的唯一子目录，里面的转存文件一并进回收站 */
+    /** 下载完成（或用户取消）后清理：删掉本次转存的唯一子目录，若外层「YunGet临时转存」已空则一并清理 */
     override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
         if (dirFid.isBlank() || !Pan115Constants.hasLoginCookie(cookie)) return
         runCatching {
@@ -131,6 +131,10 @@ class Pan115ResolveRepository(private val api: Pan115Api) : ShareResolveReposito
                 .firstOrNull { it.isdir && it.fname == Pan115Constants.TEMP_DIR_NAME }?.fid
                 ?: return
             api.delete(listOf(dirFid), tempRoot, cookie)
+            val remaining = runCatching { api.listFiles(tempRoot, cookie, offset = 0).files }.getOrNull()
+            if (remaining != null && remaining.isEmpty()) {
+                api.delete(listOf(tempRoot), Pan115Constants.ROOT_CID, cookie)
+            }
         }
     }
 

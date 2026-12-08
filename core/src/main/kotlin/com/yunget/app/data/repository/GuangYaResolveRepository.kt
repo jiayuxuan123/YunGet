@@ -100,8 +100,8 @@ class GuangYaResolveRepository(
     }
 
     /**
-     * 受限分享下载：在个人盘根目录建临时目录 → restore_share 转存 → 轮询目标文件 →
-     * 用转存后的文件 ID 取个人盘直链，并把临时目录 id 作为 cleanupDirFid 交给下载完成时清理。
+     * 受限分享下载：复用个人盘根目录的单一「YunGet临时转存」目录（不再每次新建随机 UUID 根目录）→
+     * restore_share 转存 → 轮询目标文件 → 取个人盘直链，并在清理时先删文件、目录为空则一并删除空目录。
      */
     private suspend fun transferAndDownload(
         session: ShareSession,
@@ -110,18 +110,24 @@ class GuangYaResolveRepository(
     ): DownloadLink {
         val token = cookie.takeIf { it.isNotBlank() } ?: tokenProvider()
             ?: throw IllegalStateException("请先登录光鸭云盘")
-        // 名称规则与参考实现一致，便于识别与清理
-        val folderName = "AsterLink临时转存_${UUID.randomUUID()}"
-        val folderId = api.createDir(token, "", folderName)
+        val rootFiles = runCatching { api.listCloudFiles(token, "") }.getOrDefault(emptyList())
+        val folderId = rootFiles.firstOrNull { it.isdir && it.fname == "YunGet临时转存" }?.fid
+            ?: api.createDir(token, "", "YunGet临时转存")
+        var copiedFid: String? = null
         try {
             api.restoreShare(token, session.stoken, listOf(file.fid), folderId)
             val target = pollCopiedFile(token, folderId, file)
+            copiedFid = target.fid
             val link = api.getDownloadLink(token, target)
                 ?: throw IllegalStateException("光鸭未返回有效下载地址，请确认下载权限")
-            return link.copy(fid = target.fid, filename = file.fname, cleanupDirFid = folderId)
+            return link.copy(fid = target.fid, filename = file.fname, cleanupDirFid = "$folderId|${target.fid}")
         } catch (e: Exception) {
-            // 取链/校验失败：清掉刚建的临时目录，避免残留
-            runCatching { api.deleteFiles(token, listOf(folderId)) }
+            // 取链/校验失败：清掉刚转存的文件；若临时目录已空则顺手删掉空目录
+            copiedFid?.let { runCatching { api.deleteFiles(token, listOf(it)) } }
+            runCatching {
+                val left = api.listCloudFiles(token, folderId)
+                if (left.isEmpty()) api.deleteFiles(token, listOf(folderId))
+            }
             throw e
         }
     }
@@ -148,11 +154,23 @@ class GuangYaResolveRepository(
         throw IllegalStateException("光鸭转存已提交，目标文件暂不可见，请稍后重试")
     }
 
-    /** 下载完成/放弃后清理临时转存目录（ResolveViewModel 通过 cleanupDirFid 回调）。 */
+    /** 下载完成/放弃后清理临时转存文件；若临时目录已空则顺手删除空壳目录，避免网盘堆积空文件夹。 */
     override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
         if (dirFid.isBlank()) return
         val token = cookie.takeIf { it.isNotBlank() } ?: tokenProvider() ?: return
-        runCatching { api.deleteFiles(token, listOf(dirFid)) }
+        if ('|' in dirFid) {
+            val folderId = dirFid.substringBefore('|').trim()
+            val fileId = dirFid.substringAfter('|').trim()
+            if (fileId.isNotBlank()) runCatching { api.deleteFiles(token, listOf(fileId)) }
+            if (folderId.isNotBlank()) {
+                runCatching {
+                    val remaining = api.listCloudFiles(token, folderId)
+                    if (remaining.isEmpty()) api.deleteFiles(token, listOf(folderId))
+                }
+            }
+        } else {
+            runCatching { api.deleteFiles(token, listOf(dirFid)) }
+        }
     }
 
     override suspend fun getGuestShareDownloadLink(

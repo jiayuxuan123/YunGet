@@ -183,6 +183,17 @@ class XunleiResolveRepository(
 
     override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
         if (dirFid.isBlank()) return
-        runCatching { api.batchDelete(listOf(dirFid), access(), deviceId(), captcha()) }
+        val tok = access()
+        val dev = deviceId()
+        val cap = captcha()
+        runCatching { api.batchDelete(listOf(dirFid), tok, dev, cap) }
+        runCatching {
+            val root = api.getFiles("", tok, dev, cap).orEmpty()
+            val tempRoot = root.firstOrNull { it.isdir && it.fname == XunleiConstants.TEMP_DIR_NAME } ?: return@runCatching
+            val children = api.getFiles(tempRoot.fid, tok, dev, cap)
+            if (children != null && children.isEmpty()) {
+                api.batchDelete(listOf(tempRoot.fid), tok, dev, cap)
+            }
+        }
     }
 }

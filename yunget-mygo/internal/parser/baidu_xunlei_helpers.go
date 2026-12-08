@@ -381,6 +381,26 @@ func (r *Resolver) resolveBaiduDynamicDownload(ctx context.Context, cookie strin
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			r.deleteBaiduPath(cleanCtx, ck, tok, p)
+			// 若临时转存目录 /YunGet_Temp 已空，顺手删掉空目录避免堆积
+			if strings.HasPrefix(p, "/YunGet_Temp/") {
+				chkURL := "https://pan.baidu.com/api/list?channel=chunlei&clienttype=0&app_id=250528&order=time&desc=1&showempty=0&web=1&page=1&num=10&dir=%2FYunGet_Temp"
+				if chkReq, err := http.NewRequestWithContext(cleanCtx, http.MethodGet, chkURL, nil); err == nil {
+					chkReq.Header.Set("Cookie", ck)
+					chkReq.Header.Set("User-Agent", uaChromeDesktop)
+					chkReq.Header.Set("Referer", "https://pan.baidu.com/disk/main")
+					if chkResp, err := r.Client.Do(chkReq); err == nil {
+						var lr struct {
+							Errno int               `json:"errno"`
+							List  []json.RawMessage `json:"list"`
+						}
+						decErr := json.NewDecoder(io.LimitReader(chkResp.Body, 512<<10)).Decode(&lr)
+						chkResp.Body.Close()
+						if decErr == nil && lr.Errno == 0 && len(lr.List) == 0 {
+							r.deleteBaiduPath(cleanCtx, ck, tok, "/YunGet_Temp")
+						}
+					}
+				}
+			}
 		}()
 	}
 

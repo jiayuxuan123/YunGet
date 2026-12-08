@@ -1579,9 +1579,113 @@ func (r *Resolver) lanzouFormPost(ctx context.Context, targetURL string, form ur
 	return out, nil
 }
 
-func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin string, jar lanzouCookieJar) (string, int64, error) {
+func isGenericLanzouTitle(s string) bool {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return true
+	}
+	low := strings.ToLower(t)
+	stem := low
+	if idx := strings.LastIndexByte(low, '.'); idx > 0 {
+		stem = low[:idx]
+	}
+	if strings.Contains(t, "密码") || strings.Contains(t, "提取码") {
+		return true
+	}
+	switch low {
+	case "文件", "文件下载", "蓝奏云", "蓝奏分享", "蓝奏云分享", "file", "download", "0", "1", "null", "undefined":
+		return true
+	}
+	switch stem {
+	case "文件", "文件下载", "file":
+		return true
+	}
+	return false
+}
+
+func extractLanzouHTMLFileName(html string) string {
+	pats := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<div[^>]+class=["']b["'][^>]*>([^<]+)<`),
+		regexp.MustCompile(`(?i)<div[^>]+style=["'][^"']*font-size:\s*30px[^"']*["'][^>]*>([^<]+)<`),
+		regexp.MustCompile(`(?i)<div[^>]+class=["']md["'][^>]*>([^<]+)<`),
+		regexp.MustCompile(`(?i)id=["']filenajax["'][^>]*>([^<]+)<`),
+		regexp.MustCompile(`(?i)class=["']filethetext["'][^>]*>([^<]+)<`),
+		regexp.MustCompile(`(?i)class=["']n["']>([^<]+)<`),
+		regexp.MustCompile(`var\s+filename\s*=\s*['"]([^'"]+)['"]`),
+	}
+	for _, re := range pats {
+		if m := re.FindStringSubmatch(html); len(m) > 1 {
+			cand := strings.TrimSpace(m[1])
+			if !isGenericLanzouTitle(cand) {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func extractLanzouNameFromHeaderOrURL(cdHeader, rawURL string) string {
+	if cdHeader != "" {
+		if m := regexp.MustCompile(`(?i)filename\*\s*=\s*(?:UTF-8)?''([^;]+)`).FindStringSubmatch(cdHeader); len(m) > 1 {
+			if dec, err := url.QueryUnescape(strings.Trim(strings.TrimSpace(m[1]), `"'`)); err == nil && !isGenericLanzouTitle(dec) {
+				return strings.TrimSpace(dec)
+			}
+		}
+		if m := regexp.MustCompile(`(?i)filename\s*=\s*"([^"]+)"`).FindStringSubmatch(cdHeader); len(m) > 1 {
+			raw := strings.TrimSpace(m[1])
+			if dec, err := url.QueryUnescape(raw); err == nil && dec != "" {
+				raw = dec
+			}
+			if !isGenericLanzouTitle(raw) {
+				return strings.TrimSpace(raw)
+			}
+		}
+		if m := regexp.MustCompile(`(?i)filename\s*=\s*([^;\s]+)`).FindStringSubmatch(cdHeader); len(m) > 1 {
+			raw := strings.Trim(strings.TrimSpace(m[1]), `"'`)
+			if dec, err := url.QueryUnescape(raw); err == nil && dec != "" {
+				raw = dec
+			}
+			if !isGenericLanzouTitle(raw) {
+				return strings.TrimSpace(raw)
+			}
+		}
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		if fn := strings.TrimSpace(u.Query().Get("fn")); fn != "" && !isGenericLanzouTitle(fn) {
+			return fn
+		}
+	}
+	return ""
+}
+
+func pickBestLanzouName(shareID string, candidates ...string) string {
+	cleaned := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		s := sanitizeName(strings.TrimSpace(c))
+		if s != "" {
+			cleaned = append(cleaned, s)
+		}
+	}
+	for _, s := range cleaned {
+		if s != shareID && !isGenericLanzouTitle(s) && strings.Contains(s, ".") {
+			return s
+		}
+	}
+	for _, s := range cleaned {
+		if s != shareID && !isGenericLanzouTitle(s) {
+			return s
+		}
+	}
+	if len(cleaned) > 0 {
+		return cleaned[0]
+	}
+	return shareID
+}
+
+func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin string, jar lanzouCookieJar) (string, int64, string, error) {
 	cl := r.lanzouNoRedirClient()
 	cur := jumpURL
+	detectedName := extractLanzouNameFromHeaderOrURL("", cur)
 	if u, err := url.Parse(jumpURL); err == nil {
 		jar.set(u.Hostname(), "down_ip", "1")
 	}
@@ -1591,12 +1695,15 @@ func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin
 	for hop := 0; hop < 8; hop++ {
 		u, err := url.Parse(cur)
 		if err != nil || u.Host == "" {
-			return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+			return "", 0, "", fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+		}
+		if n := extractLanzouNameFromHeaderOrURL("", cur); n != "" {
+			detectedName = n
 		}
 		host := strings.ToLower(u.Hostname())
 		ck := jar.header(host, "down_ip=1")
 		if seen[cur+"|"+ck] {
-			return "", 0, fmt.Errorf("蓝奏下载地址循环跳转，请重新解析")
+			return "", 0, "", fmt.Errorf("蓝奏下载地址循环跳转，请重新解析")
 		}
 		seen[cur+"|"+ck] = true
 		req, _ := http.NewRequestWithContext(ctx, http.MethodHead, cur, nil)
@@ -1607,13 +1714,16 @@ func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin
 		}
 		resp, err := cl.Do(req)
 		if err != nil {
-			return "", 0, err
+			return "", 0, "", err
 		}
 		jar.capture(host, resp.Header.Values("Set-Cookie"))
 		code := resp.StatusCode
 		loc := resp.Header.Get("Location")
 		ct := strings.ToLower(resp.Header.Get("Content-Type"))
 		cr := resp.Header.Get("Content-Range")
+		if n := extractLanzouNameFromHeaderOrURL(resp.Header.Get("Content-Disposition"), cur); n != "" {
+			detectedName = n
+		}
 		sz := resp.ContentLength
 		resp.Body.Close()
 		if cr != "" {
@@ -1625,9 +1735,12 @@ func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin
 		}
 		if code >= 300 && code < 400 {
 			if loc == "" {
-				return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+				return "", 0, "", fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
 			}
 			cur = lanzouAbsolutize(cur, loc)
+			if n := extractLanzouNameFromHeaderOrURL("", cur); n != "" {
+				detectedName = n
+			}
 			continue
 		}
 		if code == 200 || code == 206 {
@@ -1640,14 +1753,14 @@ func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin
 				}
 				gresp, gerr := r.Client.Do(greq)
 				if gerr != nil {
-					return "", 0, gerr
+					return "", 0, "", gerr
 				}
 				graw, _ := io.ReadAll(io.LimitReader(gresp.Body, 1<<20))
 				gresp.Body.Close()
 				body := string(graw)
 				if ch := lanzouChallengeCookie(body); ch != "" {
 					if challenges[host] {
-						return "", 0, fmt.Errorf("蓝奏需要进一步验证，请在分享页完成验证后重试")
+						return "", 0, "", fmt.Errorf("蓝奏需要进一步验证，请在分享页完成验证后重试")
 					}
 					challenges[host] = true
 					jar.set(host, "acw_sc__v2", ch)
@@ -1660,22 +1773,22 @@ func (r *Resolver) probeLanzouDownload(ctx context.Context, jumpURL, shareOrigin
 						continue
 					}
 				}
-				return "", 0, fmt.Errorf("蓝奏返回了验证页面，请稍后重试或在分享页完成验证")
+				return "", 0, "", fmt.Errorf("蓝奏返回了验证页面，请稍后重试或在分享页完成验证")
 			}
 			if sz <= 0 {
 				sz = 0
 			}
-			return cur, sz, nil
+			return cur, sz, detectedName, nil
 		}
 		if code == 403 || code == 404 || code == 410 {
-			return "", 0, fmt.Errorf("蓝奏下载地址已失效，请稍后重新解析")
+			return "", 0, "", fmt.Errorf("蓝奏下载地址已失效，请稍后重新解析")
 		}
 		if code == 429 {
-			return "", 0, fmt.Errorf("蓝奏下载请求过于频繁，请稍后再试")
+			return "", 0, "", fmt.Errorf("蓝奏下载请求过于频繁，请稍后再试")
 		}
-		return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用（HTTP %d）", code)
+		return "", 0, "", fmt.Errorf("蓝奏下载地址暂时不可用（HTTP %d）", code)
 	}
-	return "", 0, fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
+	return "", 0, "", fmt.Errorf("蓝奏下载地址暂时不可用，请稍后重试")
 }
 
 func (r *Resolver) submitLanzouVerify(ctx context.Context, nodeURL, html string, jar lanzouCookieJar) string {
@@ -1860,11 +1973,12 @@ func (r *Resolver) resolveLanzouFilePage(ctx context.Context, origin, entryURL, 
 		return "", 0, "", fmt.Errorf("蓝奏解析失败，请确认分享链接和提取码后重试")
 	}
 	jump := fmt.Sprintf("%s://%s/file/%s", du.Scheme, du.Host, strings.TrimLeft(rel, "/"))
-	finalDL, size, err := r.probeLanzouDownload(ctx, jump, origin, jar)
+	finalDL, size, probedName, err := r.probeLanzouDownload(ctx, jump, origin, jar)
 	if err != nil {
 		return "", 0, "", err
 	}
-	return finalDL, size, inf, nil
+	bestName := pickBestLanzouName("", probedName, inf, extractLanzouHTMLFileName(entryHTML))
+	return finalDL, size, bestName, nil
 }
 
 func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {
@@ -1885,12 +1999,17 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 			html = unlocked
 		}
 	}
-	title := parsed.ShareID
-	if m := reLanzouTitle.FindStringSubmatch(html); len(m) > 1 {
-		t := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m[1], " - 蓝奏云", ""), "蓝奏云", ""))
-		if t != "" && !strings.Contains(t, "密码") {
-			title = t
+	title := extractLanzouHTMLFileName(html)
+	if title == "" {
+		if m := reLanzouTitle.FindStringSubmatch(html); len(m) > 1 {
+			t := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m[1], " - 蓝奏云", ""), "蓝奏云", ""))
+			if !isGenericLanzouTitle(t) {
+				title = t
+			}
 		}
+	}
+	if title == "" {
+		title = parsed.ShareID
 	}
 	u, _ := url.Parse(finalURL)
 	origin := u.Scheme + "://" + u.Host
@@ -2050,12 +2169,7 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 	if err != nil {
 		return nil, "", err
 	}
-	name := sanitizeName(title)
-	if name == "" || name == parsed.ShareID {
-		if inf != "" {
-			name = sanitizeName(inf)
-		}
-	}
+	name := pickBestLanzouName(parsed.ShareID, inf, title)
 	return []ResolvedItem{{
 		ID:       parsed.ShareID,
 		Name:     name,
@@ -2063,7 +2177,7 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 		URL:      dl,
 		Platform: "lanzou",
 		Headers:  map[string]string{"User-Agent": uaChromeDesktop, "Referer": origin + "/"},
-	}}, fmt.Sprintf("蓝奏云文件解析成功：%s", title), nil
+	}}, fmt.Sprintf("蓝奏云文件解析成功：%s", name), nil
 }
 
 func (r *Resolver) fetchLanzouLoginParams(ctx context.Context, cookie string) (string, string, error) {

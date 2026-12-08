@@ -220,8 +220,16 @@ class QuarkResolveRepository(private val api: QuarkApi) : ShareResolveRepository
         onFailure = { Result.failure(it) }
     )
 
-    /** 下载完成后清理：删除临时子目录（连同其中的转存文件）；失败不阻断 */
+    /** 下载完成后清理：删除临时子目录（连同其中的转存文件）；若外层「YunGet临时转存」已空则一并删除。 */
     override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
         runCatching { api.deleteFile(dirFid, cookie) }
+        runCatching {
+            val rootFiles = api.getFileList(QuarkConstants.DEFAULT_PDIR_FID, cookie).orEmpty()
+            val tempRoot = rootFiles.firstOrNull { it.isdir && it.fname == QuarkConstants.TEMP_DIR_NAME } ?: return@runCatching
+            val children = api.getFileList(tempRoot.fid, cookie)
+            if (children != null && children.isEmpty()) {
+                api.deleteFile(tempRoot.fid, cookie)
+            }
+        }
     }
 }

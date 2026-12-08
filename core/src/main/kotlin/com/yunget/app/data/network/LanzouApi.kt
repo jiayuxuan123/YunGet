@@ -715,10 +715,16 @@ class LanzouApi(
             val domOrigin = runCatching { URI(dom) }.getOrNull()
                 ?: throw IllegalStateException("蓝奏解析失败，请确认分享链接和提取码后重试")
             val jump = "${domOrigin.scheme}://${domOrigin.host}/file/$rel"
-            val (finalUrl, size) = probeAndVerify(jump, origin)
+            val (finalUrl, size, probedName) = probeAndVerify(jump, origin)
+            val resolvedName = pickBestLanzouFileName(
+                file.fname,
+                probedName,
+                ajaxJson.optString("inf"),
+                extractTitle(entryHtml),
+            )
             DownloadLink(
                 fid = file.fid,
-                filename = file.fname.ifBlank { ajaxJson.optString("inf") },
+                filename = resolvedName,
                 downloadUrl = finalUrl,
                 size = size
             )
@@ -766,25 +772,29 @@ class LanzouApi(
         fun enter(url: String, cookie: String): Boolean = seen.add("$url|$cookie")
     }
 
-    private fun probeAndVerify(jump: String, shareOrigin: String): Pair<String, Long> {
+    private fun probeAndVerify(jump: String, shareOrigin: String): Triple<String, Long, String?> {
         var url = jump
         // 下载节点要求注入 down_ip=1 Cookie（文档 §A4）
         setCookie(hostOf(jump), "down_ip", "1")
         var confirmedHosts = mutableSetOf<String>()
         val challenges = mutableSetOf<String>()
         val guard = HopGuard()
+        var detectedName: String? = null
         repeat(8) {
             val uri = runCatching { URI(url) }.getOrNull()
                 ?: throw IllegalStateException("蓝奏下载地址暂时不可用，请稍后重试")
             val host = uri.host ?: throw IllegalStateException("蓝奏下载地址暂时不可用，请稍后重试")
+            extractFilenameFromUrl(url)?.let { if (detectedName == null) detectedName = it }
             val cookie = mergedCookie(host, LanzouConstants.DOWN_IP_COOKIE)
             if (!guard.enter(url, cookie)) throw IllegalStateException("蓝奏下载地址循环跳转，请重新解析")
             val response = headRequest(url, shareOrigin)
+            response.fileName?.let { detectedName = it }
             LanzouLog.hop(host, uri.path.orEmpty(), response.code, url == jump)
             when {
                 response.code in 300..399 -> {
                     val loc = response.location ?: throw IllegalStateException("蓝奏下载地址暂时不可用，请稍后重试")
                     url = absolutize("${uri.scheme}://${uri.host}", loc)
+                    extractFilenameFromUrl(url)?.let { detectedName = it }
                     response.close()
                 }
                 response.code == 200 || response.code == 206 -> {
@@ -818,9 +828,10 @@ class LanzouApi(
                     // HEAD 未给大小或缺少 content-type：回退 GET Range
                     if (size <= 0) {
                         val fallback = rangeProbe(url, shareOrigin)
-                        if (fallback.second > 0) return url to fallback.second
+                        val finalName = detectedName ?: fallback.third ?: extractFilenameFromUrl(url)
+                        if (fallback.second > 0) return Triple(url, fallback.second, finalName)
                     }
-                    return url to size
+                    return Triple(url, size, detectedName ?: extractFilenameFromUrl(url))
                 }
                 response.code == 403 || response.code == 404 || response.code == 410 -> {
                     response.close()
@@ -833,7 +844,8 @@ class LanzouApi(
                 else -> {
                     response.close()
                     val fallback = rangeProbe(url, shareOrigin)
-                    if (fallback.second > 0) return url to fallback.second
+                    val finalName = detectedName ?: fallback.third ?: extractFilenameFromUrl(url)
+                    if (fallback.second > 0) return Triple(url, fallback.second, finalName)
                     throw IllegalStateException("蓝奏下载地址暂时不可用，请稍后重试")
                 }
             }
@@ -883,6 +895,7 @@ class LanzouApi(
         val location: String?,
         val size: Long,
         val contentType: String?,
+        val fileName: String?,
         private val closeAction: () -> Unit
     ) {
         fun close() = closeAction.invoke()
@@ -906,16 +919,18 @@ class LanzouApi(
             response.code == 200 -> response.header("Content-Length")?.toLongOrNull() ?: 0L
             else -> 0L
         }
+        val cdName = extractFilenameFromContentDisposition(response.header("Content-Disposition"))
         return HeadResult(
             code = response.code,
             location = response.header("Location"),
             size = size,
             contentType = response.header("Content-Type"),
+            fileName = cdName,
             closeAction = { response.close() }
         )
     }
 
-    private fun rangeProbe(url: String, shareOrigin: String): Pair<String, Long> {
+    private fun rangeProbe(url: String, shareOrigin: String): Triple<String, Long, String?> {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", LanzouConstants.WEB_UA)
@@ -930,8 +945,9 @@ class LanzouApi(
         noRedirect.newCall(request).execute().use { resp ->
             val cr = resp.header("Content-Range")
             val size = if (cr != null) cr.substringAfterLast('/').toLongOrNull() ?: 0L else 0L
+            val cdName = extractFilenameFromContentDisposition(resp.header("Content-Disposition"))
             resp.body?.close()
-            return url to size
+            return Triple(url, size, cdName)
         }
     }
 
@@ -1226,14 +1242,75 @@ class LanzouApi(
         )
     }
 
-    private fun extractTitle(html: String): String {
-        Regex("""<title>([^<]*)</title>""").find(html)?.groupValues?.get(1)?.let { t ->
-            val clean = t.replace(" - 蓝奏云", "").replace("蓝奏云", "").trim()
-            if (clean.isNotBlank() && !clean.contains("密码")) return clean
+    internal fun extractTitle(html: String): String {
+        val candidates = listOfNotNull(
+            Regex("""<div[^>]+class=["']b["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1),
+            Regex("""<div[^>]+style=["'][^"']*font-size:\s*30px[^"']*["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1),
+            Regex("""<div[^>]+class=["']md["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1),
+            Regex("""id=["']filenajax["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1),
+            Regex("""class=["']filethetext["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1),
+            Regex("""class=["']n["']>([^<]+)<""").find(html)?.groupValues?.get(1),
+            Regex("""var\s+filename\s*=\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1),
+            Regex("""<title>([^<]*)</title>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?.replace(" - 蓝奏云", "")?.replace("蓝奏云", ""),
+        )
+        for (raw in candidates) {
+            val clean = decodeBasicHtmlEntities(raw).trim()
+            if (!isGenericLanzouName(clean)) return clean
         }
-        Regex("""class=["']n["']>([^<]+)<""").find(html)?.groupValues?.get(1)?.let { return it.trim() }
-        Regex("""var\s+filename\s*=\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)?.let { return it }
         return ""
+    }
+
+    internal fun pickBestLanzouFileName(vararg candidates: String?): String {
+        val cleaned = candidates.mapNotNull { raw ->
+            raw?.let { decodeBasicHtmlEntities(it).trim() }?.takeIf { it.isNotBlank() }
+        }
+        // 优先挑选带扩展名且非占位词（如 "文件" / "文件下载" / "0"）的真实文件名
+        cleaned.firstOrNull { !isGenericLanzouName(it) && it.contains('.') }?.let { return it }
+        cleaned.firstOrNull { !isGenericLanzouName(it) }?.let { return it }
+        return cleaned.firstOrNull().orEmpty()
+    }
+
+    private fun isGenericLanzouName(name: String): Boolean {
+        val t = name.trim()
+        if (t.isBlank()) return true
+        val lower = t.lowercase()
+        val stem = lower.substringBeforeLast('.', lower)
+        if (t.contains("密码") || t.contains("提取码")) return true
+        return lower in setOf("文件", "文件下载", "蓝奏云", "蓝奏分享", "蓝奏云分享", "file", "download", "0", "1", "null", "undefined") ||
+            stem in setOf("文件", "文件下载", "file")
+    }
+
+    private fun decodeBasicHtmlEntities(text: String): String =
+        text.replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+
+    internal fun extractFilenameFromContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        Regex("""filename\*\s*=\s*(?:UTF-8|utf-8)?''([^;]+)""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.let { encoded ->
+            val decoded = runCatching { java.net.URLDecoder.decode(encoded.trim().trim('"', '\''), "UTF-8") }.getOrNull()?.trim()
+            if (!decoded.isNullOrBlank() && !isGenericLanzouName(decoded)) return decoded
+        }
+        Regex("""filename\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.let { quoted ->
+            val decoded = runCatching { java.net.URLDecoder.decode(quoted.trim(), "UTF-8") }.getOrDefault(quoted.trim())
+            if (decoded.isNotBlank() && !isGenericLanzouName(decoded)) return decoded
+        }
+        Regex("""filename\s*=\s*([^;\s]+)""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.let { bare ->
+            val clean = bare.trim().trim('"', '\'')
+            val decoded = runCatching { java.net.URLDecoder.decode(clean, "UTF-8") }.getOrDefault(clean)
+            if (decoded.isNotBlank() && !isGenericLanzouName(decoded)) return decoded
+        }
+        return null
+    }
+
+    internal fun extractFilenameFromUrl(url: String): String? {
+        val fn = Regex("""[?&]fn=([^&#]+)""").find(url)?.groupValues?.get(1) ?: return null
+        val decoded = runCatching { java.net.URLDecoder.decode(fn, "UTF-8") }.getOrNull()?.trim() ?: return null
+        return decoded.takeIf { it.isNotBlank() && !isGenericLanzouName(it) }
     }
 
     private fun jsVar(html: String, name: String): String? =

@@ -110,6 +110,7 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 	isGuestShare := false
 	var savedTempFID string
 	var cleanupSubDirFID string
+	var cleanupBaseDirFID string
 	if item.ShareID != "" && item.ShareToken != "" {
 		if strings.TrimSpace(cookie) == "" {
 			if isUC {
@@ -120,6 +121,9 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			tempDirFID, subDirFID, err := r.ensureQuarkUCTempDir(ctx, apiBase, pr, referer, ua, cookie)
 			if err != nil {
 				return "", nil, fmt.Errorf("%s准备临时转存目录失败：%w", label, err)
+			}
+			if tempDirFID != "" && tempDirFID != "0" {
+				cleanupBaseDirFID = tempDirFID
 			}
 			saveParent := tempDirFID
 			if subDirFID != "" {
@@ -233,6 +237,40 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			delReq.Header.Set("Referer", referer)
 			if delResp, err := r.Client.Do(delReq); err == nil {
 				delResp.Body.Close()
+			}
+			// 若外层「YunGet临时转存」目录已空，顺手清理空壳目录，避免网盘堆积空文件夹
+			if cleanupBaseDirFID != "" && cleanupBaseDirFID != fidToClean {
+				checkURL := fmt.Sprintf("%s/1/clouddrive/file/sort?pr=%s&fr=pc&pdir_fid=%s&_page=1&_size=10", apiBase, pr, url.QueryEscape(cleanupBaseDirFID))
+				if chkReq, err := http.NewRequestWithContext(cleanCtx, http.MethodGet, checkURL, nil); err == nil {
+					chkReq.Header.Set("Cookie", ckCopy)
+					chkReq.Header.Set("User-Agent", ua)
+					chkReq.Header.Set("Referer", referer)
+					if chkResp, err := r.Client.Do(chkReq); err == nil {
+						var lr struct {
+							Data struct {
+								List []json.RawMessage `json:"list"`
+							} `json:"data"`
+						}
+						decErr := json.NewDecoder(io.LimitReader(chkResp.Body, 512<<10)).Decode(&lr)
+						chkResp.Body.Close()
+						if decErr == nil && len(lr.Data.List) == 0 {
+							rmBaseRaw, _ := json.Marshal(map[string]any{
+								"action_type":  2,
+								"filelist":     []string{cleanupBaseDirFID},
+								"exclude_fids": []string{},
+							})
+							if rmReq, err := http.NewRequestWithContext(cleanCtx, http.MethodPost, delURL, bytes.NewReader(rmBaseRaw)); err == nil {
+								rmReq.Header.Set("Content-Type", "application/json")
+								rmReq.Header.Set("Cookie", ckCopy)
+								rmReq.Header.Set("User-Agent", ua)
+								rmReq.Header.Set("Referer", referer)
+								if rmResp, err := r.Client.Do(rmReq); err == nil {
+									rmResp.Body.Close()
+								}
+							}
+						}
+					}
+				}
 			}
 		}()
 	}
