@@ -276,10 +276,31 @@ def run_batch_manifest(args: argparse.Namespace) -> int:
     to_ver = args.to_version.lstrip("vV")
     pairs: list[tuple[str, str, Path, Path, Path]] = []
 
-    # 1. 匹配 Windows 单文件主程序 YunGet.exe
+    # 1. 匹配 Windows 单文件主程序 YunGet.exe（若伴生原生 DLL 发生变化或显式指定 --skip-windows，跳过单文件增量，避免旧端缺失新版 DLL）
     old_exe = from_dir / "YunGet.exe"
     new_exe = to_dir / "YunGet.exe"
-    if old_exe.is_file() and new_exe.is_file():
+    skip_windows_reason = "explicit --skip-windows" if getattr(args, "skip_windows", False) else ""
+    if not skip_windows_reason and old_exe.is_file() and new_exe.is_file():
+        import zipfile
+        old_zips = sorted(from_dir.glob("*portable*.zip"))
+        new_zips = sorted(to_dir.glob("*portable*.zip"))
+        if old_zips and new_zips:
+            def dll_digests(zp: Path) -> dict[str, str]:
+                out_map: dict[str, str] = {}
+                with zipfile.ZipFile(zp, "r") as zf:
+                    for info in zf.infolist():
+                        name = info.filename.rsplit("/", 1)[-1].lower()
+                        if name.endswith(".dll"):
+                            out_map[name] = hashlib.sha256(zf.read(info.filename)).hexdigest()
+                return out_map
+            old_dlls = dll_digests(old_zips[0])
+            new_dlls = dll_digests(new_zips[0])
+            changed = sorted(k for k in (set(old_dlls) | set(new_dlls)) if old_dlls.get(k) != new_dlls.get(k))
+            if changed:
+                skip_windows_reason = f"companion DLL changed ({', '.join(changed)}); full Windows package required"
+    if skip_windows_reason:
+        print(f"SKIPPED: [windows/x64] {skip_windows_reason}")
+    elif old_exe.is_file() and new_exe.is_file():
         patch_name = f"YunGet-{from_ver}-to-{to_ver}-windows-x64.exe.ygdp"
         pairs.append(("windows", "x64", old_exe, new_exe, out_dir / patch_name))
 
@@ -332,6 +353,7 @@ def main() -> int:
     parser.add_argument("--manifest", help="批量模式：输出 delta-manifest.json 路径（默认 <out-dir>/delta-manifest.json）")
     parser.add_argument("--max-ratio", type=float, default=0.80, help="批量模式最大体积占比阈值（默认 0.80，超出则跳过补丁走全量包）")
     parser.add_argument("--block-size", type=int, default=2048, help="指纹索引块大小（默认 2048 字节）")
+    parser.add_argument("--skip-windows", action="store_true", help="跳过 Windows 单文件 .exe.ygdp 增量补丁（如原生 DLL 升级需走全量包）")
     args = parser.parse_args()
 
     if args.from_dir or args.to_dir:
