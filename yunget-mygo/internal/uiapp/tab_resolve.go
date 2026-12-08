@@ -933,6 +933,12 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 									a.mu.Unlock()
 									a.invalidate()
 								})
+								m.Item("改名下载…").OnClick(func() {
+									a.mu.Lock()
+									a.openPreDownloadRenameLocked(itMenuCopy)
+									a.mu.Unlock()
+									a.invalidate()
+								})
 								if isPreviewableImage(itMenuCopy.Name) {
 									m.Item("在线预览").OnClick(func() {
 										a.mu.Lock()

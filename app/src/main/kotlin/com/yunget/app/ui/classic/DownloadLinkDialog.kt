@@ -59,11 +59,14 @@ fun DownloadLinkDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     headers: Map<String, String> = emptyMap(),
+    onDownloadWithName: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember(context) { SettingsRepository(context) }
     val effectiveHeaders = remember(link, headers) { headers.ifEmpty { link.headers } }
+    var editedName by remember(link.downloadUrl, link.filename) { mutableStateOf(link.filename) }
+    val resolvedName = editedName.trim().ifBlank { link.filename }
     // Dialog 内提示宿主（AlertDialog 为独立窗口）
     val snackbarHostState = rememberGlobalSnackbarHostState()
     var showPcPushConfig by remember { mutableStateOf(false) }
@@ -76,11 +79,11 @@ fun DownloadLinkDialog(
         SnackbarController.show("下载链接已复制")
     }
     val copyCurl: () -> Unit = {
-        copyToClipboard(context, DirectLinkExport.toCurlCommand(link.downloadUrl, link.filename, effectiveHeaders))
+        copyToClipboard(context, DirectLinkExport.toCurlCommand(link.downloadUrl, resolvedName, effectiveHeaders))
         SnackbarController.show(if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 curl 命令" else "已复制 curl 命令")
     }
     val copyAria2: () -> Unit = {
-        copyToClipboard(context, DirectLinkExport.toAria2Command(link.downloadUrl, link.filename, effectiveHeaders))
+        copyToClipboard(context, DirectLinkExport.toAria2Command(link.downloadUrl, resolvedName, effectiveHeaders))
         SnackbarController.show(if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 aria2c 命令" else "已复制 aria2c 命令")
     }
     val triggerPcPush: (String, String) -> Unit = { endpoint, token ->
@@ -90,7 +93,7 @@ fun DownloadLinkDialog(
                 endpoint = endpoint,
                 token = token,
                 url = link.downloadUrl,
-                fileName = link.filename,
+                fileName = resolvedName,
                 headers = effectiveHeaders,
                 mode = "download",
             )
@@ -156,6 +159,16 @@ fun DownloadLinkDialog(
         },
         text = {
             Column {
+                if (onDownloadWithName != null) {
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        label = { Text("保存文件名（下载前可修改）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 Text(
                     text = if (effectiveHeaders.isNotEmpty()) {
                         "下载直链已生成（有效期约 15-30 分钟；外部工具请用 curl/aria2）"
@@ -217,7 +230,7 @@ fun DownloadLinkDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onDownload() }) {
+            Button(onClick = { if (onDownloadWithName != null) onDownloadWithName(resolvedName) else onDownload() }) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
                     contentDescription = null,

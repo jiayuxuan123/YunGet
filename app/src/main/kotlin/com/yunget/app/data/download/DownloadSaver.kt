@@ -918,6 +918,44 @@ object DownloadSaver {
     }
 
     /**
+     * 重命名已保存的本地文件（支持 MediaStore、SAF 文档树与传统文件路径）。
+     * @return 成功时返回更新后的 savePath（MediaStore URI 通常不变，SAF/File 返回新 URI 或新路径）
+     */
+    fun rename(context: Context, savePath: String, newFileName: String): Result<String> {
+        if (savePath.isBlank()) return Result.failure(IllegalArgumentException("文件路径为空"))
+        val safeName = DownloadPathPolicy.sanitizeName(newFileName)
+            .takeUnless { it == "." || it == ".." || it.contains('/') || it.contains('\\') }
+            .orEmpty()
+        if (safeName.isBlank()) return Result.failure(IllegalArgumentException("文件名不能为空或包含非法字符"))
+        return runCatching {
+            if (savePath.startsWith("content://")) {
+                val uri = Uri.parse(savePath)
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    val renamed = DocumentsContract.renameDocument(context.contentResolver, uri, safeName)
+                        ?: throw IOException("系统拒绝重命名该文档，请检查目录权限或是否重名")
+                    renamed.toString()
+                } else {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                    }
+                    val updated = context.contentResolver.update(uri, values, null, null)
+                    if (updated <= 0) throw IOException("媒体库重命名失败，文件可能已移动或重名")
+                    savePath
+                }
+            } else {
+                val file = File(savePath)
+                if (!file.exists()) throw IOException("本地文件不存在或已被删除")
+                val parent = file.parentFile ?: throw IOException("无法解析文件所在目录")
+                val target = File(parent, safeName)
+                if (target.canonicalPath == file.canonicalPath) return@runCatching file.absolutePath
+                if (target.exists()) throw IOException("目标文件名已存在：$safeName")
+                if (!file.renameTo(target)) throw IOException("重命名失败，请检查文件是否被占用")
+                target.absolutePath
+            }
+        }
+    }
+
+    /**
      * 删除已保存的本地文件（配合任务删除）。
      * @param savePath 保存时返回的 MediaStore uri 字符串 / SAF 文档 uri / 文件绝对路径
      * @return 是否删除成功（false 表示未找到或删除失败）

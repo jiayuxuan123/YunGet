@@ -68,6 +68,10 @@ interface DownloadManager {
     /** 暂停下载（保留断点分片） */
     fun pause(id: Long)
 
+    /** 重命名已完成任务的本地文件并同步更新数据库记录。 */
+    suspend fun renameCompletedTask(id: Long, newFileName: String): Result<String> =
+        Result.failure(UnsupportedOperationException("当前引擎暂不支持重命名"))
+
     /** 删除任务；[deleteLocal] 同时删除已保存的文件 */
     fun remove(id: Long, deleteLocal: Boolean = false)
 

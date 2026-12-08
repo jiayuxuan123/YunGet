@@ -425,11 +425,12 @@ fun ResolveScreen(
         )
     }
 
-    // 下载直链弹窗
+    // 下载直链弹窗（支持下载前自定义文件名）
     downloadLink?.let { link ->
         DownloadLinkDialog(
             link = link,
             onDownload = { viewModel.startDownload(link) },
+            onDownloadWithName = { customName -> viewModel.startDownload(link.copy(filename = customName)) },
             onDismiss = { viewModel.dismissDownloadDialog() }
         )
     }

@@ -161,6 +161,10 @@ interface DownloadTaskDao {
     @Query("UPDATE download_task SET fileName = :fileName WHERE id = :id")
     suspend fun updateFileName(id: Long, fileName: String)
 
+    /** 重命名已完成任务：同步更新展示文件名与保存路径/URI。 */
+    @Query("UPDATE download_task SET fileName = :fileName, savePath = :savePath WHERE id = :id")
+    suspend fun updateFileNameAndPath(id: Long, fileName: String, savePath: String)
+
     /** 查询处于暂停态的任务（进程重启后据此恢复）。 */
     @Query("SELECT * FROM download_task WHERE status = 2 ORDER BY createTime ASC")
     suspend fun getPausedTasks(): List<DownloadTaskEntity>

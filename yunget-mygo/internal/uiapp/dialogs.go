@@ -607,6 +607,21 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 						pt.Fill(ui.Rect{X: x, Y: y, W: barW - 1, H: h}, p.Primary, 2)
 					}
 				})
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+					if found.State == turbodl.StateCompleted {
+						if OutlinedBtn(c.Key("tdet-rename"), p, "重命名本地文件").Clicked() {
+							recCopy := *found
+							a.detailTaskID = ""
+							a.openRenameTaskLocked(recCopy)
+						}
+					} else if found.State == turbodl.StateFailed || found.State == turbodl.StatePaused {
+						if OutlinedBtn(c.Key("tdet-repair"), p, "半成品差量修补").Clicked() {
+							recCopy := *found
+							a.detailTaskID = ""
+							a.openPartialRepairForTaskLocked(recCopy)
+						}
+					}
+				})
 			})
 		}
 		return

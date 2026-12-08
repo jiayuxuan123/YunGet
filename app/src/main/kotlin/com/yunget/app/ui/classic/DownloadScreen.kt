@@ -399,6 +399,12 @@ fun DownloadScreen(
                 }
             },
             onRemove = { taskId -> pendingDelete = tasks.firstOrNull { it.id == taskId }; detailId = null },
+            onRename = { taskId, newName ->
+                viewModel.renameCompletedTask(taskId, newName) { res ->
+                    res.onSuccess { updated -> SnackbarController.show("已重命名为 $updated") }
+                        .onFailure { err -> SnackbarController.show("重命名失败：${err.message ?: "未知错误"}") }
+                }
+            },
             onFinishRecording = viewModel::finishRecording,
         )
     }

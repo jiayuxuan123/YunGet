@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -267,6 +268,12 @@ fun DownloadScreen(
             onDismiss = { detailId = null },
             onPause = onPause, onResume = onResume, onOpen = onOpen,
             onInstall = onInstall, onRemove = onRemove,
+            onRename = { taskId, newName ->
+                viewModel.renameCompletedTask(taskId, newName) { res ->
+                    res.onSuccess { updated -> SnackbarController.show("已重命名为 $updated") }
+                        .onFailure { err -> SnackbarController.show("重命名失败：${err.message ?: "未知错误"}") }
+                }
+            },
             onFinishRecording = viewModel::finishRecording,
             terminalDiagnostics = viewModel::terminalDiagnostics,
         )
@@ -1091,6 +1098,7 @@ internal fun DownloadTaskDetails(
     onOpen: (Long) -> Unit,
     onInstall: (Long) -> Unit,
     onRemove: (Long) -> Unit,
+    onRename: (Long, String) -> Unit = { _, _ -> },
     onFinishRecording: (Long) -> Unit = {},
     terminalDiagnostics: (Long) -> DownloadDiagnostics? = { null },
 ) {
@@ -1102,6 +1110,7 @@ internal fun DownloadTaskDetails(
         return
     }
     var showHashDialog by rememberSaveable(id) { mutableStateOf(false) }
+    var showRenameDialog by rememberSaveable(id) { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1160,6 +1169,15 @@ internal fun DownloadTaskDetails(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (current.status == DownloadTaskEntity.STATUS_COMPLETED && current.savePath.isNotBlank()) {
                 FilledTonalButton(
+                    onClick = { showRenameDialog = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("重命名本地文件")
+                }
+                FilledTonalButton(
                     onClick = { showHashDialog = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -1186,6 +1204,43 @@ internal fun DownloadTaskDetails(
             fileName = current.fileName,
             savePath = current.savePath,
             onDismiss = { showHashDialog = false },
+        )
+    }
+    if (showRenameDialog) {
+        val baseFileName = remember(current.fileName) { current.fileName.substringAfterLast('/') }
+        var renameInput by rememberSaveable(current.id, baseFileName) { mutableStateOf(baseFileName) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("重命名本地文件") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "将直接重命名已保存的文件并同步更新任务记录（请保留正确后缀名）：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = renameInput,
+                        onValueChange = { renameInput = it },
+                        label = { Text("新文件名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameInput.trim().isNotBlank() && renameInput.trim() != baseFileName,
+                    onClick = {
+                        showRenameDialog = false
+                        onRename(current.id, renameInput.trim())
+                    },
+                ) { Text("确认重命名") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+            },
         )
     }
 }

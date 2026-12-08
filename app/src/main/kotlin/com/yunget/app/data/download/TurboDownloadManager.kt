@@ -626,6 +626,8 @@ class TurboDownloadManager(
     private val taskCallbacks = ConcurrentHashMap<Long, suspend () -> Unit>()
     /** roomId → TurboDL 下载到的临时文件 */
     private val turboOutputs = ConcurrentHashMap<Long, File>()
+    /** roomId → 命中「Server ignored requested Range」后已降级单连接整文件流重试一次 */
+    private val singleConnFallback = ConcurrentHashMap<Long, Boolean>()
 
     // ---------- 外部下载引擎（Gopeed）路由状态 ----------
     //
@@ -1543,6 +1545,7 @@ class TurboDownloadManager(
                 knownSize = knownSize,
                 expectedSha256 = expectedSha256,
                 connectionsOverride = run {
+                    if (singleConnFallback[id] == true) return@run 1
                     val failCount = rateLimitFailures[id] ?: 0
                     val policyCap = RateLimitCooldown.connectionLimit(
                         platform = task.platform,
@@ -1690,6 +1693,28 @@ class TurboDownloadManager(
     }
 
     /** 删除任务（可选删除本地文件），并触发清理回调。 */
+    override suspend fun renameCompletedTask(id: Long, newFileName: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val task = dao.get(id) ?: return@withContext Result.failure(IllegalStateException("任务不存在"))
+            if (task.status != DownloadTaskEntity.STATUS_COMPLETED || task.savePath.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("仅支持重命名已下载完成的文件"))
+            }
+            val safeName = DownloadPathPolicy.sanitizeName(newFileName)
+                .takeUnless { it == "." || it == ".." || it.contains('/') || it.contains('\\') }
+                .orEmpty()
+            if (safeName.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("文件名不能为空或包含非法字符"))
+            }
+            val renamed = DownloadSaver.rename(context, task.savePath, safeName)
+            renamed.map { newPath ->
+                val relDir = task.fileName.substringBeforeLast('/', "").takeIf { task.fileName.contains('/') }
+                val updatedDisplayName = if (!relDir.isNullOrBlank()) "$relDir/$safeName" else safeName
+                dao.updateFileNameAndPath(id, updatedDisplayName, newPath)
+                taskNames[id] = updatedDisplayName
+                updatedDisplayName
+            }
+        }
+
     override fun remove(id: Long, deleteLocal: Boolean) = removeBatch(listOf(id), deleteLocal)
 
     override fun removeBatch(ids: Collection<Long>, deleteLocal: Boolean) {
@@ -2240,6 +2265,7 @@ class TurboDownloadManager(
             is TurboEvent.Completed -> {
                 rateLimitUntil.remove(roomId)
                 rateLimitFailures.remove(roomId)
+                singleConnFallback.remove(roomId)
                 verifyingGenerations.remove(roomId)
                 lastProgressSample.remove(roomId)
                 val diagnostics = nativePreview.takeDiagnostics(ev.taskId)
@@ -2288,9 +2314,11 @@ class TurboDownloadManager(
                 val suggested = ev.suggestedFileName?.trim()
                 if (!suggested.isNullOrBlank() && suggested.contains('.')) {
                     val cur = taskNames[roomId]
+                    val curStem = cur?.substringBeforeLast('.')?.trim()?.lowercase().orEmpty()
                     val curLooksPoor = cur == null || !cur.contains('.') ||
                         cur.startsWith("download_") ||
-                        Regex("^[0-9a-fA-F-]{16,}$").matches(cur.substringBeforeLast('.'))
+                        curStem in setOf("文件", "文件下载", "file", "unnamed", "index") ||
+                        Regex("^[0-9a-fA-F-]{16,}$").matches(curStem)
                     if (curLooksPoor) {
                         taskNames[roomId] = suggested
                         scope.launch { runCatching { dao.updateFileName(roomId, suggested) } }
@@ -2742,6 +2770,42 @@ class TurboDownloadManager(
                         httpStatus = status,
                         conns = connsSummary,
                         detail = "clearing incompatible resume sidecar (bytes=$currentBytes) and restarting once",
+                    ),
+                )
+                val output = turboOutputs[roomId] ?: File(turboCacheDir(), "task_${roomId}.part")
+                withContext(Dispatchers.IO) {
+                    runCatching { output.delete() }
+                    output.parentFile?.listFiles { f -> f.name.startsWith("${output.name}.") }?.forEach {
+                        runCatching { it.delete() }
+                    }
+                }
+                lastSeenBytes[roomId] = 0L
+                runCatching { dao.updateProgressGeneration(roomId, generation, 0L, task.totalSize) }
+                clearSdkMapping(roomId, generation)
+                val handoffHeld = sdkGenerations[roomId] == generation
+                if (handoffHeld) onTaskStarted(roomId)
+                sdkFinished(roomId, generation)
+                startTransfer(roomId, retryHeaders, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
+                return
+            }
+            val isRangeIgnoredErr = event.reason.contains("Server ignored requested Range", ignoreCase = true) ||
+                event.reason.contains("Invalid Content-Range", ignoreCase = true)
+            if (isRangeIgnoredErr &&
+                singleConnFallback.putIfAbsent(roomId, true) == null &&
+                (pauseSerials[roomId] ?: 0L) == pauseSerial
+            ) {
+                val retryHeaders = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
+                diagWarnThrottled(
+                    roomId = roomId,
+                    reasonKey = "range_ignored_single_conn",
+                    category = DiagLog.Category.DOWNLOAD,
+                    message = formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = "range_fallback",
+                        httpStatus = status,
+                        conns = connsSummary,
+                        detail = "server ignored Range; clearing partial file and retrying with 1 connection",
                     ),
                 )
                 val output = turboOutputs[roomId] ?: File(turboCacheDir(), "task_${roomId}.part")

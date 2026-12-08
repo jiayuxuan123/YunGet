@@ -655,6 +655,16 @@ func (a *App) renderWave5Modals(c *ui.Context, p Palette, cfg store.Settings) bo
 		return true
 	}
 
+	if a.dlRenameTaskID != "" || a.dlRenameResolveItem != nil {
+		a.renderRenameModal(c, p)
+		return true
+	}
+
+	if a.showPartialRepair {
+		a.renderPartialRepairModal(c, p)
+		return true
+	}
+
 	if a.showBatchDeleteModal {
 		a.renderBatchDeleteModal(c, p)
 		return true

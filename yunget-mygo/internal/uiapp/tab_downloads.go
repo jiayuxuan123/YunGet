@@ -527,6 +527,41 @@ func (a *App) resumeTaskLocked(idx int) {
 	a.saveTasksAsyncLocked()
 }
 
+// retryTaskSingleConnectionLocked 当服务端忽略 Range 返回 HTTP 200（TD_ERROR_RANGE）时，
+// 清理不兼容的半成品分片并自动降级为单连接整文件流重试一次。
+func (a *App) retryTaskSingleConnectionLocked(idx int) {
+	if idx < 0 || idx >= len(a.tasks) {
+		return
+	}
+	rec := &a.tasks[idx]
+	if rec.EngineTaskID > 0 {
+		_ = a.engine.Forget(rec.EngineTaskID)
+		a.setTaskEngineIDLocked(idx, 0)
+	}
+	if rec.SavePath != "" {
+		_ = os.Remove(rec.SavePath)
+		_ = os.Remove(rec.SavePath + ".part")
+		_ = os.Remove(rec.SavePath + ".turbodl")
+		_ = os.Remove(rec.SavePath + ".turbodl.meta")
+		_ = os.Remove(rec.SavePath + ".part.turbodl")
+		_ = os.Remove(rec.SavePath + ".part.turbodl.meta")
+	}
+	cfg := a.store.Settings()
+	cg := policy.SourceKey(rec.Platform, rec.URL, rec.SourceLabel)
+	newID, err := a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, rec.URL, rec.SavePath, rec.ID, "", cg, rec.Headers, 1))
+	if err != nil {
+		rec.State = turbodl.StateFailed
+		rec.ErrorMessage = err.Error()
+		return
+	}
+	rec.Downloaded = 0
+	rec.ErrorMessage = ""
+	a.setTaskEngineIDLocked(idx, newID)
+	rec.State = turbodl.StateQueued
+	a.store.AddLog("WARN", "download", fmt.Sprintf("服务端忽略 Range，已自动降级单连接整文件流重试：%s", rec.FileName))
+	a.saveTasksAsyncLocked()
+}
+
 func (a *App) resumeAllLocked() {
 	for i := range a.tasks {
 		if a.tasks[i].State == turbodl.StatePaused || a.tasks[i].State == turbodl.StateFailed {
@@ -587,6 +622,9 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 					if OutlinedBtn(c.Key("dl-auto-cfg"), p, "自动与定时").Clicked() {
 						a.showWave5Automation = true
+					}
+					if OutlinedBtn(c.Key("dl-partial-repair"), p, "半成品修补").Clicked() {
+						a.openPartialRepairLocked()
 					}
 					if OutlinedBtn(c.Key("dl-diag-zip"), p, "导出诊断包").Disabled(a.diagExportBusy).Clicked() {
 						a.startExportDiagnosticsBundleLocked()
@@ -725,6 +763,9 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					if OutlinedBtn(c.Key("thash-"+row.ID), p, "校验哈希").Clicked() {
 						a.openHashVerifyLocked(row)
 					}
+					if OutlinedBtn(c.Key("trename-"+row.ID), p, "重命名").Clicked() {
+						a.openRenameTaskLocked(row)
+					}
 				default:
 					lbl := "继续"
 					if row.State == turbodl.StateFailed {
@@ -823,6 +864,12 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 				a.mu.Unlock()
 				a.invalidate()
 			})
+			m.Item("重命名本地文件…").OnClick(func() {
+				a.mu.Lock()
+				a.openRenameTaskLocked(recCopy)
+				a.mu.Unlock()
+				a.invalidate()
+			})
 		default:
 			m.Item("继续 / 重试").OnClick(func() {
 				a.mu.Lock()
@@ -842,6 +889,12 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					a.invalidate()
 				})
 			}
+			m.Item("半成品差量修补…").OnClick(func() {
+				a.mu.Lock()
+				a.openPartialRepairForTaskLocked(recCopy)
+				a.mu.Unlock()
+				a.invalidate()
+			})
 		}
 		m.Item("查看任务详情").OnClick(func() {
 			a.mu.Lock()

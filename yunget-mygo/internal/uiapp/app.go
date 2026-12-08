@@ -291,6 +291,7 @@ type App struct {
 	webdavBusy    bool
 	autoRefreshed      map[string]int
 	autoStallRecovered map[string]int
+	rangeFallbackUsed  map[string]bool
 	driveAutoInit bool
 
 	detailTaskID      string
@@ -392,6 +393,23 @@ type App struct {
 	hashVerifyExpected string
 	hashVerifySeq      uint64
 
+	// 下载前后重命名与大文件半成品差量修补（GitHub #19）
+	dlRenameTaskID      string
+	dlRenameResolveItem *parser.ResolvedItem
+	dlRenameInput       string
+	dlRenameErr         string
+
+	showPartialRepair bool
+	repairTaskID      string
+	repairLocalPath   string
+	repairURL         string
+	repairHeaders     map[string]string
+	repairBusy        bool
+	repairProgress    turbodl.RepairProgress
+	repairErr         string
+	repairSummary     string
+	repairCancel      context.CancelFunc
+
 	showWave5Automation bool
 	preThrottleLimitMB  float64
 	lastScheduleStart   string
@@ -478,6 +496,7 @@ func NewApp() *App {
 		pendingDeleteLocal: map[string]string{},
 		autoRefreshed:      map[string]int{},
 		autoStallRecovered: map[string]int{},
+		rangeFallbackUsed:  map[string]bool{},
 		dlSelectedIDs:      map[string]bool{},
 		extractedZipIDs:    map[string]bool{},
 		stopCh:             make(chan struct{}),
@@ -738,6 +757,7 @@ func (a *App) pollLoop() {
 			latestByTask[ev.Snapshot.TaskID] = ev.Snapshot
 		}
 		var autoRefreshIdx []int
+		var rangeFallbackIdx []int
 		for _, tid := range taskOrder {
 			snap := latestByTask[tid]
 			if pf, pending := a.pendingForget[tid]; pending && isTerminalState(snap.State) {
@@ -791,6 +811,15 @@ func (a *App) pollLoop() {
 					a.autoRefreshed[a.tasks[i].ID] < 2 {
 					a.autoRefreshed[a.tasks[i].ID]++
 					autoRefreshIdx = append(autoRefreshIdx, i)
+				} else if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
+					!a.rangeFallbackUsed[a.tasks[i].ID] &&
+					(strings.Contains(strings.ToLower(snap.Message), "server ignored requested range") ||
+						strings.Contains(strings.ToLower(snap.Message), "invalid content-range")) {
+					if a.rangeFallbackUsed == nil {
+						a.rangeFallbackUsed = map[string]bool{}
+					}
+					a.rangeFallbackUsed[a.tasks[i].ID] = true
+					rangeFallbackIdx = append(rangeFallbackIdx, i)
 				}
 				if a.analytics != nil && prevState != snap.State {
 					engName := "turbodl"
@@ -895,6 +924,9 @@ func (a *App) pollLoop() {
 		}
 		for _, idx := range autoRefreshIdx {
 			a.refreshAndResumeTaskLocked(idx)
+		}
+		for _, idx := range rangeFallbackIdx {
+			a.retryTaskSingleConnectionLocked(idx)
 		}
 
 		active, _, _, totalSpd := a.activeStatsLocked()
@@ -1149,6 +1181,7 @@ func (a *App) cancelAndScheduleCleanupLocked(row store.DownloadRecord, deleteLoc
 	delete(a.speedHistory, row.ID)
 	delete(a.autoRefreshed, row.ID)
 	delete(a.autoStallRecovered, row.ID)
+	delete(a.rangeFallbackUsed, row.ID)
 	delete(a.dlSelectedIDs, row.ID)
 	delete(a.extractedZipIDs, row.ID)
 	if row.EngineTaskID == 0 {
@@ -1325,6 +1358,12 @@ func (a *App) view(c *ui.Context) {
 				a.showCommandPalette = false
 			case a.hashVerifyTaskID != "":
 				a.hashVerifyTaskID = ""
+			case a.dlRenameTaskID != "" || a.dlRenameResolveItem != nil:
+				a.closeRenameModalLocked()
+			case a.showPartialRepair:
+				if !a.repairBusy {
+					a.showPartialRepair = false
+				}
 			case a.showBatchDeleteModal:
 				a.showBatchDeleteModal = false
 			case a.showWave5Automation:

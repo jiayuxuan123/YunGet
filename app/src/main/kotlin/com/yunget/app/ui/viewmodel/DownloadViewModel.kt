@@ -127,6 +127,13 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
         }
     }
 
+    fun renameCompletedTask(id: Long, newFileName: String, onDone: (Result<String>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = manager.renameCompletedTask(id, newFileName)
+            onDone(res)
+        }
+    }
+
     fun remove(id: Long, deleteLocal: Boolean = false) {
         clearSpeedHistory(id)
         manager.remove(id, deleteLocal)
