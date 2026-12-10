@@ -2741,6 +2741,12 @@ class TurboDownloadManager(
                             detail = "auto refreshed source attempt=${attemptCount + 1}",
                         ),
                     )
+                    val backoffMs = ((attemptCount + 1) * 1_500L).coerceAtMost(6_000L)
+                    kotlinx.coroutines.delay(backoffMs)
+                    if ((pauseSerials[roomId] ?: 0L) != pauseSerial) {
+                        if (handoffHeld) onTaskFinished()
+                        return
+                    }
                     startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
                     return
                 }

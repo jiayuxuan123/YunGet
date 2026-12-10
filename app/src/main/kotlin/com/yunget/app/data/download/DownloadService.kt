@@ -24,26 +24,45 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        synchronized(serviceLock) {
+            runningInstance = this
+        }
+        // 在 onCreate 即提前满足 startForeground 契约，避免 Android 14–16 下因主线程排队或快速 stopService 触发 ForegroundServiceDidNotStartInTimeException
+        val promoted = runCatching { startAsForeground("准备下载…", -1, "", false, emptyList()); true }
+            .onFailure { android.util.Log.e("YunGet-DL", "onCreate startForeground failed: ${it.message}", it) }
+            .getOrDefault(false)
+        synchronized(serviceLock) {
+            if (promoted) foregroundPromoted = true
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 关键：startForegroundService() 之后必须在 ~5s 内调用 startForeground()，否则
         // 系统抛 ForegroundServiceDidNotStartInTimeException 崩溃应用。
-        // 当任务秒失败（如大小校验失败）时，onTaskFinished→stopService 可能与本回调抢跑，
-        // 因此无论什么 action，都先立即把自己提升为前台，满足契约，再处理停止逻辑。
+        // 无论什么 action，都先立即把自己提升为前台，满足契约，再处理停止逻辑。
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "下载中…"
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
         val speed = intent?.getStringExtra(EXTRA_SPEED) ?: ""
         val showSpeed = intent?.getBooleanExtra(EXTRA_SHOW_SPEED, true) ?: true
         val lines = intent?.getStringArrayListExtra(EXTRA_LINES).orEmpty()
-        runCatching { startAsForeground(title, progress, speed, showSpeed, lines) }
+        val promoted = runCatching { startAsForeground(title, progress, speed, showSpeed, lines); true }
             .onFailure { android.util.Log.e("YunGet-DL", "startForeground failed: ${it.message}", it) }
+            .getOrDefault(false)
 
-        if (intent?.action == ACTION_STOP || keepAliveUsers.get() <= 0) {
-            // 已在上面满足 startForeground 契约，这里安全地退出前台并停止。
-            synchronized(serviceLock) {
-                if (keepAliveUsers.get() <= 0) serviceActive = false
+        val shouldStop = synchronized(serviceLock) {
+            if (promoted) foregroundPromoted = true
+            val done = intent?.action == ACTION_STOP || pendingStop || keepAliveUsers.get() <= 0
+            if (done) {
+                serviceActive = false
+                pendingStop = false
             }
+            done
+        }
+        if (shouldStop) {
             stopForegroundCompat()
-            stopSelf()
+            stopSelf(startId)
         }
         return START_NOT_STICKY
     }
@@ -59,7 +78,12 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         synchronized(serviceLock) {
-            if (keepAliveUsers.get() <= 0) serviceActive = false
+            if (runningInstance === this) runningInstance = null
+            foregroundPromoted = false
+            if (keepAliveUsers.get() <= 0) {
+                serviceActive = false
+                pendingStop = false
+            }
         }
         stopForegroundCompat()
         super.onDestroy()
@@ -88,6 +112,12 @@ class DownloadService : Service() {
         private val serviceLock = Any()
         @Volatile
         private var serviceActive = false
+        @Volatile
+        private var runningInstance: DownloadService? = null
+        @Volatile
+        private var foregroundPromoted = false
+        @Volatile
+        private var pendingStop = false
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -148,6 +178,7 @@ class DownloadService : Service() {
         /** 下载任务开始时调用（服务不存在则创建前台服务） */
         fun start(context: Context, title: String, progress: Int = 0) {
             synchronized(serviceLock) {
+                pendingStop = false
                 if (startForegroundCompat(context, title, progress, "", true, emptyList())) {
                     serviceActive = true
                 }
@@ -205,11 +236,26 @@ class DownloadService : Service() {
             }.getOrDefault(false)
         }
 
-        /** 全部任务结束：停止前台服务（stopService 无后台启动限制，安全） */
+        /** 全部任务结束：仅在服务已完成 startForeground 后才停服；若尚在排队启动则置 pendingStop 交给 onStartCommand 安全收尾 */
         fun stop(context: Context) {
             val appCtx = context.applicationContext
-            runCatching { appCtx.stopService(Intent(appCtx, DownloadService::class.java)) }
-                .onFailure { android.util.Log.w("YunGet-DL", "stopService failed: ${it.message}") }
+            val readyInstance = synchronized(serviceLock) {
+                serviceActive = false
+                val inst = runningInstance
+                if (inst != null && foregroundPromoted) {
+                    pendingStop = false
+                    inst
+                } else {
+                    pendingStop = true
+                    null
+                }
+            }
+            if (readyInstance != null) {
+                runCatching {
+                    readyInstance.stopForegroundCompat()
+                    readyInstance.stopSelf()
+                }.onFailure { android.util.Log.w("YunGet-DL", "stopSelf failed: ${it.message}") }
+            }
             runCatching {
                 (appCtx.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
             }
@@ -226,6 +272,7 @@ class DownloadService : Service() {
         fun acquire(context: Context, title: String) {
             runCatching {
                 synchronized(serviceLock) {
+                    pendingStop = false
                     if (keepAliveUsers.incrementAndGet() == 1) {
                         serviceActive = startForegroundCompat(context, title, 0, "", true, emptyList())
                     }
@@ -242,12 +289,12 @@ class DownloadService : Service() {
 
         /** 释放保活：最后一个走的才关掉服务，避免把别人的保活一起关掉 */
         fun release(context: Context) {
-            synchronized(serviceLock) {
+            val shouldStop = synchronized(serviceLock) {
                 val next = keepAliveUsers.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
-                if (next == 0) {
-                    serviceActive = false
-                    stop(context)
-                }
+                next == 0
+            }
+            if (shouldStop) {
+                stop(context)
             }
         }
     }

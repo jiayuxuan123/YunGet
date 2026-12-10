@@ -50,7 +50,11 @@ object JsEngineProbe {
     private const val PROBE_STACK_LIMIT = 256L * 1024
 
     /** 死循环那一步的预算。够短（不拖时间）又够长（不误伤慢设备上的正常求值）。 */
-    private const val PROBE_TIMEOUT_MS = 1_500L
+    private const val PROBE_TIMEOUT_MS = 600L
+
+    @Volatile
+    var lastResult: Result? = null
+        private set
 
     /** 单次探测的结论，供 UI 与日志展示。 */
     data class Result(
@@ -136,14 +140,14 @@ object JsEngineProbe {
             steps += "中断后实例仍可用" to afterInterrupt
 
             // ---- 5) 内存上限生效 ----
-            // 同样要求"是内存类错误"，而不是"抛了异常就算过"。
+            // 采用有界分块分配触发 8 MiB 堆上限（上限 12.8 MiB），避免无限死循环打爆部分 Android 15 机型的底层分配器。
             var memoryDetail = ""
             val memoryOk: Boolean = try {
                 engine.evaluate<Any?>(
-                    "var a = []; while(true) { a.push(new Array(10000).fill('x')); }",
+                    "var a = []; for (var i = 0; i < 400; i++) { a.push('x'.repeat(32768)); }",
                     "probe-memory.js",
                 )
-                memoryDetail = "无界分配没有报错"
+                memoryDetail = "内存分配未触发上限"
                 false
             } catch (t: Throwable) {
                 // 引擎把堆超限报成 QuickJsException（消息里带 memoryLimit / out of memory），
@@ -184,6 +188,7 @@ object JsEngineProbe {
     /** 探测并落盘（logcat + diag.log），结果随「导出日志」一起回传。 */
     suspend fun probeAndLog(context: Context): Result {
         val r = probe()
+        lastResult = r
         runCatching {
             DiagLog.i(
                 context,

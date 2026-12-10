@@ -120,7 +120,19 @@ class BaiduResolveRepository(private val api: BaiduApi) : ShareResolveRepository
     ): Result<DownloadLink> = runCatching {
         val (shareId, uk) = requireShareInfo(session, cookie)
         val dirPath = ensureTempDir(cookie).getOrThrow()
-        val transferred = api.transfer(shareId, uk, session.stoken, file.fid, dirPath, cookie)
+        val transferred = try {
+            api.transfer(shareId, uk, session.stoken, file.fid, dirPath, cookie)
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            val isConflict = "已存在" in msg || "errno=12" in msg || "code=12" in msg
+            if (isConflict && dirPath == "/${BaiduConstants.TEMP_DIR_NAME}") {
+                // 上次转存残留同名文件在临时目录：尝试清理后重试一次
+                runCatching { api.deleteFile("$dirPath/${file.fname}", cookie) }
+                api.transfer(shareId, uk, session.stoken, file.fid, dirPath, cookie)
+            } else {
+                throw e
+            }
+        }
         // locatedownload 按转存后的完整路径取链，返回 appallNN.baidupcs.com CDN 直链
         // （自带 sign/expires，删除转存后仍有效；仅需 BDUSS + 手机 UA 即可满速下载）
         val dlink = api.locateDownload(transferred.path, cookie, transferred.fsId)

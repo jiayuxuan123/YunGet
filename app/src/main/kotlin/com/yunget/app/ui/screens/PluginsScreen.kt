@@ -170,7 +170,7 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // 编辑器（新建 / 编辑已装插件）。null = 不显示；空串 = 新建；非空 = 编辑这个 id
     var editorFor by remember { mutableStateOf<String?>(null) }
     var showEditor by remember { mutableStateOf(false) }
-    var probe by remember { mutableStateOf<JsEngineProbe.Result?>(null) }
+    var probe by remember { mutableStateOf<JsEngineProbe.Result?>(JsEngineProbe.lastResult) }
     var probing by remember { mutableStateOf(false) }
     var probeNonce by remember { mutableStateOf(0) }
     // 手动点「引擎自检」时用 Snackbar 报结论、并把逐项结果展开；进页面的自动检测安静地跑（结论就在卡上）
@@ -194,8 +194,10 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         leakedCount = runCatching { runtime.leakedRuntimeCount() }.getOrDefault(0)
     }
 
-    // 引擎自检：probeAndLog 内部已切到 IO，并会把结论写进日志（随「导出日志」回传）
+    // 引擎自检改为按需手动触发（probeNonce > 0）：避免每次打开插件页都向 QuickJS 注入死循环与 OOM 压力测试，
+    // 防止部分 Android 15 机型在进页瞬间因底层原生分配器触发信号闪退。
     LaunchedEffect(probeNonce) {
+        if (probeNonce <= 0) return@LaunchedEffect
         probing = true
         val result = runCatching { JsEngineProbe.probeAndLog(context) }.getOrElse { t ->
             JsEngineProbe.Result(
@@ -213,8 +215,13 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    // 进页面把已启用的插件装进引擎，并把加载失败的那些报出来
+    // 仅在确实存在已启用插件时才初始化宿主并装载，空列表时不拉起 QuickJS 原生库
     LaunchedEffect(Unit) {
+        val hasEnabled = runCatching { repo.hasEnabledPlugins() }.getOrDefault(false)
+        if (!hasEnabled) {
+            refreshLive()
+            return@LaunchedEffect
+        }
         val results = runCatching { runtime.start() }.getOrDefault(emptyMap())
         refreshLive()
         val failed = results.filterValues { it != null }
@@ -598,7 +605,7 @@ private fun EngineStatusCard(
                     Text(
                         text = when {
                             probing && probe == null -> "JS 引擎：检测中…"
-                            probe == null -> "JS 引擎：未检测"
+                            probe == null -> "JS 引擎：就绪（按需自检）"
                             probe.available -> "JS 引擎：可用"
                             else -> "JS 引擎：不可用"
                         },
@@ -606,6 +613,14 @@ private fun EngineStatusCard(
                         fontWeight = FontWeight.Medium,
                         color = onContainer
                     )
+                    if (probe == null && !probing) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "为避免进页占用资源或触发兼容问题，已关闭自动压力测试；需要时可点击下方按钮手动检测。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subColor,
+                        )
+                    }
                     probe?.let {
                         Spacer(Modifier.height(2.dp))
                         Text(it.detail, style = MaterialTheme.typography.bodySmall, color = subColor)

@@ -818,7 +818,8 @@ object DownloadSaver {
         relativePath: String,
     ): Uri? = runCatching {
         val normalized = relativePath.trimEnd('/')
-        val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)"
+        // 仅匹配已提交且非空的可见文件，排除失败残留的 IS_PENDING=1 / SIZE=0 幽灵记录
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?) AND ${MediaStore.Downloads.IS_PENDING}=0 AND ${MediaStore.Downloads.SIZE}>0"
         val projection = arrayOf(MediaStore.Downloads._ID)
         resolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -827,11 +828,16 @@ object DownloadSaver {
             arrayOf(fileName, "$normalized/", normalized),
             null,
         )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
-            } else {
-                null
+            while (cursor.moveToNext()) {
+                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+                val readable = runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length != 0L } == true
+                }.getOrDefault(false)
+                if (readable) return@use uri
+                // 底层文件已被外部删除但 MediaStore 仍残留记录：顺手清理幽灵条目，避免误判“文件已存在”
+                runCatching { resolver.delete(uri, null, null) }
             }
+            null
         }
     }.onFailure { Log.e(TAG, "查询 MediaStore 同名 URI 失败: ${it.message}") }
         .getOrNull()
@@ -842,21 +848,7 @@ object DownloadSaver {
         resolver: ContentResolver,
         fileName: String,
         relativePath: String
-    ): Boolean = runCatching {
-            val normalized = relativePath.trimEnd('/')
-            val selection = "${MediaStore.Downloads.DISPLAY_NAME}=? AND (${MediaStore.Downloads.RELATIVE_PATH}=? OR ${MediaStore.Downloads.RELATIVE_PATH}=?)"
-            val projection = arrayOf(MediaStore.Downloads._ID)
-            resolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                arrayOf(fileName, "$normalized/", normalized),
-                null
-            )?.use { cursor ->
-                cursor.moveToFirst()
-            } ?: false
-        }.onFailure { Log.e(TAG, "查询 MediaStore 同名记录失败: ${it.message}") }
-            .getOrDefault(true)
+    ): Boolean = mediaStoreFindUri(resolver, fileName, relativePath) != null
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun mediaStoreDirExists(
