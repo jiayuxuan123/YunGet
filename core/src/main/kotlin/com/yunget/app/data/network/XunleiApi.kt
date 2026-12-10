@@ -1027,36 +1027,49 @@ class XunleiApi(
         parse: (JSONObject) -> T
     ): T {
         val cacheKey = captchaCacheKey(deviceId, action)
-        // 网页账号的 captcha 只有 300s 且按 action 隔离：缓存必须按 deviceId|action 区分，
-        // 避免 /about 与 /files 复用同一 token 导致服务端返回 HTTP 400 captcha_invalid。
+        var replacementBearer: String? = null
+        var tokenRefreshed = false
+        var captchaRefreshed = false
+        var effectiveBearer = if (anonymous) {
+            ""
+        } else {
+            build("").header("Authorization")?.removePrefix("Bearer ").orEmpty()
+        }
+        if (!anonymous && effectiveBearer.isNotBlank()) {
+            val expSec = jwtExp(effectiveBearer)
+            val nowSec = System.currentTimeMillis() / 1000L
+            if (expSec in 1L..(nowSec + 120L)) {
+                val refreshed = refreshTokenProvider(deviceId, effectiveBearer)
+                if (refreshed != null) {
+                    tokenRefreshed = true
+                    replacementBearer = refreshed.first
+                    effectiveBearer = refreshed.first
+                    clearDeviceCaptchas(deviceId)
+                }
+            }
+        }
+        // 网页账号与 App 账号的 captcha 均按 deviceId|action 隔离且有时效：
+        // 缓存未命中时先主动为当前 action 初始化 captcha，避免第一次请求必定吃 HTTP 400 captcha_invalid。
         var token = if (anonymous) {
             captchaToken
         } else {
             val cached = refreshedCaptchas[cacheKey]?.takeIf { it.isValid() }
-            (cached ?: webCaptchaRefresher(deviceId, action)?.also { refreshedCaptchas[cacheKey] = it })
-                ?.token ?: captchaToken
-        }
-        var replacementBearer: String? = null
-        var tokenRefreshed = false
-        var captchaRefreshed = false
-        if (!anonymous) {
-            val probeBearer = build(token).header("Authorization")?.removePrefix("Bearer ").orEmpty()
-            val expSec = jwtExp(probeBearer)
-            val nowSec = System.currentTimeMillis() / 1000L
-            if (probeBearer.isNotBlank() && expSec in 1L..(nowSec + 120L)) {
-                val refreshed = refreshTokenProvider(deviceId, probeBearer)
-                if (refreshed != null) {
-                    tokenRefreshed = true
-                    replacementBearer = refreshed.first
-                    clearDeviceCaptchas(deviceId)
-                    val newUid = extractJwtClaim(refreshed.first, "sub").ifBlank { currentUserId }
-                    val newCaptcha = webCaptchaRefresher(deviceId, action)
-                        ?: initPanCaptcha(deviceId, action, token, newUid)
-                            ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
-                    if (newCaptcha != null) {
-                        refreshedCaptchas[cacheKey] = newCaptcha
-                        token = newCaptcha.token
-                    }
+            if (cached != null) {
+                cached.token
+            } else {
+                val webCap = webCaptchaRefresher(deviceId, action)
+                val initialized = webCap ?: if (!isWebToken(effectiveBearer)) {
+                    val uid = extractJwtClaim(effectiveBearer, "sub").ifBlank { currentUserId }
+                    initPanCaptcha(deviceId, action, captchaToken, uid)
+                        ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
+                } else {
+                    null
+                }
+                if (initialized != null) {
+                    refreshedCaptchas[cacheKey] = initialized
+                    initialized.token
+                } else {
+                    captchaToken
                 }
             }
         }

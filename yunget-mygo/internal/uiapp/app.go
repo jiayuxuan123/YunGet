@@ -299,12 +299,14 @@ type App struct {
 	removeDeleteLocal bool
 
 	// Embedded WebView login, 6 official web drives & in-app image preview
-	webLoginKind    string
-	webLoginHint    string
-	webLoginSession *mygo.Session
-	webLoginView    *mygo.WebView
-	webLoginCancel  func()
-	webDriveViews   map[string]*mygo.WebView
+	webLoginKind            string
+	webLoginHint            string
+	webLoginSession         *mygo.Session
+	webLoginView            *mygo.WebView
+	webLoginCancel          func()
+	webDriveViews           map[string]*mygo.WebView
+	webViewInitCooldown     map[string]time.Time
+	suppressFreezeThisFrame bool
 	previewItem     *parser.ResolvedItem
 	previewImg      ui.ImageSource
 	previewBusy     bool
@@ -1278,12 +1280,15 @@ func vibrancyFor(cfg store.Settings) mygo.Vibrancy {
 
 func (a *App) view(c *ui.Context) {
 	a.mu.Lock()
+	a.suppressFreezeThisFrame = false
 	renderStart := time.Now()
 	defer func() {
 		dur := time.Since(renderStart)
+		suppressed := a.suppressFreezeThisFrame
 		a.mu.Unlock()
-		// 仅在单帧渲染真实卡顿 >=3s（对齐 Android ANR 阈值）且非系统休眠/唤醒跳变（<=30s）时上报
-		if dur >= 3*time.Second && dur <= 30*time.Second {
+		// 仅在单帧渲染真实卡顿 >=3s（对齐 Android ANR 阈值）且非系统休眠/唤醒跳变（<=30s）
+		// 且非 WebView2 首次冷启动初始化帧时上报，避免把正常冷启耗时误记为 anr_freeze
+		if !suppressed && dur >= 3*time.Second && dur <= 30*time.Second {
 			a.reportBlackboxEvent(diagnostics.FlightEvent{
 				Kind:      diagnostics.EventUIFreeze,
 				Source:    "unknown",

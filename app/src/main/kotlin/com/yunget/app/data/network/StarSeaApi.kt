@@ -62,11 +62,23 @@ object StarSeaApi {
      * 判定：非空、不超过 [StarSeaConstants.MAX_COMMAND_LENGTH]、且**自身不是 URL**
      * （是 URL 的话说明本地 [ShareLinkParser] 没认出来，那不是口令，问星海也没用）。
      */
+    private val commandCues = listOf(
+        "夸克", "uc网盘", "uc浏览器", "网盘", "口令", "叩苓", "扣令", "抠令",
+        "复制", "咐置", "复智", "咐制", "打开", "分享", "提取", "有效", "资源",
+        "/~", "~/", "￥", "₴", "《", "【", "「",
+    )
+
     fun looksLikeCommand(text: String): Boolean {
         val t = text.trim()
-        if (t.isEmpty() || t.length > StarSeaConstants.MAX_COMMAND_LENGTH) return false
-        if (t.contains("http://", ignoreCase = true) || t.contains("https://", ignoreCase = true)) return false
-        return true
+        if (t.length < 6 || t.length > StarSeaConstants.MAX_COMMAND_LENGTH) return false
+        val lower = t.lowercase()
+        if (lower.contains("http://") || lower.contains("https://") ||
+            lower.startsWith("magnet:") || lower.startsWith("ed2k://") ||
+            lower.startsWith("thunder://") || lower.startsWith("ftp://")
+        ) {
+            return false
+        }
+        return commandCues.any { lower.contains(it) }
     }
 
     /**
@@ -137,6 +149,7 @@ object StarSeaApi {
             413 -> "口令过长"
             429 -> "口令解析服务限流，请稍后再试"
             404 -> "口令解析服务地址不可用"
+            502, 503, 504 -> "中文口令解析服务暂时不可用（HTTP $code），请改用完整分享链接"
             else -> "口令解析失败（HTTP $code）"
         }
     }

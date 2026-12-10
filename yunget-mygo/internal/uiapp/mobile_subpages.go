@@ -1159,12 +1159,20 @@ func (a *App) renderMobileCommunityPage(c *ui.Context, p Palette, dark bool) {
 		})
 		if a.win != nil {
 			if a.communityWebView == nil || a.communityWebView.IsDestroyed() {
-				sess := mygo.NewSession("yunget-community")
-				if wv, err := a.win.NewWebView(mygo.WebViewOptions{
-					URL:  targetURL,
-					Page: mygo.PageOptions{Session: sess},
-				}); err == nil {
-					a.communityWebView = wv
+				if a.webViewInitCooldown == nil || !time.Now().Before(a.webViewInitCooldown["community"]) {
+					a.suppressFreezeThisFrame = true
+					sess := mygo.NewSession("yunget-community")
+					if wv, err := a.win.NewWebView(mygo.WebViewOptions{
+						URL:  targetURL,
+						Page: mygo.PageOptions{Session: sess},
+					}); err == nil {
+						a.communityWebView = wv
+					} else {
+						if a.webViewInitCooldown == nil {
+							a.webViewInitCooldown = map[string]time.Time{}
+						}
+						a.webViewInitCooldown["community"] = time.Now().Add(5 * time.Second)
+					}
 				}
 			}
 			if a.communityWebView != nil && !a.communityWebView.IsDestroyed() {

@@ -223,6 +223,7 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 		a.accErr = "窗口尚未就绪，请稍后重试"
 		return
 	}
+	a.suppressFreezeThisFrame = true
 	sess := mygo.NewEphemeralSession()
 	wv, err := a.win.NewWebView(mygo.WebViewOptions{
 		URL: kind.WebLoginURL,
@@ -402,6 +403,12 @@ func (a *App) getOrCreateWebDriveViewLocked(wd WebDriveMeta) (*mygo.WebView, err
 	if a.win == nil {
 		return nil, fmt.Errorf("窗口尚未就绪")
 	}
+	if a.webViewInitCooldown != nil {
+		if until, ok := a.webViewInitCooldown["wd-"+wd.ID]; ok && time.Now().Before(until) {
+			return nil, fmt.Errorf("网页组件初始化冷却中，请稍候重试")
+		}
+	}
+	a.suppressFreezeThisFrame = true
 	sess := mygo.NewSession("yunget-webdrive-" + wd.ID)
 	wv, err := a.win.NewWebView(mygo.WebViewOptions{
 		URL: wd.EntryURL,
@@ -410,6 +417,10 @@ func (a *App) getOrCreateWebDriveViewLocked(wd WebDriveMeta) (*mygo.WebView, err
 		},
 	})
 	if err != nil {
+		if a.webViewInitCooldown == nil {
+			a.webViewInitCooldown = map[string]time.Time{}
+		}
+		a.webViewInitCooldown["wd-"+wd.ID] = time.Now().Add(5 * time.Second)
 		return nil, err
 	}
 	a.webDriveViews[wd.ID] = wv

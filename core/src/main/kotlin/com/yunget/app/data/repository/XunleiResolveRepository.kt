@@ -21,6 +21,7 @@ package com.yunget.app.data.repository
 import com.yunget.app.data.network.ShareLinkParser
 import com.yunget.app.data.network.XunleiApi
 import com.yunget.app.data.network.XunleiConstants
+import com.yunget.app.data.network.XunleiDeviceFingerprint
 import com.yunget.app.data.network.model.DownloadLink
 import com.yunget.app.data.network.model.ShareFile
 import com.yunget.app.data.network.model.ShareSession
@@ -68,6 +69,15 @@ class XunleiResolveRepository(
         }
     }
 
+    /** 分享列目录支持游客模式：未登录返回空串走匿名通道；已登录则正常校期/刷新。 */
+    private suspend fun optionalAccess(): String {
+        if (accountProvider().isNullOrBlank()) return ""
+        return access()
+    }
+
+    private suspend fun deviceIdOrGuest(): String =
+        deviceIdProvider()?.takeIf { it.isNotBlank() } ?: XunleiDeviceFingerprint.deviceId()
+
     private suspend fun deviceId(): String =
         deviceIdProvider() ?: throw IllegalStateException("缺少设备标识")
 
@@ -86,8 +96,8 @@ class XunleiResolveRepository(
                 ?: throw IllegalArgumentException("无法识别迅雷分享链接")
             val effectivePwd = pwd?.takeIf { it.isNotBlank() } ?: ShareLinkParser.parse(link)?.pwd ?: ""
             passCodes[shareId] = effectivePwd
-            val access = access()
-            val result = api.getShare(shareId, effectivePwd, access, deviceId(), captcha())
+            val access = optionalAccess()
+            val result = api.getShare(shareId, effectivePwd, access, deviceIdOrGuest(), if (access.isBlank()) "" else captcha())
                 ?: throw IllegalStateException("未获取到分享信息")
             ShareSession(shareId, result.passCodeToken, result.title)
         }.fold(
@@ -97,7 +107,9 @@ class XunleiResolveRepository(
 
     override suspend fun listFiles(session: ShareSession, dirFid: String, cookie: String): Result<List<ShareFile>> =
         runCatching {
-            val access = access()
+            val access = optionalAccess()
+            val devId = deviceIdOrGuest()
+            val cap = if (access.isBlank()) "" else captcha()
             // 迅雷分享：顶层用 share（带提取码）；子目录用 share/detail（parent_id + pass_code_token）
             val files = mutableListOf<ShareFile>()
             var pageToken = ""
@@ -106,14 +118,14 @@ class XunleiResolveRepository(
                 val next = if (dirFid.isBlank() || dirFid == "0") {
                     val page = api.getShare(
                         session.shareId, passCodes[session.shareId] ?: "", access,
-                        deviceId(), captcha(), pageToken
+                        devId, cap, pageToken
                     ) ?: throw IllegalStateException("未获取到文件列表")
                     files += page.files
                     page.nextPageToken
                 } else {
                     val page = api.getShareDetail(
                         session.shareId, dirFid, session.stoken, access,
-                        deviceId(), captcha(), pageToken
+                        devId, cap, pageToken
                     ) ?: throw IllegalStateException("未获取到文件列表")
                     files += page.files
                     page.nextPageToken
