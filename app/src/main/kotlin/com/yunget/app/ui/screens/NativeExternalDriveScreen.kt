@@ -117,7 +117,7 @@ fun NativeExternalDriveScreen(
     val driveTitle = driveMeta?.title ?: platform
     val nativeClient = remember(platform) { NativeExternalDriveRegistry.clientFor(platform) }
     val feijipanApi = remember(platform) { if (platform == "feijipan") FeijipanApi() else null }
-    val supportsMultiAccount = platform == "feijipan"
+    val supportsMultiAccount = true
 
     var accounts by remember(platform) { mutableStateOf(store.loadAll(platform)) }
     var stored by remember(platform) { mutableStateOf(accounts.firstOrNull { it.isPrimary } ?: accounts.firstOrNull()) }
@@ -360,7 +360,7 @@ fun NativeExternalDriveScreen(
                                     menuOpen = false
                                     showAccountSheet = true
                                 })
-                                DropdownMenuItem(text = { Text("添加小飞机账号") }, onClick = {
+                                DropdownMenuItem(text = { Text("添加${driveTitle}账号") }, onClick = {
                                     menuOpen = false
                                     (onAddAccount ?: onRelogin).invoke()
                                 })
@@ -665,7 +665,7 @@ fun NativeExternalDriveScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "小飞机账号管理（${accounts.size}）",
+                        text = "${driveTitle}账号管理（${accounts.size}）",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
@@ -683,7 +683,7 @@ fun NativeExternalDriveScreen(
                 }
                 if (accounts.isEmpty()) {
                     Text(
-                        text = "尚未登录任何小飞机账号",
+                        text = "尚未登录任何${driveTitle}账号",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -232,6 +232,11 @@ fun BaiduLoginScreen(
                 SaveAsNewAccountBar(
                     addAsNew = viewModel.addAsNewAccount,
                     onCheckedChange = { viewModel.changeLoginMode(it) },
+                    existingCount = existingCount,
+                    onClearWebSession = {
+                        clearLoginWebViewSession(webView, BaiduConstants.LOGIN_URL)
+                        SnackbarController.show("已清空网页登录态，请登录新账号")
+                    },
                 )
             }
         }
@@ -381,41 +386,71 @@ fun BaiduLoginScreen(
     }
 }
 
+internal fun clearLoginWebViewSession(webView: WebView, reloadUrl: String) {
+    runCatching {
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies {
+            cm.flush()
+            runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+            runCatching { webView.clearCache(true) }
+            runCatching { webView.loadUrl(reloadUrl) }
+        }
+    }.onFailure {
+        runCatching { webView.loadUrl(reloadUrl) }
+    }
+}
+
 @Composable
 internal fun SaveAsNewAccountBar(
     addAsNew: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    existingCount: Int = 0,
+    onClearWebSession: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 6.dp,
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "保存为新增账号",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = if (addAsNew) {
-                        "本次登录会新增一个账号，不改变当前主账号"
-                    } else {
-                        "本次登录会覆盖当前主账号的凭证"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (existingCount > 0) "保存为新增账号（当前已有 $existingCount 个）" else "保存为新增账号",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = if (addAsNew) {
+                            "本次登录会新增一个账号，不改变当前主账号"
+                        } else {
+                            "本次登录会覆盖当前主账号的凭证"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = addAsNew,
+                    onCheckedChange = onCheckedChange,
                 )
             }
-            Switch(
-                checked = addAsNew,
-                onCheckedChange = onCheckedChange,
-            )
+            if (addAsNew && onClearWebSession != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
+                ) {
+                    TextButton(onClick = onClearWebSession) {
+                        Text("清空网页登录态以登录新号")
+                    }
+                }
+            }
         }
     }
 }

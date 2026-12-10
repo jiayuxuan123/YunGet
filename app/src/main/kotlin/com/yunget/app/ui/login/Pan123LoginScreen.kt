@@ -242,6 +242,11 @@ fun Pan123LoginScreen(
                 SaveAsNewAccountBar(
                     addAsNew = viewModel.addAsNewAccount,
                     onCheckedChange = { viewModel.changeLoginMode(it) },
+                    existingCount = existingCount,
+                    onClearWebSession = {
+                        clearLoginWebViewSession(webView, Pan123Constants.WEB_LOGIN_URL)
+                        SnackbarController.show("已清空网页登录态，请登录新账号")
+                    },
                 )
             }
         }

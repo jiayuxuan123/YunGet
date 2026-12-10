@@ -382,6 +382,12 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 								}
 							}
 						}
+						if logged {
+							if FilterChip(c.Key("dacc-add-"+kind.Key), p, "+ 添加账号", false).Clicked() {
+								a.openAccountDialogLocked(kind.Key)
+								a.accAddAsNew = true
+							}
+						}
 					})
 					if logged && curAcc.TotalBytes > 0 {
 						ui.Textf(c, "容量：%s / %s", FormatBytes(curAcc.UsedBytes), FormatBytes(curAcc.TotalBytes)).FontSize(12).TextColor(p.OnSurfaceVariant)

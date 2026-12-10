@@ -23,6 +23,7 @@ import com.yunget.app.data.db.ILanzouAccountDao
 import com.yunget.app.data.db.ILanzouAccountEntity
 import com.yunget.app.data.network.ILanzouApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * 蓝奏云优享版账号仓库（文档 §1.2/§2）：
@@ -68,19 +69,47 @@ class ILanzouAccountRepository(
     }
 
 
-    suspend fun login(account: String, password: String): Result<ILanzouAccountEntity> = runCatching {
-        val existing = dao.getAccount()
-        val uuid = existing?.uuid?.takeIf { isValidUuid(it) } ?: api.getUuid()
-        val token = api.login(account, password, uuid)
+    suspend fun login(
+        account: String,
+        password: String,
+        addNew: Boolean = false,
+        remark: String = "",
+    ): Result<ILanzouAccountEntity> = runCatching {
+        val cleanAccount = account.trim()
+        val cleanRemark = remark.trim().take(60)
+        val all = dao.observeAll().first()
+        val sameAccount = all.firstOrNull {
+            it.account.equals(cleanAccount, ignoreCase = true)
+        }
+        val existingPrimary = dao.getAccount()
+        val uuid: String = sameAccount?.uuid?.takeIf { isValidUuid(it) }
+            ?: existingPrimary?.uuid?.takeIf { !addNew && isValidUuid(it) }
+            ?: api.getUuid()
+            ?: throw IllegalStateException("获取蓝奏优享设备标识失败，请稍后重试")
+        val token = api.login(cleanAccount, password, uuid)
+            ?: throw IllegalStateException("蓝奏优享登录失败，请检查账号密码")
         val info = api.fetchAccountInfo(token, uuid)
+        val targetId = when {
+            sameAccount != null -> sameAccount.id
+            addNew && all.isNotEmpty() -> "ilanzou-${java.util.UUID.randomUUID().toString().take(8)}"
+            else -> existingPrimary?.id ?: "ilanzou"
+        }
+        val isPrimary = when {
+            sameAccount != null -> sameAccount.isPrimary || all.size <= 1
+            addNew && all.isNotEmpty() -> true
+            else -> true
+        }
+        if (isPrimary) dao.demoteAll()
         val entity = ILanzouAccountEntity(
-            id = "ilanzou",
+            id = targetId,
             appToken = token,
             uuid = uuid,
-            account = account.trim(),
+            account = cleanAccount,
             password = password,
             userId = info?.userId.orEmpty(),
-            nickname = info?.nickname.orEmpty().ifBlank { account.trim() }
+            nickname = info?.nickname.orEmpty().ifBlank { cleanAccount },
+            remark = cleanRemark.ifBlank { sameAccount?.remark ?: if (!addNew) existingPrimary?.remark.orEmpty() else "" },
+            isPrimary = isPrimary,
         )
         dao.upsert(entity)
         entity

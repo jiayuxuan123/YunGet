@@ -32,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,10 +68,19 @@ import androidx.compose.foundation.layout.Row
 fun QuarkLoginScreen(
     viewModel: QuarkAccountViewModel,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    addNew: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(allAccounts.size) {
+        if (existingCount == 0 && allAccounts.isNotEmpty()) existingCount = allAccounts.size
+    }
+    LaunchedEffect(addNew) {
+        viewModel.changeLoginMode(addNew)
+    }
     var isSaving by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -200,44 +210,16 @@ fun QuarkLoginScreen(
             }
 
             // "新增账号"开关：只在**已有账号**时出现。
-            //
-            // 只有一个账号时问"覆盖还是新增"没有意义（正确答案永远是覆盖），
-            // 多一个开关只会让人犹豫。真正需要它的是"我想再加一个号"的场景。
-            var existingCount by remember { mutableStateOf(0) }
-            LaunchedEffect(Unit) { existingCount = viewModel.allAccounts.value.size }
             if (existingCount > 0) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "保存为新增账号",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = if (viewModel.addAsNewAccount) {
-                                    "本次登录会新增一个账号，不改变当前主账号"
-                                } else {
-                                    "本次登录会覆盖当前主账号的凭证"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = viewModel.addAsNewAccount,
-                            onCheckedChange = { viewModel.changeLoginMode(it) },
-                        )
-                    }
-                }
+                SaveAsNewAccountBar(
+                    addAsNew = viewModel.addAsNewAccount,
+                    onCheckedChange = { viewModel.changeLoginMode(it) },
+                    existingCount = existingCount,
+                    onClearWebSession = {
+                        clearLoginWebViewSession(webView, QuarkConstants.LOGIN_URL)
+                        SnackbarController.show("已清空网页登录态，请登录新账号")
+                    },
+                )
             }
         }
     }

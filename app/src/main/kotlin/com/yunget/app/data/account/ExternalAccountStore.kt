@@ -335,21 +335,31 @@ class ExternalAccountStore(context: Context) {
         }
 
         internal fun extractIdentity(platform: String, payload: String): String? {
-            if (platform != "feijipan") return null
             val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return null
-            val uid = obj.optString("userId").trim()
-            if (uid.isNotBlank()) return "uid:$uid"
-            val username = obj.optString("username").trim()
-            if (username.isNotBlank()) return "user:$username"
+            val keys = when (platform) {
+                "feijipan" -> listOf("userId", "username")
+                "aliyun" -> listOf("user_id", "userId", "default_drive_id", "nick_name")
+                "pikpak" -> listOf("sub", "user_id", "userId")
+                "tianyi" -> listOf("account", "userId", "uid")
+                "wopan" -> listOf("userId", "phone", "account")
+                "weiyun" -> listOf("uin", "userId", "uid")
+                "ctfile" -> listOf("userId", "uid", "username")
+                else -> listOf("userId", "user_id", "uid", "sub", "account", "username")
+            }
+            for (k in keys) {
+                val v = obj.optString(k).trim()
+                if (v.isNotBlank()) return "$k:$v"
+            }
             return null
         }
 
         fun extractAccountDetail(platform: String, payload: String): String {
-            if (platform != "feijipan") return ""
             val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return ""
-            val username = obj.optString("username").trim()
-            if (username.isBlank()) return ""
-            return maskIdentifier(username)
+            val raw = listOf("username", "account", "phone", "email", "uin")
+                .firstNotNullOfOrNull { k -> obj.optString(k).trim().takeIf { it.isNotBlank() } }
+                .orEmpty()
+            if (raw.isBlank()) return ""
+            return maskIdentifier(raw)
         }
 
         internal fun maskIdentifier(raw: String): String {

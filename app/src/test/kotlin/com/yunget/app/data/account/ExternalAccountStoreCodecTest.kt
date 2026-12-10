@@ -117,4 +117,53 @@ class ExternalAccountStoreCodecTest {
         val emailPayload = feijipanPayload("u2", "alice@example.com", "tok")
         assertEquals("al***@example.com", ExternalAccountStore.extractAccountDetail("feijipan", emailPayload))
     }
+
+    @Test
+    fun otherExternalDrivesSupportMultiAccountDedupAndDetail() {
+        val ali1 = JSONObject().put("user_id", "ali-u1").put("refresh_token", "rt-1").toString()
+        val ali2 = JSONObject().put("user_id", "ali-u2").put("refresh_token", "rt-2").toString()
+        val ali1Refreshed = JSONObject().put("user_id", "ali-u1").put("refresh_token", "rt-1b").toString()
+
+        val (l1, a1) = ExternalAccountStore.upsertAccountInList(
+            existing = emptyList(),
+            platform = "aliyun",
+            nickname = "阿里主号",
+            payload = ali1,
+            addNew = true,
+            remark = "工作",
+            accountId = null,
+            makePrimary = true,
+            nowMs = 10L,
+        )
+        val (l2, _) = ExternalAccountStore.upsertAccountInList(
+            existing = l1,
+            platform = "aliyun",
+            nickname = "阿里小号",
+            payload = ali2,
+            addNew = true,
+            remark = "影音",
+            accountId = null,
+            makePrimary = true,
+            nowMs = 20L,
+        )
+        assertEquals(2, l2.size)
+
+        val (l3, updatedA1) = ExternalAccountStore.upsertAccountInList(
+            existing = l2,
+            platform = "aliyun",
+            nickname = "阿里主号新",
+            payload = ali1Refreshed,
+            addNew = true,
+            remark = "",
+            accountId = null,
+            makePrimary = true,
+            nowMs = 30L,
+        )
+        assertEquals(2, l3.size)
+        assertEquals(a1.id, updatedA1.id)
+        assertEquals("工作", updatedA1.remark)
+
+        val pikpakPayload = JSONObject().put("username", "bob@example.com").put("access_token", "pp-1").toString()
+        assertEquals("bo***@example.com", ExternalAccountStore.extractAccountDetail("pikpak", pikpakPayload))
+    }
 }

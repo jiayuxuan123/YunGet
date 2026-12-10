@@ -249,12 +249,11 @@ fun ExternalDriveLoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var remark by remember { mutableStateOf("") }
-    val existingFeijipanAccounts = remember(platform) {
-        if (platform == "feijipan") store.loadAll("feijipan") else emptyList()
+    val existingAccounts = remember(platform) { store.loadAll(platform) }
+    var addAsNew by remember(platform, initialAddNew, existingAccounts.size) {
+        mutableStateOf(initialAddNew || existingAccounts.isNotEmpty())
     }
-    var addAsNew by remember(platform, initialAddNew, existingFeijipanAccounts.size) {
-        mutableStateOf(initialAddNew || existingFeijipanAccounts.isNotEmpty())
-    }
+    var clearStoredOnSessionClear by remember { mutableStateOf(true) }
 
     val drive = externalDrives[platform]
     val webUrl = drive?.url
@@ -280,12 +279,19 @@ fun ExternalDriveLoginScreen(
 
     LaunchedEffect(clearingSession) {
         if (!clearingSession) return@LaunchedEffect
+        val deleteSaved = clearStoredOnSessionClear
         clearExternalDriveSession(platform) { cleared ->
             clearingSession = false
+            clearStoredOnSessionClear = true
             if (cleared) {
-                store.delete(platform)
-                SnackbarController.show("已清除${drive?.title}的网页登录状态")
-                onSaved()
+                if (deleteSaved) {
+                    store.delete(platform)
+                    SnackbarController.show("已清除${drive?.title}的网页登录状态")
+                    onSaved()
+                } else {
+                    SnackbarController.show("已清空网页登录态，请登录新的${drive?.title}账号")
+                    webPageGeneration++
+                }
             } else {
                 SnackbarController.show("当前系统 WebView 无法单独清除网站数据，请在网页内退出或更新 WebView")
             }
@@ -317,7 +323,7 @@ fun ExternalDriveLoginScreen(
                     makePrimary = true,
                 )
             }.onSuccess { saved ->
-                val verb = if (existingFeijipanAccounts.isNotEmpty() && addAsNew) "已添加并切换" else "登录成功"
+                val verb = if (existingAccounts.isNotEmpty() && addAsNew) "已添加并切换" else "登录成功"
                 SnackbarController.show("小飞机$verb：${saved.displayLabel}")
                 onSaved()
             }.onFailure {
@@ -392,10 +398,16 @@ fun ExternalDriveLoginScreen(
         scope.launch {
             runCatching {
                 val info = client.verifyAndNormalize(rawInput)
-                store.save(platform, info.nickname, info.payloadJson)
-                info
-            }.onSuccess { info ->
-                SnackbarController.show("${drive.title}原生接入成功：${info.nickname}")
+                store.saveAccount(
+                    platform = platform,
+                    nickname = info.nickname,
+                    payload = info.payloadJson,
+                    addNew = addAsNew,
+                    remark = remark.trim(),
+                    makePrimary = true,
+                )
+            }.onSuccess { saved ->
+                SnackbarController.show("${drive.title}原生接入成功：${saved.displayLabel}")
                 showManualDialog = false
                 manualCredential = ""
                 onSaved()
@@ -442,10 +454,16 @@ fun ExternalDriveLoginScreen(
                 }
                 runCatching {
                     val info = nativeClient.verifyAndNormalize(rawCredential)
-                    store.save(platform, info.nickname, info.payloadJson)
-                    info
-                }.onSuccess { info ->
-                    SnackbarController.show("${drive.title}登录成功（${info.nickname}），已启用原生高速接入")
+                    store.saveAccount(
+                        platform = platform,
+                        nickname = info.nickname,
+                        payload = info.payloadJson,
+                        addNew = addAsNew,
+                        remark = remark.trim(),
+                        makePrimary = true,
+                    )
+                }.onSuccess { saved ->
+                    SnackbarController.show("${drive.title}登录成功（${saved.displayLabel}），已启用原生高速接入")
                     onSaved()
                 }.onFailure { err ->
                     SnackbarController.show(err.message ?: "校验${drive.title}登录态失败，请重试或手动粘贴凭证")
@@ -459,9 +477,16 @@ fun ExternalDriveLoginScreen(
         runCatching {
             val nickname = drive.title
             val payload = JSONObject().put("nickname", nickname).toString()
-            store.save(platform, nickname, payload)
-        }.onSuccess {
-            SnackbarController.show("${drive.title}已保存")
+            store.saveAccount(
+                platform = platform,
+                nickname = nickname,
+                payload = payload,
+                addNew = addAsNew,
+                remark = remark.trim(),
+                makePrimary = true,
+            )
+        }.onSuccess { saved ->
+            SnackbarController.show("${drive.title}已保存：${saved.displayLabel}")
             onSaved()
         }.onFailure {
             SnackbarController.show(it.message ?: "保存失败")
@@ -563,41 +588,13 @@ fun ExternalDriveLoginScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (existingFeijipanAccounts.isNotEmpty()) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "保存为新增账号（当前已有 ${existingFeijipanAccounts.size} 个）",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    text = if (addAsNew) {
-                                        "新登录的账号将追加到列表并设为主账号；登录同一账号会自动刷新令牌"
-                                    } else {
-                                        "关闭时将覆盖当前主账号凭证"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = addAsNew,
-                                onCheckedChange = { addAsNew = it },
-                                enabled = !saving,
-                            )
-                        }
-                    }
+                if (existingAccounts.isNotEmpty()) {
+                    com.yunget.app.ui.components.LoginMultiAccountCard(
+                        existingCount = existingAccounts.size,
+                        addAsNew = addAsNew,
+                        onAddAsNewChange = { addAsNew = it },
+                        enabled = !saving,
+                    )
                 }
                 OutlinedTextField(
                     value = user,
@@ -648,7 +645,7 @@ fun ExternalDriveLoginScreen(
                 ) {
                     if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text(
-                        if (existingFeijipanAccounts.isNotEmpty() && addAsNew) "登录并添加小飞机账号"
+                        if (existingAccounts.isNotEmpty() && addAsNew) "登录并添加小飞机账号"
                         else "登录小飞机"
                     )
                 }
@@ -669,8 +666,22 @@ fun ExternalDriveLoginScreen(
                     if (!browseMode) {
                         Text(
                             "请在下方登录${drive?.title ?: "网盘"}账号，完成后点右上角「保存」即可切换为原生目录浏览与高速下载（也可点粘贴图标手动填入 Token/Cookie）。",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.bodySmall,
+                        )
+                        com.yunget.app.ui.components.LoginMultiAccountCard(
+                            existingCount = existingAccounts.size,
+                            addAsNew = addAsNew,
+                            onAddAsNewChange = { addAsNew = it },
+                            remark = remark,
+                            onRemarkChange = { remark = it },
+                            enabled = !saving && !clearingSession,
+                            compact = true,
+                            onClearWebSession = {
+                                clearStoredOnSessionClear = false
+                                clearingSession = true
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                     }
                     if (loadProgress in 1..99) {
@@ -947,6 +958,27 @@ fun ExternalDriveLoginScreen(
                         placeholder = { Text("在此粘贴凭证内容…") },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = remark,
+                        onValueChange = { remark = it },
+                        label = { Text("账号备注（可选）") },
+                        placeholder = { Text("如：主号 / 备用号") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (existingAccounts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "保存为新增账号（当前已有 ${existingAccounts.size} 个）",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(checked = addAsNew, onCheckedChange = { addAsNew = it }, enabled = !saving)
+                        }
+                    }
                 }
             },
             confirmButton = {

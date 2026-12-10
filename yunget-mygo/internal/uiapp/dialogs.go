@@ -186,10 +186,13 @@ func (a *App) submitNewDownloadLocked() {
 func (a *App) openAccountDialogLocked(key string) {
 	a.accountDialogKey = key
 	a.accErr = ""
+	kind := FindDriveKind(key)
 	accs := a.store.AccountsOf(key)
-	a.accAddAsNew = key == "feijipan" && len(accs) > 0
-	if key == "feijipan" {
+	a.accAddAsNew = len(accs) > 0
+	if kind.SupportsPasswordLogin {
 		a.accMode = 2
+	} else if strings.TrimSpace(kind.WebLoginURL) != "" {
+		a.accMode = 1
 	} else {
 		a.accMode = 0
 	}
@@ -406,6 +409,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				if ui.TextInput(c.Key("acc-sms-code"), &a.accSmsCode).Placeholder("输入收到的短信验证码").FillWidth().Submitted() {
 					a.submitSmsLoginLocked(kind)
 				}
+				ui.TextInput(c.Key("acc-sms-rem"), &a.accRemarkInput).Placeholder("账号备注（可选，如：主号 / 小号）").FillWidth()
+				if len(accs) > 0 {
+					ToggleRow(c, p, "acc-sms-addnew", "作为新增账号保存", "开启后保留已有账号并添加新号；关闭则覆盖当前主账号", &a.accAddAsNew)
+				}
 				if PrimaryBtn(c.Key("acc-sms-submit"), p, "短信登录并加密保存").Disabled(a.accSmsBusy || a.accSmsChallenge == nil || len(strings.TrimSpace(a.accSmsCode)) < 4).Clicked() {
 					a.submitSmsLoginLocked(kind)
 				}
@@ -430,6 +437,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 
 			if a.accMode == 1 {
 				ui.Text(c, "推荐使用「应用内嵌网页登录」（Windows 与 Android 双端通用，登录完成后自动捕获含 HttpOnly 的完整 Cookie 并加密保存），也支持外部 Edge/Chrome CDP 自动登录。").FontSize(12).TextColor(p.OnSurfaceVariant)
+				ui.TextInput(c.Key("acc-web-rem"), &a.accRemarkInput).Placeholder("账号备注（可选，如：主号 / 小号）").FillWidth()
+				if len(accs) > 0 {
+					ToggleRow(c, p, "acc-web-addnew", "作为新增账号保存", "开启后保留已有账号并添加新号；关闭则覆盖当前主账号", &a.accAddAsNew)
+				}
 				ui.Row(c).Gap(8).Wrap().Children(func() {
 					if PrimaryBtn(c.Key("acc-inapp-wv"), p, "应用内嵌网页登录（推荐 · 自动捕获 Cookie）").Clicked() {
 						a.openInAppWebLoginLocked(kind)
@@ -482,37 +493,48 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				}
 			}
 
-			ui.Text(c, kind.CredentialHint).FontSize(12).TextColor(p.OnSurfaceVariant)
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.TextInput(c.Key("acc-nick"), &a.accNickInput).Placeholder("昵称（可选）").Grow(1)
-				ui.TextInput(c.Key("acc-rem"), &a.accRemarkInput).Placeholder("备注（如：主力号）").Grow(1)
-			})
-			ui.TextArea(c.Key("acc-cred"), &a.accCredInput).Placeholder("粘贴 " + kind.CredentialLabel + "…").Height(110)
-			if len(accs) > 0 {
-				ToggleRow(c, p, "acc-addnew", "作为新增账号保存", "关闭则更新当前主账号凭证", &a.accAddAsNew)
+			if a.accMode == 0 || a.accMode == 1 {
+				if a.accMode == 1 {
+					HDivider(c, p)
+				}
+				ui.Text(c, kind.CredentialHint).FontSize(12).TextColor(p.OnSurfaceVariant)
+				if a.accMode == 0 {
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						ui.TextInput(c.Key("acc-nick"), &a.accNickInput).Placeholder("昵称（可选）").Grow(1)
+						ui.TextInput(c.Key("acc-rem"), &a.accRemarkInput).Placeholder("备注（如：主力号）").Grow(1)
+					})
+				} else {
+					ui.TextInput(c.Key("acc-nick"), &a.accNickInput).Placeholder("昵称（手动粘贴时可选）").FillWidth()
+				}
+				ui.TextArea(c.Key("acc-cred"), &a.accCredInput).Placeholder("粘贴 " + kind.CredentialLabel + "…").Height(110)
+				if a.accMode == 0 && len(accs) > 0 {
+					ToggleRow(c, p, "acc-addnew", "作为新增账号保存", "关闭则更新当前主账号凭证", &a.accAddAsNew)
+				}
 			}
 			if a.accErr != "" {
 				ui.Text(c, a.accErr).FontSize(12).TextColor(p.Error)
 			}
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
-				if PrimaryBtn(c.Key("acc-save"), p, "AES-GCM 加密保存").Clicked() {
-					sec := strings.TrimSpace(a.accCredInput)
-					if sec == "" {
-						a.accErr = "凭证不能为空"
-					} else {
-						nick := strings.TrimSpace(a.accNickInput)
-						if nick == "" {
-							nick = kind.DisplayName + "账号"
-						}
-						if err := a.store.SaveAccountEx(kind.Key, nick, a.accRemarkInput, sec, -1, -1, a.accAddAsNew); err != nil {
-							a.accErr = "保存失败：" + err.Error()
+			if a.accMode == 0 || a.accMode == 1 {
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
+					if PrimaryBtn(c.Key("acc-save"), p, "AES-GCM 加密保存").Clicked() {
+						sec := strings.TrimSpace(a.accCredInput)
+						if sec == "" {
+							a.accErr = "凭证不能为空"
 						} else {
-							a.setToastLocked(kind.DisplayName + " 账号已加密保存")
-							a.accountDialogKey = ""
+							nick := strings.TrimSpace(a.accNickInput)
+							if nick == "" {
+								nick = kind.DisplayName + "账号"
+							}
+							if err := a.store.SaveAccountEx(kind.Key, nick, a.accRemarkInput, sec, -1, -1, a.accAddAsNew); err != nil {
+								a.accErr = "保存失败：" + err.Error()
+							} else {
+								a.setToastLocked(kind.DisplayName + " 账号已加密保存")
+								a.accountDialogKey = ""
+							}
 						}
 					}
-				}
-			})
+				})
+			}
 		})
 		return
 	}

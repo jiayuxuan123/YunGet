@@ -19,6 +19,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -43,13 +46,25 @@ class ILanzouAccountViewModel(
             initialValue = null
         )
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     /** 账号密码登录；返回 (是否成功, 提示文案)。 */
-    suspend fun login(account: String, password: String): Pair<Boolean, String> {
+    suspend fun login(account: String, password: String, remark: String = ""): Pair<Boolean, String> {
         if (account.isBlank() || password.isBlank()) {
             return false to "请输入蓝奏优享账号和密码"
         }
         // repository.login 内部用 runCatching，返回 Result（不会抛异常），必须按 Result 判定成败
-        return repository.login(account, password).fold(
+        return repository.login(
+            account = account,
+            password = password,
+            addNew = addAsNewAccount,
+            remark = remark,
+        ).fold(
             onSuccess = { true to "登录成功" },
             onFailure = { false to (it.message ?: "蓝奏优享登录失败，请检查账号密码") }
         )

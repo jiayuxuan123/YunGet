@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,11 +77,21 @@ import androidx.compose.material3.TopAppBar
 fun LanzouLoginScreen(
     viewModel: LanzouAccountViewModel,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    addNew: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
+    val allAccounts by viewModel.allAccounts.collectAsState()
+    var existingCount by remember { mutableStateOf(allAccounts.size) }
+    LaunchedEffect(allAccounts.size) {
+        if (existingCount == 0 && allAccounts.isNotEmpty()) existingCount = allAccounts.size
+    }
+    LaunchedEffect(addNew, existingCount) {
+        viewModel.changeLoginMode(addNew || existingCount > 0)
+    }
     var account by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var remark by rememberSaveable { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -125,6 +136,15 @@ fun LanzouLoginScreen(
                 text = "使用蓝奏云账号密码登录（官方接口，自动通过人机校验）",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            com.yunget.app.ui.components.LoginMultiAccountCard(
+                existingCount = existingCount,
+                addAsNew = viewModel.addAsNewAccount,
+                onAddAsNewChange = { viewModel.changeLoginMode(it) },
+                remark = remark,
+                onRemarkChange = { remark = it },
+                enabled = !isSaving,
             )
 
             OutlinedTextField(
@@ -176,7 +196,7 @@ fun LanzouLoginScreen(
                     scope.launch {
                         isSaving = true
                         error = null
-                        val result = viewModel.login(account.trim(), password)
+                        val result = viewModel.login(account.trim(), password, remark = remark.trim())
                         isSaving = false
                         result
                             .onSuccess {

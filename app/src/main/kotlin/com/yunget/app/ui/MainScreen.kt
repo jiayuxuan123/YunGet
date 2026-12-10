@@ -762,17 +762,11 @@ fun MainScreen(
     val externalAccountStore = remember(context) {
         com.yunget.app.data.account.ExternalAccountStore(context)
     }
-    val externalFeijipanAccounts = remember(externalAccountRefresh, externalAccountStore) {
-        externalAccountStore.loadAll("feijipan")
+    val externalPlatformIds = remember {
+        listOf("feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak")
     }
-    val externalFeijipan = externalFeijipanAccounts.firstOrNull { it.isPrimary }
-        ?: externalFeijipanAccounts.firstOrNull()
-    val externalCtfile = remember(externalAccountRefresh, externalAccountStore) {
-        externalAccountStore.load("ctfile")
-    }
-    val externalWebAccounts = remember(externalAccountRefresh, externalAccountStore) {
-        listOf("aliyun", "tianyi", "weiyun", "wopan", "pikpak")
-            .associateWith { externalAccountStore.load(it) }
+    val externalAccountsByPlatform = remember(externalAccountRefresh, externalAccountStore) {
+        externalPlatformIds.associateWith { externalAccountStore.loadAll(it) }
     }
     val ucAccount by ucViewModel.ucAccount.collectAsState()
     val xunleiAccount by xunleiViewModel.xunleiAccount.collectAsState()
@@ -868,7 +862,8 @@ fun MainScreen(
             onSaved = {
                 loginAddNew = false
                 showQuarkLogin = false
-            }
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -1027,8 +1022,15 @@ fun MainScreen(
     if (showILanzouLogin) {
         ILanzouLoginScreen(
             viewModel = ilanzouViewModel,
-            onBack = { showILanzouLogin = false },
-            onSaved = { showILanzouLogin = false }
+            onBack = {
+                loginAddNew = false
+                showILanzouLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showILanzouLogin = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -1037,8 +1039,15 @@ fun MainScreen(
     if (showLanzouLogin) {
         LanzouLoginScreen(
             viewModel = lanzouViewModel,
-            onBack = { showLanzouLogin = false },
-            onSaved = { showLanzouLogin = false }
+            onBack = {
+                loginAddNew = false
+                showLanzouLogin = false
+            },
+            onSaved = {
+                loginAddNew = false
+                showLanzouLogin = false
+            },
+            addNew = loginAddNew,
         )
         return
     }
@@ -1223,22 +1232,21 @@ fun MainScreen(
                         onPan115Logout = { pan115ViewModel.logout() },
                         onGuangYaLogin = { loginAddNew = false; showGuangYaLogin = true },
                         onGuangYaLogout = { guangyaViewModel.logout() },
-                        onILanzouLogin = { showILanzouLogin = true },
+                        onILanzouLogin = { loginAddNew = false; showILanzouLogin = true },
                         onILanzouLogout = { ilanzouViewModel.logout() },
-                        onLanzouLogin = { showLanzouLogin = true },
+                        onLanzouLogin = { loginAddNew = false; showLanzouLogin = true },
                         onLanzouLogout = { lanzouViewModel.logout() },
                         externalAccountLabels = buildMap {
-                            externalFeijipan?.let { primary ->
-                                val label = if (externalFeijipanAccounts.size > 1) {
-                                    "${primary.displayLabel} · 共 ${externalFeijipanAccounts.size} 个账号"
-                                } else {
-                                    primary.displayLabel
+                            externalAccountsByPlatform.forEach { (id, accounts) ->
+                                val primary = accounts.firstOrNull { it.isPrimary } ?: accounts.firstOrNull()
+                                if (primary != null) {
+                                    val label = if (accounts.size > 1) {
+                                        "${primary.displayLabel} · 共 ${accounts.size} 个账号"
+                                    } else {
+                                        primary.displayLabel
+                                    }
+                                    put(id, label)
                                 }
-                                put("feijipan", label)
-                            }
-                            externalCtfile?.let { put("ctfile", it.nickname) }
-                            externalWebAccounts.forEach { (id, account) ->
-                                account?.let { put(id, it.nickname) }
                             }
                         },
                         onOpenExternalDrive = { platform ->
@@ -1249,6 +1257,53 @@ fun MainScreen(
                             externalBrowseUrl = null
                             externalLoginAddNew = false
                             externalLoginPlatform = platform
+                        },
+                        platformAccounts = mapOf(
+                            "quark" to quarkAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "uc" to ucAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "xunlei" to xunleiAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "baidu" to baiduAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "c139" to c139Accounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "pan123" to pan123Accounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "pan115" to pan115Accounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "guangya" to guangyaAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "ilanzou" to ilanzouAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                            "lanzou" to lanzouAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
+                        ),
+                        onSelectPlatformPrimary = { platform, id ->
+                            when (platform) {
+                                "quark" -> viewModel.setPrimary(id)
+                                "uc" -> ucViewModel.setPrimary(id)
+                                "xunlei" -> xunleiViewModel.setPrimary(id)
+                                "baidu" -> baiduViewModel.setPrimary(id)
+                                "c139" -> c139ViewModel.setPrimary(id)
+                                "pan123" -> pan123ViewModel.setPrimary(id)
+                                "pan115" -> pan115ViewModel.setPrimary(id)
+                                "guangya" -> guangyaViewModel.setPrimary(id)
+                                "ilanzou" -> ilanzouViewModel.setPrimary(id)
+                                "lanzou" -> lanzouViewModel.setPrimary(id)
+                            }
+                        },
+                        onAddPlatformAccount = { platform ->
+                            loginAddNew = true
+                            when (platform) {
+                                "quark" -> {
+                                    viewModel.changeLoginMode(true)
+                                    showQuarkLogin = true
+                                }
+                                "uc" -> showUCLogin = true
+                                "xunlei" -> {
+                                    xunleiViewModel.resetLoginFlow()
+                                    showXunleiLogin = true
+                                }
+                                "baidu" -> showBaiduLogin = true
+                                "c139" -> showC139Login = true
+                                "pan123" -> showPan123Login = true
+                                "pan115" -> showPan115Login = true
+                                "guangya" -> showGuangYaLogin = true
+                                "ilanzou" -> showILanzouLogin = true
+                                "lanzou" -> showLanzouLogin = true
+                            }
                         },
                     )
                     MainTab.Download -> DownloadScreen(
@@ -1465,7 +1520,7 @@ fun MainScreen(
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "feijipan", "小飞机网盘",
-                    externalFeijipanAccounts.map {
+                    externalAccountsByPlatform["feijipan"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
                             id = it.id,
                             remark = it.remark,
@@ -1478,61 +1533,80 @@ fun MainScreen(
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "ctfile", "城通网盘",
-                    listOfNotNull(
-                        externalCtfile?.let {
-                            com.yunget.app.ui.items.MultiAccountRow(
-                                id = "primary",
-                                remark = "",
-                                nickname = it.nickname,
-                                isPrimary = true,
-                            )
-                        }
-                    ),
+                    externalAccountsByPlatform["ctfile"].orEmpty().map {
+                        com.yunget.app.ui.items.MultiAccountRow(
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("ctfile", it.payload),
+                        )
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "aliyun", "阿里云盘",
-                    listOfNotNull(externalWebAccounts["aliyun"]?.let {
+                    externalAccountsByPlatform["aliyun"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
-                            "primary", "", it.nickname, true,
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("aliyun", it.payload),
                         )
-                    }),
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "tianyi", "天翼云盘",
-                    listOfNotNull(externalWebAccounts["tianyi"]?.let {
+                    externalAccountsByPlatform["tianyi"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
-                            "primary", "", it.nickname, true,
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("tianyi", it.payload),
                         )
-                    }),
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "weiyun", "腾讯微云",
-                    listOfNotNull(externalWebAccounts["weiyun"]?.let {
+                    externalAccountsByPlatform["weiyun"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
-                            "primary", "", it.nickname, true,
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("weiyun", it.payload),
                         )
-                    }),
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "wopan", "联通沃盘",
-                    listOfNotNull(externalWebAccounts["wopan"]?.let {
+                    externalAccountsByPlatform["wopan"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
-                            "primary", "", it.nickname, true,
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("wopan", it.payload),
                         )
-                    }),
+                    },
                     openable = true,
                 ),
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "pikpak", "PikPak",
-                    listOfNotNull(externalWebAccounts["pikpak"]?.let {
+                    externalAccountsByPlatform["pikpak"].orEmpty().map {
                         com.yunget.app.ui.items.MultiAccountRow(
-                            "primary", "", it.nickname, true,
+                            id = it.id,
+                            remark = it.remark,
+                            nickname = it.nickname,
+                            isPrimary = it.isPrimary,
+                            detail = com.yunget.app.data.account.ExternalAccountStore.extractAccountDetail("pikpak", it.payload),
                         )
-                    }),
+                    },
                     openable = true,
                 ),
             ),
@@ -1549,12 +1623,11 @@ fun MainScreen(
                     "guangya" -> guangyaViewModel.setPrimary(id)
                     "ilanzou" -> ilanzouViewModel.setPrimary(id)
                     "lanzou" -> lanzouViewModel.setPrimary(id)
-                    "feijipan" -> {
-                        if (externalAccountStore.setPrimary("feijipan", id)) {
+                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                        if (externalAccountStore.setPrimary(platform, id)) {
                             externalAccountRefresh++
                         }
                     }
-                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> Unit
                 }
             },
             onDeleteAccount = { platform, id ->
@@ -1569,17 +1642,15 @@ fun MainScreen(
                     "guangya" -> guangyaViewModel.removeAccount(id)
                     "ilanzou" -> ilanzouViewModel.removeAccount(id)
                     "lanzou" -> lanzouViewModel.removeAccount(id)
-                    "feijipan" -> {
-                        if (externalAccountStore.deleteAccount("feijipan", id)) {
+                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
+                        if (externalAccountStore.deleteAccount(platform, id)) {
                             externalAccountRefresh++
-                        }
-                    }
-                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
-                        externalAccountStore.delete(platform)
-                        externalAccountRefresh++
-                        com.yunget.app.ui.login.clearExternalDriveSession(platform) { cleared ->
-                            if (!cleared) {
-                                SnackbarController.show("已移除云取中的账号记录。请在官网退出网页会话，或更新系统 WebView。")
+                            if (externalAccountStore.loadAll(platform).isEmpty()) {
+                                com.yunget.app.ui.login.clearExternalDriveSession(platform) { cleared ->
+                                    if (!cleared) {
+                                        SnackbarController.show("已移除云取中的账号记录。请在官网退出网页会话，或更新系统 WebView。")
+                                    }
+                                }
                             }
                         }
                     }
@@ -1608,14 +1679,9 @@ fun MainScreen(
                     "guangya" -> showGuangYaLogin = true
                     "ilanzou" -> showILanzouLogin = true
                     "lanzou" -> showLanzouLogin = true
-                    "feijipan" -> {
+                    "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
                         loginAddNew = false
                         externalLoginAddNew = true
-                        externalLoginPlatform = "feijipan"
-                    }
-                    "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak" -> {
-                        loginAddNew = false
-                        externalLoginAddNew = false
                         externalLoginPlatform = platform
                     }
                 }

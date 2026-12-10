@@ -23,6 +23,7 @@ import com.yunget.app.data.db.LanzouAccountDao
 import com.yunget.app.data.db.LanzouAccountEntity
 import com.yunget.app.data.network.LanzouApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * 蓝奏云账号仓库：账号密码登录（官网 accounts.woozooo.com，含 acw_sc__v2 人机校验）→ 提取 Cookie
@@ -71,34 +72,64 @@ class LanzouAccountRepository(
      * 原生账号密码登录：调用官网登录接口（accounts.woozooo.com，含人机校验）换取 Cookie，
      * 再用 B1 校验 uid/vei，成功则落库。
      */
-    suspend fun login(account: String, password: String): Result<LanzouAccountEntity> = runCatching {
-        val cookie = api.login(account, password)
+    suspend fun login(
+        account: String,
+        password: String,
+        addNew: Boolean = false,
+        remark: String = "",
+    ): Result<LanzouAccountEntity> = runCatching {
+        val cleanAccount = account.trim()
+        val cleanRemark = remark.trim().take(60)
+        val cookie = api.login(cleanAccount, password)
         val params = api.fetchLoginParams(cookie)
             ?: throw IllegalStateException("蓝奏云登录凭据校验失败，请重试")
         if (params.uid.isBlank() || params.vei.isBlank()) {
             throw IllegalStateException("蓝奏云登录凭据无效，请重试")
         }
+        val all = dao.observeAll().first()
+        val sameAccount = all.firstOrNull {
+            cleanAccount.isNotBlank() && it.nickname.equals(cleanAccount, ignoreCase = true)
+        }
+        val existingPrimary = dao.getAccount()
+        val targetId = when {
+            sameAccount != null -> sameAccount.id
+            addNew && all.isNotEmpty() -> "lanzou-${java.util.UUID.randomUUID().toString().take(8)}"
+            else -> existingPrimary?.id ?: "lanzou"
+        }
+        dao.demoteAll()
         val entity = LanzouAccountEntity(
-            id = "lanzou",
+            id = targetId,
             cookie = cookie,
-            nickname = account.trim().ifBlank { "蓝奏云用户" }
+            nickname = cleanAccount.ifBlank { "蓝奏云用户" },
+            remark = cleanRemark.ifBlank { sameAccount?.remark ?: if (!addNew) existingPrimary?.remark.orEmpty() else "" },
+            isPrimary = true,
         )
         dao.upsert(entity)
         entity
     }
 
     /** 校验 Cookie 是否包含 ylogin 与 phpdisk_info 且能取得 uid/vei，成功则落库。 */
-    suspend fun saveCookie(cookie: String): Boolean {
+    suspend fun saveCookie(cookie: String, addNew: Boolean = false, remark: String = ""): Boolean {
         val c = cookie.trim()
         if (c.isBlank()) return false
         if (!c.contains("ylogin") || !c.contains("phpdisk_info")) return false
         val params = runCatching { api.fetchLoginParams(c) }.getOrNull() ?: return false
         if (params.uid.isBlank() || params.vei.isBlank()) return false
+        val all = dao.observeAll().first()
+        val existingPrimary = dao.getAccount()
+        val targetId = if (addNew && all.isNotEmpty()) {
+            "lanzou-${java.util.UUID.randomUUID().toString().take(8)}"
+        } else {
+            existingPrimary?.id ?: "lanzou"
+        }
+        dao.demoteAll()
         dao.upsert(
             LanzouAccountEntity(
-                id = "lanzou",
+                id = targetId,
                 cookie = c,
-                nickname = "蓝奏云用户"
+                nickname = "蓝奏云用户",
+                remark = remark.trim().take(60),
+                isPrimary = true,
             )
         )
         return true

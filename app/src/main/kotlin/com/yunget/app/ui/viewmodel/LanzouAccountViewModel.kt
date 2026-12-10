@@ -19,6 +19,9 @@
 
 package com.yunget.app.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -43,12 +46,20 @@ class LanzouAccountViewModel(
             initialValue = null
         )
 
+    var addAsNewAccount by mutableStateOf(false)
+        private set
+
+    fun changeLoginMode(addNew: Boolean) {
+        addAsNewAccount = addNew
+    }
+
     /** 校验并保存 Cookie；返回是否成功（登录页「保存」与自动检测共用）。 */
-    suspend fun saveCookie(cookie: String): Boolean = repository.saveCookie(cookie)
+    suspend fun saveCookie(cookie: String, remark: String = ""): Boolean =
+        repository.saveCookie(cookie, addNew = addAsNewAccount, remark = remark)
 
     /** 原生账号密码登录（官网接口 + 人机校验）；成功返回账号实体。 */
-    suspend fun login(account: String, password: String): Result<LanzouAccountEntity> =
-        repository.login(account, password)
+    suspend fun login(account: String, password: String, remark: String = ""): Result<LanzouAccountEntity> =
+        repository.login(account, password, addNew = addAsNewAccount, remark = remark)
 
     fun logout() {
         viewModelScope.launch { repository.logout() }

@@ -120,6 +120,17 @@ import androidx.compose.material.icons.outlined.ChevronRight
 private fun displayName(remark: String?, nickname: String?): String? =
     remark?.takeIf { it.isNotBlank() } ?: nickname?.takeIf { it.isNotBlank() }
 
+private fun formatDriveSubtitle(
+    remark: String?,
+    nickname: String?,
+    accountCount: Int,
+    fallback: String,
+    mask: Boolean = false,
+): String {
+    val base = displayName(remark, nickname)?.let { if (mask) maskAccount(it) else it } ?: return fallback
+    return if (accountCount > 1) "$base · 共 $accountCount 个账号" else base
+}
+
 private data class DriveAccount(
     val id: String,
     val name: String,
@@ -222,6 +233,10 @@ fun DriveScreen(
     externalAccountLabels: Map<String, String?> = emptyMap(),
     onOpenExternalDrive: (String) -> Unit = {},
     onLoginExternalDrive: (String) -> Unit = {},
+    /** 全部内置平台多账号列表（用于网盘卡片账号计数与云盘页内一键切号）。 */
+    platformAccounts: Map<String, List<com.yunget.app.ui.items.MultiAccountRow>> = emptyMap(),
+    onSelectPlatformPrimary: (String, String) -> Unit = { _, _ -> },
+    onAddPlatformAccount: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -277,6 +292,9 @@ fun DriveScreen(
             externalAccountLabels = externalAccountLabels,
             onOpenExternalDrive = onOpenExternalDrive,
             onLoginExternalDrive = onLoginExternalDrive,
+            platformAccounts = platformAccounts,
+            onSelectPlatformPrimary = onSelectPlatformPrimary,
+            onAddPlatformAccount = onAddPlatformAccount,
             modifier = modifier,
         )
         return
@@ -332,72 +350,70 @@ fun DriveScreen(
     val quark = DriveAccount(
         id = "quark",
         name = "夸克网盘",
-        description = displayName(quarkAccount?.remark, quarkAccount?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(quarkAccount?.remark, quarkAccount?.nickname, platformAccounts["quark"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "夸",
         isLoggedIn = quarkAccount != null
     )
     val uc = DriveAccount(
         id = "uc",
         name = "UC 网盘",
-        description = displayName(ucAccount?.remark, ucAccount?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(ucAccount?.remark, ucAccount?.nickname, platformAccounts["uc"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "UC",
         isLoggedIn = ucAccount != null
     )
     val xunlei = DriveAccount(
         id = "xunlei",
         name = "迅雷网盘",
-        description = displayName(xunleiAccount?.remark, xunleiAccount?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(xunleiAccount?.remark, xunleiAccount?.nickname, platformAccounts["xunlei"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "迅",
         isLoggedIn = xunleiAccount != null
     )
     val baidu = DriveAccount(
         id = "baidu",
         name = "百度网盘",
-        description = displayName(baiduAccount?.remark, baiduAccount?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(baiduAccount?.remark, baiduAccount?.nickname, platformAccounts["baidu"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "度",
         isLoggedIn = baiduAccount != null
     )
     val c139 = DriveAccount(
         id = "c139",
         name = "139 网盘",
-        description = displayName(c139Account?.remark, c139Account?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(c139Account?.remark, c139Account?.nickname, platformAccounts["c139"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "139",
         isLoggedIn = c139Account != null
     )
     val pan123 = DriveAccount(
         id = "pan123",
         name = "123 云盘",
-        description = displayName(pan123Account?.remark, pan123Account?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(pan123Account?.remark, pan123Account?.nickname, platformAccounts["pan123"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "123",
         isLoggedIn = pan123Account != null
     )
     val pan115 = DriveAccount(
         id = "pan115",
         name = "115 网盘",
-        description = displayName(pan115Account?.remark, pan115Account?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(pan115Account?.remark, pan115Account?.nickname, platformAccounts["pan115"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "115",
         isLoggedIn = pan115Account != null
     )
     val guangya = DriveAccount(
         id = "guangya",
         name = "光鸭云盘",
-        description = displayName(guangyaAccount?.remark, guangyaAccount?.nickname) ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(guangyaAccount?.remark, guangyaAccount?.nickname, platformAccounts["guangya"].orEmpty().size, "登录后浏览文件与下载"),
         avatarText = "光",
         isLoggedIn = guangyaAccount != null
     )
     val ilanzou = DriveAccount(
         id = "ilanzou",
         name = "蓝奏云优享版",
-        description = displayName(ilanzouAccount?.remark, ilanzouAccount?.nickname)?.let { maskAccount(it) }
-            ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(ilanzouAccount?.remark, ilanzouAccount?.nickname, platformAccounts["ilanzou"].orEmpty().size, "登录后浏览文件与下载", mask = true),
         avatarText = "蓝优",
         isLoggedIn = ilanzouAccount != null
     )
     val lanzou = DriveAccount(
         id = "lanzou",
         name = "蓝奏云",
-        description = displayName(lanzouAccount?.remark, lanzouAccount?.nickname)?.let { maskAccount(it) }
-            ?: "登录后浏览文件与下载",
+        description = formatDriveSubtitle(lanzouAccount?.remark, lanzouAccount?.nickname, platformAccounts["lanzou"].orEmpty().size, "登录后浏览文件与下载", mask = true),
         avatarText = "蓝",
         isLoggedIn = lanzouAccount != null
     )
@@ -507,74 +523,164 @@ fun DriveScreen(
         label = "driveContent"
     ) { target ->
         when (target) {
-            1 -> CloudDriveScreen(
-                viewModel = quarkCloudViewModel,
-                scrollBehavior = scrollBehavior,
-                onExit = { showCloud = false },
-                onDownloadStarted = onDownloadStarted
-            )
-            2 -> UCCoudScreen(
-            viewModel = ucCloudViewModel,
-            scrollBehavior = scrollBehavior,
-            onExit = { showUCCloud = false },
-            onDownloadStarted = onDownloadStarted
-        )
-        3 -> XunleiCloudScreen(
-            viewModel = xunleiCloudViewModel,
-            scrollBehavior = scrollBehavior,
-            onExit = { showXunleiCloud = false },
-            onDownloadStarted = onDownloadStarted
-        )
-        4 -> BaiduCloudScreen(
-            viewModel = baiduCloudViewModel,
-            scrollBehavior = scrollBehavior,
-            onExit = { showBaiduCloud = false },
-            onDownloadStarted = onDownloadStarted
-        )
-        5 -> C139CloudScreen(
-            viewModel = c139CloudViewModel,
-            scrollBehavior = scrollBehavior,
-            onExit = { showC139Cloud = false },
-            onDownloadStarted = onDownloadStarted
-        )
-        6 -> Pan123CloudScreen(
-            viewModel = pan123CloudViewModel,
-            scrollBehavior = scrollBehavior,
-            onExit = { showPan123Cloud = false },
-            onDownloadStarted = onDownloadStarted
-        )
-        7 -> pan115CloudViewModel?.let { vm ->
-            Pan115CloudScreen(
-                viewModel = vm,
-                scrollBehavior = scrollBehavior,
-                onExit = { showPan115Cloud = false },
-                onDownloadStarted = onDownloadStarted
-            )
-        }
-        8 -> guangyaCloudViewModel?.let { vm ->
-            GuangYaCloudScreen(
-                viewModel = vm,
-                scrollBehavior = scrollBehavior,
-                onExit = { showGuangYaCloud = false },
-                onDownloadStarted = onDownloadStarted
-            )
-        }
-        9 -> ilanzouCloudViewModel?.let { vm ->
-            ILanzouCloudScreen(
-                viewModel = vm,
-                scrollBehavior = scrollBehavior,
-                onExit = { showILanzouCloud = false },
-                onDownloadStarted = onDownloadStarted
-            )
-        }
-        10 -> lanzouCloudViewModel?.let { vm ->
-            LanzouCloudScreen(
-                viewModel = vm,
-                scrollBehavior = scrollBehavior,
-                onExit = { showLanzouCloud = false },
-                onDownloadStarted = onDownloadStarted
-            )
-        }
+            1 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "quark",
+                accounts = platformAccounts["quark"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("quark", it) },
+                onAddAccount = { onAddPlatformAccount("quark") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { quarkCloudViewModel.loadRoot() },
+            ) {
+                CloudDriveScreen(
+                    viewModel = quarkCloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showCloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            2 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "uc",
+                accounts = platformAccounts["uc"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("uc", it) },
+                onAddAccount = { onAddPlatformAccount("uc") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { ucCloudViewModel.loadRoot() },
+            ) {
+                UCCoudScreen(
+                    viewModel = ucCloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showUCCloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            3 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "xunlei",
+                accounts = platformAccounts["xunlei"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("xunlei", it) },
+                onAddAccount = { onAddPlatformAccount("xunlei") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { xunleiCloudViewModel.loadRoot() },
+            ) {
+                XunleiCloudScreen(
+                    viewModel = xunleiCloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showXunleiCloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            4 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "baidu",
+                accounts = platformAccounts["baidu"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("baidu", it) },
+                onAddAccount = { onAddPlatformAccount("baidu") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { baiduCloudViewModel.loadRoot() },
+            ) {
+                BaiduCloudScreen(
+                    viewModel = baiduCloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showBaiduCloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            5 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "c139",
+                accounts = platformAccounts["c139"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("c139", it) },
+                onAddAccount = { onAddPlatformAccount("c139") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { c139CloudViewModel.loadRoot() },
+            ) {
+                C139CloudScreen(
+                    viewModel = c139CloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showC139Cloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            6 -> com.yunget.app.ui.components.CloudAccountSwitchHost(
+                platformKey = "pan123",
+                accounts = platformAccounts["pan123"].orEmpty(),
+                onSelectPrimary = { onSelectPlatformPrimary("pan123", it) },
+                onAddAccount = { onAddPlatformAccount("pan123") },
+                onManageAccounts = onManageAccounts,
+                onReloadRoot = { pan123CloudViewModel.loadRoot() },
+            ) {
+                Pan123CloudScreen(
+                    viewModel = pan123CloudViewModel,
+                    scrollBehavior = scrollBehavior,
+                    onExit = { showPan123Cloud = false },
+                    onDownloadStarted = onDownloadStarted
+                )
+            }
+            7 -> pan115CloudViewModel?.let { vm ->
+                com.yunget.app.ui.components.CloudAccountSwitchHost(
+                    platformKey = "pan115",
+                    accounts = platformAccounts["pan115"].orEmpty(),
+                    onSelectPrimary = { onSelectPlatformPrimary("pan115", it) },
+                    onAddAccount = { onAddPlatformAccount("pan115") },
+                    onManageAccounts = onManageAccounts,
+                    onReloadRoot = { vm.loadRoot() },
+                ) {
+                    Pan115CloudScreen(
+                        viewModel = vm,
+                        scrollBehavior = scrollBehavior,
+                        onExit = { showPan115Cloud = false },
+                        onDownloadStarted = onDownloadStarted
+                    )
+                }
+            }
+            8 -> guangyaCloudViewModel?.let { vm ->
+                com.yunget.app.ui.components.CloudAccountSwitchHost(
+                    platformKey = "guangya",
+                    accounts = platformAccounts["guangya"].orEmpty(),
+                    onSelectPrimary = { onSelectPlatformPrimary("guangya", it) },
+                    onAddAccount = { onAddPlatformAccount("guangya") },
+                    onManageAccounts = onManageAccounts,
+                    onReloadRoot = { vm.loadRoot() },
+                ) {
+                    GuangYaCloudScreen(
+                        viewModel = vm,
+                        scrollBehavior = scrollBehavior,
+                        onExit = { showGuangYaCloud = false },
+                        onDownloadStarted = onDownloadStarted
+                    )
+                }
+            }
+            9 -> ilanzouCloudViewModel?.let { vm ->
+                com.yunget.app.ui.components.CloudAccountSwitchHost(
+                    platformKey = "ilanzou",
+                    accounts = platformAccounts["ilanzou"].orEmpty(),
+                    onSelectPrimary = { onSelectPlatformPrimary("ilanzou", it) },
+                    onAddAccount = { onAddPlatformAccount("ilanzou") },
+                    onManageAccounts = onManageAccounts,
+                    onReloadRoot = { vm.loadRoot() },
+                ) {
+                    ILanzouCloudScreen(
+                        viewModel = vm,
+                        scrollBehavior = scrollBehavior,
+                        onExit = { showILanzouCloud = false },
+                        onDownloadStarted = onDownloadStarted
+                    )
+                }
+            }
+            10 -> lanzouCloudViewModel?.let { vm ->
+                com.yunget.app.ui.components.CloudAccountSwitchHost(
+                    platformKey = "lanzou",
+                    accounts = platformAccounts["lanzou"].orEmpty(),
+                    onSelectPrimary = { onSelectPlatformPrimary("lanzou", it) },
+                    onAddAccount = { onAddPlatformAccount("lanzou") },
+                    onManageAccounts = onManageAccounts,
+                    onReloadRoot = { vm.loadRoot() },
+                ) {
+                    LanzouCloudScreen(
+                        viewModel = vm,
+                        scrollBehavior = scrollBehavior,
+                        onExit = { showLanzouCloud = false },
+                        onDownloadStarted = onDownloadStarted
+                    )
+                }
+            }
             else -> PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = { driveQuotaViewModel.loadAll() },
