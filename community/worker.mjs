@@ -209,7 +209,7 @@ function enforceLegacyNativeCommunityGate(request, env, path, isAdmin) {
   const parsed = parseSemver(extractNativeClientVersion(request));
   if (parsed && compareParsedSemver(parsed, MIN_NATIVE_COMMUNITY_VERSION) >= 0) return null;
   return secureResponse({
-    error: '当前版本过旧，未包含常见问题提示弹窗与答题认证功能，旧版原生社区已关闭。请升级至云取 v2.8.10 及以上版本，或改用网页版社区（https://community.yunl.us.ci/）。',
+    error: `当前版本过旧，未包含常见问题提示弹窗与答题认证功能，旧版原生社区已关闭。请升级至云取 v2.8.10 及以上版本，或改用网页版社区（${env.PUBLIC_ORIGIN}/）。`,
     status: 'restrict',
     title: '旧版原生社区已停用',
     targetVersion: '2.8.10',
