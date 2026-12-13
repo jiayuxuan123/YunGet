@@ -176,6 +176,21 @@ fun DownloadsDark() = PreviewShell(MainTab.Download, dark = true) { DownloadPrev
 fun DownloadsCompleted() = PreviewShell(MainTab.Download) { DownloadCompletedPreviewContent() }
 
 @PreviewTest
+@Preview(name = "downloads-completed-narrow", widthDp = 320, heightDp = 720)
+@Composable
+fun DownloadsCompletedNarrow() = PreviewShell(MainTab.Download) { DownloadCompletedPreviewContent() }
+
+@PreviewTest
+@Preview(name = "downloads-completed-200", widthDp = 360, heightDp = 860, fontScale = 2f)
+@Composable
+fun DownloadsCompletedLarge() = PreviewShell(MainTab.Download) { DownloadCompletedPreviewContent() }
+
+@PreviewTest
+@Preview(name = "downloads-completed-rtl-dark", widthDp = 360, heightDp = 800, locale = "ar", uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun DownloadsCompletedRtl() = PreviewShell(MainTab.Download, dark = true) { DownloadCompletedPreviewContent() }
+
+@PreviewTest
 @Preview(name = "analytics-disclosure", widthDp = 412, heightDp = 892)
 @Composable
 fun AnalyticsDisclosure() = FullScreenPreview {

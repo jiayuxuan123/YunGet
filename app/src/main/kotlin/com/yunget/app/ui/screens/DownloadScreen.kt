@@ -82,7 +82,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -460,31 +460,7 @@ private fun DownloadPageContent(
                         },
                         modifier = Modifier.weight(1f),
                     )
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                        modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
-                            contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务",
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            onOpenDownloadFolder()
-                        },
-                        modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
-                    }
-                    FilledTonalIconButton(
+                    FilledIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             onAdd()
@@ -528,6 +504,12 @@ private fun DownloadPageContent(
                 val pageCompleted = it == 1
                 DownloadTaskPage(
                     listItems = filteredListItems,
+                    showSearch = showSearch,
+                    onSearch = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    },
+                    onFolder = onOpenDownloadFolder,
                     completedTab = pageCompleted,
                     listState = if (pageCompleted) completedListState else activeListState,
                     collapsedFolders = collapsedFolders,
@@ -614,6 +596,9 @@ private fun DownloadPageContent(
 
 @Composable
 private fun DownloadTaskPage(
+    showSearch: Boolean,
+    onSearch: () -> Unit,
+    onFolder: () -> Unit,
     listItems: List<DownloadTaskListItem>,
     completedTab: Boolean,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -656,9 +641,10 @@ private fun DownloadTaskPage(
         ),
         verticalArrangement = Arrangement.spacedBy(ui.space(8.dp)),
     ) {
-        if (listItems.isNotEmpty()) {
+        if (!selectionMode || listItems.isNotEmpty()) {
             item(key = "download_overview", contentType = "overview") {
                 DownloadOverview(
+                    showSearch = showSearch, onSearch = onSearch, onFolder = onFolder,
                     listItems = listItems,
                     completedTab = completedTab,
                     stats = stats,
@@ -684,6 +670,7 @@ private fun DownloadTaskPage(
             SelectableDownloadTaskWrapper(
                 selectionMode = selectionMode,
                 selected = task.id in selectedIds,
+                onDetailsClick = { onDetails(task.id) },
                 onEnterSelection = { onEnterSelection(task.id) },
                 onToggleSelect = { onToggleSelect(task.id) },
                 modifier = Modifier.animateItem(
@@ -715,7 +702,8 @@ private fun DownloadTaskPage(
                     SelectableDownloadTaskWrapper(
                         selectionMode = selectionMode,
                         selected = task.id in selectedIds,
-                        onEnterSelection = { onEnterSelection(task.id) },
+                        onDetailsClick = { onDetails(task.id) },
+                    onEnterSelection = { onEnterSelection(task.id) },
                         onToggleSelect = { onToggleSelect(task.id) },
                         modifier = Modifier.animateItem(
                             fadeInSpec = null, fadeOutSpec = null, placementSpec = spatialDefault(),
@@ -740,6 +728,7 @@ private fun DownloadTaskPage(
 private fun SelectableDownloadTaskWrapper(
     selectionMode: Boolean,
     selected: Boolean,
+    onDetailsClick: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
@@ -749,7 +738,8 @@ private fun SelectableDownloadTaskWrapper(
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
-                onClick = { if (selectionMode) onToggleSelect() },
+                onClick = { if (selectionMode) onToggleSelect() else onDetailsClick() },
+                onClickLabel = if (selectionMode) "切换选择" else "查看任务详情",
                 onLongClick = { if (!selectionMode) onEnterSelection() else onToggleSelect() },
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -910,6 +900,9 @@ private fun DownloadTabs(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadOverview(
+    showSearch: Boolean,
+    onSearch: () -> Unit,
+    onFolder: () -> Unit,
     listItems: List<DownloadTaskListItem>,
     completedTab: Boolean,
     stats: StateFlow<Map<Long, DownloadStats>>,
@@ -930,7 +923,8 @@ private fun DownloadOverview(
         listItems.filter { it.status == DownloadTaskEntity.STATUS_DOWNLOADING }.map { it.id }.toSet()
     }
     val headline = when {
-        completedTab -> "$completed 项已完成"
+        completedTab -> if (showSearch) "匹配 $completed 项" else "文件列表"
+        listItems.isEmpty() -> "下载队列"
         downloading > 0 -> "$downloading 项正在下载"
         pending > 0 -> "$pending 项等待下载"
         failed > 0 -> "$failed 项下载需要重试"
@@ -938,9 +932,9 @@ private fun DownloadOverview(
         else -> "下载队列已完成"
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.Start,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(headline, style = MaterialTheme.typography.titleSmall)
@@ -959,13 +953,22 @@ private fun DownloadOverview(
             }
         }
         val currentTabHasItems = if (completedTab) completed > 0 else (downloading + pending + paused + failed) > 0
-        if (!selectionMode && currentTabHasItems) {
-            IconButton(onClick = onStartSelectionMode, modifier = Modifier.size(44.dp)) {
+        if (!selectionMode) {
+            IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                Icon(if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
+                    contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务")
+            }
+            IconButton(onClick = onFolder, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
+            }
+        }
+        if (!selectionMode && currentTabHasItems && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.25f) {
+            IconButton(onClick = onStartSelectionMode, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Checklist, contentDescription = "多选批量操作")
             }
         }
-        Box {
-            IconButton(onClick = { showActions = true }, modifier = Modifier.size(44.dp)) {
+        if (!selectionMode && currentTabHasItems) Box {
+            IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.MoreVert, contentDescription = "批量操作")
             }
             DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
