@@ -632,7 +632,7 @@ func (a *App) renderMobileDriveBrowserPage(c *ui.Context, p Palette, dark bool) 
 									a.driveSelectedIDs[item.ID] = true
 								}
 							}
-							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(22, 22).TextColor(p.Primary)
+							FileIconBadge(c, p, item.Name, item.IsDir, 34, 20)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, item.Name).FontSize(14).Bold().TextColor(p.OnSurface)
 								sub := FormatBytes(item.Size)

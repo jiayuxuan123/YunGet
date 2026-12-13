@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -351,9 +352,16 @@ private fun DownloadPageContent(
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var showBatchDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val filteredListItems = remember(listItems, searchQuery) {
+        val kw = searchQuery.trim().lowercase()
+        if (kw.isBlank()) listItems
+        else listItems.filter { it.fileName.lowercase().contains(kw) }
+    }
     val selectedSet = remember(selectedIds) { selectedIds.toSet() }
-    val currentTabIds = remember(listItems, completedTab) {
-        listItems.filter { it.isCompleted == completedTab }.map { it.id }
+    val currentTabIds = remember(filteredListItems, completedTab) {
+        filteredListItems.filter { it.isCompleted == completedTab }.map { it.id }
     }
     BackHandler(enabled = selectionMode) {
         selectionMode = false
@@ -454,6 +462,20 @@ private fun DownloadPageContent(
                     )
                     FilledTonalIconButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showSearch = !showSearch
+                            if (!showSearch) searchQuery = ""
+                        },
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
+                            contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务",
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             onOpenDownloadFolder()
                         },
@@ -473,6 +495,30 @@ private fun DownloadPageContent(
                         Icon(Icons.Filled.Add, contentDescription = "添加下载任务")
                     }
                 }
+                AnimatedVisibility(
+                    visible = showSearch,
+                    enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
+                    exit = fadeOut(effectsFast()) + shrinkVertically(spatialFast()),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ui.space(14.dp), vertical = ui.space(4.dp)),
+                        placeholder = { Text("按文件名搜索下载任务…") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                }
             }
             HorizontalPager(
                 state = pagerState,
@@ -481,7 +527,7 @@ private fun DownloadPageContent(
             ) {
                 val pageCompleted = it == 1
                 DownloadTaskPage(
-                    listItems = listItems,
+                    listItems = filteredListItems,
                     completedTab = pageCompleted,
                     listState = if (pageCompleted) completedListState else activeListState,
                     collapsedFolders = collapsedFolders,

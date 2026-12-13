@@ -146,7 +146,7 @@ internal val externalDrives = mapOf(
     }
     val extraSites = when (drive) {
         OfficialWebDrive.ALIYUN -> listOf("aliyundrive.com", "alipan.com")
-        OfficialWebDrive.TIANYI -> listOf("dlife.cn", "m.cloud.189.cn", "cloud.189.cn", "189.cn")
+        OfficialWebDrive.TIANYI -> listOf("dlife.cn", "m.cloud.189.cn", "h5.cloud.189.cn", "cloud.189.cn", "e.189.cn", "open.e.189.cn", "189.cn")
         OfficialWebDrive.PIKPAK -> listOf("mypikpak.com", "user.mypikpak.com", "mypikpak.net")
         OfficialWebDrive.WEIYUN -> listOf("www.weiyun.com/webapp/json/weiyunQdiskClient/DiskUserInfoGet", "weiyun.com", "www.weiyun.com", "user.weiyun.com", "qq.com", "open.weixin.qq.com")
         OfficialWebDrive.WOPAN -> listOf("panservice.mail.wo.cn", "pan.wo.cn", "mail.wo.cn", "wo.cn")
@@ -852,6 +852,31 @@ fun ExternalDriveLoginScreen(
                                             loadProgress = 100
                                             CookieManager.getInstance().flush()
                                             DiagnosticLog.webview("external_page_finished", url, summary = "platform=$platform desktop=$useDesktopMode")
+                                            // 天翼云盘登录页为 PC 固定宽双栏布局（右侧为扫码与账密登录框），在手机竖屏下容易截断一半：
+                                            // 注入自适应布局与缩放，确保二维码与账号登录面板完整居中显示，并顺手捕获 browserId。
+                                            if (platform == "tianyi" && view != null) {
+                                                val fitTianyiJs = """(function(){try{
+                                                    var iframe=document.getElementById('udb_login')||document.querySelector('iframe[src*="browserId"],iframe[src*="e.189.cn"]');
+                                                    if(iframe&&iframe.src){var m=iframe.src.match(/[?&]browserId=([^&]+)/i);if(m)window.__yungetTianyiBrowserId=decodeURIComponent(m[1]);}
+                                                    var isLogin=/\/login|e\.189\.cn/i.test(location.href)||!!iframe;
+                                                    if(!isLogin)return;
+                                                    var mvp=document.querySelector('meta[name="viewport"]');
+                                                    var vp='width=device-width,initial-scale=1.0,minimum-scale=0.3,maximum-scale=3.0,user-scalable=yes';
+                                                    if(mvp){mvp.setAttribute('content',vp);}else if(document.head){var n=document.createElement('meta');n.name='viewport';n.content=vp;document.head.appendChild(n);}
+                                                    var styleId='__yunget_tianyi_fit';
+                                                    var st=document.getElementById(styleId);
+                                                    if(!st&&document.head){st=document.createElement('style');st.id=styleId;document.head.appendChild(st);}
+                                                    if(st){st.textContent='html,body{max-width:100vw!important;overflow-x:auto!important;margin:0!important;padding:0!important;}'
+                                                        +'.login-left,.banner,.ad-box,.left-bg,.cloud-banner,.login-banner{display:none!important;}'
+                                                        +'.login-content,.login-box,.login-wrap,.login-main,.content-box,.main-content{width:100%!important;min-width:0!important;max-width:100vw!important;margin:0 auto!important;padding:8px 0!important;display:flex!important;justify-content:center!important;float:none!important;position:static!important;}'
+                                                        +'#udb_login,iframe[src*="e.189.cn"]{max-width:100vw!important;width:100%!important;min-height:480px!important;margin:0 auto!important;display:block!important;}';}
+                                                    window.scrollTo(0,0);
+                                                }catch(e){}})()"""
+                                                view.evaluateJavascript(fitTianyiJs, null)
+                                                view.postDelayed({
+                                                    if (webViewRef === view) view.evaluateJavascript(fitTianyiJs, null)
+                                                }, 900L)
+                                            }
                                             // 腾讯微云修复：移动版登录回跳 /disk 后 SPA 偶尔渲染为空白页，自动切桌面版重新加载。
                                             if (platform == "weiyun" && !useDesktopMode && isWeiyunSessionTarget(url.orEmpty()) && view != null) {
                                                 view.postDelayed({

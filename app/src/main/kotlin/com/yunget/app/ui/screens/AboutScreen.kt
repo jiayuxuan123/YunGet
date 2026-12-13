@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -68,6 +69,7 @@ import com.yunget.app.util.AppLinks
 fun AboutScreen(
     onBack: () -> Unit,
     onPreviewOnboarding: () -> Unit,
+    onFaqClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -124,6 +126,11 @@ fun AboutScreen(
                         AboutActionRow(
                             Icons.Outlined.Memory, "下载引擎官网（TurboDL）", AppLinks.ENGINE_WEBSITE_DISPLAY,
                             onClick = { openLink(AppLinks.ENGINE_WEBSITE) }
+                        )
+                        AboutDivider()
+                        AboutActionRow(
+                            Icons.Outlined.HelpOutline, "常见问题汇总", "平台限制说明、近期已修复问题与离线检索",
+                            onClick = onFaqClick, external = false
                         )
                         AboutDivider()
                         AboutActionRow(

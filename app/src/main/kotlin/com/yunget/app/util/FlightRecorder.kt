@@ -18,7 +18,10 @@
 
 package com.yunget.app.util
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +47,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
@@ -232,6 +236,8 @@ object FlightRecorder : NetworkAnomalySink {
     private var ringCursor = 0L
 
     private val watchdogStarted = AtomicBoolean(false)
+    private val lifecycleRegistered = AtomicBoolean(false)
+    private val resumedActivities = AtomicInteger(0)
     private val pingSeq = AtomicLong(0L)
     private val ackSeq = AtomicLong(0L)
 
@@ -264,6 +270,21 @@ object FlightRecorder : NetworkAnomalySink {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
+        if (app is Application && lifecycleRegistered.compareAndSet(false, true)) {
+            app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityResumed(activity: Activity) {
+                    resumedActivities.incrementAndGet()
+                }
+                override fun onActivityPaused(activity: Activity) {
+                    resumedActivities.updateAndGet { (it - 1).coerceAtLeast(0) }
+                }
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+                override fun onActivityStarted(activity: Activity) {}
+                override fun onActivityStopped(activity: Activity) {}
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+                override fun onActivityDestroyed(activity: Activity) {}
+            })
+        }
         if (quotaGate == null) {
             synchronized(this) {
                 if (quotaGate == null) {
@@ -483,8 +504,10 @@ object FlightRecorder : NetworkAnomalySink {
                         val interactive = runCatching {
                             (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
                         }.getOrDefault(true)
-                        // 熄屏/Doze 或后台进程被系统冻结（>60s 跳变）不算前台主线程卡顿，避免误报 anr_freeze
-                        if (!interactive || blockedMs > 60_000L) {
+                        // 熄屏/Doze、应用处于后台（如 Android 12+ Cached App Freezer 冻结）或 >60s 跳变
+                        // 均不算前台主线程卡顿，避免误报 anr_freeze
+                        val inForeground = !lifecycleRegistered.get() || resumedActivities.get() > 0
+                        if (!interactive || !inForeground || blockedMs > 60_000L) {
                             while (ackSeq.get() < ticket && !Thread.currentThread().isInterrupted) {
                                 Thread.sleep(1_000L)
                             }

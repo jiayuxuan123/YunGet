@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"strings"
 
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 )
@@ -22,39 +23,121 @@ var (
 	IconArchive  = navIcon(`<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>`)
 	IconApk      = navIcon(`<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>`)
 	IconDoc      = navIcon(`<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>`)
+	IconCode     = navIcon(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`)
+	IconTorrent  = navIcon(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>`)
 	IconFile     = navIcon(`<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>`)
 	IconInfo     = navIcon(`<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>`)
 )
+
+func fileExtLower(name string) string {
+	clean := strings.TrimSpace(name)
+	if i := strings.LastIndexAny(clean, `/\`); i >= 0 {
+		clean = clean[i+1:]
+	}
+	dot := strings.LastIndexByte(clean, '.')
+	if dot <= 0 || dot == len(clean)-1 {
+		return ""
+	}
+	return strings.ToLower(clean[dot+1:])
+}
 
 // FileIconFor 按扩展名返回原版对应类型的矢量图标。
 func FileIconFor(name string, isDir bool) *ui.SVG {
 	if isDir {
 		return IconFolder
 	}
-	dot := len(name) - 1
-	for dot >= 0 && name[dot] != '.' {
-		dot--
-	}
-	if dot < 0 {
-		return IconFile
-	}
-	ext := name[dot+1:]
-	switch ext {
-	case "mp4", "mkv", "avi", "mov", "flv", "webm", "m4s", "ts", "m3u8", "MP4", "MKV":
+	switch fileExtLower(name) {
+	case "mp4", "mkv", "avi", "mov", "flv", "webm", "m4v", "m4s", "ts", "m3u8", "mpd", "wmv", "rmvb":
 		return IconVideo
-	case "mp3", "flac", "wav", "aac", "ogg", "m4a", "MP3", "FLAC":
+	case "mp3", "flac", "wav", "aac", "ogg", "opus", "m4a", "wma", "ape":
 		return IconAudio
-	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "JPG", "PNG":
+	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic", "avif", "ico", "psd":
 		return IconImage
-	case "zip", "rar", "7z", "tar", "gz", "xz", "bz2", "iso", "ZIP", "RAR":
+	case "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst", "iso", "jar":
 		return IconArchive
-	case "apk", "aab", "exe", "msi", "dmg", "APK", "EXE":
+	case "apk", "apks", "xapk", "aab", "exe", "msi", "dmg", "pkg", "deb", "rpm", "appimage":
 		return IconApk
-	case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "PDF":
+	case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "csv", "epub", "mobi":
 		return IconDoc
+	case "kt", "java", "py", "go", "js", "mjs", "tsx", "jsx", "json", "xml", "yaml", "yml", "html", "css", "c", "cpp", "h", "rs", "sh", "ps1", "sql":
+		return IconCode
+	case "torrent", "metalink", "meta4":
+		return IconTorrent
 	default:
 		return IconFile
 	}
+}
+
+// FileIconColors 返回按文件扩展名区分的语义色彩（适配亮/暗主题，响应 GitHub Issue #23）。
+func FileIconColors(p Palette, name string, isDir bool) (ui.Color, ui.Color) {
+	if isDir {
+		if p.Dark {
+			return ui.RGB(0x45, 0x2C, 0x07), ui.RGB(0xFB, 0xBF, 0x24)
+		}
+		return ui.RGB(0xFE, 0xF3, 0xC7), ui.RGB(0xB4, 0x53, 0x09)
+	}
+	switch fileExtLower(name) {
+	case "mp4", "mkv", "avi", "mov", "flv", "webm", "m4v", "m4s", "ts", "m3u8", "mpd", "wmv", "rmvb":
+		if p.Dark {
+			return ui.RGB(0x4C, 0x0F, 0x1D), ui.RGB(0xFB, 0x71, 0x85)
+		}
+		return ui.RGB(0xFF, 0xE4, 0xE6), ui.RGB(0xBE, 0x12, 0x3C)
+	case "mp3", "flac", "wav", "aac", "ogg", "opus", "m4a", "wma", "ape":
+		if p.Dark {
+			return ui.RGB(0x34, 0x14, 0x4F), ui.RGB(0xC0, 0x84, 0xFC)
+		}
+		return ui.RGB(0xF3, 0xE8, 0xFF), ui.RGB(0x7E, 0x22, 0xCE)
+	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic", "avif", "ico", "psd":
+		if p.Dark {
+			return ui.RGB(0x0B, 0x3A, 0x2C), ui.RGB(0x34, 0xD3, 0x99)
+		}
+		return ui.RGB(0xD1, 0xFA, 0xE5), ui.RGB(0x04, 0x78, 0x57)
+	case "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst", "iso", "jar":
+		if p.Dark {
+			return ui.RGB(0x4A, 0x20, 0x08), ui.RGB(0xFB, 0x92, 0x3C)
+		}
+		return ui.RGB(0xFF, 0xED, 0xD5), ui.RGB(0xC2, 0x41, 0x0C)
+	case "apk", "apks", "xapk", "aab":
+		if p.Dark {
+			return ui.RGB(0x0E, 0x3A, 0x1E), ui.RGB(0x4A, 0xDE, 0x80)
+		}
+		return ui.RGB(0xDC, 0xFC, 0xE7), ui.RGB(0x15, 0x80, 0x3D)
+	case "exe", "msi", "dmg", "pkg", "deb", "rpm", "appimage":
+		if p.Dark {
+			return ui.RGB(0x0C, 0x38, 0x36), ui.RGB(0x2D, 0xD4, 0xBF)
+		}
+		return ui.RGB(0xCC, 0xFB, 0xF1), ui.RGB(0x0F, 0x76, 0x6E)
+	case "pdf":
+		if p.Dark {
+			return ui.RGB(0x47, 0x12, 0x12), ui.RGB(0xF8, 0x71, 0x71)
+		}
+		return ui.RGB(0xFE, 0xE2, 0xE2), ui.RGB(0xB9, 0x1C, 0x1C)
+	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "csv", "epub", "mobi":
+		if p.Dark {
+			return ui.RGB(0x12, 0x28, 0x4D), ui.RGB(0x60, 0xA5, 0xFA)
+		}
+		return ui.RGB(0xDB, 0xEA, 0xFE), ui.RGB(0x1D, 0x4E, 0xD8)
+	case "kt", "java", "py", "go", "js", "mjs", "tsx", "jsx", "json", "xml", "yaml", "yml", "html", "css", "c", "cpp", "h", "rs", "sh", "ps1", "sql":
+		if p.Dark {
+			return ui.RGB(0x1E, 0x1E, 0x4F), ui.RGB(0x81, 0x8C, 0xF8)
+		}
+		return ui.RGB(0xE0, 0xE7, 0xFF), ui.RGB(0x43, 0x38, 0xCA)
+	case "torrent", "metalink", "meta4":
+		if p.Dark {
+			return ui.RGB(0x0A, 0x34, 0x42), ui.RGB(0x22, 0xD3, 0xEE)
+		}
+		return ui.RGB(0xCF, 0xFA, 0xFE), ui.RGB(0x0E, 0x74, 0x90)
+	default:
+		return p.SurfaceContainerHighest, p.OnSurfaceVariant
+	}
+}
+
+// FileIconBadge 渲染带分类色彩底板的圆角文件类型图标。
+func FileIconBadge(c *ui.Context, p Palette, name string, isDir bool, boxSize, iconSize float32) {
+	bg, fg := FileIconColors(p, name, isDir)
+	ui.Box(c).Width(boxSize).Height(boxSize).Radius(boxSize * 0.28).Background(bg).Center().Children(func() {
+		ui.Icon(c, FileIconFor(name, isDir)).Size(iconSize, iconSize).TextColor(fg)
+	})
 }
 
 // DesktopPill 与 DesktopUiCommon.kt 中 DesktopPill 1:1 一致。

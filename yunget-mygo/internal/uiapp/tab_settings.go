@@ -647,6 +647,9 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							ui.Text(c, "云取 YunGet v"+version.Current).FontSize(15).Bold().TextColor(p.OnSurface)
 							ui.Text(c, "聚合 17 大网盘解析、影音直链提取与高速多线程下载").FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
+						if OutlinedBtn(c.Key("about-faq"), p, "常见问题").Clicked() {
+							_ = platform.OpenURL("https://yunget.yunl.us.ci/docs/faq/")
+						}
 						if OutlinedBtn(c.Key("about-site"), p, "访问官网").Clicked() {
 							_ = platform.OpenURL("https://yunget.yunl.us.ci/")
 						}

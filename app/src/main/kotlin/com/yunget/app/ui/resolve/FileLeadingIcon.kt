@@ -64,30 +64,15 @@ internal fun FileLeadingIcon(file: ShareFile) {
     }
 }
 
-/** 文件夹及无缩略图文件的 tonal 图标，与解析列表的 16dp 形状保持一致。 */
+/** 文件夹及无缩略图文件的分类彩色图标，与解析列表的 16dp 形状保持一致。 */
 @Composable
 private fun FileIconBadge(file: ShareFile) {
-    Surface(
-        modifier = Modifier.size(40.dp),
+    com.yunget.app.ui.components.FileTypeIconBadge(
+        fileName = file.fname,
+        isDir = file.isdir,
+        size = 40.dp,
+        iconSize = 20.dp,
         shape = RoundedCornerShape(16.dp),
-        color = if (file.isdir) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        }
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (file.isdir) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (file.isdir) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
-    }
+    )
 }
 

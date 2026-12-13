@@ -42,15 +42,21 @@ object AppLinks {
     const val GITHUB_REPO_DISPLAY = "github.com/jiayuxuan123/YunGet"
 
     /**
-     * 云取官网（GitHub Pages）。
+     * 云取官网（正式域名）。
      *
      * 站点源码就在本仓库的 `website/` 下、产物在 `docs/`，所以这个地址与仓库同源：
      * 官网上的版本、截图、下载入口都是从仓库里生成出来的，不会与仓库各说各话。
      */
-    const val WEBSITE = "https://jiayuxuan123.github.io/YunGet/"
+    const val WEBSITE = "https://yunget.yunl.us.ci/"
 
     /** 官网展示用短地址。 */
-    const val WEBSITE_DISPLAY = "jiayuxuan123.github.io/YunGet"
+    const val WEBSITE_DISPLAY = "yunget.yunl.us.ci"
+
+    /** 官网常见问题汇总页。 */
+    const val FAQ_URL = "https://yunget.yunl.us.ci/docs/faq/"
+
+    /** 云取官方社区地址。 */
+    const val COMMUNITY_URL = "https://community.yunget.yunl.us.ci/"
 
     /**
      * TurboDL（下载引擎）官网。
@@ -58,10 +64,10 @@ object AppLinks {
      * 单列出来是因为它讲的是**另一件事**：引擎是可独立使用的 SDK，
      * 想看"分片调度与插件机制到底怎么做的"该去引擎那边，而不是在应用官网里翻。
      */
-    const val ENGINE_WEBSITE = "https://jiayuxuan123.github.io/TurboDL/"
+    const val ENGINE_WEBSITE = "https://turbodl.yunl.us.ci/"
 
     /** 引擎官网展示用短地址。 */
-    const val ENGINE_WEBSITE_DISPLAY = "jiayuxuan123.github.io/TurboDL"
+    const val ENGINE_WEBSITE_DISPLAY = "turbodl.yunl.us.ci"
 
     /** 引擎仓库（插件开发文档、Release、Issue 都在那边）。 */
     const val ENGINE_REPO = "https://github.com/jiayuxuan123/TurboDL"

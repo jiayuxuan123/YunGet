@@ -62,6 +62,10 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 						_ = platform.OpenURL("https://yunget.yunl.us.ci/")
 					}
 					M3Divider(c, s, 0, 0)
+					if MobileNavRow(c, p, "mab-faq", MatInfo, "常见问题汇总", "平台限制与各版本已修复清单") {
+						_ = platform.OpenURL("https://yunget.yunl.us.ci/docs/faq/")
+					}
+					M3Divider(c, s, 0, 0)
 					if MobileNavRow(c, p, "mab-eng", MatMemory, "下载引擎官网（TurboDL）", "turbodl.yunl.us.ci") {
 						_ = platform.OpenURL("https://turbodl.yunl.us.ci/")
 					}

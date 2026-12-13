@@ -357,9 +357,7 @@ func (a *App) renderMobileResolveResultPage(c *ui.Context, p Palette, dark bool)
 					}
 					M3Card(c.Key(fmt.Sprintf("mri-%d", i)), s, 16, 14, func() {
 						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Width(36).Height(36).Radius(10).Background(s.SurfaceContainerHigh).Center().Children(func() {
-								ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(20, 20).TextColor(s.Primary)
-							})
+							FileIconBadge(c, p, item.Name, item.IsDir, 36, 20)
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, item.Name).FontSize(14).TextColor(s.OnSurface)
 								ui.Textf(c, "%s · %s", FormatBytes(item.Size), item.Platform).FontSize(12).TextColor(s.OnSurfaceVariant)

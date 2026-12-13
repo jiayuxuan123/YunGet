@@ -66,6 +66,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
@@ -196,6 +197,8 @@ fun SettingsScreen(
     onLogViewClick: () -> Unit = {},
     /** 打开公告与社区页（仓库里的 announcements.json + 讨论区入口）。 */
     onAnnouncementClick: () -> Unit = {},
+    /** 打开原生常见问题汇总页（可离线搜索 + 跳转答题认证）。 */
+    onFaqClick: () -> Unit = {},
     /** 备份或 WebDAV 恢复后回调（刷新外置网盘账号等主屏缓存）。 */
     onAccountsRestored: () -> Unit = {},
     /** 版本策略处于 RESTRICT 受限模式时拦截插件市场等在线功能入口。 */
@@ -220,6 +223,7 @@ fun SettingsScreen(
             activeConnectionsProvider = activeConnectionsProvider,
             onLogViewClick = onLogViewClick,
             onAnnouncementClick = onAnnouncementClick,
+            onFaqClick = onFaqClick,
             onAccountsRestored = onAccountsRestored,
             restrictOnlineFeatures = restrictOnlineFeatures,
             onRestrictedFeatureClick = onRestrictedFeatureClick,
@@ -915,6 +919,13 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.Outlined.HelpOutline,
+                        title = "常见问题汇总",
+                        description = "平台硬限制说明、各版本已修复清单与答题认证入口",
+                        onClick = onFaqClick
                     )
                     SettingsDivider()
                     SettingsItem(

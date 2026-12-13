@@ -127,9 +127,9 @@ object HttpClients {
 
     private fun buildApi(): OkHttpClient {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
         appContext?.let { builder.addInterceptor(NetworkLogInterceptor(it)) }
         builder.addInterceptor(com.yunget.app.util.FlightRecorder.httpInterceptor())

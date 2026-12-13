@@ -56,6 +56,9 @@ import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -215,6 +218,8 @@ private sealed interface CommunitySubPage {
 @Composable
 fun NativeCommunityScreen(
     openNotificationsInitially: Boolean = false,
+    openQuizInitially: Boolean = false,
+    onOpenFaq: (() -> Unit)? = null,
     onBack: () -> Unit,
     onOpenWebFallback: () -> Unit,
     onUnreadChanged: () -> Unit = {},
@@ -224,6 +229,7 @@ fun NativeCommunityScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val api = remember(context) { NativeCommunityClient(context) }
+    val settings = remember(context) { com.yunget.app.data.prefs.SettingsRepository(context) }
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0=动态, 1=反馈, 2=聊天
     var subPage by remember {
@@ -271,6 +277,12 @@ fun NativeCommunityScreen(
 
     // 弹窗状态
     var showIdentityDialog by remember { mutableStateOf(false) }
+    var faqQuizPassed by remember { mutableStateOf(settings.faqQuizPassed) }
+    var pendingGatedAction by remember { mutableStateOf<CommunitySubPage?>(null) }
+    var quizContinueTarget by remember { mutableStateOf<CommunitySubPage?>(null) }
+    var showFaqQuizDialog by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var votingPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deleteTarget by remember { mutableStateOf<CommunityDeleteTarget?>(null) }
@@ -386,8 +398,20 @@ fun NativeCommunityScreen(
     LaunchedEffect(Unit) {
         runCatching { api.fetchSession() }.onSuccess { s ->
             session = s
+            if (s.faqQuizPassed) {
+                faqQuizPassed = true
+                settings.faqQuizPassed = true
+            }
             if (s.uid != null) {
                 runCatching { api.fetchInbox() }.onSuccess { inbox = it }
+            }
+            if (openQuizInitially) {
+                if (s.uid != null) {
+                    showFaqQuizDialog = true
+                } else {
+                    SnackbarController.show("请先设置社区昵称，再参加常见问题答题认证")
+                    showIdentityDialog = true
+                }
             }
         }
     }
@@ -1021,6 +1045,17 @@ fun NativeCommunityScreen(
                     }
                 },
                 actions = {
+                    if (selectedTab == 0 || selectedTab == 1) {
+                        IconButton(onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        }) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Outlined.Search,
+                                contentDescription = if (showSearchBar) "关闭搜索" else "搜索社区",
+                            )
+                        }
+                    }
                     Surface(
                         onClick = { showIdentityDialog = true },
                         shape = RoundedCornerShape(20.dp),
@@ -1074,6 +1109,22 @@ fun NativeCommunityScreen(
                             }
                             refreshInbox()
                         })
+                        DropdownMenuItem(
+                            text = { Text(if (faqQuizPassed) "常见问题答题（已认证）" else "常见问题答题（免弹窗）") },
+                            onClick = {
+                                menuOpen = false
+                                ensureSignedIn {
+                                    quizContinueTarget = null
+                                    showFaqQuizDialog = true
+                                }
+                            },
+                        )
+                        if (onOpenFaq != null) {
+                            DropdownMenuItem(text = { Text("常见问题汇总") }, onClick = {
+                                menuOpen = false
+                                onOpenFaq()
+                            })
+                        }
                         DropdownMenuItem(text = { Text("使用网页版打开") }, onClick = {
                             menuOpen = false
                             onOpenWebFallback()
@@ -1087,8 +1138,10 @@ fun NativeCommunityScreen(
             if (selectedTab == 0 || selectedTab == 1) {
                 ExtendedFloatingActionButton(
                     onClick = {
+                        val target = if (selectedTab == 0) CommunitySubPage.ComposePost else CommunitySubPage.ComposeFeedback
                         ensureSignedIn {
-                            subPage = if (selectedTab == 0) CommunitySubPage.ComposePost else CommunitySubPage.ComposeFeedback
+                            if (faqQuizPassed) subPage = target
+                            else pendingGatedAction = target
                         }
                     },
                     icon = { Icon(Icons.Outlined.Create, contentDescription = null) },
@@ -1102,6 +1155,26 @@ fun NativeCommunityScreen(
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("动态广场") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("问题反馈") })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("聊天室") })
+            }
+            if (showSearchBar && (selectedTab == 0 || selectedTab == 1)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    placeholder = { Text(if (selectedTab == 0) "搜索动态内容或昵称…" else "搜索反馈标题、内容、版本或昵称…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清空")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                )
             }
 
             when (selectedTab) {
@@ -1143,12 +1216,26 @@ fun NativeCommunityScreen(
                                 Spacer(Modifier.height(12.dp))
                                 Button(onClick = { postReload++ }) { Text("重新加载") }
                             }
-                            else -> LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(posts, key = { it.id }) { post ->
+                            else -> {
+                                val kw = searchQuery.trim().lowercase()
+                                val visiblePosts = if (kw.isBlank()) posts else posts.filter { p ->
+                                    p.body.lowercase().contains(kw) ||
+                                        p.author.nickname.lowercase().contains(kw) ||
+                                        categoryLabel(p.category).lowercase().contains(kw)
+                                }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 92.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (visiblePosts.isEmpty() && kw.isNotBlank()) {
+                                        item(key = "empty_search_posts") {
+                                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                                Text("未找到包含「$searchQuery」的动态", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                    items(visiblePosts, key = { it.id }) { post ->
                                     PostCard(
                                         post = post,
                                         api = api,
@@ -1169,7 +1256,7 @@ fun NativeCommunityScreen(
                                         onDelete = if (post.mine) { { deleteTarget = CommunityDeleteTarget.Post(post) } } else null,
                                     )
                                 }
-                                if (nextCursor != null) {
+                                if (nextCursor != null && kw.isBlank()) {
                                     item {
                                         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                             OutlinedButton(
@@ -1190,6 +1277,7 @@ fun NativeCommunityScreen(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -1215,12 +1303,82 @@ fun NativeCommunityScreen(
                             feedbackError != null && feedbacks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(feedbackError.orEmpty(), color = MaterialTheme.colorScheme.error)
                             }
-                            else -> LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                items(feedbacks, key = { it.id }) { fb ->
+                            else -> {
+                                val kw = searchQuery.trim().lowercase()
+                                val visibleFeedbacks = if (kw.isBlank()) feedbacks else feedbacks.filter { fb ->
+                                    fb.title.lowercase().contains(kw) ||
+                                        fb.body.lowercase().contains(kw) ||
+                                        fb.nickname.lowercase().contains(kw) ||
+                                        fb.appVersion.lowercase().contains(kw)
+                                }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 92.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    item(key = "faq_quiz_card") {
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = if (faqQuizPassed) {
+                                                    MaterialTheme.colorScheme.tertiaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                },
+                                            ),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (faqQuizPassed) Icons.Outlined.Verified else Icons.Outlined.School,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                    Text(
+                                                        text = if (faqQuizPassed) "已通过常见问题认证（免 5 秒弹窗）" else "反馈前先看常见问题 · 答题永久免弹窗",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (faqQuizPassed) {
+                                                        "平台硬限制与近期已修复清单可在常见问题汇总中随时检索。"
+                                                    } else {
+                                                        "网盘限速、123 流量包、已修复旧 Bug 均已汇总。从 180+ 题库随机答对 15/18 题即可永久免发帖/反馈弹窗！"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    if (!faqQuizPassed) {
+                                                        Button(onClick = {
+                                                            ensureSignedIn {
+                                                                quizContinueTarget = null
+                                                                showFaqQuizDialog = true
+                                                            }
+                                                        }) { Text("去答题免弹窗") }
+                                                    }
+                                                    if (onOpenFaq != null) {
+                                                        OutlinedButton(onClick = onOpenFaq) { Text("常见问题汇总") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (visibleFeedbacks.isEmpty() && kw.isNotBlank()) {
+                                        item(key = "empty_search_fb") {
+                                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                                Text("未找到包含「$searchQuery」的反馈", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                    items(visibleFeedbacks, key = { it.id }) { fb ->
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable { activeFeedback = fb },
                                         shape = RoundedCornerShape(16.dp),
@@ -1269,6 +1427,7 @@ fun NativeCommunityScreen(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -1377,12 +1536,50 @@ fun NativeCommunityScreen(
             onDismiss = { showIdentityDialog = false },
             onUpdated = { s ->
                 session = s
+                if (s.faqQuizPassed) {
+                    faqQuizPassed = true
+                    settings.faqQuizPassed = true
+                }
                 refreshInbox()
                 onUnreadChanged()
             },
             onCopyCode = { code ->
                 clipboard.setText(AnnotatedString(code))
                 SnackbarController.show("找回码已复制，请妥善保存")
+            },
+        )
+    }
+
+    pendingGatedAction?.let { targetAction ->
+        PreComposeFaqGateDialog(
+            actionLabel = if (targetAction == CommunitySubPage.ComposePost) "发布动态" else "提交反馈",
+            onDismiss = { pendingGatedAction = null },
+            onContinue = {
+                pendingGatedAction = null
+                subPage = targetAction
+            },
+            onStartQuiz = {
+                pendingGatedAction = null
+                quizContinueTarget = targetAction
+                showFaqQuizDialog = true
+            },
+        )
+    }
+
+    if (showFaqQuizDialog) {
+        NativeFaqQuizDialog(
+            api = api,
+            onDismiss = {
+                showFaqQuizDialog = false
+                quizContinueTarget = null
+            },
+            onPassed = {
+                faqQuizPassed = true
+                settings.faqQuizPassed = true
+                session = session?.copy(faqQuizPassed = true)
+            },
+            onContinueAfterPass = quizContinueTarget?.let { target ->
+                { subPage = target }
             },
         )
     }

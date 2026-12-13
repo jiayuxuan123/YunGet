@@ -142,6 +142,13 @@ class SettingsRepository(context: Context) {
             prefs.edit().putBoolean("baidu_limit_hint_dismissed", value).apply()
         }
 
+    /** 社区「常见问题防重复提问」18 题认证是否已通过（通过后发帖与提交反馈永久免 5 秒弹窗） */
+    var faqQuizPassed: Boolean
+        get() = prefs.getBoolean("faq_quiz_passed", false)
+        set(value) {
+            prefs.edit().putBoolean("faq_quiz_passed", value).apply()
+        }
+
     /** 自定义 DNS over HTTPS 服务器 URL（空 = 使用系统 DNS）；例如 https://dns.google/dns-query */
     var dohUrl: String?
         get() = prefs.getString("doh_url", null)?.takeIf { it.isNotBlank() }

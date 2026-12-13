@@ -253,6 +253,9 @@ fun MainScreen(
     var showLanzouLogin by rememberSaveable { mutableStateOf(false) }
     var loginAddNew by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showFaq by rememberSaveable { mutableStateOf(false) }
+    var communityOpenQuiz by rememberSaveable { mutableStateOf(false) }
+    var communityUseWeb by rememberSaveable { mutableStateOf(false) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
     /** 网盘链接收藏（解析页标题栏入口，独立覆盖层）。 */
@@ -523,7 +526,7 @@ fun MainScreen(
     xunleiApi.refreshTokenProvider = { deviceId, token -> xunleiRepository.refreshSession(token, deviceId) }
     xunleiApi.webCaptchaRefresher = { deviceId, action ->
         val account = xunleiRepository.getAccount()
-        if (account != null && account.authType == com.yunget.app.data.network.XunleiWebCredential.AUTH_TYPE) {
+        if (account != null && (account.authType == com.yunget.app.data.network.XunleiWebCredential.AUTH_TYPE || account.authType.isBlank())) {
             xunleiApi.cacheUserId(account.accessToken)
             val effectiveDeviceId = deviceId.ifBlank {
                 account.deviceId.ifBlank { XunleiApi.newDeviceId() }
@@ -1317,6 +1320,7 @@ fun MainScreen(
                         onThreadsChange = { settings.downloadThreads = it },
                         onThemeClick = { showTheme = true },
                         onAboutClick = { showAbout = true },
+                        onFaqClick = { showFaq = true },
                         onSupportClick = { showSupport = true },
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
@@ -1447,11 +1451,36 @@ fun MainScreen(
     ) {
         AboutScreen(
             onBack = { showAbout = false },
+            onFaqClick = {
+                showAbout = false
+                showFaq = true
+            },
             onPreviewOnboarding = {
                 // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
                 showAbout = false
                 showOnboarding = true
             }
+        )
+    }
+
+    // 常见问题汇总（离线原生可搜索 + 跳转社区答题认证）
+    AnimatedVisibility(
+        visible = showFaq,
+        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        com.yunget.app.ui.screens.FaqScreen(
+            onBack = { showFaq = false },
+            quizPassed = settings.faqQuizPassed,
+            onStartQuiz = {
+                showFaq = false
+                communityFromAnnouncement = false
+                communityUseWeb = false
+                communityOpenQuiz = true
+                communityUrl = CommunityApi.BASE_URL
+                showCommunity = true
+            },
         )
     }
 
@@ -1819,7 +1848,6 @@ fun MainScreen(
         )
     }
 
-    var communityUseWeb by rememberSaveable { mutableStateOf(false) }
     var communityNativeRefreshKey by remember { mutableStateOf(0) }
 
     AnimatedVisibility(
@@ -1857,8 +1885,15 @@ fun MainScreen(
                     } else {
                         com.yunget.app.ui.screens.NativeCommunityScreen(
                             openNotificationsInitially = communityUrl == CommunityApi.notificationsUrl,
+                            openQuizInitially = communityOpenQuiz,
+                            onOpenFaq = {
+                                showCommunity = false
+                                communityOpenQuiz = false
+                                showFaq = true
+                            },
                             onBack = {
                                 communityUnreadRefresh++
+                                communityOpenQuiz = false
                                 showCommunity = false
                                 showAnnouncement = communityFromAnnouncement
                             },

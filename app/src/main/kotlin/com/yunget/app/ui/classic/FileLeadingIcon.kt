@@ -65,30 +65,15 @@ internal fun FileLeadingIcon(file: ShareFile) {
     }
 }
 
-/** 行首圆形图标（文件夹 / 没有缩略图的文件）：网盘页、解析页与移动/转存选择器共用同一形态 */
+/** 行首圆形分类图标（文件夹 / 没有缩略图的文件）：网盘页、解析页与移动/转存选择器共用同一形态 */
 @Composable
 private fun FileIconBadge(file: ShareFile) {
-    Surface(
-        modifier = Modifier.size(40.dp),
+    com.yunget.app.ui.components.FileTypeIconBadge(
+        fileName = file.fname,
+        isDir = file.isdir,
+        size = 40.dp,
+        iconSize = 20.dp,
         shape = CircleShape,
-        color = if (file.isdir) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        }
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (file.isdir) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (file.isdir) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
-    }
+    )
 }
 

@@ -14,6 +14,14 @@ import {consumeVerification, issueVerification, scopeForPath, verificationConfig
 import {createAccounts} from './accounts.mjs';
 import {createSocial} from './social.mjs';
 import {
+  createExamSession,
+  FAQ_EXAM_SIZE,
+  FAQ_PASS_SCORE,
+  FAQ_PREPOST_HIGHLIGHTS,
+  FAQ_QUESTION_BANK,
+  gradeExamSubmission,
+} from './faq-quiz.mjs';
+import {
   ensurePolicyTables,
   evaluateVersionPolicy,
   evaluateVersionPolicyMatch,
@@ -378,6 +386,44 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       }
       const owner = await session(request, env);
       if (request.method === 'GET' && path === '/api/session') return await accounts.who(request, env, owner);
+      if (request.method === 'GET' && path === '/api/faq-quiz/highlights') {
+        return secureResponse({
+          highlights: FAQ_PREPOST_HIGHLIGHTS,
+          examSize: FAQ_EXAM_SIZE,
+          passScore: FAQ_PASS_SCORE,
+          bankSize: FAQ_QUESTION_BANK.length,
+        });
+      }
+      if (request.method === 'GET' && path === '/api/faq-quiz/start') {
+        const exam = await createExamSession({
+          secret: env.COMMUNITY_VERIFICATION_SECRET,
+          uid: owner?.uid || '',
+        });
+        return secureResponse(exam);
+      }
+      if (request.method === 'POST' && path === '/api/faq-quiz/submit') {
+        await rate(request, env, 'faq_quiz', 20, 600);
+        const body = await readJson(request);
+        const graded = await gradeExamSubmission({
+          secret: env.COMMUNITY_VERIFICATION_SECRET,
+          examToken: body.examToken,
+          answers: body.answers,
+          expectedUid: owner?.uid || '',
+        });
+        if (!graded.ok) fail(graded.status || 400, graded.error || '答题提交无效');
+        let savedToAccount = false;
+        if (graded.passed && owner) {
+          savedToAccount = await accounts.markFaqQuizPassed(env, owner);
+        }
+        return secureResponse({
+          passed: graded.passed,
+          score: graded.score,
+          total: graded.total,
+          passScore: graded.passScore,
+          savedToAccount,
+          wrongItems: graded.wrongItems,
+        });
+      }
       if (request.method === 'POST' && path === '/api/session') {
         await rate(request, env, 'session', 10, 600);
         const body = await readJson(request);

@@ -19,11 +19,16 @@
 package com.yunget.app.ui.login
 
 import android.graphics.Bitmap
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.SnackbarHost
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.rememberGlobalSnackbarHostState
@@ -40,10 +45,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -51,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,9 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.yunget.app.data.network.Pan123Constants
+import com.yunget.app.ui.components.LoginMultiAccountCard
 import com.yunget.app.ui.viewmodel.Pan123AccountViewModel
 import com.yunget.app.ui.components.YunGetLoading
 import kotlin.coroutines.resume
@@ -93,12 +107,15 @@ fun Pan123LoginScreen(
     val scope = rememberCoroutineScope()
     LaunchedEffect(addNew) { viewModel.changeLoginMode(addNew) }
     val allAccounts by viewModel.allAccounts.collectAsState()
-    var existingCount by remember { mutableStateOf(allAccounts.size) }
-    LaunchedEffect(Unit) {
-        if (existingCount == 0) existingCount = allAccounts.size
-    }
+    val existingCount = allAccounts.size
     var isSaving by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
+    // 0 = 网页登录，1 = 账号密码直登（兼容旧版 Android / 平板 WebView 白屏与渲染进程崩溃）
+    var loginTab by remember { mutableIntStateOf(0) }
+    var webRenderCrashed by remember { mutableStateOf(false) }
+    var accountInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
 
     // 手动输入 Token 弹窗状态
     var showTokenDialog by remember { mutableStateOf(false) }
@@ -138,6 +155,15 @@ fun Pan123LoginScreen(
                         null
                     )
                 }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    isLoading = false
+                    webRenderCrashed = true
+                    loginTab = 1
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    SnackbarController.show("检测到设备 WebView 渲染异常，已自动切换为账号密码登录")
+                    return true
+                }
             }
             webChromeClient = WebChromeClient()
             loadUrl(Pan123Constants.WEB_LOGIN_URL)
@@ -146,18 +172,22 @@ fun Pan123LoginScreen(
 
     // 页面销毁时释放 WebView
     DisposableEffect(Unit) {
-        onDispose { webView.destroy() }
+        onDispose { runCatching { webView.destroy() } }
     }
 
+    val busy = isSaving || isSavingManual || viewModel.isLoggingIn
     // 系统返回键 → 返回主页（保存中禁用）
-    BackHandler(enabled = !isSaving && !isSavingManual) { onBack() }
+    BackHandler(enabled = !busy) { onBack() }
 
     // 自动登录检测：网页登录完成（authorToken 写入 localStorage）即自动提取并校验登录，无需手动点「保存」
     rememberWebLoginAutoDetect(
-        sampleCredential = { webView.readLocalStorageValue(Pan123Constants.LOCAL_STORAGE_TOKEN_KEY) },
+        sampleCredential = {
+            if (webRenderCrashed || loginTab != 0) ""
+            else webView.readLocalStorageValue(Pan123Constants.LOCAL_STORAGE_TOKEN_KEY)
+        },
         isPlausible = { it.isNotBlank() },
         validateAndSave = { viewModel.saveToken(it) },
-        isPaused = { isSaving || isSavingManual || showTokenDialog },
+        isPaused = { busy || showTokenDialog || webRenderCrashed || loginTab != 0 },
         onInFlightChange = { isSaving = it },
         onAutoSaved = onSaved
     )
@@ -186,31 +216,33 @@ fun Pan123LoginScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                isSaving = true
-                                // 提取网页 localStorage 的 authorToken 作为登录凭证
-                                val token = webView.readLocalStorageValue(Pan123Constants.LOCAL_STORAGE_TOKEN_KEY)
-                                val saved = if (token.isBlank()) false else viewModel.saveToken(token)
-                                isSaving = false
-                                if (saved) {
-                                    SnackbarController.show("登录成功")
-                                    onSaved()
-                                } else {
-                                    SnackbarController.show("未检测到登录态，请先完成登录")
+                    if (loginTab == 0 && !webRenderCrashed) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    isSaving = true
+                                    // 提取网页 localStorage 的 authorToken 作为登录凭证
+                                    val token = webView.readLocalStorageValue(Pan123Constants.LOCAL_STORAGE_TOKEN_KEY)
+                                    val saved = if (token.isBlank()) false else viewModel.saveToken(token)
+                                    isSaving = false
+                                    if (saved) {
+                                        SnackbarController.show("登录成功")
+                                        onSaved()
+                                    } else {
+                                        SnackbarController.show("未检测到登录态，请先完成登录")
+                                    }
                                 }
+                            },
+                            enabled = !busy
+                        ) {
+                            if (isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("保存")
                             }
-                        },
-                        enabled = !isSaving && !isSavingManual
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Text("保存")
                         }
                     }
                 },
@@ -225,29 +257,117 @@ fun Pan123LoginScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                AndroidView(
-                    factory = { webView },
-                    modifier = Modifier.fillMaxSize()
+            PrimaryTabRow(selectedTabIndex = loginTab) {
+                Tab(
+                    selected = loginTab == 0,
+                    onClick = { if (!webRenderCrashed) loginTab = 0 else SnackbarController.show("当前设备 WebView 渲染异常，请使用账号密码或粘贴 Token 登录") },
+                    text = { Text("网页登录") }
                 )
-                if (isLoading) {
-                    YunGetLoading(modifier = Modifier.align(Alignment.Center).size(40.dp))
-                }
+                Tab(
+                    selected = loginTab == 1,
+                    onClick = { loginTab = 1 },
+                    text = { Text("账号密码登录") }
+                )
             }
-            if (existingCount > 0) {
-                SaveAsNewAccountBar(
-                    addAsNew = viewModel.addAsNewAccount,
-                    onCheckedChange = { viewModel.changeLoginMode(it) },
-                    existingCount = existingCount,
-                    onClearWebSession = {
-                        clearLoginWebViewSession(webView, Pan123Constants.WEB_LOGIN_URL)
-                        SnackbarController.show("已清空网页登录态，请登录新账号")
-                    },
-                )
+            if (loginTab == 0 && !webRenderCrashed) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    AndroidView(
+                        factory = { webView },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (isLoading) {
+                        YunGetLoading(modifier = Modifier.align(Alignment.Center).size(40.dp))
+                    }
+                }
+                if (existingCount > 0) {
+                    SaveAsNewAccountBar(
+                        addAsNew = viewModel.addAsNewAccount,
+                        onCheckedChange = { viewModel.changeLoginMode(it) },
+                        existingCount = existingCount,
+                        onClearWebSession = {
+                            clearLoginWebViewSession(webView, Pan123Constants.WEB_LOGIN_URL)
+                            SnackbarController.show("已清空网页登录态，请登录新账号")
+                        },
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = if (webRenderCrashed) {
+                            "当前设备系统 WebView 渲染异常（常见于旧版 Android 10 平板）。可直接通过 123 云盘手机号/邮箱与密码直登，或点击右上角粘贴 Token。"
+                        } else {
+                            "若网页白屏或加载缓慢，可直接使用 123 云盘手机号/邮箱与密码登录。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (existingCount > 0) {
+                        LoginMultiAccountCard(
+                            existingCount = existingCount,
+                            addAsNew = viewModel.addAsNewAccount,
+                            onAddAsNewChange = { viewModel.changeLoginMode(it) },
+                            enabled = !busy,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = accountInput,
+                        onValueChange = { accountInput = it },
+                        label = { Text("手机号 / 邮箱") },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text("密码") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val res = viewModel.loginSuspend(accountInput.trim(), passwordInput, viewModel.addAsNewAccount)
+                                res.onSuccess {
+                                    SnackbarController.show("123云盘登录成功")
+                                    onSaved()
+                                }.onFailure { err ->
+                                    SnackbarController.show(err.message ?: "登录失败，请检查账号密码")
+                                }
+                            }
+                        },
+                        enabled = !busy && accountInput.isNotBlank() && passwordInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (viewModel.isLoggingIn) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(if (existingCount > 0 && viewModel.addAsNewAccount) "登录并添加 123 云盘账号" else "登录 123 云盘")
+                        }
+                    }
+                }
             }
         }
     }

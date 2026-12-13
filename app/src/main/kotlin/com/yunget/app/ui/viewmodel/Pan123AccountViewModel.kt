@@ -49,17 +49,30 @@ class Pan123AccountViewModel(
     /** 账号密码登录；成功返回 true */
     fun login(account: String, password: String, addNew: Boolean = addAsNewAccount) {
         viewModelScope.launch {
-            loginError = null
-            isLoggingIn = true
-            try {
-                val ok = repository.login(account, password, addNew = addNew)
-                if (ok) addAsNewAccount = false
-                else loginError = "登录失败，请检查账号密码"
-            } catch (e: Exception) {
-                loginError = e.message ?: "登录失败，请检查账号密码"
-            } finally {
-                isLoggingIn = false
+            loginSuspend(account, password, addNew)
+        }
+    }
+
+    /** 挂起式账号密码登录，供登录页等待结果并跳转返回 */
+    suspend fun loginSuspend(account: String, password: String, addNew: Boolean = addAsNewAccount): Result<Unit> {
+        loginError = null
+        isLoggingIn = true
+        return try {
+            val ok = repository.login(account, password, addNew = addNew)
+            if (ok) {
+                addAsNewAccount = false
+                Result.success(Unit)
+            } else {
+                val msg = "登录失败，请检查账号密码"
+                loginError = msg
+                Result.failure(IllegalStateException(msg))
             }
+        } catch (e: Exception) {
+            val msg = e.message ?: "登录失败，请检查账号密码"
+            loginError = msg
+            Result.failure(IllegalStateException(msg))
+        } finally {
+            isLoggingIn = false
         }
     }
 

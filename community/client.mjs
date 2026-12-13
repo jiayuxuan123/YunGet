@@ -181,6 +181,107 @@ function verifyAction(action) {
 function field(name,label,options={}) {
   return '<div class="field '+(options.full?'full':'')+'"><label for="'+name+'">'+label+'</label><input id="'+name+'" name="'+name+'" '+(options.required?'required':'')+' maxlength="'+(options.max || 100)+'" '+(options.min?'minlength="'+options.min+'"':'')+' placeholder="'+esc(options.placeholder || '')+'"></div>';
 }
+const FAQ_LOCAL_KEY='yunget_faq_quiz_passed_v1';
+const FAQ_FALLBACK_HIGHLIGHTS=[
+  {title:'为什么下载慢 / 115 只显示 2/2 连接？',body:'限速来自网盘服务器对普通账号的出口限制，客户端无法突破硬上限；115 风控极严，客户端主动锁定 2 连接防断链；盲目开 512 线程易触发 429/503 或拖慢解析，建议 16~64 线程。'},
+  {title:'123 云盘提示「流量包不足 / 限流」怎么办？',body:'这是 123 服务端对该账号/IP 的每日免费流量配额限制，任何客户端无法绕过。可在云盘页添加多账号切换备用号、等待次日刷新或官方购包。'},
+  {title:'为什么不改包名防其他应用检测？',body:'更改 Android 包名（com.yunget.app）会导致老用户无法覆盖升级、.ygdp 增量更新失效并丢失本地账号和任务，正式版不会更改包名。'},
+  {title:'锁屏密码/指纹修改后所有网盘掉登录？',body:'Android Keystore 在锁屏凭据变更时会自动销毁旧加密密钥。建议提前使用「导出网盘认证」或 WebDAV 加密备份，发生后导入或重登即可。'},
+  {title:'更新卡住、下不动或提示校验失败？',body:'GitHub 直连易丢包，请在更新弹窗切换下方「国内镜像源」重试；小版本优先 .ygdp 增量包，异常会自动回退完整包。'},
+  {title:'已在 v2.8.9 / v2.8.10 修复的高频问题（请先升级）',body:'大文件换链「无法校验原生断点」、迅雷 HTTP 400、天翼登录半屏/400、123 平板白屏崩溃（新增账密直登）、蓝奏加密 0KB、移动云盘下载无权限、Windows 增量更新失败。'},
+];
+let faqGateTimer=0;
+function isFaqQuizPassed(){
+  if(state.admin)return true;
+  if(state.session?.faqQuizPassed){try{localStorage.setItem(FAQ_LOCAL_KEY,'1');}catch{}return true;}
+  try{return localStorage.getItem(FAQ_LOCAL_KEY)==='1';}catch{return false;}
+}
+function markFaqQuizPassedLocal(){
+  if(state.session)state.session.faqQuizPassed=true;
+  try{localStorage.setItem(FAQ_LOCAL_KEY,'1');}catch{}
+}
+async function openFaqQuizModal(onPassed=null){
+  if(!state.session&&!state.admin){
+    openIdentity(()=>openFaqQuizModal(onPassed));
+    toast('请先设置社区昵称，答题通过后将永久绑定到你的社区账号');
+    return;
+  }
+  openModal('常见问题答题认证','<p class="form-note">正在从 180 题库随机抽取 18 题…</p>');
+  const revision=state.modalRevision;
+  try{
+    const exam=await request('/api/faq-quiz/start');
+    if(revision!==state.modalRevision)return;
+    const total=exam.questions.length;
+    const qHtml=exam.questions.map((q,idx)=>'<article class="faq-quiz-card"><h4>'+(idx+1)+'. '+esc(q.prompt)+(q.timely?'<span class="faq-quiz-tag">版本时效</span>':'')+'</h4><div class="faq-quiz-opts">'+q.options.map((opt,oi)=>'<label class="faq-quiz-opt"><input type="radio" name="q_'+esc(q.id)+'" value="'+oi+'"><span>'+String.fromCharCode(65+oi)+'. '+esc(opt)+'</span></label>').join('')+'</div></article>').join('');
+    openModal('常见问题答题认证（通过后永久免弹窗）',
+      '<form id="faq-quiz-form"><div class="faq-quiz-meta"><span>题库 '+esc(String(exam.bankSize))+' 题 · 随机抽 '+total+' 题 · 同主题最多 2 题 · 答对 '+esc(String(exam.passScore))+' 题即通过</span><strong id="faq-quiz-progress">已答 0 / '+total+'</strong></div>'
+      +'<div class="faq-quiz-list">'+qHtml+'</div>'
+      +'<p class="form-error" role="alert"></p>'
+      +'<div class="form-actions"><a class="button" href="https://yunget.yunl.us.ci/docs/faq/" target="_blank" rel="noopener">翻看完整 FAQ</a><button class="button button-primary" type="submit">提交答卷</button></div></form>');
+    const form=document.getElementById('faq-quiz-form');
+    const prog=document.getElementById('faq-quiz-progress');
+    const countAnswered=()=>{
+      let n=0;
+      for(const q of exam.questions){if(form.querySelector('input[name="q_'+CSS.escape(q.id)+'"]:checked'))n++;}
+      prog.textContent='已答 '+n+' / '+total;
+      return n;
+    };
+    form.onchange=countAnswered;
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const answers={};
+      let answered=0;
+      for(const q of exam.questions){
+        const checked=form.querySelector('input[name="q_'+CSS.escape(q.id)+'"]:checked');
+        if(checked){answers[q.id]=Number(checked.value);answered++;}
+      }
+      if(answered<total){showFormError(form,new Error('还有 '+(total-answered)+' 题未作答，请全部完成后提交'));return;}
+      const btn=form.querySelector('[type=submit]');btn.disabled=true;btn.textContent='正在判分…';
+      try{
+        const res=await write('/api/faq-quiz/submit',{examToken:exam.examToken,answers});
+        if(res.passed){markFaqQuizPassedLocal();}
+        const wrongHtml=(res.wrongItems||[]).length?'<div class="faq-wrong-list">'+res.wrongItems.map(w=>'<article class="faq-wrong-card"><strong>'+esc(w.prompt)+'</strong><div>你的选择：'+esc(w.yourOption)+'</div><div>正确答案：'+esc(w.correctOption)+'</div><div class="muted">解析：'+esc(w.explanation)+'</div></article>').join('')+'</div>':'';
+        openModal(res.passed?'恭喜通过常见问题答题认证':'暂未通过（差一点点）',
+          '<div class="faq-quiz-summary"><strong>本次得分：'+res.score+' / '+res.total+'（及格线 '+res.passScore+' 题）</strong><p class="form-note">'+(res.passed?'认证已永久生效！今后发帖与提交反馈不再弹出 5 秒常见问题提示。':'查看下方错题解析后可立即重新随机抽题挑战，也可先阅读官网 FAQ 再来。')+'</p></div>'
+          +wrongHtml
+          +'<div class="form-actions">'+(res.passed?(onPassed?'<button class="button button-primary" id="faq-quiz-continue" type="button">继续刚才的操作</button>':'<button class="button button-primary" data-dismiss type="button">完成</button>'):'<button class="button" data-dismiss type="button">稍后再说</button><button class="button button-primary" id="faq-quiz-retry" type="button">重新随机抽题</button>')+'</div>');
+        const cont=document.getElementById('faq-quiz-continue');
+        if(cont)cont.onclick=()=>{hideModal();onPassed();};
+        const retry=document.getElementById('faq-quiz-retry');
+        if(retry)retry.onclick=()=>openFaqQuizModal(onPassed);
+        if(res.passed&&state.view==='feedback')loadFeedback().catch(()=>{});
+      }catch(error){showFormError(form,error);btn.disabled=false;btn.textContent='提交答卷';}
+    };
+  }catch(error){
+    if(revision===state.modalRevision)openModal('无法开始答题','<p class="form-note">'+esc(error.message)+'</p><div class="form-actions"><button class="button" data-dismiss type="button">关闭</button></div>');
+  }
+}
+function withFaqGate(actionLabel,proceed){
+  if(isFaqQuizPassed()){proceed();return;}
+  clearInterval(faqGateTimer);
+  const itemsHtml=FAQ_FALLBACK_HIGHLIGHTS.map(item=>'<article class="faq-gate-item"><strong>'+esc(item.title)+'</strong><p>'+esc(item.body)+'</p></article>').join('');
+  openModal(actionLabel+'前必看 · 常见问题速查',
+    '<p class="form-note">以下均为平台硬限制或新版已修复的高频重复问题，请花 5 秒核对；通过 18 题常见问题认证即可<strong>永久免弹窗</strong>。</p>'
+    +'<div class="faq-gate-list">'+itemsHtml+'</div>'
+    +'<div class="form-actions"><a class="button" href="https://yunget.yunl.us.ci/docs/faq/" target="_blank" rel="noopener">查看完整 FAQ</a><button class="button" id="faq-gate-quiz" type="button">参加答题（通过免弹窗）</button><button class="button button-primary" id="faq-gate-go" type="button" disabled>请先阅读 (5s)</button></div>');
+  const revision=state.modalRevision;
+  const goBtn=document.getElementById('faq-gate-go');
+  const quizBtn=document.getElementById('faq-gate-quiz');
+  let remain=5;
+  faqGateTimer=setInterval(()=>{
+    if(!modal.open||revision!==state.modalRevision){clearInterval(faqGateTimer);return;}
+    remain-=1;
+    if(remain<=0){
+      clearInterval(faqGateTimer);
+      goBtn.disabled=false;
+      goBtn.textContent='已知晓，继续'+actionLabel;
+    }else{
+      goBtn.textContent='请先阅读 ('+remain+'s)';
+    }
+  },1000);
+  goBtn.onclick=()=>{clearInterval(faqGateTimer);hideModal();proceed();};
+  quizBtn.onclick=()=>{clearInterval(faqGateTimer);openFaqQuizModal(proceed);};
+}
 function captureFeedback(form) {
   const data=new FormData(form);state.feedbackDraft=Object.fromEntries(data);state.feedbackDraft.private=data.has('private');
 }
@@ -210,7 +311,10 @@ async function loadFeedback(append=false) {
   if(revision!==state.revision || filter!==state.filter || mine!==state.mine)return;
   state.feedback=append?state.feedback.concat(result.items):result.items;state.page=page;state.more=result.more;
   if(append){app.querySelector('.feedback-list').insertAdjacentHTML('beforeend',result.items.map(feedbackRow).join(''));app.querySelector('.load-more')?.remove();if(state.more)app.insertAdjacentHTML('beforeend',moreButton());return;}
+  const quizPassed=isFaqQuizPassed();
+  const faqBanner='<div class="faq-gate-banner'+(quizPassed?' is-passed':'')+'"><span>'+(quizPassed?'✓ 已通过常见问题认证，发帖与反馈永久免 5 秒弹窗。':'提交反馈前建议先查常见问题（含不可绕过限速/123 流量包与已修复清单）；通过 18 题认证可永久免弹窗。')+'</span><span><a class="button" href="https://yunget.yunl.us.ci/docs/faq/" target="_blank" rel="noopener">常见问题汇总</a> '+(quizPassed?'':'<button class="button button-primary" type="button" data-action="faq-quiz">去答题免弹窗</button>')+'</span></div>';
   app.innerHTML=viewHead('反馈与建议','问题有记录，进展随时看。','<button class="button button-primary" type="button" data-action="compose">'+icon('plus')+'写反馈</button>')
+    +faqBanner
     +'<div class="filter-row" aria-label="筛选反馈">'+[['','全部'],['new','待处理'],['working','处理中'],['resolved','已解决']].map(([key,label])=>'<button class="chip" type="button" data-filter="'+key+'" aria-pressed="'+(!state.mine && key===state.filter)+'">'+label+'</button>').join('')+'<button class="chip" type="button" data-action="mine" aria-pressed="'+state.mine+'">我的反馈</button></div>'
     +'<div class="feedback-list">'+(state.feedback.length?state.feedback.map(feedbackRow).join(''):'<div class="empty">'+icon('chat','empty-icon')+'<h2>这里还没有反馈</h2><p>遇到问题或有新想法，欢迎告诉我们。</p><button class="button" data-action="compose" type="button">写一条反馈</button></div>')+'</div>'
     +'<p class="surface-note">无需开发者登录，首次提交时设置昵称即可。</p>'+(state.more?moreButton():'');
@@ -473,7 +577,8 @@ app.addEventListener('click',async event=>{
     }
     if(target.hasAttribute('data-moderate-message')){target.disabled=true;try{await write('/admin/api/messages/'+target.dataset.moderateMessage,{hidden:target.dataset.hidden!=='true'},undefined,'PATCH');await loadAdmin();}finally{target.disabled=false;}return;}
     const action=target.dataset.action;
-    if(action==='compose')openFeedbackComposer();
+    if(action==='compose')withFaqGate('提交反馈',openFeedbackComposer);
+    if(action==='faq-quiz')openFaqQuizModal();
     if(action==='refresh')await switchView(state.view);
     if(action==='refresh-chat'){await pollChat();}
     if(action==='new-announcement')openAnnouncementEditor();

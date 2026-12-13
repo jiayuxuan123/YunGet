@@ -398,15 +398,21 @@ class LanzouApi(
     suspend fun resolveShare(shareUrl: String, pwd: String?): LanzouSharePage = withContext(Dispatchers.IO) {
         val normalized = LanzouConstants.normalizeShareUrl(shareUrl)
         var html = fetchPageFollowingLanzou(normalized)
+        if (isExpiredOrMissingSharePage(html)) {
+            throw IllegalStateException("该蓝奏分享链接已失效或文件已被取消分享")
+        }
         // 带提取码却在密码页：先把码提交给分享页解锁（否则后面拿到的参数来自密码页，
         // 分页/取链全都会失败）。解锁失败就按原样继续，让上层给出准确报错。
         if (!pwd.isNullOrBlank() && isLockedSharePage(html)) {
             unlockSharePage(normalized, pwd)?.let { html = it }
+            if (isExpiredOrMissingSharePage(html)) {
+                throw IllegalStateException("该蓝奏分享链接已失效或文件已被取消分享")
+            }
         }
         val uri = URI(normalized)
         val origin = "${uri.scheme}://${uri.host}"
-        val title = extractTitle(html)
-        val needsPwd = isLockedSharePage(html)
+        var title = extractTitle(html)
+        var needsPwd = isLockedSharePage(html)
         // 文件夹判定：除了页面里的分页标记，还要看分享 id 的前缀 ——
         // 蓝奏的文件夹分享 id 以 `b` 开头，单文件分享以 `i` 开头。
         // 新版文件夹页面上没有 `filemoreajax` 这些旧标记，只靠 HTML 会被误判成单文件，
@@ -426,9 +432,9 @@ class LanzouApi(
         } else null
         val shareId = uri.path.trim('/').substringAfterLast('/').ifBlank { uri.path.trim('/') }
         // 单文件分享的展示大小：页面文本「文件大小：1.5 M」（参考 wenxi LanzouPage.displaySize）
-        val displaySize = Regex("""(?:文件大小|大小)\s*[:：]\s*([\d.]+)\s*([KMGT]?)(?:i?B)?""", RegexOption.IGNORE_CASE)
+        var displaySize = Regex("""(?:文件大小|大小)\s*[:：]\s*([\d.]+)\s*([KMGT]?)(?:i?B)?""", RegexOption.IGNORE_CASE)
             .find(html)?.let { parseDisplaySize("${it.groupValues[1]} ${it.groupValues[2]}") } ?: 0L
-        val singleFile = if (!isFolder) {
+        var singleFile = if (!isFolder) {
             ShareFile(
                 fid = shareId,
                 fname = title,
@@ -438,7 +444,40 @@ class LanzouApi(
                 fidToken = ""
             )
         } else null
-        LanzouLog.note("解析结果: key=$shareKey folder=$isFolder needsPwd=$needsPwd iframe=${iframeUrl != null}")
+        // 新版加密单文件页面 POST 表单往往不解锁 HTML（仍停在密码页，导致文件大小 0KB 且错码不被拦截）。
+        // 携带提取码时立即走一次 ajaxm/ajaxfile 验证提取码并补全真实文件名与大小。
+        if (!isFolder && needsPwd && !pwd.isNullOrBlank() && singleFile != null) {
+            val prelim = LanzouSharePage(
+                shareUrl = normalized,
+                baseUrl = origin,
+                title = title.ifBlank { "蓝奏分享" },
+                isFolder = false,
+                needsPwd = true,
+                iframeUrl = iframeUrl,
+                fileId = fileId,
+                folderParams = null,
+                html = html,
+                singleFile = singleFile
+            )
+            val probed = runCatching { getShareDownloadLink(prelim, singleFile, pwd) }
+            probed.onSuccess { link ->
+                if (link.filename.isNotBlank()) title = link.filename
+                if (link.size > 0L) displaySize = link.size
+                singleFile = singleFile!!.copy(
+                    fname = title.ifBlank { singleFile!!.fname },
+                    fsize = displaySize
+                )
+                needsPwd = false
+            }.onFailure { err ->
+                val msg = err.message.orEmpty()
+                if (msg.contains("提取码") || msg.contains("密码") || msg.contains("失效") ||
+                    msg.contains("不存在") || msg.contains("取消") || msg.contains("删除")
+                ) {
+                    throw err
+                }
+            }
+        }
+        LanzouLog.note("解析结果: key=$shareKey folder=$isFolder needsPwd=$needsPwd size=$displaySize iframe=${iframeUrl != null}")
         LanzouSharePage(
             shareUrl = normalized,
             baseUrl = origin,
@@ -452,6 +491,13 @@ class LanzouApi(
             singleFile = singleFile
         )
     }
+
+    internal fun isExpiredOrMissingSharePage(html: String): Boolean =
+        html.contains("文件取消分享了") ||
+            html.contains("来晚啦") ||
+            html.contains("该链接已失效") ||
+            html.contains("文件不存在") ||
+            html.contains("分享已取消")
 
     /** A7：文件夹分页列表。`dirFid` 不是根目录时，先把这个子目录当成一个分享页取回来。 */
     suspend fun listShareFolder(page: LanzouSharePage, pwd: String?, dirFid: String): List<ShareFile> =

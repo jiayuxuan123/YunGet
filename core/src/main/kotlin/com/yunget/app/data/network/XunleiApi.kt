@@ -1018,6 +1018,33 @@ class XunleiApi(
         parse: (JSONObject) -> T
     ): T = panCallInternal(captchaToken, deviceId, action, true, build, parse)
 
+    /**
+     * 按当前 Bearer 类型统一初始化 captcha：
+     * - 先走调用方注入的 [webCaptchaRefresher]（主界面可附带账号维度兜底）；
+     * - 网页 token（含匿名分享）直接走本地 9 盐 [initWebCaptcha]，绝不误回退到 App 通道 [initPanCaptcha]
+     *   （否则触发 client_id not match HTTP 400）；
+     * - App token 走 [initPanCaptcha]。
+     */
+    private suspend fun initCaptchaForBearer(
+        deviceId: String,
+        action: String,
+        oldToken: String,
+        bearer: String,
+    ): PanCaptcha? {
+        webCaptchaRefresher(deviceId, action)?.let { return it }
+        return if (isWebToken(bearer)) {
+            if (bearer.isNotBlank()) cacheUserId(bearer)
+            when (val init = initWebCaptcha(deviceId, action)) {
+                is WebCaptchaInit.Ok -> init.captcha
+                else -> null
+            }
+        } else {
+            val uid = extractJwtClaim(bearer, "sub").ifBlank { currentUserId }
+            initPanCaptcha(deviceId, action, oldToken, uid)
+                ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
+        }
+    }
+
     private suspend fun <T> panCallInternal(
         captchaToken: String,
         deviceId: String,
@@ -1048,23 +1075,34 @@ class XunleiApi(
                 }
             }
         }
-        // 网页账号与 App 账号的 captcha 均按 deviceId|action 隔离且有时效：
-        // 缓存未命中时先主动为当前 action 初始化 captcha，避免第一次请求必定吃 HTTP 400 captcha_invalid。
+        // 网页账号、App 账号及匿名分享的 captcha 均按 deviceId|action 隔离且有时效：
+        // 缓存未命中时先主动按当前令牌通道初始化 captcha，避免第一次请求必定吃 HTTP 400 captcha_invalid。
         var token = if (anonymous) {
-            captchaToken
+            if (captchaToken.isNotBlank()) {
+                captchaToken
+            } else {
+                val cached = refreshedCaptchas[cacheKey]?.takeIf { it.isValid() }
+                if (cached != null) {
+                    cached.token
+                } else {
+                    val initialized = when (val init = initWebCaptcha(deviceId, action)) {
+                        is WebCaptchaInit.Ok -> init.captcha
+                        else -> null
+                    }
+                    if (initialized != null) {
+                        refreshedCaptchas[cacheKey] = initialized
+                        initialized.token
+                    } else {
+                        captchaToken
+                    }
+                }
+            }
         } else {
             val cached = refreshedCaptchas[cacheKey]?.takeIf { it.isValid() }
             if (cached != null) {
                 cached.token
             } else {
-                val webCap = webCaptchaRefresher(deviceId, action)
-                val initialized = webCap ?: if (!isWebToken(effectiveBearer)) {
-                    val uid = extractJwtClaim(effectiveBearer, "sub").ifBlank { currentUserId }
-                    initPanCaptcha(deviceId, action, captchaToken, uid)
-                        ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
-                } else {
-                    null
-                }
+                val initialized = initCaptchaForBearer(deviceId, action, captchaToken, effectiveBearer)
                 if (initialized != null) {
                     refreshedCaptchas[cacheKey] = initialized
                     initialized.token
@@ -1093,10 +1131,7 @@ class XunleiApi(
                     val refreshed = originalBearer?.let { refreshTokenProvider(deviceId, it) }
                     if (refreshed != null) {
                         replacementBearer = refreshed.first
-                        val newUid = extractJwtClaim(refreshed.first, "sub").ifBlank { currentUserId }
-                        val newCaptcha = webCaptchaRefresher(deviceId, action)
-                            ?: initPanCaptcha(deviceId, action, token, newUid)
-                                ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
+                        val newCaptcha = initCaptchaForBearer(deviceId, action, token, refreshed.first)
                         if (newCaptcha != null) {
                             refreshedCaptchas[cacheKey] = newCaptcha
                             token = newCaptcha.token
@@ -1104,7 +1139,7 @@ class XunleiApi(
                         return@repeat
                     }
                 }
-                if (!anonymous && (err == "captcha_invalid" || err == "captcha_required") && !captchaRefreshed && attempt < 2) {
+                if ((err == "captcha_invalid" || err == "captcha_required") && !captchaRefreshed && attempt < 2) {
                     captchaRefreshed = true
                     refreshedCaptchas.remove(cacheKey)
                     // client_id 配错：回退网页会话也救不回来（网页会话同样只认网页 client_id），
@@ -1112,11 +1147,15 @@ class XunleiApi(
                     if (isClientIdMismatch(json)) {
                         throw QuarkApiException("验证码与当前登录方式不匹配，请重新登录迅雷网页版")
                     }
-                    val reqBearer = request.header("Authorization")?.removePrefix("Bearer ").orEmpty()
-                    val reqUid = extractJwtClaim(reqBearer, "sub").ifBlank { currentUserId }
-                    val newCaptcha = webCaptchaRefresher(deviceId, action)
-                        ?: initPanCaptcha(deviceId, action, token, reqUid)
-                            ?.let { PanCaptcha(it, System.currentTimeMillis() + 240_000L) }
+                    val reqBearer = if (anonymous) "" else request.header("Authorization")?.removePrefix("Bearer ").orEmpty()
+                    val newCaptcha = if (anonymous) {
+                        when (val init = initWebCaptcha(deviceId, action)) {
+                            is WebCaptchaInit.Ok -> init.captcha
+                            else -> null
+                        }
+                    } else {
+                        initCaptchaForBearer(deviceId, action, token, reqBearer)
+                    }
                     if (newCaptcha != null) {
                         refreshedCaptchas[cacheKey] = newCaptcha
                         token = newCaptcha.token

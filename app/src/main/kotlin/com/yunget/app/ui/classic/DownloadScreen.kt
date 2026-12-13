@@ -904,21 +904,14 @@ private fun DownloadSubTaskRow(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                // 文件小图标
-                Surface(
-                    modifier = Modifier.size(32.dp),
+                // 文件分类图标
+                com.yunget.app.ui.components.FileTypeIconBadge(
+                    fileName = displayName,
+                    isDir = false,
+                    size = 32.dp,
+                    iconSize = 16.dp,
                     shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.InsertDriveFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1098,20 +1091,13 @@ private fun DownloadTaskCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                Surface(
-                    modifier = Modifier.size(40.dp),
+                com.yunget.app.ui.components.FileTypeIconBadge(
+                    fileName = task.fileName,
+                    isDir = false,
+                    size = 40.dp,
+                    iconSize = 20.dp,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.InsertDriveFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

@@ -189,6 +189,40 @@ data class CommunitySession(
     val nickname: String?,
     val recoveryReady: Boolean,
     val recoveryCode: String? = null,
+    val faqQuizPassed: Boolean = false,
+)
+
+data class FaqQuizQuestion(
+    val id: String,
+    val topic: String,
+    val timely: Boolean,
+    val prompt: String,
+    val options: List<String>,
+)
+
+data class FaqQuizExam(
+    val examToken: String,
+    val total: Int,
+    val passScore: Int,
+    val bankSize: Int,
+    val questions: List<FaqQuizQuestion>,
+)
+
+data class FaqQuizWrongItem(
+    val id: String,
+    val prompt: String,
+    val yourOption: String,
+    val correctOption: String,
+    val explanation: String,
+)
+
+data class FaqQuizResult(
+    val passed: Boolean,
+    val score: Int,
+    val total: Int,
+    val passScore: Int,
+    val savedToAccount: Boolean,
+    val wrongItems: List<FaqQuizWrongItem>,
 )
 
 data class CommunityAnnouncementAlert(
@@ -356,6 +390,7 @@ class NativeCommunityClient(
             nickname = json.optString("nickname").takeIf { it.isNotBlank() && it != "null" },
             recoveryReady = json.optBoolean("recoveryReady", false),
             recoveryCode = savedRecoveryCode(),
+            faqQuizPassed = json.optBoolean("faqQuizPassed", false),
         )
     }
 
@@ -369,6 +404,7 @@ class NativeCommunityClient(
             nickname = json.optString("nickname").takeIf { it.isNotBlank() && it != "null" },
             recoveryReady = json.optBoolean("recoveryReady", false),
             recoveryCode = rec ?: savedRecoveryCode(),
+            faqQuizPassed = json.optBoolean("faqQuizPassed", false),
         )
     }
 
@@ -381,6 +417,69 @@ class NativeCommunityClient(
             nickname = json.optString("nickname").takeIf { it.isNotBlank() && it != "null" },
             recoveryReady = json.optBoolean("recoveryReady", true),
             recoveryCode = recoveryCode.trim(),
+            faqQuizPassed = json.optBoolean("faqQuizPassed", false),
+        )
+    }
+
+    suspend fun startFaqQuiz(): FaqQuizExam = withContext(Dispatchers.IO) {
+        val json = requestJson("GET", "/api/faq-quiz/start")
+        val arr = json.optJSONArray("questions") ?: JSONArray()
+        val questions = buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val optsArr = item.optJSONArray("options") ?: JSONArray()
+                val opts = buildList {
+                    for (j in 0 until optsArr.length()) add(optsArr.optString(j))
+                }
+                add(
+                    FaqQuizQuestion(
+                        id = item.optString("id"),
+                        topic = item.optString("topic"),
+                        timely = item.optBoolean("timely", false),
+                        prompt = item.optString("prompt"),
+                        options = opts,
+                    ),
+                )
+            }
+        }
+        FaqQuizExam(
+            examToken = json.optString("examToken"),
+            total = json.optInt("total", questions.size),
+            passScore = json.optInt("passScore", 15),
+            bankSize = json.optInt("bankSize", 180),
+            questions = questions,
+        )
+    }
+
+    suspend fun submitFaqQuiz(examToken: String, answers: Map<String, Int>): FaqQuizResult = withContext(Dispatchers.IO) {
+        val ansObj = JSONObject()
+        answers.forEach { (k, v) -> ansObj.put(k, v) }
+        val payload = JSONObject()
+            .put("examToken", examToken)
+            .put("answers", ansObj)
+        val json = requestJson("POST", "/api/faq-quiz/submit", payload)
+        val wrongArr = json.optJSONArray("wrongItems") ?: JSONArray()
+        val wrongs = buildList {
+            for (i in 0 until wrongArr.length()) {
+                val w = wrongArr.optJSONObject(i) ?: continue
+                add(
+                    FaqQuizWrongItem(
+                        id = w.optString("id"),
+                        prompt = w.optString("prompt"),
+                        yourOption = w.optString("yourOption"),
+                        correctOption = w.optString("correctOption"),
+                        explanation = w.optString("explanation"),
+                    ),
+                )
+            }
+        }
+        FaqQuizResult(
+            passed = json.optBoolean("passed", false),
+            score = json.optInt("score", 0),
+            total = json.optInt("total", 18),
+            passScore = json.optInt("passScore", 15),
+            savedToAccount = json.optBoolean("savedToAccount", false),
+            wrongItems = wrongs,
         )
     }
 

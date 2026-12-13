@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS community_accounts (
   uid TEXT NOT NULL UNIQUE,
   nickname TEXT NOT NULL,
   recovery_hash TEXT,
+  faq_quiz_passed INTEGER NOT NULL DEFAULT 0,
+  faq_quiz_passed_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);

@@ -464,6 +464,7 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 		ReadTimeoutMs:      normalizeTimeoutMs(opts.ReadTimeout),
 		Network:            netOpts,
 		Policy:             pol,
+		RepresentationID:   &keyB[0],
 		TransferFlags:      opts.TransferFlags,
 	}
 	return cOpts, keepAlive, headers, netOpts, pol

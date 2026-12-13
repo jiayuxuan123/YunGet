@@ -667,7 +667,7 @@ class TianyiDriveClient(
         withContext(Dispatchers.IO) {
             val obj = parseJsonObjectSafe(rawCredential)
             val cookie = obj?.optString("cookie").orEmpty().ifBlank { rawCredential.trim() }
-            val browserId = obj?.optString("browserId").orEmpty()
+            val browserId = obj?.optString("browserId").orEmpty().ifBlank { CoreDeviceIds.randomHex32() }
             if (cookie.isBlank()) throw IllegalStateException("未检测到天翼云盘 Cookie，请先完成登录")
             val brief = runCatching { getJson("https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action", cookie, browserId) }.getOrNull()
             val portal = runCatching { getJson("https://cloud.189.cn/api/open/user/getUserInfoForPortal.action", cookie, browserId) }.getOrNull()
@@ -702,7 +702,7 @@ class TianyiDriveClient(
         withContext(Dispatchers.IO) {
             val obj = parseJsonObjectSafe(payloadJson)
             val cookie = obj?.optString("cookie").orEmpty()
-            val browserId = obj?.optString("browserId").orEmpty()
+            val browserId = obj?.optString("browserId").orEmpty().ifBlank { CoreDeviceIds.randomHex32() }
             if (cookie.isBlank()) throw IllegalStateException("天翼云盘登录已失效，请重新登录")
             val folderId = parentId.ifBlank { rootFolderId }
             val all = mutableListOf<ShareFile>()
@@ -742,7 +742,7 @@ class TianyiDriveClient(
         withContext(Dispatchers.IO) {
             val obj = parseJsonObjectSafe(payloadJson)
             val cookie = obj?.optString("cookie").orEmpty()
-            val browserId = obj?.optString("browserId").orEmpty()
+            val browserId = obj?.optString("browserId").orEmpty().ifBlank { CoreDeviceIds.randomHex32() }
             if (cookie.isBlank()) throw IllegalStateException("天翼云盘登录已失效，请重新登录")
             var mobileRoute = false
             val rawUrl = try {
@@ -841,21 +841,27 @@ class TianyiDriveClient(
     private fun getJson(url: String, cookie: String, browserId: String): JSONObject {
         val sep = if (url.contains('?')) "&" else "?"
         val finalUrl = if (url.contains("noCache=")) url else "$url${sep}noCache=0.${System.currentTimeMillis()}"
+        val effectiveBrowserId = browserId.ifBlank { CoreDeviceIds.randomHex32() }
         val req = Request.Builder()
             .url(finalUrl)
             .header("User-Agent", DESKTOP_UA)
             .header("Accept", "application/json;charset=UTF-8")
             .header("Sign-Type", "1")
+            .header("Origin", "https://cloud.189.cn")
             .header("Referer", "https://cloud.189.cn/")
+            .header("X-Requested-With", "XMLHttpRequest")
             .header("Cookie", cookie)
-            .apply { if (browserId.isNotBlank()) header("Browser-Id", browserId) }
+            .header("Browser-Id", effectiveBrowserId)
             .get()
             .build()
         clientProvider().newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (resp.code == 401 || resp.code == 403) throw IllegalStateException("天翼云盘登录已过期，请重新登录")
             val json = parseJsonObjectSafe(raw)
-                ?: throw IllegalStateException("天翼云盘接口返回异常（HTTP ${resp.code}）")
+                ?: throw IllegalStateException(
+                    if (resp.code == 400) "天翼云盘登录态未生效（HTTP 400），请确认已在页面进入个人网盘后再点保存"
+                    else "天翼云盘接口返回异常（HTTP ${resp.code}）"
+                )
             val errCode = json.optString("errorCode")
             if (errCode.equals("FileTooLarge", ignoreCase = true)) {
                 throw TianyiFileTooLargeException()
@@ -865,6 +871,10 @@ class TianyiDriveClient(
                 val msg = json.optString("res_message")
                 if (msg.contains("FileTooLarge", ignoreCase = true)) throw TianyiFileTooLargeException()
                 throw IllegalStateException(msg.ifBlank { "天翼云盘请求失败（$resCode）" })
+            }
+            if (!resp.isSuccessful) {
+                val msg = json.optString("errorMsg").ifBlank { json.optString("res_message") }
+                throw IllegalStateException(msg.ifBlank { "天翼云盘登录态未生效（HTTP ${resp.code}），请重新登录" })
             }
             return json
         }

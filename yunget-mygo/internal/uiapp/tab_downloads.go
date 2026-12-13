@@ -746,7 +746,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 			}
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Icon(c, FileIconFor(row.FileName, false)).Size(16, 16).TextColor(p.Primary)
+					FileIconBadge(c, p, row.FileName, false, 28, 16)
 					DesktopPillColors(c, statusLabel, statusBg, statusFg)
 					if row.SourceLabel != "" {
 						DesktopPill(c, p, row.SourceLabel)

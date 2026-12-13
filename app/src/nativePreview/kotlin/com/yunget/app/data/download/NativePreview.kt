@@ -255,6 +255,9 @@ internal class NativePreview(
                             // 由引擎首包读取 CDN 真实 Content-Range/Content-Length 并在已下载字节 >0 后继续严格校验。
                             knownSize = null,
                             mirrors = mirrorSources,
+                            // 绑定稳定资源标识：网盘签名直链过期换链或切换边缘 CDN 节点后，
+                            // 允许原生断点续传通过 stableKey 延续已有大文件分片进度（修复 Resume identity cannot be verified）。
+                            representationId = request.stableKey,
                             policy = policy(config, connections, request.url),
                             network = network(
                                 config,
@@ -313,6 +316,7 @@ internal class NativePreview(
                             stableKey = requireNotNull(request.stableKey),
                             expectedSha256 = request.expectedSha256,
                             knownSize = null,
+                            representationId = request.stableKey,
                             policy = policy(config, connections, candidate.url),
                             network = network(
                                 config,

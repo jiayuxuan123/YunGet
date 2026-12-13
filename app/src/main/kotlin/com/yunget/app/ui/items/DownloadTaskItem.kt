@@ -122,20 +122,13 @@ internal fun DownloadTaskItem(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Surface(
-                    modifier = Modifier.size(34.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.InsertDriveFile,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
+                com.yunget.app.ui.components.FileTypeIconBadge(
+                    fileName = if (inFolder) item.fileName.substringAfter('/') else item.fileName,
+                    isDir = false,
+                    size = 34.dp,
+                    iconSize = 19.dp,
+                    shape = RoundedCornerShape(10.dp),
+                )
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),

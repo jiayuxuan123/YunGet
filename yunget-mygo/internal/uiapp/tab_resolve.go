@@ -846,7 +846,7 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 									}
 								}
 							}
-							ui.Icon(c, FileIconFor(item.Name, item.IsDir)).Size(18, 18).TextColor(p.Primary)
+							FileIconBadge(c, p, item.Name, item.IsDir, 32, 18)
 							infoCol := ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, item.Name).FontSize(13).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 								if item.IsDir {

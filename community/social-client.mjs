@@ -222,7 +222,8 @@ async function socialLoadProfile(){
   const revision=state.revision,who=await request('/api/session');if(revision!==state.revision)return;state.session=who.nickname?who:null;updateIdentity();
   if(!state.session&&!state.admin){app.innerHTML=socialHeading('我的')+'<section class="profile-card">'+socialAvatar({nickname:'云',uid:'0'})+'<h2>来社区聊聊</h2><p>选一个昵称，系统会为你分配独立 UID。可重复昵称，无需手机号或邮箱。</p><button class="button button-primary" data-social-login>设置昵称，开始使用</button><button class="text-button" data-social-recover>已有找回码</button><button class="text-button" data-view="chat">进入旧闲聊</button></section>';return;}
   const author=state.admin?{nickname:'开发者',uid:'000000000001',developer:true}:state.session;
-  app.innerHTML=socialHeading('我的')+'<section class="profile-card">'+socialAvatar(author)+'<h2>'+esc(author.nickname)+'</h2><p class="profile-uid">UID '+esc(author.uid)+'</p><div class="profile-actions"><button class="button" data-social-nickname>修改昵称</button><button class="button" data-social-recovery>保存 / 更新找回码</button></div><p class="form-note">社区身份独立于网盘账号。找回码可恢复身份，昵称和 UID 本身不能用于登录。</p></section><div class="profile-links"><button data-social-mine>我的帖子'+icon('arrow')+'</button><button data-view="feedback">我的反馈与处理进度'+icon('arrow')+'</button><a href="#chat">旧闲聊'+icon('arrow')+'</a><a href="#announcements">公告'+icon('arrow')+'</a><a href="/admin">开发者后台'+icon('arrow')+'</a><button data-social-logout class="danger">退出当前社区身份</button></div>';
+  const quizBadge=isFaqQuizPassed()?'<p class="form-note">✓ 已通过常见问题答题认证（发帖与反馈永久免 5 秒弹窗）</p>':'<div class="profile-actions"><button class="button button-primary" data-action="faq-quiz" type="button">参加常见问题答题（通过免弹窗）</button></div>';
+  app.innerHTML=socialHeading('我的')+'<section class="profile-card">'+socialAvatar(author)+'<h2>'+esc(author.nickname)+'</h2><p class="profile-uid">UID '+esc(author.uid)+'</p>'+quizBadge+'<div class="profile-actions"><button class="button" data-social-nickname>修改昵称</button><button class="button" data-social-recovery>保存 / 更新找回码</button></div><p class="form-note">社区身份独立于网盘账号。找回码可恢复身份，昵称和 UID 本身不能用于登录。</p></section><div class="profile-links"><button data-social-mine>我的帖子'+icon('arrow')+'</button><button data-view="feedback">我的反馈与处理进度'+icon('arrow')+'</button><a href="https://yunget.yunl.us.ci/docs/faq/" target="_blank" rel="noopener">常见问题汇总'+icon('arrow')+'</a><a href="#chat">旧闲聊'+icon('arrow')+'</a><a href="#announcements">公告'+icon('arrow')+'</a><a href="/admin">开发者后台'+icon('arrow')+'</a><button data-social-logout class="danger">退出当前社区身份</button></div>';
 }
 async function socialRefreshBadge(){
   try{const data=await request(socialApi('notifications/unread'));document.querySelectorAll('[data-notification-badge]').forEach(node=>{node.textContent=data.unread>99?'99+':String(data.unread||'');node.hidden=!data.unread;});}catch{}
@@ -260,7 +261,7 @@ loadView=async function(){
 document.addEventListener('click',async event=>{
   const button=event.target.closest('button,a,label');if(!button)return;
   try{
-    if(button.hasAttribute('data-social-compose'))return socialOpenComposer();
+    if(button.hasAttribute('data-social-compose'))return withFaqGate('发布帖子',()=>socialOpenComposer());
     if(button.dataset.socialOpen)return socialGoPost(button.dataset.socialOpen);
     if(button.dataset.socialComment)return socialOpenComposer(button.dataset.socialComment);
     if(button.dataset.socialReply)return socialOpenComposer(socialState.currentPost,button.dataset.socialReply);

@@ -24,10 +24,16 @@ function equalDigest(a, b) {
 
 export function createAccounts({fail, text, hash, stamp, secureResponse}) {
   const identity = owner => ({uid: owner?.uid || null, nickname: owner?.nickname || null,
-    recoveryReady: Boolean(owner?.recoveryReady)});
+    recoveryReady: Boolean(owner?.recoveryReady), faqQuizPassed: Boolean(owner?.faqQuizPassed)});
   async function find(env, id) {
-    return env.DB.prepare('SELECT id,uid,nickname,recovery_hash IS NOT NULL AS recovery_ready FROM community_accounts WHERE id=?')
-      .bind(id).first();
+    try {
+      return await env.DB.prepare('SELECT id,uid,nickname,recovery_hash IS NOT NULL AS recovery_ready,COALESCE(faq_quiz_passed,0) AS faq_quiz_passed FROM community_accounts WHERE id=?')
+        .bind(id).first();
+    } catch (error) {
+      if (!/no such column/i.test(String(error?.message || error))) throw error;
+      return env.DB.prepare('SELECT id,uid,nickname,recovery_hash IS NOT NULL AS recovery_ready FROM community_accounts WHERE id=?')
+        .bind(id).first();
+    }
   }
   async function session(request, env) {
     const token = tokenFrom(request);
@@ -47,7 +53,8 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
     if (!old.account_id) await env.DB.prepare('UPDATE sessions SET account_id=? WHERE id_hash=? AND account_id IS NULL')
       .bind(accountId, sessionHash).run();
     return {id_hash: account.id, uid: account.uid, nickname: account.nickname,
-      recoveryReady: Boolean(account.recovery_ready), session_hash: sessionHash, expires_at: old.expires_at};
+      recoveryReady: Boolean(account.recovery_ready), faqQuizPassed: Boolean(account.faq_quiz_passed),
+      session_hash: sessionHash, expires_at: old.expires_at};
   }
   async function who(request, env, owner) {
     if (!owner) return secureResponse(identity(null));
@@ -76,7 +83,7 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
       env.DB.prepare('INSERT INTO sessions(id_hash,nickname,expires_at,account_id) VALUES(?,?,?,?)')
         .bind(id, nickname, now + sessionLife, id),
     ]);
-    const body = {uid, nickname, recoveryReady: true, recoveryCode: uid + '.' + secret};
+    const body = {uid, nickname, recoveryReady: true, faqQuizPassed: false, recoveryCode: uid + '.' + secret};
     if (includeToken) body.sessionToken = token;
     return secureResponse(body, 201, {'Set-Cookie': cookie(token)});
   }
@@ -84,14 +91,21 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
     const code = text(body.recoveryCode, 100);
     const parts = /^([a-f0-9]{12})\.([A-Za-z0-9_-]{43})$/.exec(code);
     if (!parts) fail(401, '找回码不正确');
-    const account = await env.DB.prepare('SELECT id,uid,nickname,recovery_hash FROM community_accounts WHERE uid=?')
-      .bind(parts[1]).first();
+    let account;
+    try {
+      account = await env.DB.prepare('SELECT id,uid,nickname,recovery_hash,COALESCE(faq_quiz_passed,0) AS faq_quiz_passed FROM community_accounts WHERE uid=?')
+        .bind(parts[1]).first();
+    } catch (error) {
+      if (!/no such column/i.test(String(error?.message || error))) throw error;
+      account = await env.DB.prepare('SELECT id,uid,nickname,recovery_hash FROM community_accounts WHERE uid=?')
+        .bind(parts[1]).first();
+    }
     const digest = await hash(parts[1] + ':' + parts[2]);
     if (!equalDigest(digest, account?.recovery_hash || '0'.repeat(64))) fail(401, '找回码不正确');
     const token = randomHex(32);
     await env.DB.prepare('INSERT INTO sessions(id_hash,nickname,expires_at,account_id) VALUES(?,?,?,?)')
       .bind(await hash(token), account.nickname, stamp() + sessionLife, account.id).run();
-    const respBody = {uid: account.uid, nickname: account.nickname, recoveryReady: true};
+    const respBody = {uid: account.uid, nickname: account.nickname, recoveryReady: true, faqQuizPassed: Boolean(account.faq_quiz_passed)};
     if (includeToken) respBody.sessionToken = token;
     return secureResponse(respBody, 200, {'Set-Cookie': cookie(token)});
   }
@@ -101,9 +115,21 @@ export function createAccounts({fail, text, hash, stamp, secureResponse}) {
       .bind(await hash(owner.uid + ':' + secret), owner.id_hash).run();
     return secureResponse({recoveryCode: owner.uid + '.' + secret});
   }
+  async function markFaqQuizPassed(env, owner) {
+    if (!owner) return false;
+    try {
+      await env.DB.prepare('UPDATE community_accounts SET faq_quiz_passed=1, faq_quiz_passed_at=? WHERE id=?')
+        .bind(stamp(), owner.id_hash).run();
+    } catch (error) {
+      if (!/no such column/i.test(String(error?.message || error))) throw error;
+      return false;
+    }
+    owner.faqQuizPassed = true;
+    return true;
+  }
   async function logout(env, owner) {
     if (owner) await env.DB.prepare('DELETE FROM sessions WHERE id_hash=?').bind(owner.session_hash).run();
     return secureResponse({ok: true}, 200, {'Set-Cookie': cookie('', 0)});
   }
-  return {session, who, register, recover, newRecovery, logout, identity};
+  return {session, who, register, recover, newRecovery, markFaqQuizPassed, logout, identity};
 }

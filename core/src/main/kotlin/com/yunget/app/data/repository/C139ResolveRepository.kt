@@ -155,9 +155,14 @@ class C139ResolveRepository(private val api: C139Api) : ShareResolveRepository {
 
 
 
-    /** 139 分享不需要转存/个人网盘直链，保留空实现避免误用 */
-    override suspend fun ensureTempDir(cookie: String): Result<String> =
-        Result.failure(UnsupportedOperationException("139 分享无需转存"))
+    /** 确保 139 个人盘存在临时转存目录（用于部分分享直链返回「没有权限」时的转存兜底）。 */
+    override suspend fun ensureTempDir(cookie: String): Result<String> = runCatching {
+        val existing = api.listFolders("/", cookie).firstOrNull { it.fname == TEMP_DIR_NAME }?.fid
+        existing ?: api.createDir("/", TEMP_DIR_NAME, cookie)
+    }.fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { Result.failure(it) }
+    )
 
     override suspend fun transferFile(
         session: ShareSession,
@@ -193,7 +198,12 @@ class C139ResolveRepository(private val api: C139Api) : ShareResolveRepository {
     )
 
     override suspend fun getDownloadLink(fid: String, cookie: String): Result<DownloadLink> =
-        Result.failure(UnsupportedOperationException("139 分享请使用 getShareDownloadLink"))
+        runCatching {
+            api.getDownloadUrl(fid, cookie) ?: throw IllegalStateException("获取移动云盘个人直链失败")
+        }.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(it) }
+        )
 
     override suspend fun getShareDownloadLink(
         session: ShareSession,
@@ -201,14 +211,50 @@ class C139ResolveRepository(private val api: C139Api) : ShareResolveRepository {
         cookie: String
     ): Result<DownloadLink> = runCatching {
         val account = C139Constants.extractAccountFull(cookie)
-            ?: throw IllegalStateException("登录态缺少账号信息，请重新登录")
+            ?: throw IllegalStateException("登录态缺少账号信息，请先在「云盘」页重新登录中国移动云盘")
         val authorization = C139Constants.extractAuthorization(cookie)
-        val link = api.getShareDownloadLink(file.fid, session.shareId, account, authorization)
-            ?: throw IllegalStateException("获取下载链接失败")
+        val directResult = runCatching {
+            api.getShareDownloadLink(file.fid, session.shareId, account, authorization)
+                ?: throw IllegalStateException("获取下载链接失败")
+        }
+        val link = directResult.getOrElse { directErr ->
+            val msg = directErr.message.orEmpty()
+            val canFallbackTransfer = msg.contains("权限") || msg.contains("无权") ||
+                msg.contains("9188") || msg.contains("拒绝") ||
+                msg.contains("forbidden", ignoreCase = true) || msg.contains("受限")
+            if (!canFallbackTransfer) throw directErr
+            // 移动云盘部分分享/登录态对外链直下接口 dlFromOutLinkV3 返回「没有权限」，
+            // 自动降级为转存临时目录后通过个人盘直链下载（任务结束自动清理）。
+            val fallback = runCatching {
+                val tempDir = ensureTempDir(cookie).getOrThrow()
+                val savedFid = transferFile(session, file, tempDir, cookie).getOrThrow()
+                val personalLink = api.getDownloadUrl(savedFid, cookie)
+                    ?: throw IllegalStateException("转存后获取个人盘直链失败")
+                personalLink.copy(
+                    filename = file.fname.ifBlank { personalLink.filename },
+                    size = personalLink.size.takeIf { it > 0L } ?: file.fsize,
+                    cleanupDirFid = savedFid
+                )
+            }
+            fallback.getOrElse {
+                throw IllegalStateException(
+                    "中国移动云盘提示「$msg」（已自动尝试转存兜底仍受限），请先在「云盘」页重新登录移动云盘或确认分享未禁止下载"
+                )
+            }
+        }
         // 文件名用列表里的 coName（dlFromOutLinkV3 响应不含文件名，否则会 fallback 成 coID 乱码）
         link.copy(filename = file.fname.ifBlank { link.filename })
     }.fold(
         onSuccess = { Result.success(it) },
         onFailure = { Result.failure(it) }
     )
+
+    override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
+        if (dirFid.isBlank() || cookie.isBlank()) return
+        runCatching { api.deleteFiles(listOf(dirFid), cookie) }
+    }
+
+    companion object {
+        private const val TEMP_DIR_NAME = "YunGet_Temp"
+    }
 }
