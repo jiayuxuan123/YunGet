@@ -27,7 +27,8 @@ export const style = baseStyle + String.raw`
 .faq-quiz-opts { display: grid; gap: 6px; }
 .faq-quiz-opt { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; font-size: 13px; line-height: 1.45; }
 .faq-quiz-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.faq-quiz-opt input { margin-top: 3px; flex-shrink: 0; }
+.faq-quiz-opt input[type=radio] { width: 18px; min-width: 18px; height: 18px; min-height: 0; padding: 0; margin: 2px 0 0; border: 0; background: transparent; flex: 0 0 auto; accent-color: var(--accent); }
+.faq-quiz-opt span { flex: 1 1 auto; min-width: 0; }
 .faq-quiz-summary { padding: var(--space-3) var(--space-4); border-radius: var(--control-radius); background: var(--wash); margin-bottom: var(--space-3); }
 .faq-wrong-list { display: grid; gap: var(--space-2); max-height: 44vh; overflow: auto; margin-bottom: var(--space-3); }
 .faq-wrong-card { padding: var(--space-3); border-radius: var(--control-radius); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.55; }
@@ -42,8 +43,8 @@ export const html = String.raw`<!doctype html>
 <meta name="description" content="云取社区：讨论、提问、图片、投票与产品反馈。">
 <title>云取社区</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23275fba'/%3E%3Cpath d='M9 13h14M8 17h16M12 21h8' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/app.css?v=20261213-faqquiz1"><link rel="stylesheet" href="/verification/altcha-3.5.0.css">
-<script type="module" src="/app.js?v=20261213-faqquiz1"></script>
+<link rel="stylesheet" href="/app.css?v=20261213-faqquiz2"><link rel="stylesheet" href="/verification/altcha-3.5.0.css">
+<script type="module" src="/app.js?v=20261213-faqquiz2"></script>
 </head><body class="social-community">
 <a class="skip-link" href="#app">跳到内容</a>
 <header class="site-head"><div class="head-inner">

@@ -155,3 +155,64 @@ test('Worker FAQ quiz endpoints persist faqQuizPassed onto community_accounts an
     f.sqlite.close();
   }
 });
+
+test('Quiz radio CSS does not inherit full-width text input styling', async () => {
+  const f = socialFixture();
+  try {
+    const css = await (await f.request('/app.css')).text();
+    assert.match(css, /input:not\(\[type=checkbox\]\):not\(\[type=radio\]\)/);
+    assert.match(css, /\.faq-quiz-opt input\[type=radio\]\s*\{[^}]*width:\s*18px/);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test('Legacy native clients (< 2.8.10) are blocked from native community while announcements and >= 2.8.10 stay open', async () => {
+  const f = socialFixture();
+  try {
+    const legacyHeaders = {
+      'X-YunGet-Native': '1',
+      'User-Agent': 'YunGet/2.8.9 (Android)',
+      'Origin': f.env.PUBLIC_ORIGIN,
+    };
+    const oldPostsGet = await f.request('/api/posts', {headers: legacyHeaders});
+    assert.equal(oldPostsGet.status, 426);
+    const oldPostsBody = await oldPostsGet.json();
+    assert.match(oldPostsBody.error, /2\.8\.10/);
+
+    const oldFeedbackPost = await f.request('/api/feedback', {
+      method: 'POST',
+      headers: legacyHeaders,
+      body: {product: 'yunget', category: 'bug', title: '旧版发反馈', body: '绕过答题测试'},
+    });
+    assert.equal(oldFeedbackPost.status, 426);
+
+    const oldChatGet = await f.request('/api/chat', {headers: legacyHeaders});
+    assert.equal(oldChatGet.status, 426);
+
+    // Announcements and version-policy remain accessible so legacy users still see upgrade notices
+    const oldAnn = await f.request('/api/announcements', {headers: legacyHeaders});
+    assert.equal(oldAnn.status, 200);
+    const oldPolicy = await f.request('/api/version-policy', {headers: legacyHeaders});
+    assert.equal(oldPolicy.status, 200);
+
+    // >= 2.8.10 (including 2.8.11-beta.1) native clients stay allowed
+    const v2810Headers = {
+      'X-YunGet-Native': '1',
+      'X-YunGet-Version': '2.8.10',
+      'User-Agent': 'YunGet/2.8.10 (Android)',
+      'Origin': f.env.PUBLIC_ORIGIN,
+    };
+    assert.equal((await f.request('/api/posts', {headers: v2810Headers})).status, 200);
+
+    const betaHeaders = {
+      'X-YunGet-Native': '1',
+      'X-YunGet-Version': '2.8.11-beta.1',
+      'User-Agent': 'YunGet/2.8.11-beta.1 (Android)',
+      'Origin': f.env.PUBLIC_ORIGIN,
+    };
+    assert.equal((await f.request('/api/posts', {headers: betaHeaders})).status, 200);
+  } finally {
+    f.sqlite.close();
+  }
+});

@@ -22,6 +22,7 @@ import {
   gradeExamSubmission,
 } from './faq-quiz.mjs';
 import {
+  compareParsedSemver,
   ensurePolicyTables,
   evaluateVersionPolicy,
   evaluateVersionPolicyMatch,
@@ -182,6 +183,41 @@ async function loadCachedPolicyState(env) {
   return state;
 }
 
+const MIN_NATIVE_COMMUNITY_VERSION = parseSemver('2.8.10');
+
+function extractNativeClientVersion(request) {
+  const headerVer = request.headers.get('X-YunGet-Version')?.trim();
+  if (headerVer) return headerVer;
+  const ua = request.headers.get('User-Agent') || '';
+  const match = /^YunGet\/([0-9]+(?:\.[0-9]+){1,3}(?:-[A-Za-z0-9.-]+)?)/.exec(ua);
+  if (!match) return '';
+  const raw = match[1];
+  return /^\d+\.\d+$/.test(raw) ? `${raw}.0` : raw;
+}
+
+function isLegacyNativeCommunityPath(path) {
+  return path === '/api/posts' ||
+    path.startsWith('/api/posts/') ||
+    path === '/api/feedback' ||
+    path.startsWith('/api/feedback/') ||
+    path === '/api/chat' ||
+    path === '/api/media';
+}
+
+function enforceLegacyNativeCommunityGate(request, env, path, isAdmin) {
+  if (isAdmin || !isNativeApp(request, env) || !isLegacyNativeCommunityPath(path)) return null;
+  const parsed = parseSemver(extractNativeClientVersion(request));
+  if (parsed && compareParsedSemver(parsed, MIN_NATIVE_COMMUNITY_VERSION) >= 0) return null;
+  return secureResponse({
+    error: '当前版本过旧，未包含常见问题提示弹窗与答题认证功能，旧版原生社区已关闭。请升级至云取 v2.8.10 及以上版本，或改用网页版社区（https://community.yunl.us.ci/）。',
+    status: 'restrict',
+    title: '旧版原生社区已停用',
+    targetVersion: '2.8.10',
+    downloadUrl: 'https://yunget.yunl.us.ci/download/',
+    allowBackupExport: true,
+  }, 426, {'Cache-Control': 'no-store'});
+}
+
 async function enforceClientVersionPolicy(request, env, path, isAdmin) {
   if (isAdmin) return null;
   const gate = gatedPolicyLevel(request.method, path);
@@ -227,6 +263,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       if (isAdmin && !admin) fail(401, '请先登录开发者账号');
       const policyBlock = await enforceClientVersionPolicy(request, env, path, Boolean(admin));
       if (policyBlock) return policyBlock;
+      const legacyNativeBlock = enforceLegacyNativeCommunityGate(request, env, path, Boolean(admin));
+      if (legacyNativeBlock) return legacyNativeBlock;
       if (request.method === 'GET' && ['/', '/admin', '/chat', '/notifications', '/feed', '/profile'].includes(path)) return secureResponse(html, 200, {'Content-Type': 'text/html; charset=utf-8'});
       if (request.method === 'GET' && path === '/admin/analytics') return secureResponse(analyticsHtml, 200, {'Content-Type': 'text/html; charset=utf-8'});
       if (request.method === 'GET' && path === '/app.css') return secureResponse(style, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300'});

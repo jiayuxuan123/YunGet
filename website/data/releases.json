@@ -6,90 +6,90 @@
     "published": "2026-12-13T09:01:45Z",
     "prerelease": false,
     "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.10",
-    "summary": "云取 2.8.10\n· **彻底修复 8 项 `2.8.9` 社区反馈与匿名统计（AE）高影响真实故障。**\n· **修复大文件换链「无法校验原生断点（Resume identity cannot be verified）」**：Android 与 Windows 原生引擎均已透传任务稳定标识 `representationId`，迅雷、百度、夸克等签名直链过期换链或切换边缘 CDN 节点后仍可无缝延续已下载的 GB 级分片进度；\n· **修复迅雷高频 `GET api-pan.xunlei.com HTTP 400` 异常**：按令牌类型统一初始化 Web / App 验证码，补齐后台换链器、历史无 `authType` 网页账号及游客分享路径的 Web 验证码自愈，不再误走 App 通道触发 `client_id not match`；\n· **修复天翼云盘登录页半屏截断与登录后接口 400 不可用**：为天翼 PC 登录页注入移动端自适应居中布局，完整展示二维码与账密面板；原生客户端补齐 `Browser-Id` 自动兜底与 `Origin` / `X-Requested-With` 头并扩展 Cookie 采集域；\n· **修复 123 云盘在 Android 10 平板全白屏 / WebView 渲染进程崩溃**：123 云盘登录页新增「网页登录 / 账号密码登录」双标签，并在 `onRenderProcessGone` 时自动平滑切换至账号密码直登；\n· **修复蓝奏云加密单文件输入提取码后显示 `0 KB` 空壳**：带提取码解析加密单文件时即时校验提取码并补全真实文件名与体积，第一时间识别已取消分享 / 失效链接；\n· **修复中国移动云盘（139）分享点下载提示「没有权限」**：外链直下被拒时自动降级为转存个人云盘 `YunGet_Temp` 并提取个人盘直链，任务结束后自动清理临时文件；\n· **缓解夸克高并发下载拖垮解析页加载**：收紧平台 API 读写超时至 `12s / 25s`，避免被后台满连接任务拖入 60 秒长阻塞；\n· **消除后台假卡顿（`anr_freeze`）误报**：黑匣子看门狗接入前后台 Activity 生命周期计数，过滤 Android 12–16 后台缓存冻结造成的假 ANR 上报。\n· **全面扩充官网常见问题汇总并补齐双端原生入口 + 180 题反 AI 防重复提问认证。**\n· 官网 `docs/faq/` 全面补齐所有近期版本已修复清单与平台不可绕过硬限制；\n· Android 新增可离线分类检索的原生「常见问题汇总」页面（设置页、关于页与社区均内置直达入口），Windows 设置页与关于页同步补齐常见问题入口，Android `AppLinks` 全面对齐正式域名 `https://yunget.yunl.us.ci/`；\n· 云取社区（网页端 / Windows 嵌入式社区 / Android 原生社区）全新上线 **5 秒必看常见问题弹窗** 与 **180 题反 AI 题库认证**（含 50+ 版本时效题，每次随机抽 18 题、零重复、同一相似主题最多 2 题、选项随机打乱、15/18 及格），认证通过后发帖与提交反馈永久免弹窗。\n· **界面体验升级（响应 GitHub Issue #23 与社区搜索建议）。**\n· Android（现代 + 经典风格）与 Windows 全界面上线按扩展名区分的彩色文件类型图标（文件夹、视频、音频、图片、压缩包、APK/安装包、PDF/文档、代码、种子），自动适配亮/暗主题；\n· 新增 Android 下载任务列表即时搜索栏、原生常见问题汇总检索栏与社区动态/反馈即时搜索栏。\n> **升级提示**：本次 `2.8.10` 原生引擎保持 `TurboDL 0.6.0` 不变，已安装 `2.8.9` 的 Android 与 Windows 用户均可直接通过小体积 `.ygdp` 增量补丁快速升级；如 GitHub 直连不稳定，请在更新弹窗切换国内镜像源。",
+    "summary": "云取 2.8.10\n· **彻底修复 8 项 `2.8.9` 社区反馈与匿名统计（AE）高影响真实故障。**\n· **修复大文件换链「无法校验原生断点（Resume identity cannot be verified）」**：Android 与 Windows 原生引擎均已透传任务稳定标识 `representationId`，迅雷、百度、夸克等签名直链过期换链或切换边缘 CDN 节点后仍可无缝延续已下载的 GB 级分片进度；\n· **修复迅雷高频 `GET api-pan.xunlei.com HTTP 400` 异常**：按令牌类型统一初始化 Web / App 验证码，补齐后台换链器、历史无 `authType` 网页账号及游客分享路径的 Web 验证码自愈，不再误走 App 通道触发 `client_id not match`；\n· **修复天翼云盘登录页半屏截断与登录后接口…",
     "assets": [
       {
         "name": "app-arm64-v8a-2.8.9-to-2.8.10.apk.ygdp",
         "size": 5596010,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-arm64-v8a-2.8.9-to-2.8.10.apk.ygdp",
-        "downloads": 0,
+        "downloads": 10,
         "sha256": "a81e832ae5ee0cafa4b37930fdfe60dfc63c161c008ef3c37ca4a6a6d45510b5"
       },
       {
         "name": "app-arm64-v8a-release.apk",
         "size": 15437940,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-arm64-v8a-release.apk",
-        "downloads": 0,
+        "downloads": 130,
         "sha256": "689ce690277af319c8b8b70f0606d9690e334619027d6724e778f2206db4bd5e"
       },
       {
         "name": "app-armeabi-v7a-2.8.9-to-2.8.10.apk.ygdp",
         "size": 5599886,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-armeabi-v7a-2.8.9-to-2.8.10.apk.ygdp",
-        "downloads": 0,
+        "downloads": 1,
         "sha256": "e6d216519b3a7e2c9069271a9ccd18b77312b899661fbc6fe82589a33126cb23"
       },
       {
         "name": "app-armeabi-v7a-release.apk",
         "size": 14863083,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-armeabi-v7a-release.apk",
-        "downloads": 0,
+        "downloads": 3,
         "sha256": "0e70d9d082e6ac095227ec56f18e5dca24ec52fc388cdc6671a1c0091a244beb"
       },
       {
         "name": "app-universal-2.8.9-to-2.8.10.apk.ygdp",
         "size": 5601168,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-universal-2.8.9-to-2.8.10.apk.ygdp",
-        "downloads": 0,
+        "downloads": 1,
         "sha256": "438d16da885491e366355969f9623005c257d1410c1f1ade46e00567b4ac7517"
       },
       {
         "name": "app-universal-release.apk",
         "size": 34292352,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-universal-release.apk",
-        "downloads": 0,
+        "downloads": 5,
         "sha256": "e392e5e84828fdca0e128158b9e6c8f5ae72d3822526107c6d96a9dbc754fc42"
       },
       {
         "name": "app-x86_64-2.8.9-to-2.8.10.apk.ygdp",
         "size": 5599992,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-x86_64-2.8.9-to-2.8.10.apk.ygdp",
-        "downloads": 0,
+        "downloads": 2,
         "sha256": "c0d6ac744b3f793aa9b82681748e2fa35f49fb350ded685f6e242ab22fc813d8"
       },
       {
         "name": "app-x86_64-release.apk",
         "size": 15636879,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-x86_64-release.apk",
-        "downloads": 0,
+        "downloads": 2,
         "sha256": "a1047a183926f1a17faa791cf8b830364f55ea9b2628c677095c05edae54e560"
       },
       {
         "name": "delta-manifest.json",
         "size": 3495,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/delta-manifest.json",
-        "downloads": 0,
+        "downloads": 1,
         "sha256": "97b2d13a15cb3f3788aed9e9080eb2a8d69b465d7f02431d2da3c39e226f75e5"
       },
       {
         "name": "YunGet-2.8.10-windows-x64-portable.zip",
         "size": 20798187,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.10-windows-x64-portable.zip",
-        "downloads": 0,
+        "downloads": 7,
         "sha256": "c2f423629699e54f752dd2e76c937495af330a515c74947a74bc924cd5d8c425"
       },
       {
         "name": "YunGet-2.8.10-x64-Setup.exe",
         "size": 15277513,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.10-x64-Setup.exe",
-        "downloads": 0,
+        "downloads": 8,
         "sha256": "78394918a10124a2b60d9d62fc76517b5a109ebaf8add9281f6ec1a073e423bf"
       },
       {
         "name": "YunGet-2.8.9-to-2.8.10-windows-x64.exe.ygdp",
         "size": 6676890,
         "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.9-to-2.8.10-windows-x64.exe.ygdp",
-        "downloads": 0,
+        "downloads": 6,
         "sha256": "c499d848b254d992c72213aaea65e9ccdc01dd053eeecfe69e1826295de5e99f"
       },
       {
@@ -103,95 +103,189 @@
   },
   "releases": [
     {
+      "tag": "v2.8.11-beta.1",
+      "name": "云取 v2.8.11-beta.1",
+      "published": "2026-12-13T10:20:13Z",
+      "prerelease": true,
+      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.11-beta.1",
+      "summary": "云取 v2.8.11-beta.1（TurboDL 0.6.1-beta.1 原生内核预发布版）\n本版本为**预发布测试版**（基于 v2.8.10 全量功能），核心升级为内嵌全新 **TurboDL 0.6.1-beta.1** 共享 C++20 原生下载引擎（Windows x64 `turbodl_engine.dll` 与 Android 四架构 `libturbodl_engine.so` 均与 TurboDL v0.6.1-beta.1 逐字节一致）。\n引擎升级亮点\n· **慢连接接管与智能动态分片**：按连接速率、响应时间与剩余工作量动态调片，并在单条慢连接明显落后时提前接管剩余区间、保留已下数据。32 MiB 首段慢连接实测完成耗时从 `1.609s` 降至 `0.427s`（约 **3.77 倍**，耗时缩短 73%）。\n· **大文件局部坏块自动修复**：支持对携带可信 SHA-256 的 HTTP 分段任务做局部坏块重下（1,152 MiB 文件损坏 1 字节实测复用 1,151 MiB、仅重下 1 MiB，节省 99.91% 流量）。\n· **公网配对实测**：90.4 MB GitHub 文件平均耗时由 `18.25s` 降至 `15.66s`（+16.5% 有效速率），多连接默认继续使用 HTTP/1.1，手动 HTTP/2、HTTP/3 与最高 512 连接保留支持。\n· **稳定性与协议优化**：修复 HTTP/2 & HTTP/3 终态连接统计残留、将最终哈希校验移出串行元数据队列、优化 HLS/DASH 与 BT 写盘频率。\n更新说明\n· **Android 端**（`versionCode = 118`）：支持从 `v2.8.10` 通过 `.ygdp` 增量补丁升级或直接覆盖安装完整 APK（签名证书不变，16 KiB 对齐校验通过）。\n· **Windows 端**：因本次升级包含原生引擎 `turbodl_engine.dll` 变更，请使用完整安装版（`YunGet-2.8.11-beta.1-x64-Setup.exe`）或便携版（`YunGet-2.8.11-beta.1-windows-x64-portable.zip`）更新。\n· 本次以 **Pre-release（预发布）** 形式发布，正式版用户默认停留在 `v2.8.10`，开启「接收测试版更新」或在 Release 页面即可体验。",
+      "assets": [
+        {
+          "name": "app-arm64-v8a-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "size": 5903273,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-arm64-v8a-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "downloads": 0,
+          "sha256": "9a0137ce9977c0f3a8892e99c78e239ddece5a9601dc0d9fb66e857197cd440e"
+        },
+        {
+          "name": "app-arm64-v8a-release.apk",
+          "size": 15440447,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-arm64-v8a-release.apk",
+          "downloads": 0,
+          "sha256": "4c9285fee0aae95b9228396ff3bfb27736d09bde42e42d05ddee7e522029ab3e"
+        },
+        {
+          "name": "app-armeabi-v7a-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "size": 5364438,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-armeabi-v7a-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "downloads": 0,
+          "sha256": "cb425d1e5c1191d6782477c041b8307b0202e2d2667237bf2395b030e0aca4dd"
+        },
+        {
+          "name": "app-armeabi-v7a-release.apk",
+          "size": 14864831,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-armeabi-v7a-release.apk",
+          "downloads": 0,
+          "sha256": "9fa871a3f75d8286a694fb7ac51585dc1c659ea3f2b718ffcea2a35175017a45"
+        },
+        {
+          "name": "app-universal-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "size": 23276945,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-universal-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "downloads": 0,
+          "sha256": "cb6fcd1b9209a38abe35bedce16afa4645e3d94c5ff4687eb3d2d83c82f31a8f"
+        },
+        {
+          "name": "app-universal-release.apk",
+          "size": 34302259,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-universal-release.apk",
+          "downloads": 0,
+          "sha256": "b4c995a59690a16229e04d0e8bd8aca86ff3e8ec0a725ab41a4b1154363d2e37"
+        },
+        {
+          "name": "app-x86_64-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "size": 6085383,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-x86_64-2.8.10-to-2.8.11-beta.1.apk.ygdp",
+          "downloads": 0,
+          "sha256": "f94a9ea645ae5e7619a8f84376e7896f2c23ed28304c3b3601fc8d2c32996ae7"
+        },
+        {
+          "name": "app-x86_64-release.apk",
+          "size": 15639675,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/app-x86_64-release.apk",
+          "downloads": 0,
+          "sha256": "9637bb768dd4f286b643c4fa8db919b1e5c2e0072bbe2a2b13a32379ebcd0dc5"
+        },
+        {
+          "name": "delta-manifest.json",
+          "size": 2889,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/delta-manifest.json",
+          "downloads": 0,
+          "sha256": "6944e0793f27616a04ce931ee1ca2ce6e9307cf8d48dff45cf12ca9d47bd40cc"
+        },
+        {
+          "name": "YunGet-2.8.11-beta.1-windows-x64-portable.zip",
+          "size": 20800331,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/YunGet-2.8.11-beta.1-windows-x64-portable.zip",
+          "downloads": 0,
+          "sha256": "0ae7ef5e346a97eef87b21e8ba285380def842c6310258497278cea91132c38d"
+        },
+        {
+          "name": "YunGet-2.8.11-beta.1-x64-Setup.exe",
+          "size": 15276765,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/YunGet-2.8.11-beta.1-x64-Setup.exe",
+          "downloads": 0,
+          "sha256": "854ea4788dd213f5dd06725eb1f1fc796aa9f604ef33d23302b54c9710c0ad61"
+        },
+        {
+          "name": "YunGet-Link-Helper-Extension.zip",
+          "size": 17615,
+          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.11-beta.1/YunGet-Link-Helper-Extension.zip",
+          "downloads": 0,
+          "sha256": "cec198704608351931924207b35083eec641d6521affd483d43c127a8237a86e"
+        }
+      ]
+    },
+    {
       "tag": "v2.8.10",
       "name": "云取 v2.8.10",
       "published": "2026-12-13T09:01:45Z",
       "prerelease": false,
       "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.10",
-      "summary": "云取 2.8.10\n· **彻底修复 8 项 `2.8.9` 社区反馈与匿名统计（AE）高影响真实故障。**\n· **修复大文件换链「无法校验原生断点（Resume identity cannot be verified）」**：Android 与 Windows 原生引擎均已透传任务稳定标识 `representationId`，迅雷、百度、夸克等签名直链过期换链或切换边缘 CDN 节点后仍可无缝延续已下载的 GB 级分片进度；\n· **修复迅雷高频 `GET api-pan.xunlei.com HTTP 400` 异常**：按令牌类型统一初始化 Web / App 验证码，补齐后台换链器、历史无 `authType` 网页账号及游客分享路径的 Web 验证码自愈，不再误走 App 通道触发 `client_id not match`；\n· **修复天翼云盘登录页半屏截断与登录后接口 400 不可用**：为天翼 PC 登录页注入移动端自适应居中布局，完整展示二维码与账密面板；原生客户端补齐 `Browser-Id` 自动兜底与 `Origin` / `X-Requested-With` 头并扩展 Cookie 采集域；\n· **修复 123 云盘在 Android 10 平板全白屏 / WebView 渲染进程崩溃**：123 云盘登录页新增「网页登录 / 账号密码登录」双标签，并在 `onRenderProcessGone` 时自动平滑切换至账号密码直登；\n· **修复蓝奏云加密单文件输入提取码后显示 `0 KB` 空壳**：带提取码解析加密单文件时即时校验提取码并补全真实文件名与体积，第一时间识别已取消分享 / 失效链接；\n· **修复中国移动云盘（139）分享点下载提示「没有权限」**：外链直下被拒时自动降级为转存个人云盘 `YunGet_Temp` 并提取个人盘直链，任务结束后自动清理临时文件；\n· **缓解夸克高并发下载拖垮解析页加载**：收紧平台 API 读写超时至 `12s / 25s`，避免被后台满连接任务拖入 60 秒长阻塞；\n· **消除后台假卡顿（`anr_freeze`）误报**：黑匣子看门狗接入前后台 Activity 生命周期计数，过滤 Android 12–16 后台缓存冻结造成的假 ANR 上报。\n· **全面扩充官网常见问题汇总并补齐双端原生入口 + 180 题反 AI 防重复提问认证。**\n· 官网 `docs/faq/` 全面补齐所有近期版本已修复清单与平台不可绕过硬限制；\n· Android 新增可离线分类检索的原生「常见问题汇总」页面（设置页、关于页与社区均内置直达入口），Windows 设置页与关于页同步补齐常见问题入口，Android `AppLinks` 全面对齐正式域名 `https://yunget.yunl.us.ci/`；\n· 云取社区（网页端 / Windows 嵌入式社区 / Android 原生社区）全新上线 **5 秒必看常见问题弹窗** 与 **180 题反 AI 题库认证**（含 50+ 版本时效题，每次随机抽 18 题、零重复、同一相似主题最多 2 题、选项随机打乱、15/18 及格），认证通过后发帖与提交反馈永久免弹窗。\n· **界面体验升级（响应 GitHub Issue #23 与社区搜索建议）。**\n· Android（现代 + 经典风格）与 Windows 全界面上线按扩展名区分的彩色文件类型图标（文件夹、视频、音频、图片、压缩包、APK/安装包、PDF/文档、代码、种子），自动适配亮/暗主题；\n· 新增 Android 下载任务列表即时搜索栏、原生常见问题汇总检索栏与社区动态/反馈即时搜索栏。\n> **升级提示**：本次 `2.8.10` 原生引擎保持 `TurboDL 0.6.0` 不变，已安装 `2.8.9` 的 Android 与 Windows 用户均可直接通过小体积 `.ygdp` 增量补丁快速升级；如 GitHub 直连不稳定，请在更新弹窗切换国内镜像源。",
+      "summary": "云取 2.8.10\n· **彻底修复 8 项 `2.8.9` 社区反馈与匿名统计（AE）高影响真实故障。**\n· **修复大文件换链「无法校验原生断点（Resume identity cannot be verified）」**：Android 与 Windows 原生引擎均已透传任务稳定标识 `representationId`，迅雷、百度、夸克等签名直链过期换链或切换边缘 CDN 节点后仍可无缝延续已下载的 GB 级分片进度；\n· **修复迅雷高频 `GET api-pan.xunlei.com HTTP 400` 异常**：按令牌类型统一初始化 Web / App 验证码，补齐后台换链器、历史无 `authType` 网页账号及游客分享路径的 Web 验证码自愈，不再误走 App 通道触发 `client_id not match`；\n· **修复天翼云盘登录页半屏截断与登录后接口…",
       "assets": [
         {
           "name": "app-arm64-v8a-2.8.9-to-2.8.10.apk.ygdp",
           "size": 5596010,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-arm64-v8a-2.8.9-to-2.8.10.apk.ygdp",
-          "downloads": 0,
+          "downloads": 10,
           "sha256": "a81e832ae5ee0cafa4b37930fdfe60dfc63c161c008ef3c37ca4a6a6d45510b5"
         },
         {
           "name": "app-arm64-v8a-release.apk",
           "size": 15437940,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-arm64-v8a-release.apk",
-          "downloads": 0,
+          "downloads": 130,
           "sha256": "689ce690277af319c8b8b70f0606d9690e334619027d6724e778f2206db4bd5e"
         },
         {
           "name": "app-armeabi-v7a-2.8.9-to-2.8.10.apk.ygdp",
           "size": 5599886,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-armeabi-v7a-2.8.9-to-2.8.10.apk.ygdp",
-          "downloads": 0,
+          "downloads": 1,
           "sha256": "e6d216519b3a7e2c9069271a9ccd18b77312b899661fbc6fe82589a33126cb23"
         },
         {
           "name": "app-armeabi-v7a-release.apk",
           "size": 14863083,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-armeabi-v7a-release.apk",
-          "downloads": 0,
+          "downloads": 3,
           "sha256": "0e70d9d082e6ac095227ec56f18e5dca24ec52fc388cdc6671a1c0091a244beb"
         },
         {
           "name": "app-universal-2.8.9-to-2.8.10.apk.ygdp",
           "size": 5601168,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-universal-2.8.9-to-2.8.10.apk.ygdp",
-          "downloads": 0,
+          "downloads": 1,
           "sha256": "438d16da885491e366355969f9623005c257d1410c1f1ade46e00567b4ac7517"
         },
         {
           "name": "app-universal-release.apk",
           "size": 34292352,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-universal-release.apk",
-          "downloads": 0,
+          "downloads": 5,
           "sha256": "e392e5e84828fdca0e128158b9e6c8f5ae72d3822526107c6d96a9dbc754fc42"
         },
         {
           "name": "app-x86_64-2.8.9-to-2.8.10.apk.ygdp",
           "size": 5599992,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-x86_64-2.8.9-to-2.8.10.apk.ygdp",
-          "downloads": 0,
+          "downloads": 2,
           "sha256": "c0d6ac744b3f793aa9b82681748e2fa35f49fb350ded685f6e242ab22fc813d8"
         },
         {
           "name": "app-x86_64-release.apk",
           "size": 15636879,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/app-x86_64-release.apk",
-          "downloads": 0,
+          "downloads": 2,
           "sha256": "a1047a183926f1a17faa791cf8b830364f55ea9b2628c677095c05edae54e560"
         },
         {
           "name": "delta-manifest.json",
           "size": 3495,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/delta-manifest.json",
-          "downloads": 0,
+          "downloads": 1,
           "sha256": "97b2d13a15cb3f3788aed9e9080eb2a8d69b465d7f02431d2da3c39e226f75e5"
         },
         {
           "name": "YunGet-2.8.10-windows-x64-portable.zip",
           "size": 20798187,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.10-windows-x64-portable.zip",
-          "downloads": 0,
+          "downloads": 7,
           "sha256": "c2f423629699e54f752dd2e76c937495af330a515c74947a74bc924cd5d8c425"
         },
         {
           "name": "YunGet-2.8.10-x64-Setup.exe",
           "size": 15277513,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.10-x64-Setup.exe",
-          "downloads": 0,
+          "downloads": 8,
           "sha256": "78394918a10124a2b60d9d62fc76517b5a109ebaf8add9281f6ec1a073e423bf"
         },
         {
           "name": "YunGet-2.8.9-to-2.8.10-windows-x64.exe.ygdp",
           "size": 6676890,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.10/YunGet-2.8.9-to-2.8.10-windows-x64.exe.ygdp",
-          "downloads": 0,
+          "downloads": 6,
           "sha256": "c499d848b254d992c72213aaea65e9ccdc01dd053eeecfe69e1826295de5e99f"
         },
         {
@@ -222,7 +316,7 @@
           "name": "app-arm64-v8a-release.apk",
           "size": 15389349,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.9/app-arm64-v8a-release.apk",
-          "downloads": 4207,
+          "downloads": 4210,
           "sha256": "900743bcdbfa20a490fe91dc72a80bbf57a206eb6781e5cecfc0a370410fec95"
         },
         {
@@ -250,7 +344,7 @@
           "name": "app-universal-release.apk",
           "size": 34243774,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.8.9/app-universal-release.apk",
-          "downloads": 137,
+          "downloads": 138,
           "sha256": "a3412f92b394bf3c75c324999feef0e57c31d18be962793e0dd9cd8174b6fa9e"
         },
         {
@@ -2012,58 +2106,6 @@
           "size": 8136975,
           "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.39/YunGet-aria2-kernel-arm64-v8a.apk",
           "downloads": 65,
-          "sha256": "de5e12c5c029d4c0e350f74de592d12e111cab45960b75674101de34276ddb22"
-        }
-      ]
-    },
-    {
-      "tag": "v2.7.38",
-      "name": "2.7.38：统计去重与来源限流保护",
-      "published": "2026-11-16T04:45:30Z",
-      "prerelease": false,
-      "url": "https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.38",
-      "summary": "版本：`2.7.38`（versionCode `86`），内置 TurboDL `0.5.0.6`。\n本版针对匿名统计暴露出的重复上报、错误归因和来源限流扩散问题进行修复。\n统计准确性\n· 同一安装在一分钟内产生、事件名与属性都相同的匿名事件会合并为一条计数，不再堆积数百条重复记录。\n· 合并事件保留真实发生次数，后台的下载结果、失败次数和来源统计按发生次数计算，安装数仍按匿名安装标识去重。\n· 同一任务在同一次尝试中从失败切回下载、再次失败时，只记录一次终态，避免重试界面状态造成重复失败。\n· 直链和 GitHub 的 403 归类为 `HTTP 403`；夸克、百度、迅雷等登录型平台仍保留“认证或权限”分类。\n限流保护\n· 429/503 冷却不再只作用于单个任务；同一网盘来源的其他任务也会在冷却期内停止自动重试。\n· 冷却期间继续点击其他同源任务会显示可重试时间，并保留断点。\n·…",
-      "assets": [
-        {
-          "name": "0-YunGet-2.7.38-universal.apk",
-          "size": 29850582,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/0-YunGet-2.7.38-universal.apk",
-          "downloads": 107,
-          "sha256": "605cc67abf518d99cf426a33f9bd83327e88eb1e7a147395ef38b601272f35aa"
-        },
-        {
-          "name": "SHA256SUMS.txt",
-          "size": 482,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/SHA256SUMS.txt",
-          "downloads": 2,
-          "sha256": "ac906cb7e733fd92701913080405440087e5139fc82b33197379dcee16a47385"
-        },
-        {
-          "name": "YunGet-2.7.38-arm64-v8a.apk",
-          "size": 28536188,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/YunGet-2.7.38-arm64-v8a.apk",
-          "downloads": 516,
-          "sha256": "ba8b93388553bc9d584767de5631d10debcfb775d191f28d871888ed2d84a9f3"
-        },
-        {
-          "name": "YunGet-2.7.38-armeabi-v7a.apk",
-          "size": 28503161,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/YunGet-2.7.38-armeabi-v7a.apk",
-          "downloads": 4,
-          "sha256": "c5c256e24b49a52aa148145045eac6c8e0d1118e6347f947f6d22862d6ee9033"
-        },
-        {
-          "name": "YunGet-2.7.38-x86_64.apk",
-          "size": 28549214,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/YunGet-2.7.38-x86_64.apk",
-          "downloads": 6,
-          "sha256": "559f80c5098be80f74dfc8f16381309faf5bc557a7df9e4bfaf37bf7ba1f627a"
-        },
-        {
-          "name": "YunGet-aria2-kernel-arm64-v8a.apk",
-          "size": 8136975,
-          "url": "https://github.com/jiayuxuan123/YunGet/releases/download/v2.7.38/YunGet-aria2-kernel-arm64-v8a.apk",
-          "downloads": 11,
           "sha256": "de5e12c5c029d4c0e350f74de592d12e111cab45960b75674101de34276ddb22"
         }
       ]

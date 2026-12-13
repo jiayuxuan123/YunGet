@@ -105,11 +105,11 @@ h3 { font-size: 16px; line-height: 1.5; }
 .field.full { grid-column: 1 / -1; }
 .field > label { font-size: 14px; font-weight: 600; }
 .field label .optional { color: var(--muted); font-weight: 400; }
-input:not([type=checkbox]), textarea, select { display: block; min-width: 0; width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--canvas); font-size: 16px; line-height: 1.55; }
+input:not([type=checkbox]):not([type=radio]), textarea, select { display: block; min-width: 0; width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--canvas); font-size: 16px; line-height: 1.55; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 textarea { resize: vertical; min-height: 112px; }
 .check-row { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; font-size: 14px; cursor: pointer; }
-input[type=checkbox] { width: 19px; height: 19px; flex: 0 0 auto; accent-color: var(--accent); }
+input[type=checkbox], input[type=radio] { width: 19px; height: 19px; flex: 0 0 auto; accent-color: var(--accent); }
 .form-note { color: var(--muted); font-size: 13px; line-height: 1.6; }
 .form-note + .field, .field + .form-note { margin-top: var(--space-3); }
 .form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-5); }
