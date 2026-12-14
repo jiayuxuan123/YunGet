@@ -431,7 +431,7 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 	conns := normalizeConnections(opts.Connections, defaultConns)
 
 	var netOpts *cNetworkOptions
-	if opts.ProxyURL != "" || opts.DoHURL != "" || opts.HTTPVersion > 0 ||
+	if opts.ProxyURL != "" || opts.DoHURL != "" || opts.HTTPVersion > 0 || opts.InsecureTLS ||
 		opts.SFTPUsername != "" || opts.SFTPPassword != "" ||
 		opts.SFTPKnownHosts != "" || opts.SFTPPublicKey != "" || opts.SFTPPrivateKey != "" {
 		optPtr := func(s string) *byte {
@@ -446,6 +446,10 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 		if httpVer > 3 {
 			httpVer = 0
 		}
+		var netFlags uint32
+		if opts.InsecureTLS {
+			netFlags |= NetInsecureTLS
+		}
 		n := cNetworkOptions{
 			StructSize:    uint32(unsafe.Sizeof(cNetworkOptions{})),
 			ABIVersion:    ABIVersion,
@@ -457,12 +461,13 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 			SSHPrivateKey: optPtr(opts.SFTPPrivateKey),
 			DoHURL:        optPtr(opts.DoHURL),
 			HTTPVersion:   httpVer,
+			Reserved:      netFlags,
 		}
 		netOpts = &n
 	}
 
 	var pol *cTransferPolicy
-	if opts.CooldownGroup != "" || opts.RetryCount > 0 {
+	if opts.CooldownGroup != "" || opts.RetryCount > 0 || opts.MaxConnectionsPerHost > 0 {
 		var cgPtr *byte
 		if opts.CooldownGroup != "" {
 			cgb := cstr(opts.CooldownGroup)
@@ -470,17 +475,18 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 			cgPtr = &cgb[0]
 		}
 		retry := opts.RetryCount
-		if retry == 0 {
-			retry = 3
-		}
 		if retry > 50 {
 			retry = 50
+		}
+		hostCap := conns
+		if opts.MaxConnectionsPerHost > 0 && opts.MaxConnectionsPerHost < hostCap {
+			hostCap = opts.MaxConnectionsPerHost
 		}
 		p := cTransferPolicy{
 			StructSize:            uint32(unsafe.Sizeof(cTransferPolicy{})),
 			ABIVersion:            ABIVersion,
 			RetryCount:            retry,
-			MaxConnectionsPerHost: conns,
+			MaxConnectionsPerHost: hostCap,
 			CooldownGroup:         cgPtr,
 		}
 		pol = &p

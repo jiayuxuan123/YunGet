@@ -110,6 +110,10 @@ type Settings struct {
 	DynamicSplit              bool               `json:"dynamicSplit,omitempty"`
 	TailStealing              bool               `json:"tailStealing,omitempty"`
 	AdaptiveThroughput        bool               `json:"adaptiveThroughput,omitempty"`
+	BlockSizeMB               int                `json:"blockSizeMb,omitempty"`
+	MaxConnectionsPerHost     int                `json:"maxConnectionsPerHost,omitempty"`
+	TrustWeakValidator        bool               `json:"trustWeakValidator,omitempty"`
+	CustomUserAgent           string             `json:"customUserAgent,omitempty"`
 	ConnectTimeoutSec         int                `json:"connectTimeoutSec,omitempty"`
 	ReadTimeoutSec            int                `json:"readTimeoutSec,omitempty"`
 	PCPushEndpoint            string             `json:"pcPushEndpoint,omitempty"`
@@ -354,12 +358,16 @@ func defaultSettings(dataDir string) Settings {
 		AutoUIDensity:             true,
 		UIFontScale:               1.0,
 		UISpacingScale:            0.95,
+		AutoRetryFailed:           true,
 		RetryCount:                3,
 		PrewarmConnections:        true,
 		SlowStartEnabled:          false,
 		DynamicSplit:              true,
 		TailStealing:              true,
-		AdaptiveThroughput:        true,
+		AdaptiveThroughput:        false,
+		BlockSizeMB:               16,
+		MaxConnectionsPerHost:     0,
+		TrustWeakValidator:        false,
 		ConnectTimeoutSec:         15,
 		ReadTimeoutSec:            30,
 		EngineImpl:                "turbodl",
@@ -369,7 +377,7 @@ func defaultSettings(dataDir string) Settings {
 		QuickThrottleMB:           2.0,
 		ScheduleStartHour:         0,
 		ScheduleEndHour:           7,
-		SettingsSchemaVer:         4,
+		SettingsSchemaVer:         5,
 	}
 }
 
@@ -2228,6 +2236,17 @@ func (s *Store) normalizeLoadedState(loaded *StateFile) {
 			loaded.Settings.ScheduleEndHour = 7
 		}
 		loaded.Settings.SettingsSchemaVer = 4
+	}
+	if loaded.Settings.SettingsSchemaVer < 5 {
+		loaded.Settings.AutoRetryFailed = true
+		loaded.Settings.AdaptiveThroughput = false
+		if loaded.Settings.BlockSizeMB <= 0 {
+			loaded.Settings.BlockSizeMB = 16
+		}
+		loaded.Settings.SettingsSchemaVer = 5
+	}
+	if loaded.Settings.BlockSizeMB < 1 || loaded.Settings.BlockSizeMB > 64 {
+		loaded.Settings.BlockSizeMB = 16
 	}
 	if loaded.Settings.QuickThrottleMB <= 0 {
 		loaded.Settings.QuickThrottleMB = 2.0

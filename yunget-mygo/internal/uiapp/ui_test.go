@@ -698,3 +698,62 @@ func TestVersionPolicyUIEnforcementModes(t *testing.T) {
 	}
 	t.Fatalf("expected recheck to clear block policy")
 }
+
+func TestBuildDownloadTaskOptionsHonorsAdvancedEngineSettings(t *testing.T) {
+	cfg := store.Settings{
+		HTTPPolicy:            0,
+		PrewarmConnections:    false,
+		SlowStartEnabled:      false,
+		AdaptiveThroughput:    false,
+		DynamicSplit:          true,
+		TailStealing:          true,
+		BlockSizeMB:           8,
+		MaxConnectionsPerHost: 32,
+		AutoRetryFailed:       true,
+		RetryCount:            7,
+		ConnectTimeoutSec:     12,
+		ReadTimeoutSec:        45,
+		TrustWeakValidator:    false,
+		IgnoreSSLCert:         true,
+		CustomUserAgent:       "CustomAgent/1.0",
+	}
+	opts := buildDownloadTaskOptions(cfg, "https://example.com/a.bin", "a.bin", "k1", "", "cg", map[string]string{"Referer": "https://example.com/"}, 64)
+	if opts.TransferFlags&turbodl.TransferAutoConcurrency != 0 {
+		t.Fatalf("expected auto concurrency OFF when both AdaptiveThroughput & SlowStartEnabled are false")
+	}
+	if opts.TransferFlags&turbodl.TransferDisableDynamicSplit != 0 {
+		t.Fatalf("expected dynamic split enabled")
+	}
+	if opts.TransferFlags&turbodl.TransferDisableTailAssist != 0 {
+		t.Fatalf("expected tail assist enabled")
+	}
+	if opts.TransferFlags&turbodl.TransferRestartUnverifiableCache == 0 {
+		t.Fatalf("expected restart unverifiable cache flag when TrustWeakValidator=false")
+	}
+	if opts.RequestWindowBytes != 8<<20 || opts.MaxConnectionsPerHost != 32 || opts.RetryCount != 7 || !opts.InsecureTLS {
+		t.Fatalf("unexpected advanced options: %+v", opts)
+	}
+	if opts.Headers["User-Agent"] != "CustomAgent/1.0" {
+		t.Fatalf("expected custom UA injected when absent, got %q", opts.Headers["User-Agent"])
+	}
+
+	// Platform-specific UA must never be overwritten by CustomUserAgent, and disabling switches sets disable flags.
+	cfg.AdaptiveThroughput = true
+	cfg.DynamicSplit = false
+	cfg.TailStealing = false
+	cfg.AutoRetryFailed = false
+	cfg.TrustWeakValidator = true
+	opts2 := buildDownloadTaskOptions(cfg, "https://dl.quark.cn/x.zip", "x.zip", "k2", "", "quark", map[string]string{"User-Agent": "QuarkPC/1.0"}, 64)
+	if opts2.Headers["User-Agent"] != "QuarkPC/1.0" {
+		t.Fatalf("expected platform UA preserved, got %q", opts2.Headers["User-Agent"])
+	}
+	if opts2.TransferFlags&turbodl.TransferAutoConcurrency == 0 ||
+		opts2.TransferFlags&turbodl.TransferDisableDynamicSplit == 0 ||
+		opts2.TransferFlags&turbodl.TransferDisableTailAssist == 0 ||
+		opts2.TransferFlags&turbodl.TransferRestartUnverifiableCache != 0 {
+		t.Fatalf("unexpected transfer flags: %d", opts2.TransferFlags)
+	}
+	if opts2.RetryCount != 0 {
+		t.Fatalf("expected RetryCount=0 when AutoRetryFailed=false, got %d", opts2.RetryCount)
+	}
+}

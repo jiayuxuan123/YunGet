@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -59,9 +61,33 @@ func (a *App) findTaskIndexByIDLocked(id string) int {
 	return -1
 }
 
+func prewarmDownloadHost(rawURL string) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return
+	}
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" || strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") {
+		return
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return
+		}
+		return
+	}
+	go func(h string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = net.DefaultResolver.LookupHost(ctx, h)
+	}(host)
+}
+
 func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expectedSHA, cooldownGroup string, headers map[string]string, conns int) turbodl.TaskOptions {
 	retry := uint32(cfg.RetryCount)
-	if retry == 0 {
+	if !cfg.AutoRetryFailed {
+		retry = 0
+	} else if retry == 0 {
 		retry = 3
 	}
 	connMs := uint32(cfg.ConnectTimeoutSec) * 1000
@@ -71,34 +97,73 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 	if httpVer == 0 && conns > 1 {
 		httpVer = 1
 	}
+	blockMB := cfg.BlockSizeMB
+	if blockMB < 1 || blockMB > 64 {
+		blockMB = 16
+	}
 	var xferFlags uint32
 	if strings.TrimSpace(expectedSHA) == "" {
 		xferFlags |= turbodl.TransferSkipFinalHash
 	}
-	if conns >= 8 {
+	if conns >= 8 && (cfg.AdaptiveThroughput || cfg.SlowStartEnabled) {
 		xferFlags |= turbodl.TransferAutoConcurrency
 	}
+	if !cfg.DynamicSplit {
+		xferFlags |= turbodl.TransferDisableDynamicSplit
+	}
+	if !cfg.TailStealing {
+		xferFlags |= turbodl.TransferDisableTailAssist
+	}
+	if !cfg.TrustWeakValidator {
+		xferFlags |= turbodl.TransferRestartUnverifiableCache
+	}
+	effHeaders := headers
+	if ua := strings.TrimSpace(cfg.CustomUserAgent); ua != "" {
+		hasUA := false
+		for k := range headers {
+			if strings.EqualFold(k, "User-Agent") {
+				hasUA = true
+				break
+			}
+		}
+		if !hasUA {
+			effHeaders = make(map[string]string, len(headers)+1)
+			for k, v := range headers {
+				effHeaders[k] = v
+			}
+			effHeaders["User-Agent"] = ua
+		}
+	}
+	if cfg.PrewarmConnections {
+		prewarmDownloadHost(urlStr)
+	}
+	maxHost := uint32(0)
+	if cfg.MaxConnectionsPerHost > 0 {
+		maxHost = uint32(cfg.MaxConnectionsPerHost)
+	}
 	return turbodl.TaskOptions{
-		URL:                urlStr,
-		Destination:        dst,
-		StableKey:          stableKey,
-		ExpectedSHA256:     strings.TrimSpace(expectedSHA),
-		Headers:            headers,
-		Connections:        uint32(conns),
-		RequestWindowBytes: 16 << 20,
-		CooldownGroup:      cooldownGroup,
-		RetryCount:         retry,
-		ConnectTimeout:     connMs,
-		ReadTimeout:        readMs,
-		ProxyURL:           cfg.ProxyURL,
-		DoHURL:             cfg.DoHURL,
-		HTTPVersion:        httpVer,
-		SFTPUsername:       cfg.SFTPUsername,
-		SFTPPassword:       cfg.SFTPPassword,
-		SFTPKnownHosts:     cfg.SFTPKnownHosts,
-		SFTPPublicKey:      cfg.SFTPPublicKey,
-		SFTPPrivateKey:     cfg.SFTPPrivateKey,
-		TransferFlags:      xferFlags,
+		URL:                   urlStr,
+		Destination:           dst,
+		StableKey:             stableKey,
+		ExpectedSHA256:        strings.TrimSpace(expectedSHA),
+		Headers:               effHeaders,
+		Connections:           uint32(conns),
+		MaxConnectionsPerHost: maxHost,
+		RequestWindowBytes:    uint64(blockMB) << 20,
+		CooldownGroup:         cooldownGroup,
+		RetryCount:            retry,
+		ConnectTimeout:        connMs,
+		ReadTimeout:           readMs,
+		ProxyURL:              cfg.ProxyURL,
+		DoHURL:                cfg.DoHURL,
+		HTTPVersion:           httpVer,
+		InsecureTLS:           cfg.IgnoreSSLCert,
+		SFTPUsername:          cfg.SFTPUsername,
+		SFTPPassword:          cfg.SFTPPassword,
+		SFTPKnownHosts:        cfg.SFTPKnownHosts,
+		SFTPPublicKey:         cfg.SFTPPublicKey,
+		SFTPPrivateKey:        cfg.SFTPPrivateKey,
+		TransferFlags:         xferFlags,
 	}
 }
 

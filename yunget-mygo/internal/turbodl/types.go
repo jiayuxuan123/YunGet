@@ -39,6 +39,10 @@ const (
 	TransferRestartUnverifiableCache uint32 = 2
 	TransferSkipFinalHash            uint32 = 4
 	TransferAutoConcurrency          uint32 = 8
+	TransferDisableDynamicSplit      uint32 = 16
+	TransferDisableTailAssist        uint32 = 32
+
+	NetInsecureTLS uint32 = 1
 )
 
 type EngineOptions struct {
@@ -56,16 +60,18 @@ type TaskOptions struct {
 	StableKey          string
 	ExpectedSHA256     string
 	Headers            map[string]string
-	Connections        uint32
-	RequestWindowBytes uint64
-	CooldownGroup      string
-	RetryCount         uint32
-	ConnectTimeout     uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
-	ReadTimeout        uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
-	ProxyURL           string
-	DoHURL             string
-	HTTPVersion        uint32 // 0=自动, 1=HTTP/1.1, 2=HTTP/2, 3=HTTP/3
-	SFTPUsername       string
+	Connections           uint32
+	MaxConnectionsPerHost uint32
+	RequestWindowBytes    uint64
+	CooldownGroup         string
+	RetryCount            uint32
+	ConnectTimeout        uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
+	ReadTimeout           uint32 // 毫秒（若传入 1..999 自动视为秒并乘以 1000）
+	ProxyURL              string
+	DoHURL                string
+	HTTPVersion           uint32 // 0=自动, 1=HTTP/1.1, 2=HTTP/2, 3=HTTP/3
+	InsecureTLS           bool
+	SFTPUsername          string
 	SFTPPassword       string
 	SFTPKnownHosts     string
 	SFTPPublicKey      string

@@ -982,32 +982,71 @@ func uniqueDesktopFilePath(path string, occupied map[string]struct{}) (string, e
 
 func buildDesktopTaskOptions(cfg store.Settings, dlURL, dst, stableKey, cooldownGroup string, headers map[string]string, conns int) turbodl.TaskOptions {
 	retry := uint32(cfg.RetryCount)
-	if retry == 0 {
+	if !cfg.AutoRetryFailed {
+		retry = 0
+	} else if retry == 0 {
 		retry = 3
 	}
 	httpVer := uint32(cfg.HTTPPolicy)
 	if httpVer == 0 && conns > 1 {
 		httpVer = 1
 	}
+	blockMB := cfg.BlockSizeMB
+	if blockMB < 1 || blockMB > 64 {
+		blockMB = 16
+	}
+	var xferFlags uint32 = turbodl.TransferSkipFinalHash
+	if conns >= 8 && (cfg.AdaptiveThroughput || cfg.SlowStartEnabled) {
+		xferFlags |= turbodl.TransferAutoConcurrency
+	}
+	if !cfg.DynamicSplit {
+		xferFlags |= turbodl.TransferDisableDynamicSplit
+	}
+	if !cfg.TailStealing {
+		xferFlags |= turbodl.TransferDisableTailAssist
+	}
+	if !cfg.TrustWeakValidator {
+		xferFlags |= turbodl.TransferRestartUnverifiableCache
+	}
+	effHeaders := headers
+	if ua := strings.TrimSpace(cfg.CustomUserAgent); ua != "" {
+		hasUA := false
+		for k := range headers {
+			if strings.EqualFold(k, "User-Agent") {
+				hasUA = true
+				break
+			}
+		}
+		if !hasUA {
+			effHeaders = make(map[string]string, len(headers)+1)
+			for k, v := range headers {
+				effHeaders[k] = v
+			}
+			effHeaders["User-Agent"] = ua
+		}
+	}
 	return turbodl.TaskOptions{
-		URL:                dlURL,
-		Destination:        dst,
-		StableKey:          stableKey,
-		Headers:            headers,
-		Connections:        uint32(conns),
-		RequestWindowBytes: 4 << 20,
-		CooldownGroup:      cooldownGroup,
-		RetryCount:         retry,
-		ConnectTimeout:     uint32(cfg.ConnectTimeoutSec) * 1000,
-		ReadTimeout:        uint32(cfg.ReadTimeoutSec) * 1000,
-		ProxyURL:           cfg.ProxyURL,
-		DoHURL:             cfg.DoHURL,
-		HTTPVersion:        httpVer,
-		SFTPUsername:       cfg.SFTPUsername,
-		SFTPPassword:       cfg.SFTPPassword,
-		SFTPKnownHosts:     cfg.SFTPKnownHosts,
-		SFTPPublicKey:      cfg.SFTPPublicKey,
-		SFTPPrivateKey:     cfg.SFTPPrivateKey,
+		URL:                   dlURL,
+		Destination:           dst,
+		StableKey:             stableKey,
+		Headers:               effHeaders,
+		Connections:           uint32(conns),
+		MaxConnectionsPerHost: uint32(max(0, cfg.MaxConnectionsPerHost)),
+		RequestWindowBytes:    uint64(blockMB) << 20,
+		CooldownGroup:         cooldownGroup,
+		RetryCount:            retry,
+		ConnectTimeout:        uint32(cfg.ConnectTimeoutSec) * 1000,
+		ReadTimeout:           uint32(cfg.ReadTimeoutSec) * 1000,
+		ProxyURL:              cfg.ProxyURL,
+		DoHURL:                cfg.DoHURL,
+		HTTPVersion:           httpVer,
+		InsecureTLS:           cfg.IgnoreSSLCert,
+		SFTPUsername:          cfg.SFTPUsername,
+		SFTPPassword:          cfg.SFTPPassword,
+		SFTPKnownHosts:        cfg.SFTPKnownHosts,
+		SFTPPublicKey:         cfg.SFTPPublicKey,
+		SFTPPrivateKey:        cfg.SFTPPrivateKey,
+		TransferFlags:         xferFlags,
 	}
 }
 

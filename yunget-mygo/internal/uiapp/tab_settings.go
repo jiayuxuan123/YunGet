@@ -248,6 +248,164 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 						}
 					})
+					HDivider(c, p)
+					prewarmOn := cfg.PrewarmConnections
+					if ToggleRow(c, p, "set-prewarm", "连接预热", "下载前异步预解析目标域名，缩短起步等待时间（默认开启）", &prewarmOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.PrewarmConnections = prewarmOn })
+					}
+					HDivider(c, p)
+					slowStartOn := cfg.SlowStartEnabled
+					if ToggleRow(c, p, "set-slowstart", "慢启动", "关闭（推荐）：立即按设定的线程数起跑，网盘限速场景更快；开启：从少量连接逐步爬升到目标线程数", &slowStartOn) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.SlowStartEnabled = slowStartOn })
+					}
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "引擎高级参数（与安卓端对齐）").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "动态分片、收尾托管、吞吐自适应、分片大小上限、单主机上限、重试与超时、UA 与 TLS 校验").FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						advLbl := "展开调参"
+						if a.showEngineAdvanced {
+							advLbl = "收起"
+						}
+						if OutlinedBtn(c.Key("set-adv-toggle"), p, advLbl).Clicked() {
+							a.showEngineAdvanced = !a.showEngineAdvanced
+						}
+					})
+					if a.showEngineAdvanced {
+						ui.Column(c).FillWidth().Padding(14).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Gap(10).Children(func() {
+							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, "默认值 = 推荐值，修改对新任务及续传立即生效。").FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+								if OutlinedBtn(c.Key("set-adv-reset"), p, "全部恢复默认").Clicked() {
+									_ = a.store.UpdateSettings(func(s *store.Settings) {
+										s.PrewarmConnections = true
+										s.SlowStartEnabled = false
+										s.DynamicSplit = true
+										s.TailStealing = true
+										s.AdaptiveThroughput = false
+										s.BlockSizeMB = 16
+										s.MaxConnectionsPerHost = 0
+										s.AutoRetryFailed = true
+										s.RetryCount = 3
+										s.ConnectTimeoutSec = 15
+										s.ReadTimeoutSec = 30
+										s.TrustWeakValidator = false
+										s.IgnoreSSLCert = false
+										s.CustomUserAgent = ""
+									})
+									a.customUAInput = ""
+									a.setToastLocked("引擎高级参数已全部恢复默认")
+								}
+							})
+							HDivider(c, p)
+							dynOn := cfg.DynamicSplit
+							if ToggleRow(c, p, "set-dynsplit", "动态分片", "根据实时连接速度与 RTT 动态调整分片大小；关闭后严格按下方「单块大小上限」固定切分", &dynOn) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.DynamicSplit = dynOn })
+							}
+							HDivider(c, p)
+							tailOn := cfg.TailStealing
+							if ToggleRow(c, p, "set-tail", "收尾托管（慢连接接管）", "发现单条连接明显掉速或收尾拖尾时，自动把剩余尾部切给空闲连接协助完成（默认开启）", &tailOn) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.TailStealing = tailOn })
+							}
+							HDivider(c, p)
+							adapOn := cfg.AdaptiveThroughput
+							if ToggleRow(c, p, "set-adaptive", "吞吐自适应", "默认关闭：网盘多为每连接独立限速，关闭后直接全开并发速度更快；开启则按实测总吞吐自动增减并发", &adapOn) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.AdaptiveThroughput = adapOn })
+								if adapOn {
+									a.setToastLocked("已开启吞吐自适应（网盘单连接限速场景建议保持关闭）")
+								}
+							}
+							HDivider(c, p)
+							blockMB := cfg.BlockSizeMB
+							if blockMB < 1 || blockMB > 64 {
+								blockMB = 16
+							}
+							StepperRow(c, p, "set-blockmb", "单块大小上限", "单次 Range 请求分片上限（默认 16 MB）；关闭动态分片时直接作为固定块大小", blockMB, 1, 64, 1, "MB", func(v int) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.BlockSizeMB = v })
+							})
+							ui.Row(c).Gap(8).Wrap().Children(func() {
+								for _, mb := range []int{4, 8, 16, 32, 64} {
+									val := mb
+									if FilterChip(c.Key(fmt.Sprintf("blk-%d", val)), p, fmt.Sprintf("%d MB", val), blockMB == val).Clicked() {
+										_ = a.store.UpdateSettings(func(s *store.Settings) { s.BlockSizeMB = val })
+									}
+								}
+							})
+							HDivider(c, p)
+							hostStep := 4
+							if cfg.MaxConnectionsPerHost >= 64 {
+								hostStep = 16
+							}
+							hostSub := "0 表示不额外限制，跟随单任务线程数；仅在对抗按并发封禁的 CDN 时调小"
+							if cfg.MaxConnectionsPerHost > 0 {
+								hostSub = fmt.Sprintf("当前限制同一主机最多 %d 条并发连接（设为 0 恢复不限）", cfg.MaxConnectionsPerHost)
+							}
+							StepperRow(c, p, "set-hostcap", "单主机连接上限", hostSub, cfg.MaxConnectionsPerHost, 0, policy.MaxDownloadThreads, hostStep, "连接", func(v int) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.MaxConnectionsPerHost = v })
+							})
+							HDivider(c, p)
+							retryOn := cfg.AutoRetryFailed
+							if ToggleRow(c, p, "set-autoretry", "失败自动重试", "网络波动或连接被对端断开时自动按退避重试保留的断点（默认开启）", &retryOn) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.AutoRetryFailed = retryOn })
+							}
+							if cfg.AutoRetryFailed {
+								retryCnt := cfg.RetryCount
+								if retryCnt < 1 {
+									retryCnt = 3
+								}
+								StepperRow(c, p, "set-retrycnt", "单分片最大重试次数", "连续失败达到上限后暂停任务并保留已下载字节（默认 3 次）", retryCnt, 1, 50, 1, "次", func(v int) {
+									_ = a.store.UpdateSettings(func(s *store.Settings) { s.RetryCount = v })
+								})
+							}
+							HDivider(c, p)
+							connSec := cfg.ConnectTimeoutSec
+							if connSec < 1 {
+								connSec = 15
+							}
+							StepperRow(c, p, "set-connto", "连接超时", "建立 TCP/TLS 连接最长等待时间（默认 15 秒）", connSec, 1, 120, 1, "秒", func(v int) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConnectTimeoutSec = v })
+							})
+							readSec := cfg.ReadTimeoutSec
+							if readSec < 5 {
+								readSec = 30
+							}
+							StepperRow(c, p, "set-readto", "读超时", "建立连接后持续无数据时的兜底断开阈值（默认 30 秒）", readSec, 5, 600, 5, "秒", func(v int) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ReadTimeoutSec = v })
+							})
+							HDivider(c, p)
+							weakOn := cfg.TrustWeakValidator
+							if ToggleRow(c, p, "set-weakval", "弱校验器续传", "服务器未返回 ETag 时仍允许复用旧缓存继续下载（默认关闭，以防源文件变更导致静默损坏）", &weakOn) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.TrustWeakValidator = weakOn })
+							}
+							HDivider(c, p)
+							sslOff := cfg.IgnoreSSLCert
+							if ToggleRow(c, p, "set-ignoressl", "忽略 TLS 证书校验（仅抓包/内网调试）", "跳过 HTTPS 证书链与主机名校验，存在中间人风险，日常使用请保持关闭", &sslOff) {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.IgnoreSSLCert = sslOff })
+							}
+							HDivider(c, p)
+							ui.Column(c).FillWidth().Gap(4).Children(func() {
+								ui.Text(c, "自定义默认 User-Agent").FontSize(14).Bold().TextColor(p.OnSurface)
+								ui.Text(c, "留空使用引擎默认 UA；仅对未指定专用 UA 的普通直链生效，不会覆盖夸克/百度等网盘必需的 UA").FontSize(12).TextColor(p.OnSurfaceVariant)
+								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+									saveUA := func() {
+										ua := strings.TrimSpace(a.customUAInput)
+										_ = a.store.UpdateSettings(func(s *store.Settings) { s.CustomUserAgent = ua })
+										if ua == "" {
+											a.setToastLocked("已恢复引擎默认 User-Agent")
+										} else {
+											a.setToastLocked("自定义默认 User-Agent 已保存")
+										}
+									}
+									if ui.TextInput(c.Key("set-custom-ua"), &a.customUAInput).Placeholder("留空使用引擎默认 UA").Grow(1).Submitted() {
+										saveUA()
+									}
+									if TonalButton(c.Key("set-custom-ua-save"), p, "保存").Clicked() {
+										saveUA()
+									}
+								})
+							})
+						})
+					}
 				})
 
 				// 3. 网络、代理与镜像加速（含 SFTP）

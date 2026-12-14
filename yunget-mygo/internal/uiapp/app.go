@@ -253,8 +253,10 @@ type App struct {
 	sftpKnownInput  string
 	sftpPubInput    string
 	sftpPrivInput   string
-	relayPortInput  string
-	dlDirInput      string
+	relayPortInput     string
+	dlDirInput         string
+	customUAInput      string
+	showEngineAdvanced bool
 
 	// moejs plugin editor
 	pluginIDInput     string
@@ -516,6 +518,7 @@ func NewApp() *App {
 		sftpPrivInput:      cfg.SFTPPrivateKey,
 		relayPortInput:     fmt.Sprintf("%d", cfg.RelayPort),
 		dlDirInput:         cfg.DownloadDir,
+		customUAInput:      cfg.CustomUserAgent,
 		webdavURLIn:        cfg.WebDAVURL,
 		webdavUserIn:       cfg.WebDAVUser,
 		pluginIDInput:      "parser.custom.demo",
