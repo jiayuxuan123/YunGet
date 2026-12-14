@@ -42,6 +42,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -118,53 +119,86 @@ internal fun DownloadTaskItem(
         CompletedFileRow(item, tasksById, inFolder, onOpen, onInstall, onDetails, onRemove, onCheckHash, modifier)
         return
     }
+    val name = if (inFolder) item.fileName.substringAfter('/') else item.fileName
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(
-            modifier = Modifier.padding(ui.space(13.dp)),
-            verticalArrangement = Arrangement.spacedBy(ui.space(7.dp)),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f
+            Column(
+                modifier = Modifier.padding(vertical = ui.space(12.dp)),
+                verticalArrangement = Arrangement.spacedBy(ui.space(10.dp)),
             ) {
-                com.yunget.app.ui.components.FileTypeIconBadge(
-                    fileName = if (inFolder) item.fileName.substringAfter('/') else item.fileName,
-                    isDir = false,
-                    size = 34.dp,
-                    iconSize = 19.dp,
-                    shape = RoundedCornerShape(10.dp),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FileNameText(
-                        text = if (inFolder) item.fileName.substringAfter('/') else item.fileName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    com.yunget.app.ui.components.FileTypeIconBadge(
+                        fileName = name, isDir = false, size = 40.dp, iconSize = 23.dp,
+                        shape = RoundedCornerShape(12.dp),
                     )
-                    DownloadTaskStatus(item.status)
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        FileNameText(
+                            text = name, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = DownloadTaskEntity.statusText(item.status),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                item.status == DownloadTaskEntity.STATUS_FAILED -> MaterialTheme.colorScheme.error
+                                item.isActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (!stacked && (item.isActive || item.isResumable)) {
+                        val (icon, action) = when {
+                            item.isActive -> Icons.Outlined.Pause to "暂停"
+                            item.status == DownloadTaskEntity.STATUS_FAILED -> Icons.Outlined.Refresh to "重试"
+                            else -> Icons.Outlined.PlayArrow to "继续"
+                        }
+                        FilledTonalIconButton(
+                            onClick = { if (item.isActive) onPause(item.id) else onResume(item.id) },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(icon, contentDescription = "$action $name")
+                        }
+                    }
+                    TaskOverflow(item, false, onOpen, onRemove, onCheckHash, onDetails)
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (item.isCompleted) DownloadCompletionBanner(item)
+                    DownloadTaskProgress(item.id, item.status, tasksById, stats)
+                    if (stacked && (item.isActive || item.isResumable)) {
+                        val (icon, action) = when {
+                            item.isActive -> Icons.Outlined.Pause to "暂停"
+                            item.status == DownloadTaskEntity.STATUS_FAILED -> Icons.Outlined.Refresh to "重试"
+                            else -> Icons.Outlined.PlayArrow to "继续"
+                        }
+                        FilledTonalButton(
+                            onClick = { if (item.isActive) onPause(item.id) else onResume(item.id) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(action, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
-            if (item.isCompleted && !item.hasSavedFile) {
-                DownloadCompletionBanner(item)
-            }
-            DownloadTaskProgress(item.id, item.status, tasksById, stats)
-            DownloadTaskActions(
-                item = item,
-                onPause = onPause,
-                onResume = onResume,
-                onOpen = onOpen,
-                onInstall = onInstall,
-                onRemove = onRemove,
-                onDetails = onDetails,
-                onCheckHash = onCheckHash,
-            )
         }
     }
 }
@@ -444,8 +478,10 @@ private fun DownloadTaskProgress(
         animationSpec = effectsDefault(),
         label = "downloadProgress",
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!completed) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (progress.total == 0L && status == DownloadTaskEntity.STATUS_DOWNLOADING) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else if (!completed) {
             LinearProgressIndicator(
                 progress = { animatedProgress.value.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
@@ -472,7 +508,7 @@ private fun DownloadTaskProgress(
             )
             if (!completed && progress.total > 0) {
                 Text(
-                    text = "${(fraction * 100).toInt()}%",
+                    text = "${if (shown == progress.total) 100 else (fraction * 100).toInt().coerceAtMost(99)}%",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

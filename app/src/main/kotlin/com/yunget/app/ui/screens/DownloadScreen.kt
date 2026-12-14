@@ -363,6 +363,10 @@ private fun DownloadPageContent(
     val currentTabIds = remember(filteredListItems, completedTab) {
         filteredListItems.filter { it.isCompleted == completedTab }.map { it.id }
     }
+    BackHandler(enabled = showSearch && !selectionMode) {
+        showSearch = false
+        searchQuery = ""
+    }
     BackHandler(enabled = selectionMode) {
         selectionMode = false
         selectedIds = emptyList()
@@ -379,6 +383,12 @@ private fun DownloadPageContent(
     }
     val activeListState = rememberLazyListState()
     val completedListState = rememberLazyListState()
+    LaunchedEffect(searchQuery) {
+        if (showSearch) {
+            activeListState.scrollToItem(0)
+            completedListState.scrollToItem(0)
+        }
+    }
     val completedCount = listItems.count { it.isCompleted }
     val activeCount = listItems.size - completedCount
     LaunchedEffect(activeTabRequest) {
@@ -485,10 +495,10 @@ private fun DownloadPageContent(
                         placeholder = { Text("按文件名搜索下载任务…") },
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清空搜索")
-                                }
+                            IconButton(onClick = {
+                                if (searchQuery.isEmpty()) showSearch = false else searchQuery = ""
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = if (searchQuery.isEmpty()) "关闭搜索" else "清空搜索")
                             }
                         },
                         singleLine = true,
@@ -938,7 +948,7 @@ private fun DownloadOverview(
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(headline, style = MaterialTheme.typography.titleSmall)
-            if (!completedTab && activeIds.isNotEmpty()) DownloadTotalSpeed(activeIds, stats)
+            if (!completedTab && activeIds.size > 1) DownloadTotalSpeed(activeIds, stats)
             if (!completedTab) {
                 val otherStates = listOfNotNull(
                     "等待 $pending".takeIf { downloading > 0 && pending > 0 },
