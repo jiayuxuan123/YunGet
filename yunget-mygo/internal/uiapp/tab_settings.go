@@ -197,9 +197,10 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						})
 					})
 					HDivider(c, p)
-					StepperRow(c, p, "st-maxtasks", "最大同时下载任务数", "超过上限的新任务将自动排队等待", cfg.MaxConcurrentTasks, 1, 8, 1, "个", func(v int) {
+					StepperRow(c, p, "st-maxtasks", "最大同时下载任务数", "超过上限的新任务将自动排队等待（即时生效）", cfg.MaxConcurrentTasks, 1, 8, 1, "个", func(v int) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.MaxConcurrentTasks = v })
-						a.setToastLocked(fmt.Sprintf("最大同时下载任务数已设为 %d（新提交任务立即按新上限排队）", v))
+						_ = a.engine.SetMaxActiveTasks(uint32(v))
+						a.setToastLocked(fmt.Sprintf("最大同时下载任务数已实时调整为 %d", v))
 					})
 					step := 2
 					if cfg.GlobalThreads >= 16 {

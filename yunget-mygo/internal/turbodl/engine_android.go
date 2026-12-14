@@ -806,6 +806,16 @@ func (e *androidNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 	return nil
 }
 
+func (e *androidNativeEngine) SetTaskSpeedLimit(uint64, uint64) error       { return nil }
+func (e *androidNativeEngine) SetMaxActiveTasks(uint32) error               { return nil }
+func (e *androidNativeEngine) NotifyNetworkChanged() error                  { return nil }
+func (e *androidNativeEngine) QueryTransferStats(uint64) (TransferStats, error) {
+	return TransferStats{}, nil
+}
+func (e *androidNativeEngine) QueryHTTPMetrics(uint64) (HTTPMetrics, error) {
+	return HTTPMetrics{}, nil
+}
+
 func (e *androidNativeEngine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()

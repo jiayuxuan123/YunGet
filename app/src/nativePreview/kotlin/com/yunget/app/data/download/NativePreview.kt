@@ -1,6 +1,8 @@
 package com.yunget.app.data.download
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.util.Base64
 import com.yunget.app.data.prefs.SettingsRepository
 import com.yunget.app.util.DiagLog
@@ -34,6 +36,28 @@ internal class NativePreview(
     private val sftpConfig: () -> NativeSftpConfig = { NativeSftpConfig() },
 ) : NativePreviewRouting {
     private val closed = AtomicBoolean(false)
+    private var networkObserver: ConnectivityManager.NetworkCallback? = null
+
+    private fun observeRoutes() {
+        if (!capabilities.optBoolean("network_change")) return
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val observer = object : ConnectivityManager.NetworkCallback() {
+            private var route = connectivity.activeNetwork
+            override fun onAvailable(network: Network) {
+                if (route == network) return
+                route = network
+                synchronized(this@NativePreview) { engineRef.get()?.networkChanged() }
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(observer)
+            networkObserver = observer
+        } catch (failure: RuntimeException) {
+            // Android enforces a per-UID callback limit. Existing retry timers
+            // still handle disconnections if registration is denied.
+            android.util.Log.w("TurboDL", "Network change monitoring unavailable", failure)
+        }
+    }
     private val engineRef = AtomicReference<NativeTransferClient?>(null)
     private val transferDetails = ConcurrentHashMap<Long, DownloadDiagnostics>()
     private val recordings = ConcurrentHashMap<Long, Long>()
@@ -91,6 +115,7 @@ internal class NativePreview(
             ).also {
                 it.setSpeedLimit(speedLimit())
                 engineRef.set(it)
+                observeRoutes()
             }
         }
     }
@@ -98,6 +123,8 @@ internal class NativePreview(
     override fun close() {
         val native = synchronized(this) {
             if (!closed.compareAndSet(false, true)) return
+            networkObserver?.let { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) }
+            networkObserver = null
             engineRef.getAndSet(null)
         }
         native?.close()

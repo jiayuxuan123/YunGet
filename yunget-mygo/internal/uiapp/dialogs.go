@@ -612,9 +612,50 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 			a.detailTaskID = ""
 		} else {
 			samples := a.speedHistory[found.ID]
-			a.renderModalShell(c, p, "tdet", 600, "任务详情："+found.FileName, func() { a.detailTaskID = "" }, func() {
+			a.renderModalShell(c, p, "tdet", 620, "任务详情："+found.FileName, func() { a.detailTaskID = "" }, func() {
 				ui.Textf(c, "状态：%s · 来源：%s · 目标并发：%d 线程", turbodl.StateLabel(found.State), found.SourceLabel, found.Connections).FontSize(13).TextColor(p.OnSurface)
 				ui.Textf(c, "进度：%s / %s · 实时速率：%s", FormatBytes(int64(found.Downloaded)), FormatBytes(found.TotalBytes), FormatSpeed(found.SpeedBytesSec)).FontSize(12).TextColor(p.Primary)
+				if found.EngineTaskID > 0 {
+					ts, errTS := a.engine.QueryTransferStats(found.EngineTaskID)
+					hm, errHM := a.engine.QueryHTTPMetrics(found.EngineTaskID)
+					if errTS == nil || errHM == nil {
+						ttfb := "-"
+						if hm.TaskFirstByteMicros > 0 {
+							ttfb = fmt.Sprintf("%.1f ms", float64(hm.TaskFirstByteMicros)/1000.0)
+						}
+						ui.Textf(c, "TurboDL 0.6.1 遥测：协议 %s · 活跃/峰值连接 %d/%d · 首字节 %s · 慢连接接管 %d 次 · 复用 %s",
+							hm.ProtocolLabel(), hm.ActiveConnections, hm.PeakConnections, ttfb, ts.TailHandoffs, FormatBytes(int64(ts.ReusedBytes)),
+						).FontSize(11).TextColor(p.OnSurfaceVariant)
+					}
+					if found.State == turbodl.StateTransferring || found.State == turbodl.StateProbing || found.State == turbodl.StateQueued {
+						curLimit := uint64(0)
+						if a.taskSpeedLimits != nil {
+							curLimit = a.taskSpeedLimits[found.ID]
+						}
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, "单任务限速：").FontSize(11).TextColor(p.OnSurfaceVariant)
+							for _, opt := range []struct {
+								lbl string
+								bps uint64
+							}{
+								{"不限速", 0},
+								{"2 MB/s", 2 << 20},
+								{"5 MB/s", 5 << 20},
+								{"10 MB/s", 10 << 20},
+								{"20 MB/s", 20 << 20},
+							} {
+								if FilterChip(c.Key("tdet-lim-"+opt.lbl), p, opt.lbl, curLimit == opt.bps).Clicked() {
+									if a.taskSpeedLimits == nil {
+										a.taskSpeedLimits = map[string]uint64{}
+									}
+									a.taskSpeedLimits[found.ID] = opt.bps
+									_ = a.engine.SetTaskSpeedLimit(found.EngineTaskID, opt.bps)
+									a.setToastLocked("已更新该任务限速：" + opt.lbl)
+								}
+							}
+						})
+					}
+				}
 				ui.Text(c, "保存路径："+found.SavePath).FontSize(11).TextColor(p.OnSurfaceVariant)
 				ui.Text(c, "源地址："+found.URL).FontSize(11).TextColor(p.OnSurfaceVariant)
 				// 实时速度柱状曲线（纯 Go GPU 绘制）
@@ -655,6 +696,11 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 							recCopy := *found
 							a.detailTaskID = ""
 							a.openPartialRepairForTaskLocked(recCopy)
+						}
+					} else if found.State == turbodl.StateTransferring || found.State == turbodl.StateProbing {
+						if OutlinedBtn(c.Key("tdet-net"), p, "刷新网络路由重连").Clicked() {
+							_ = a.engine.NotifyNetworkChanged()
+							a.setToastLocked("已通知 TurboDL 刷新连接路由")
 						}
 					}
 				})

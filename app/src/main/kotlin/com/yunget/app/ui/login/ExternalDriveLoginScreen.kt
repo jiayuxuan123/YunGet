@@ -151,7 +151,6 @@ internal val externalDrives = mapOf(
         OfficialWebDrive.WEIYUN -> listOf("www.weiyun.com/webapp/json/weiyunQdiskClient/DiskUserInfoGet", "weiyun.com", "www.weiyun.com", "user.weiyun.com", "qq.com", "open.weixin.qq.com")
         OfficialWebDrive.WOPAN -> listOf("panservice.mail.wo.cn", "pan.wo.cn", "mail.wo.cn", "wo.cn")
         OfficialWebDrive.CTFILE -> listOf("api.ctfile.com/v4/user/auth/exchange-token", "my.ctfile.com", "www.ctfile.com", "home.ctfile.com", "ctfile.com")
-        else -> emptyList()
     }
     drive.id to ExternalDrive(
         drive.displayName, avatar, drive.entryUrl,

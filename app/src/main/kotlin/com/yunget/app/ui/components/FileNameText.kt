@@ -25,7 +25,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,16 +74,23 @@ fun FileNameText(
             textAlign = textAlign
         )
     } else {
-        // basicMarquee 只在单行（maxLines = 1）且内容溢出时滚动
+        // 仅在获焦且允许动效时开启跑马灯，静止/未聚焦状态使用省略号避免半字硬裁剪
+        var focused by remember { mutableStateOf(false) }
+        val marqueeActive = focused && ThemeController.motionLevel != 2
         Text(
             text = text,
             modifier = if (ThemeController.motionLevel == 2) modifier else modifier
-                .basicMarquee(animationMode = MarqueeAnimationMode.WhileFocused)
+                .onFocusChanged { focused = it.isFocused }
+                .then(
+                    if (marqueeActive) Modifier.basicMarquee(animationMode = MarqueeAnimationMode.WhileFocused)
+                    else Modifier
+                )
                 .focusable(),
             style = style,
             color = color,
             fontWeight = fontWeight,
             maxLines = 1,
+            overflow = if (marqueeActive) TextOverflow.Clip else TextOverflow.Ellipsis,
             textAlign = textAlign
         )
     }

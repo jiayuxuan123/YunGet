@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipWindows,
     [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
@@ -8,7 +8,8 @@
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
     [string]$JavaHome = "D:\env\jdk-21.0.12+8",
     [string]$WinNativeDir = "D:\CodexResearch\turbodl-rebuild-20261116\05011-release-inputs\shared\windows-x86_64",
-    [string]$AndroidNativeRoot = "D:\CodexResearch\turbodl-rebuild-20261116\05011-android-jniLibs"
+    [string]$AndroidNativeRoot = "D:\CodexResearch\turbodl-rebuild-20261116\05011-android-jniLibs",
+    [string]$WindowsOutputRoot
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +38,11 @@ if ($LASTEXITCODE -ne 0) { throw "go test failed" }
 
 if (-not $SkipWindows) {
     Write-Host "==> [2/5] Building Windows x64 binary (MyGo Native UI + TurboDL), portable zip & NSIS installer..."
-    $winOut = Join-Path $Root "build\windows-x64"
+    if (!$WindowsOutputRoot) { $WindowsOutputRoot = Join-Path $Root "build" }
+    elseif (Test-Path (Join-Path $WindowsOutputRoot "windows-x64")) {
+        throw "Candidate output already exists. Choose an unused WindowsOutputRoot."
+    }
+    $winOut = Join-Path $WindowsOutputRoot "windows-x64"
     New-Item -ItemType Directory -Force -Path $winOut | Out-Null
     Get-ChildItem -Path $winOut -Filter "*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
 
@@ -110,7 +115,7 @@ if (-not $SkipWindows) {
     }
 
     # Portable ZIP
-    $portableZip = Join-Path $Root "build\YunGet-$Version-windows-x64-portable.zip"
+    $portableZip = Join-Path $WindowsOutputRoot "YunGet-$Version-windows-x64-portable.zip"
     if (Test-Path $portableZip) { Remove-Item -Force $portableZip }
     Compress-Archive -Path (Join-Path $winOut "YunGet.exe"), (Join-Path $winOut "*.dll"), $resDst -DestinationPath $portableZip -Force
     Write-Host "    Windows portable zip: $portableZip"
@@ -136,7 +141,7 @@ if (-not $SkipWindows) {
 
     if ($makensisExe) {
         $nsiPath = Join-Path $winOut "installer.nsi"
-        $installerOut = Join-Path $Root "build\YunGet-$Version-x64-Setup.exe"
+        $installerOut = Join-Path $WindowsOutputRoot "YunGet-$Version-x64-Setup.exe"
         $winDlls = Get-ChildItem -Path $winOut -Filter "*.dll" -ErrorAction SilentlyContinue
         $dllLockCleanupNsi = ($winDlls | ForEach-Object {
             $name = $_.Name
@@ -395,7 +400,7 @@ if ($IncludeMyGoAndroid) {
 
 Write-Host "==> [4/5] Packaging YunGet Link Helper browser extension..."
 $extSrc = Join-Path $Root "..\website\browser-extension"
-if (Test-Path $extSrc) {
+if ((Test-Path $extSrc) -and (!$WindowsOutputRoot -or $WindowsOutputRoot -eq (Join-Path $Root "build"))) {
     $extZip = Join-Path $Root "build\YunGet-Link-Helper-Extension.zip"
     if (Test-Path $extZip) { Remove-Item -Force $extZip }
     Compress-Archive -Path (Join-Path $extSrc "*") -DestinationPath $extZip -Force
@@ -403,7 +408,7 @@ if (Test-Path $extSrc) {
 }
 
 Write-Host "==> [5/5] Generating SHA256SUMS.txt..."
-$buildDir = Join-Path $Root "build"
+$buildDir = if ($WindowsOutputRoot) { $WindowsOutputRoot } else { Join-Path $Root "build" }
 $sumTargets = @()
 if (Test-Path (Join-Path $buildDir "windows-x64\YunGet.exe")) {
     $sumTargets += Join-Path $buildDir "windows-x64\YunGet.exe"

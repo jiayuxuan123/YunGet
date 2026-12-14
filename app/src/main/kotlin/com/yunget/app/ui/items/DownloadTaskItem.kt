@@ -12,6 +12,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +42,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -109,53 +115,200 @@ internal fun DownloadTaskItem(
     onCheckHash: ((Long) -> Unit)? = null,
 ) {
     val ui = LocalUiMetrics.current
+    if (item.isCompleted && item.hasSavedFile) {
+        CompletedFileRow(item, tasksById, inFolder, onOpen, onInstall, onDetails, onRemove, onCheckHash, modifier)
+        return
+    }
+    val name = if (inFolder) item.fileName.substringAfter('/') else item.fileName
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(
-            modifier = Modifier.padding(ui.space(13.dp)),
-            verticalArrangement = Arrangement.spacedBy(ui.space(7.dp)),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f
+            Column(
+                modifier = Modifier.padding(vertical = ui.space(12.dp)),
+                verticalArrangement = Arrangement.spacedBy(ui.space(10.dp)),
             ) {
-                com.yunget.app.ui.components.FileTypeIconBadge(
-                    fileName = if (inFolder) item.fileName.substringAfter('/') else item.fileName,
-                    isDir = false,
-                    size = 34.dp,
-                    iconSize = 19.dp,
-                    shape = RoundedCornerShape(10.dp),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FileNameText(
-                        text = if (inFolder) item.fileName.substringAfter('/') else item.fileName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    com.yunget.app.ui.components.FileTypeIconBadge(
+                        fileName = name, isDir = false, size = 40.dp, iconSize = 23.dp,
+                        shape = RoundedCornerShape(12.dp),
                     )
-                    DownloadTaskStatus(item.status)
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        FileNameText(
+                            text = name, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = DownloadTaskEntity.statusText(item.status),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                item.status == DownloadTaskEntity.STATUS_FAILED -> MaterialTheme.colorScheme.error
+                                item.isActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (!stacked && (item.isActive || item.isResumable)) {
+                        val (icon, action) = when {
+                            item.isActive -> Icons.Outlined.Pause to "暂停"
+                            item.status == DownloadTaskEntity.STATUS_FAILED -> Icons.Outlined.Refresh to "重试"
+                            else -> Icons.Outlined.PlayArrow to "继续"
+                        }
+                        FilledTonalIconButton(
+                            onClick = { if (item.isActive) onPause(item.id) else onResume(item.id) },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(icon, contentDescription = "$action $name")
+                        }
+                    }
+                    TaskOverflow(item, false, onOpen, onRemove, onCheckHash, onDetails)
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (item.isCompleted) DownloadCompletionBanner(item)
+                    DownloadTaskProgress(item.id, item.status, tasksById, stats)
+                    if (stacked && (item.isActive || item.isResumable)) {
+                        val (icon, action) = when {
+                            item.isActive -> Icons.Outlined.Pause to "暂停"
+                            item.status == DownloadTaskEntity.STATUS_FAILED -> Icons.Outlined.Refresh to "重试"
+                            else -> Icons.Outlined.PlayArrow to "继续"
+                        }
+                        FilledTonalButton(
+                            onClick = { if (item.isActive) onPause(item.id) else onResume(item.id) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(action, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
-            if (item.isCompleted && !item.hasSavedFile) {
-                DownloadCompletionBanner(item)
+        }
+    }
+}
+
+@Composable
+private fun CompletedFileRow(
+    item: DownloadTaskListItem,
+    tasksById: StateFlow<Map<Long, DownloadTaskEntity>>,
+    inFolder: Boolean,
+    onOpen: (Long) -> Unit,
+    onInstall: (Long) -> Unit,
+    onDetails: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onCheckHash: ((Long) -> Unit)?,
+    modifier: Modifier,
+) {
+    val name = if (inFolder) item.fileName.substringAfter('/') else item.fileName
+    val sizeFlow = remember(tasksById, item.id) {
+        tasksById.map { index -> index[item.id]?.let { it.totalSize.takeIf { n -> n > 0 } ?: it.downloadedSize } }
+            .distinctUntilChanged()
+    }
+    val size by sizeFlow.collectAsState(initial = tasksById.value[item.id]?.let {
+        it.totalSize.takeIf { n -> n > 0 } ?: it.downloadedSize
+    })
+    val ext = name.substringAfterLast('.', "").takeIf { it.length in 1..8 && it.all(Char::isLetterOrDigit) }
+    val install = ext.equals("apk", ignoreCase = true)
+    val action = when {
+        install -> "安装"
+        PreviewTypes.kindOf(name) == PreviewKind.VIDEO -> "预览"
+        else -> "打开"
+    }
+    val metadata = listOfNotNull(ext?.uppercase(), size?.let { formatDownloadSize(it) }).joinToString("  ·  ")
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
+            val stacked = maxWidth < 284.dp || LocalDensity.current.fontScale > 1.25f
+            val primary: @Composable () -> Unit = {
+                FilledTonalButton(
+                    onClick = { if (install) onInstall(item.id) else onOpen(item.id) },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) { Text(action, style = MaterialTheme.typography.labelLarge) }
             }
-            DownloadTaskProgress(item.id, item.status, tasksById, stats)
-            DownloadTaskActions(
-                item = item,
-                onPause = onPause,
-                onResume = onResume,
-                onOpen = onOpen,
-                onInstall = onInstall,
-                onRemove = onRemove,
-                onDetails = onDetails,
-                onCheckHash = onCheckHash,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.yunget.app.ui.components.FileTypeIconBadge(
+                    fileName = name, isDir = false, size = 40.dp, iconSize = 23.dp, shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FileNameText(
+                        text = name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 2,
+                    )
+                    Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (stacked) primary()
+                }
+                if (!stacked) primary()
+                TaskOverflow(item, install, onOpen, onRemove, onCheckHash, onDetails)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskOverflow(
+    item: DownloadTaskListItem,
+    install: Boolean,
+    onOpen: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onCheckHash: ((Long) -> Unit)?,
+    onDetails: ((Long) -> Unit)?,
+) {
+    var showMore by remember(item.id) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { showMore = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作 ${item.fileName}")
+        }
+        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+            if (onDetails != null) {
+                DropdownMenuItem(text = { Text("任务详情") }, onClick = {
+                    showMore = false
+                    onDetails(item.id)
+                })
+            }
+            if (install) {
+                DropdownMenuItem(text = { Text("打开文件") }, onClick = {
+                    showMore = false
+                    onOpen(item.id)
+                })
+            }
+            if (item.isCompleted && item.hasSavedFile && onCheckHash != null) {
+                DropdownMenuItem(
+                    text = { Text("校验文件哈希") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        showMore = false
+                        onCheckHash(item.id)
+                    },
+                )
+            }
+            DropdownMenuItem(text = { Text("删除任务") }, onClick = {
+                showMore = false
+                onRemove(item.id)
+            })
         }
     }
 }
@@ -325,8 +478,10 @@ private fun DownloadTaskProgress(
         animationSpec = effectsDefault(),
         label = "downloadProgress",
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!completed) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (progress.total == 0L && status == DownloadTaskEntity.STATUS_DOWNLOADING) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else if (!completed) {
             LinearProgressIndicator(
                 progress = { animatedProgress.value.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
@@ -353,7 +508,7 @@ private fun DownloadTaskProgress(
             )
             if (!completed && progress.total > 0) {
                 Text(
-                    text = "${(fraction * 100).toInt()}%",
+                    text = "${if (shown == progress.total) 100 else (fraction * 100).toInt().coerceAtMost(99)}%",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -487,7 +642,6 @@ internal fun DownloadTaskActions(
     val failed = item.status == DownloadTaskEntity.STATUS_FAILED
     val install = item.isCompleted && item.hasSavedFile && item.fileName.endsWith(".apk", ignoreCase = true)
     val preview = item.isCompleted && item.hasSavedFile && PreviewTypes.kindOf(item.fileName) == PreviewKind.VIDEO
-    var showMore by remember(item.id) { mutableStateOf(false) }
     val container by animateColorAsState(
         targetValue = if (failed) MaterialTheme.colorScheme.errorContainer
         else MaterialTheme.colorScheme.primaryContainer,
@@ -560,39 +714,7 @@ internal fun DownloadTaskActions(
                 shape = RoundedCornerShape(8.dp),
             ) { Text("详情") }
         }
-        Box {
-            IconButton(onClick = { showMore = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作 ${item.fileName}")
-            }
-            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                if (install) {
-                    DropdownMenuItem(text = { Text("打开文件") }, onClick = {
-                        showMore = false
-                        onOpen(item.id)
-                    })
-                }
-                if (item.isCompleted && item.hasSavedFile && onCheckHash != null) {
-                    DropdownMenuItem(
-                        text = { Text("校验文件哈希") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        onClick = {
-                            showMore = false
-                            onCheckHash(item.id)
-                        },
-                    )
-                }
-                DropdownMenuItem(text = { Text("删除任务") }, onClick = {
-                    showMore = false
-                    onRemove(item.id)
-                })
-            }
-        }
+        TaskOverflow(item, install, onOpen, onRemove, onCheckHash, null)
     }
 }
 

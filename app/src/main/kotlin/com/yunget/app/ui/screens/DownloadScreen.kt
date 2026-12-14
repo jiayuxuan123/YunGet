@@ -82,7 +82,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -247,6 +247,10 @@ fun DownloadScreen(
         onRemove = onRemove,
         onPauseAll = { viewModel.pauseAll() },
         onResumeAll = { viewModel.resumeAll() },
+        onRetryFailed = {
+            val count = viewModel.retryFailed()
+            if (count > 0) SnackbarController.show("已重新启动 $count 个失败任务")
+        },
         onDeleteAll = { showDeleteAllConfirm = true },
         onBatchRemove = viewModel::removeBatch,
         onOpenDownloadFolder = { openDownloadFolder(context) },
@@ -256,9 +260,12 @@ fun DownloadScreen(
     if (showAddDialog) {
         AddDownloadDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { url, name ->
+            onConfirmBatch = { entries ->
                 showAddDialog = false
-                viewModel.enqueue(url, name)
+                entries.forEach { (url, name) -> viewModel.enqueue(url, name) }
+                if (entries.size > 1) {
+                    SnackbarController.show("已批量添加 ${entries.size} 个下载任务")
+                }
                 localActiveTabRequest++
             },
         )
@@ -324,6 +331,7 @@ private fun DownloadPageContent(
     onRemove: (Long) -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
     onBatchRemove: (List<Long>, Boolean) -> Unit = { _, _ -> },
     onOpenDownloadFolder: () -> Unit = {},
@@ -363,6 +371,10 @@ private fun DownloadPageContent(
     val currentTabIds = remember(filteredListItems, completedTab) {
         filteredListItems.filter { it.isCompleted == completedTab }.map { it.id }
     }
+    BackHandler(enabled = showSearch && !selectionMode) {
+        showSearch = false
+        searchQuery = ""
+    }
     BackHandler(enabled = selectionMode) {
         selectionMode = false
         selectedIds = emptyList()
@@ -379,6 +391,12 @@ private fun DownloadPageContent(
     }
     val activeListState = rememberLazyListState()
     val completedListState = rememberLazyListState()
+    LaunchedEffect(searchQuery) {
+        if (showSearch) {
+            activeListState.scrollToItem(0)
+            completedListState.scrollToItem(0)
+        }
+    }
     val completedCount = listItems.count { it.isCompleted }
     val activeCount = listItems.size - completedCount
     LaunchedEffect(activeTabRequest) {
@@ -460,31 +478,7 @@ private fun DownloadPageContent(
                         },
                         modifier = Modifier.weight(1f),
                     )
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                        modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
-                            contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务",
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            onOpenDownloadFolder()
-                        },
-                        modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
-                    }
-                    FilledTonalIconButton(
+                    FilledIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             onAdd()
@@ -509,10 +503,10 @@ private fun DownloadPageContent(
                         placeholder = { Text("按文件名搜索下载任务…") },
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清空搜索")
-                                }
+                            IconButton(onClick = {
+                                if (searchQuery.isEmpty()) showSearch = false else searchQuery = ""
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = if (searchQuery.isEmpty()) "关闭搜索" else "清空搜索")
                             }
                         },
                         singleLine = true,
@@ -528,6 +522,12 @@ private fun DownloadPageContent(
                 val pageCompleted = it == 1
                 DownloadTaskPage(
                     listItems = filteredListItems,
+                    showSearch = showSearch,
+                    onSearch = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    },
+                    onFolder = onOpenDownloadFolder,
                     completedTab = pageCompleted,
                     listState = if (pageCompleted) completedListState else activeListState,
                     collapsedFolders = collapsedFolders,
@@ -570,6 +570,7 @@ private fun DownloadPageContent(
                     onRemove = onRemove,
                     onPauseAll = onPauseAll,
                     onResumeAll = onResumeAll,
+                    onRetryFailed = onRetryFailed,
                     onDeleteAll = onDeleteAll,
                 )
             }
@@ -614,6 +615,9 @@ private fun DownloadPageContent(
 
 @Composable
 private fun DownloadTaskPage(
+    showSearch: Boolean,
+    onSearch: () -> Unit,
+    onFolder: () -> Unit,
     listItems: List<DownloadTaskListItem>,
     completedTab: Boolean,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -638,6 +642,7 @@ private fun DownloadTaskPage(
     onRemove: (Long) -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
     onCheckHash: (Long) -> Unit = {},
 ) {
@@ -656,9 +661,10 @@ private fun DownloadTaskPage(
         ),
         verticalArrangement = Arrangement.spacedBy(ui.space(8.dp)),
     ) {
-        if (listItems.isNotEmpty()) {
+        if (!selectionMode || listItems.isNotEmpty()) {
             item(key = "download_overview", contentType = "overview") {
                 DownloadOverview(
+                    showSearch = showSearch, onSearch = onSearch, onFolder = onFolder,
                     listItems = listItems,
                     completedTab = completedTab,
                     stats = stats,
@@ -666,6 +672,7 @@ private fun DownloadTaskPage(
                     onStartSelectionMode = onStartSelectionMode,
                     onPauseAll = onPauseAll,
                     onResumeAll = onResumeAll,
+                    onRetryFailed = onRetryFailed,
                     onDeleteAll = onDeleteAll,
                 )
             }
@@ -684,6 +691,7 @@ private fun DownloadTaskPage(
             SelectableDownloadTaskWrapper(
                 selectionMode = selectionMode,
                 selected = task.id in selectedIds,
+                onDetailsClick = { onDetails(task.id) },
                 onEnterSelection = { onEnterSelection(task.id) },
                 onToggleSelect = { onToggleSelect(task.id) },
                 modifier = Modifier.animateItem(
@@ -715,7 +723,8 @@ private fun DownloadTaskPage(
                     SelectableDownloadTaskWrapper(
                         selectionMode = selectionMode,
                         selected = task.id in selectedIds,
-                        onEnterSelection = { onEnterSelection(task.id) },
+                        onDetailsClick = { onDetails(task.id) },
+                    onEnterSelection = { onEnterSelection(task.id) },
                         onToggleSelect = { onToggleSelect(task.id) },
                         modifier = Modifier.animateItem(
                             fadeInSpec = null, fadeOutSpec = null, placementSpec = spatialDefault(),
@@ -740,6 +749,7 @@ private fun DownloadTaskPage(
 private fun SelectableDownloadTaskWrapper(
     selectionMode: Boolean,
     selected: Boolean,
+    onDetailsClick: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
@@ -749,7 +759,8 @@ private fun SelectableDownloadTaskWrapper(
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
-                onClick = { if (selectionMode) onToggleSelect() },
+                onClick = { if (selectionMode) onToggleSelect() else onDetailsClick() },
+                onClickLabel = if (selectionMode) "切换选择" else "查看任务详情",
                 onLongClick = { if (!selectionMode) onEnterSelection() else onToggleSelect() },
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -910,6 +921,9 @@ private fun DownloadTabs(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadOverview(
+    showSearch: Boolean,
+    onSearch: () -> Unit,
+    onFolder: () -> Unit,
     listItems: List<DownloadTaskListItem>,
     completedTab: Boolean,
     stats: StateFlow<Map<Long, DownloadStats>>,
@@ -917,6 +931,7 @@ private fun DownloadOverview(
     onStartSelectionMode: () -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
 ) {
     val ui = LocalUiMetrics.current
@@ -930,7 +945,8 @@ private fun DownloadOverview(
         listItems.filter { it.status == DownloadTaskEntity.STATUS_DOWNLOADING }.map { it.id }.toSet()
     }
     val headline = when {
-        completedTab -> "$completed 项已完成"
+        completedTab -> if (showSearch) "匹配 $completed 项" else "文件列表"
+        listItems.isEmpty() -> "下载队列"
         downloading > 0 -> "$downloading 项正在下载"
         pending > 0 -> "$pending 项等待下载"
         failed > 0 -> "$failed 项下载需要重试"
@@ -938,13 +954,13 @@ private fun DownloadOverview(
         else -> "下载队列已完成"
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.Start,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(headline, style = MaterialTheme.typography.titleSmall)
-            if (!completedTab && activeIds.isNotEmpty()) DownloadTotalSpeed(activeIds, stats)
+            if (!completedTab && activeIds.size > 1) DownloadTotalSpeed(activeIds, stats)
             if (!completedTab) {
                 val otherStates = listOfNotNull(
                     "等待 $pending".takeIf { downloading > 0 && pending > 0 },
@@ -959,13 +975,22 @@ private fun DownloadOverview(
             }
         }
         val currentTabHasItems = if (completedTab) completed > 0 else (downloading + pending + paused + failed) > 0
-        if (!selectionMode && currentTabHasItems) {
-            IconButton(onClick = onStartSelectionMode, modifier = Modifier.size(44.dp)) {
+        if (!selectionMode) {
+            IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                Icon(if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
+                    contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务")
+            }
+            IconButton(onClick = onFolder, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
+            }
+        }
+        if (!selectionMode && currentTabHasItems && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.25f) {
+            IconButton(onClick = onStartSelectionMode, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Checklist, contentDescription = "多选批量操作")
             }
         }
-        Box {
-            IconButton(onClick = { showActions = true }, modifier = Modifier.size(44.dp)) {
+        if (!selectionMode && currentTabHasItems) Box {
+            IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.MoreVert, contentDescription = "批量操作")
             }
             DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
@@ -979,6 +1004,12 @@ private fun DownloadOverview(
                     DropdownMenuItem(text = { Text("全部暂停") }, onClick = {
                         showActions = false
                         onPauseAll()
+                    })
+                }
+                if (!completedTab && failed > 0) {
+                    DropdownMenuItem(text = { Text("仅重试失败任务 ($failed)") }, onClick = {
+                        showActions = false
+                        onRetryFailed()
                     })
                 }
                 if (!completedTab && paused + failed > 0) {
@@ -1930,19 +1961,38 @@ internal fun installApk(
 @Composable
 private fun AddDownloadDialog(
     onDismiss: () -> Unit,
-    onConfirm: (url: String, name: String) -> Unit
+    onConfirmBatch: (List<Pair<String, String>>) -> Unit
 ) {
     var url by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
+    val parsedLines = remember(url) {
+        url.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+    val isBatch = parsedLines.size > 1
+
+    fun deriveName(link: String): String =
+        if (com.yunget.app.data.download.MagnetLink.isMagnet(link)) {
+            com.yunget.app.data.download.MagnetLink.displayName(link)
+        } else {
+            link.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }.take(80)
+        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("添加下载任务") },
+        title = { Text(if (isBatch) "批量添加下载任务" else "添加下载任务") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
-                    text = "保存到设置的下载目录，默认是 ${Environment.DIRECTORY_DOWNLOADS}",
+                    text = if (isBatch) {
+                        "已识别 ${parsedLines.size} 条链接，将自动推断文件名并批量入队。"
+                    } else {
+                        "保存到设置的下载目录（默认 ${Environment.DIRECTORY_DOWNLOADS}），支持换行粘贴多条链接批量下载。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1950,39 +2000,47 @@ private fun AddDownloadDialog(
                     value = url,
                     onValueChange = {
                         url = it
-                        if (name.isBlank()) {
-                            name = if (com.yunget.app.data.download.MagnetLink.isMagnet(it)) {
-                                com.yunget.app.data.download.MagnetLink.displayName(it)
-                            } else {
-                                it.substringAfterLast('/').take(80)
-                            }
+                        val lines = it.lineSequence().map { l -> l.trim() }.filter { l -> l.isNotEmpty() }.toList()
+                        if (lines.size == 1 && name.isBlank()) {
+                            name = deriveName(lines.first())
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("文件、直播或磁力链接") },
+                    label = { Text("文件、直播或磁力链接（可多行）") },
                     shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    singleLine = true
+                    minLines = 1,
+                    maxLines = 4
                 )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("保存文件名") },
-                    shape = RoundedCornerShape(16.dp),
-                    singleLine = true
-                )
+                if (!isBatch) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("保存文件名") },
+                        shape = RoundedCornerShape(16.dp),
+                        singleLine = true
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(url.trim(), name.trim()) },
-                enabled = url.isNotBlank() && (
-                    name.isNotBlank() || com.yunget.app.data.download.MagnetLink.isMagnet(url)
+                onClick = {
+                    val entries = if (isBatch) {
+                        parsedLines.map { it to deriveName(it) }
+                    } else {
+                        val single = parsedLines.first()
+                        listOf(single to name.trim().ifBlank { deriveName(single) })
+                    }
+                    onConfirmBatch(entries)
+                },
+                enabled = parsedLines.isNotEmpty() && (
+                    isBatch || name.isNotBlank() || com.yunget.app.data.download.MagnetLink.isMagnet(parsedLines.first())
                     ),
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(16.dp)
-            ) { Text("开始下载") }
+            ) { Text(if (isBatch) "批量下载 (${parsedLines.size})" else "开始下载") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }

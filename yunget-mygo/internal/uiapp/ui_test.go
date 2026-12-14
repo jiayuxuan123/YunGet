@@ -386,8 +386,17 @@ func (e *stubUIEngine) Poll(maxEvents int) ([]turbodl.Event, error) {
 	e.events = e.events[n:]
 	return out, nil
 }
-func (e *stubUIEngine) SetSpeedLimit(uint64) error { return nil }
-func (e *stubUIEngine) Close() error               { return nil }
+func (e *stubUIEngine) SetSpeedLimit(uint64) error                           { return nil }
+func (e *stubUIEngine) SetTaskSpeedLimit(uint64, uint64) error               { return nil }
+func (e *stubUIEngine) SetMaxActiveTasks(uint32) error                       { return nil }
+func (e *stubUIEngine) NotifyNetworkChanged() error                          { return nil }
+func (e *stubUIEngine) QueryTransferStats(uint64) (turbodl.TransferStats, error) {
+	return turbodl.TransferStats{}, nil
+}
+func (e *stubUIEngine) QueryHTTPMetrics(uint64) (turbodl.HTTPMetrics, error) {
+	return turbodl.HTTPMetrics{}, nil
+}
+func (e *stubUIEngine) Close() error                                         { return nil }
 
 func TestSanitizeDownloadFileName255RunesAndReserved(t *testing.T) {
 	longBase := strings.Repeat("云", 280) + ".tar.gz"
