@@ -160,6 +160,13 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
         }.forEach { manager.start(it.id) }
     }
 
+    /** 仅重试失败任务：不影响用户主动暂停的任务 */
+    fun retryFailed(): Int {
+        val failedTasks = tasks.value.filter { it.status == DownloadTaskEntity.STATUS_FAILED }
+        failedTasks.forEach { manager.start(it.id) }
+        return failedTasks.size
+    }
+
     /** 删除全部任务（可同时删除已保存到本地的文件） */
     fun removeAll(deleteLocal: Boolean = false) {
         removeBatch(tasks.value.map { it.id }, deleteLocal)

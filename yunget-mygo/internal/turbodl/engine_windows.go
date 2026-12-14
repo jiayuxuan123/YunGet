@@ -152,24 +152,56 @@ type cMediaOptions struct {
 	Reserved            uint32
 }
 
+type cTransferStats struct {
+	StructSize        uint32
+	ABIVersion        uint32
+	ReusedBytes       uint64
+	InvalidatedBytes  uint64
+	TailHandoffs      uint64
+	RangeBytes        uint64
+	ConcurrencyTarget uint32
+	Identity          uint32
+}
+
+type cHTTPMetrics struct {
+	StructSize               uint32
+	ABIVersion               uint32
+	FinishedRequests         uint64
+	NewConnections           uint64
+	DNSMicrosSum             uint64
+	ConnectMicrosSum         uint64
+	TLSMicrosSum             uint64
+	RequestFirstByteMicros   uint64
+	TaskFirstByteMicros      uint64
+	NegotiatedVersions       uint32
+	ActiveStreams            uint32
+	ActiveConnections        uint32
+	PeakConnections          uint32
+}
+
 type windowsNativeEngine struct {
-	mu            sync.Mutex
-	dll           *syscall.DLL
-	handle        uintptr
-	abiVersion    *syscall.Proc
-	create        *syscall.Proc
-	destroy       *syscall.Proc
-	setLimit      *syscall.Proc
-	taskSubmit    *syscall.Proc
-	taskControl   *syscall.Proc
-	taskForget    *syscall.Proc
-	taskQuery     *syscall.Proc
-	taskReplace   *syscall.Proc
-	torrentSubmit *syscall.Proc
-	mediaSubmit   *syscall.Proc
-	enginePoll    *syscall.Proc
-	caps          *syscall.Proc
-	dllPath       string
+	mu               sync.Mutex
+	dll              *syscall.DLL
+	handle           uintptr
+	abiVersion       *syscall.Proc
+	create           *syscall.Proc
+	destroy          *syscall.Proc
+	setLimit         *syscall.Proc
+	setTaskLimit     *syscall.Proc
+	setMaxTasks      *syscall.Proc
+	networkChanged   *syscall.Proc
+	taskSubmit       *syscall.Proc
+	taskControl      *syscall.Proc
+	taskForget       *syscall.Proc
+	taskQuery        *syscall.Proc
+	taskStats        *syscall.Proc
+	taskHTTPMetrics  *syscall.Proc
+	taskReplace      *syscall.Proc
+	torrentSubmit    *syscall.Proc
+	mediaSubmit      *syscall.Proc
+	enginePoll       *syscall.Proc
+	caps             *syscall.Proc
+	dllPath          string
 }
 
 // Open 优先加载原生 turbodl_engine.dll（零 JVM、零 CGO），找不到 DLL 时优雅回退到内置纯 Go 引擎。
@@ -276,6 +308,11 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	e.taskReplace, _ = find("td_task_replace_source")
 	e.torrentSubmit, _ = find("td_torrent_submit")
 	e.mediaSubmit, _ = find("td_media_submit")
+	e.setTaskLimit, _ = find("td_task_set_speed_limit")
+	e.setMaxTasks, _ = find("td_engine_set_max_active_tasks")
+	e.networkChanged, _ = find("td_engine_network_changed")
+	e.taskStats, _ = find("td_task_transfer_stats")
+	e.taskHTTPMetrics, _ = find("td_task_http_metrics")
 
 	if opts.CheckpointDir != "" {
 		_ = os.MkdirAll(opts.CheckpointDir, 0o755)
@@ -716,6 +753,100 @@ func (e *windowsNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 		return fmt.Errorf("td_engine_set_speed_limit failed: rc=%d", int32(rc))
 	}
 	return nil
+}
+
+func (e *windowsNativeEngine) SetTaskSpeedLimit(taskID uint64, bytesPerSec uint64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.setTaskLimit == nil || taskID == 0 {
+		return nil
+	}
+	rc, _, _ := e.setTaskLimit.Call(e.handle, uintptr(taskID), uintptr(bytesPerSec))
+	if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
+		return fmt.Errorf("td_task_set_speed_limit failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) SetMaxActiveTasks(maxTasks uint32) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.setMaxTasks == nil {
+		return nil
+	}
+	if maxTasks < 1 {
+		maxTasks = 1
+	}
+	if maxTasks > 64 {
+		maxTasks = 64
+	}
+	rc, _, _ := e.setMaxTasks.Call(e.handle, uintptr(maxTasks))
+	if int32(rc) != ResultOK {
+		return fmt.Errorf("td_engine_set_max_active_tasks failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) NotifyNetworkChanged() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.networkChanged == nil {
+		return nil
+	}
+	rc, _, _ := e.networkChanged.Call(e.handle)
+	if int32(rc) != ResultOK {
+		return fmt.Errorf("td_engine_network_changed failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) QueryTransferStats(taskID uint64) (TransferStats, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.taskStats == nil || taskID == 0 {
+		return TransferStats{}, nil
+	}
+	st := cTransferStats{
+		StructSize: uint32(unsafe.Sizeof(cTransferStats{})),
+		ABIVersion: ABIVersion,
+	}
+	rc, _, _ := e.taskStats.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&st)))
+	if int32(rc) != ResultOK {
+		return TransferStats{}, fmt.Errorf("td_task_transfer_stats failed: rc=%d", int32(rc))
+	}
+	return TransferStats{
+		ReusedBytes:       st.ReusedBytes,
+		InvalidatedBytes:  st.InvalidatedBytes,
+		TailHandoffs:      st.TailHandoffs,
+		RangeBytes:        st.RangeBytes,
+		ConcurrencyTarget: st.ConcurrencyTarget,
+		Identity:          st.Identity,
+	}, nil
+}
+
+func (e *windowsNativeEngine) QueryHTTPMetrics(taskID uint64) (HTTPMetrics, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.taskHTTPMetrics == nil || taskID == 0 {
+		return HTTPMetrics{}, nil
+	}
+	m := cHTTPMetrics{
+		StructSize: uint32(unsafe.Sizeof(cHTTPMetrics{})),
+		ABIVersion: ABIVersion,
+	}
+	rc, _, _ := e.taskHTTPMetrics.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&m)))
+	if int32(rc) != ResultOK {
+		return HTTPMetrics{}, fmt.Errorf("td_task_http_metrics failed: rc=%d", int32(rc))
+	}
+	return HTTPMetrics{
+		FinishedRequests:    m.FinishedRequests,
+		NewConnections:      m.NewConnections,
+		TaskFirstByteMicros: m.TaskFirstByteMicros,
+		NegotiatedVersions:  m.NegotiatedVersions,
+		ActiveStreams:       m.ActiveStreams,
+		ActiveConnections:   m.ActiveConnections,
+		PeakConnections:     m.PeakConnections,
+	}, nil
 }
 
 func (e *windowsNativeEngine) Close() error {

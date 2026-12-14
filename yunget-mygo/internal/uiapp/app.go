@@ -417,6 +417,7 @@ type App struct {
 	lastScheduleStart   string
 	lastScheduleEnd     string
 	extractedZipIDs     map[string]bool
+	taskSpeedLimits     map[string]uint64
 	lastTaskbarState    platform.TaskbarState
 	lastTaskbarDone     uint64
 	lastTaskbarTotal    uint64

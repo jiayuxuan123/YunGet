@@ -19,10 +19,7 @@
 -keepnames class com.yunget.app.ui.login.XunleiVerifyWebViewScreen*
 -keepnames class com.yunget.app.ui.login.XunleiLoginScreen*
 
-# 【当前 release 未开 R8（isMinifyEnabled=false），这些规则现在是空转的】
-# 保留它们是给将来开启 R8 时兜底：Room 靠反射读字段名，实体字段名即列名，
-# 一旦被重命名就会出现「表存在但字段找不到」的运行时崩溃——而那种崩只在 release 版出现，
-# 极难定位。上游 v1.2.9 开启 R8 时踩过，这里预先对齐。
+# Room 靠反射读字段名与表结构，实体与 DAO 需保留（release 已开启 R8 混淆与资源裁剪）
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -keep @androidx.room.Dao interface *
@@ -52,9 +49,7 @@
 -keep class dev.turbodl.core.DownloadRequest { *; }
 -keep class dev.turbodl.core.TurboConfig { *; }
 
-# 保留 Markdown 渲染库与 Room 数据实体及诊断堆栈可读性
--keep class com.mikepenz.markdown.** { *; }
--keep class com.yunget.app.data.db.** { *; }
+# 保留诊断堆栈可读性（Markdown 渲染库与 Room 其余工具类交由 R8 正常裁剪）
 -keepattributes Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable,RuntimeVisibleAnnotations
 -dontwarn okhttp3.**
 -dontwarn okio.**

@@ -575,7 +575,12 @@ func (e *fallbackEngine) ReplaceSource(taskID uint64, newURL string, headers map
 	return nil
 }
 
-func (e *fallbackEngine) SetSpeedLimit(uint64) error { return nil }
+func (e *fallbackEngine) SetSpeedLimit(uint64) error                          { return nil }
+func (e *fallbackEngine) SetTaskSpeedLimit(uint64, uint64) error              { return nil }
+func (e *fallbackEngine) SetMaxActiveTasks(uint32) error                      { return nil }
+func (e *fallbackEngine) NotifyNetworkChanged() error                         { return nil }
+func (e *fallbackEngine) QueryTransferStats(uint64) (TransferStats, error)    { return TransferStats{}, nil }
+func (e *fallbackEngine) QueryHTTPMetrics(uint64) (HTTPMetrics, error)        { return HTTPMetrics{}, nil }
 
 func (e *fallbackEngine) Close() error {
 	e.mu.Lock()

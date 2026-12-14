@@ -247,6 +247,10 @@ fun DownloadScreen(
         onRemove = onRemove,
         onPauseAll = { viewModel.pauseAll() },
         onResumeAll = { viewModel.resumeAll() },
+        onRetryFailed = {
+            val count = viewModel.retryFailed()
+            if (count > 0) SnackbarController.show("已重新启动 $count 个失败任务")
+        },
         onDeleteAll = { showDeleteAllConfirm = true },
         onBatchRemove = viewModel::removeBatch,
         onOpenDownloadFolder = { openDownloadFolder(context) },
@@ -256,9 +260,12 @@ fun DownloadScreen(
     if (showAddDialog) {
         AddDownloadDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { url, name ->
+            onConfirmBatch = { entries ->
                 showAddDialog = false
-                viewModel.enqueue(url, name)
+                entries.forEach { (url, name) -> viewModel.enqueue(url, name) }
+                if (entries.size > 1) {
+                    SnackbarController.show("已批量添加 ${entries.size} 个下载任务")
+                }
                 localActiveTabRequest++
             },
         )
@@ -324,6 +331,7 @@ private fun DownloadPageContent(
     onRemove: (Long) -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
     onBatchRemove: (List<Long>, Boolean) -> Unit = { _, _ -> },
     onOpenDownloadFolder: () -> Unit = {},
@@ -562,6 +570,7 @@ private fun DownloadPageContent(
                     onRemove = onRemove,
                     onPauseAll = onPauseAll,
                     onResumeAll = onResumeAll,
+                    onRetryFailed = onRetryFailed,
                     onDeleteAll = onDeleteAll,
                 )
             }
@@ -633,6 +642,7 @@ private fun DownloadTaskPage(
     onRemove: (Long) -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
     onCheckHash: (Long) -> Unit = {},
 ) {
@@ -662,6 +672,7 @@ private fun DownloadTaskPage(
                     onStartSelectionMode = onStartSelectionMode,
                     onPauseAll = onPauseAll,
                     onResumeAll = onResumeAll,
+                    onRetryFailed = onRetryFailed,
                     onDeleteAll = onDeleteAll,
                 )
             }
@@ -920,6 +931,7 @@ private fun DownloadOverview(
     onStartSelectionMode: () -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryFailed: () -> Unit = {},
     onDeleteAll: () -> Unit,
 ) {
     val ui = LocalUiMetrics.current
@@ -992,6 +1004,12 @@ private fun DownloadOverview(
                     DropdownMenuItem(text = { Text("全部暂停") }, onClick = {
                         showActions = false
                         onPauseAll()
+                    })
+                }
+                if (!completedTab && failed > 0) {
+                    DropdownMenuItem(text = { Text("仅重试失败任务 ($failed)") }, onClick = {
+                        showActions = false
+                        onRetryFailed()
                     })
                 }
                 if (!completedTab && paused + failed > 0) {
@@ -1943,19 +1961,38 @@ internal fun installApk(
 @Composable
 private fun AddDownloadDialog(
     onDismiss: () -> Unit,
-    onConfirm: (url: String, name: String) -> Unit
+    onConfirmBatch: (List<Pair<String, String>>) -> Unit
 ) {
     var url by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
+    val parsedLines = remember(url) {
+        url.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+    val isBatch = parsedLines.size > 1
+
+    fun deriveName(link: String): String =
+        if (com.yunget.app.data.download.MagnetLink.isMagnet(link)) {
+            com.yunget.app.data.download.MagnetLink.displayName(link)
+        } else {
+            link.substringBefore('?').substringAfterLast('/').ifBlank { "download.bin" }.take(80)
+        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("添加下载任务") },
+        title = { Text(if (isBatch) "批量添加下载任务" else "添加下载任务") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
-                    text = "保存到设置的下载目录，默认是 ${Environment.DIRECTORY_DOWNLOADS}",
+                    text = if (isBatch) {
+                        "已识别 ${parsedLines.size} 条链接，将自动推断文件名并批量入队。"
+                    } else {
+                        "保存到设置的下载目录（默认 ${Environment.DIRECTORY_DOWNLOADS}），支持换行粘贴多条链接批量下载。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1963,39 +2000,47 @@ private fun AddDownloadDialog(
                     value = url,
                     onValueChange = {
                         url = it
-                        if (name.isBlank()) {
-                            name = if (com.yunget.app.data.download.MagnetLink.isMagnet(it)) {
-                                com.yunget.app.data.download.MagnetLink.displayName(it)
-                            } else {
-                                it.substringAfterLast('/').take(80)
-                            }
+                        val lines = it.lineSequence().map { l -> l.trim() }.filter { l -> l.isNotEmpty() }.toList()
+                        if (lines.size == 1 && name.isBlank()) {
+                            name = deriveName(lines.first())
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("文件、直播或磁力链接") },
+                    label = { Text("文件、直播或磁力链接（可多行）") },
                     shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    singleLine = true
+                    minLines = 1,
+                    maxLines = 4
                 )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("保存文件名") },
-                    shape = RoundedCornerShape(16.dp),
-                    singleLine = true
-                )
+                if (!isBatch) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("保存文件名") },
+                        shape = RoundedCornerShape(16.dp),
+                        singleLine = true
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(url.trim(), name.trim()) },
-                enabled = url.isNotBlank() && (
-                    name.isNotBlank() || com.yunget.app.data.download.MagnetLink.isMagnet(url)
+                onClick = {
+                    val entries = if (isBatch) {
+                        parsedLines.map { it to deriveName(it) }
+                    } else {
+                        val single = parsedLines.first()
+                        listOf(single to name.trim().ifBlank { deriveName(single) })
+                    }
+                    onConfirmBatch(entries)
+                },
+                enabled = parsedLines.isNotEmpty() && (
+                    isBatch || name.isNotBlank() || com.yunget.app.data.download.MagnetLink.isMagnet(parsedLines.first())
                     ),
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(16.dp)
-            ) { Text("开始下载") }
+            ) { Text(if (isBatch) "批量下载 (${parsedLines.size})" else "开始下载") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }

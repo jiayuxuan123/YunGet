@@ -579,9 +579,28 @@ func (a *App) resumeAllLocked() {
 	a.setToastLocked("已恢复任务队列")
 }
 
+func (a *App) retryFailedLocked() {
+	n := 0
+	for i := range a.tasks {
+		if a.tasks[i].State == turbodl.StateFailed {
+			a.resumeTaskLocked(i)
+			n++
+		}
+	}
+	if n > 0 {
+		a.setToastLocked(fmt.Sprintf("已重新启动 %d 个失败任务", n))
+	}
+}
+
 // renderDownloadsTab 1:1 复刻 DesktopDownloadsTab.kt。
 func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	activeCount, doneCount, issueCount, totalSpeed := a.activeStatsLocked()
+	failedCount := 0
+	for _, t := range a.tasks {
+		if t.State == turbodl.StateFailed {
+			failedCount++
+		}
+	}
 
 	ui.Scroll(c.Key("dl-scroll")).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
@@ -604,6 +623,11 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 					if OutlinedBtn(c.Key("dl-rall"), p, "全部继续").Disabled(issueCount == 0).Clicked() {
 						a.resumeAllLocked()
+					}
+					if failedCount > 0 {
+						if OutlinedBtn(c.Key("dl-retry-fail"), p, fmt.Sprintf("重试失败 (%d)", failedCount)).Clicked() {
+							a.retryFailedLocked()
+						}
 					}
 					if OutlinedBtn(c.Key("dl-clrdone"), p, "清理已完成").Disabled(doneCount == 0).Clicked() {
 						next := make([]store.DownloadRecord, 0, len(a.tasks))

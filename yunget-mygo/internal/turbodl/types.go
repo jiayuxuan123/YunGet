@@ -96,6 +96,38 @@ type Event struct {
 	Snapshot Snapshot
 }
 
+type TransferStats struct {
+	ReusedBytes       uint64
+	InvalidatedBytes  uint64
+	TailHandoffs      uint64
+	RangeBytes        uint64
+	ConcurrencyTarget uint32
+	Identity          uint32
+}
+
+type HTTPMetrics struct {
+	FinishedRequests      uint64
+	NewConnections        uint64
+	TaskFirstByteMicros   uint64
+	NegotiatedVersions    uint32 // bit 0 HTTP/1, bit 1 HTTP/2, bit 2 HTTP/3
+	ActiveStreams         uint32
+	ActiveConnections     uint32
+	PeakConnections       uint32
+}
+
+func (m HTTPMetrics) ProtocolLabel() string {
+	switch {
+	case m.NegotiatedVersions&4 != 0:
+		return "HTTP/3"
+	case m.NegotiatedVersions&2 != 0:
+		return "HTTP/2"
+	case m.NegotiatedVersions&1 != 0:
+		return "HTTP/1.1"
+	default:
+		return "待协商"
+	}
+}
+
 // Engine 是 TurboDL 原生 C-ABI 引擎的跨平台纯 Go 接口（零 JVM）。
 type Engine interface {
 	BackendName() string
@@ -108,8 +140,13 @@ type Engine interface {
 	Control(taskID uint64, command uint32) error
 	Forget(taskID uint64) error
 	Query(taskID uint64) (Snapshot, error)
+	QueryTransferStats(taskID uint64) (TransferStats, error)
+	QueryHTTPMetrics(taskID uint64) (HTTPMetrics, error)
 	Poll(maxEvents int) ([]Event, error)
 	SetSpeedLimit(bytesPerSec uint64) error
+	SetTaskSpeedLimit(taskID uint64, bytesPerSec uint64) error
+	SetMaxActiveTasks(maxTasks uint32) error
+	NotifyNetworkChanged() error
 	Close() error
 }
 
