@@ -160,6 +160,7 @@ fun C139CloudScreen(
     var showBatchActions by remember { mutableStateOf(false) }
     var batchInitial by remember { mutableStateOf(BatchStep.MENU) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     // 「+」菜单的「创建文件夹」弹窗（上传项由下面的 pickUpload 直接拉起选文件器）
     var showCreateFolder by remember { mutableStateOf(false) }
 
@@ -322,6 +323,17 @@ fun C139CloudScreen(
                                                     } else {
                                                         MaterialTheme.colorScheme.onSurfaceVariant
                                                     }
+                                                )
+                                            }
+                                            // 清空回收站：解决 139 删除后文件留在回收站导致空间爆满的问题
+                                            IconButton(
+                                                onClick = { showEmptyTrashConfirm = true },
+                                                enabled = !viewModel.isOperating
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Delete,
+                                                    contentDescription = "清空回收站",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             // 「+」新建菜单（创建文件夹 / 上传文件，Agent.md §3.26）
@@ -560,6 +572,29 @@ fun C139CloudScreen(
     }
 
     // 新建文件夹：名称校验在弹窗内完成，创建请求交给各页 ViewModel
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!viewModel.isOperating) showEmptyTrashConfirm = false },
+            title = { Text("清空 139 回收站") },
+            text = { Text("将永久删除 139 网盘回收站中的全部文件并释放存储空间，此操作不可恢复。") },
+            confirmButton = {
+                Button(
+                    enabled = !viewModel.isOperating,
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        viewModel.emptyRecycleBin()
+                    }
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !viewModel.isOperating,
+                    onClick = { showEmptyTrashConfirm = false }
+                ) { Text("取消") }
+            }
+        )
+    }
+
     if (showCreateFolder) {
         CreateFolderDialog(
             onDismiss = { showCreateFolder = false },

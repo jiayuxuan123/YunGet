@@ -137,7 +137,7 @@ func TestSettingsThemeButtonsToggleSwitchesAndScrollPreservation(t *testing.T) {
 	a.mu.Unlock()
 
 	// 1. 高视口下逐一真实点击「深色 / 浅色 / 跟随系统 / 风格 / 强调色」与「液态玻璃 / 托盘 / 匿名统计」开关
-	tt := ui.NewTesterWithSetup(a.view, a.setupNative10Features, 1180, 2600)
+	tt := ui.NewTesterWithSetup(a.view, a.setupNative10Features, 1180, 3200)
 
 	if err := tt.Click("深色"); err != nil {
 		t.Fatalf("Click 深色 failed: %v", err)

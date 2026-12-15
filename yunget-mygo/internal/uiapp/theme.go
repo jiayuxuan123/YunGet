@@ -6,30 +6,30 @@ import (
 
 // Palette 与 shared-ui/src/main/kotlin/com/yunget/app/ui/theme/AstryxPalette.kt 1:1 逐色值对齐！
 type Palette struct {
-	Dark                  bool
-	Primary               ui.Color
-	OnPrimary             ui.Color
-	PrimaryContainer      ui.Color
-	OnPrimaryContainer    ui.Color
-	Secondary             ui.Color
-	SecondaryContainer    ui.Color
-	OnSecondaryContainer  ui.Color
-	Tertiary              ui.Color
-	TertiaryContainer     ui.Color
-	OnTertiaryContainer   ui.Color
-	Error                 ui.Color
-	ErrorContainer        ui.Color
-	OnErrorContainer      ui.Color
-	Background            ui.Color
-	OnBackground          ui.Color
-	Surface               ui.Color
-	OnSurface             ui.Color
-	OnSurfaceVariant      ui.Color
-	Outline               ui.Color
-	OutlineVariant        ui.Color
-	SurfaceContainerLow   ui.Color
-	SurfaceContainer      ui.Color
-	SurfaceContainerHigh  ui.Color
+	Dark                    bool
+	Primary                 ui.Color
+	OnPrimary               ui.Color
+	PrimaryContainer        ui.Color
+	OnPrimaryContainer      ui.Color
+	Secondary               ui.Color
+	SecondaryContainer      ui.Color
+	OnSecondaryContainer    ui.Color
+	Tertiary                ui.Color
+	TertiaryContainer       ui.Color
+	OnTertiaryContainer     ui.Color
+	Error                   ui.Color
+	ErrorContainer          ui.Color
+	OnErrorContainer        ui.Color
+	Background              ui.Color
+	OnBackground            ui.Color
+	Surface                 ui.Color
+	OnSurface               ui.Color
+	OnSurfaceVariant        ui.Color
+	Outline                 ui.Color
+	OutlineVariant          ui.Color
+	SurfaceContainerLow     ui.Color
+	SurfaceContainer        ui.Color
+	SurfaceContainerHigh    ui.Color
 	SurfaceContainerHighest ui.Color
 }
 
@@ -165,6 +165,6 @@ func (p Palette) ApplyTo(c *ui.Context) {
 	t.AccentText = p.OnPrimary
 	t.Danger = p.Error
 	t.Success = p.Tertiary
-	t.Radius = 12
+	t.Radius = 8
 	c.SetTheme(t)
 }

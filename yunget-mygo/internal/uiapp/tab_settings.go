@@ -104,64 +104,98 @@ func (a *App) runPluginTestAsyncLocked(loadFirst bool) {
 func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	caps := a.capabilitiesMap()
 
-	ui.Scroll(c.Key("set-scroll")).Fill().Padding(24).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(880).Gap(18).Children(func() {
-				// Header
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
-					ui.Text(c, "配置下载目录、TurboDL 原生引擎参数、网络代理、外观、插件与网盘账号").FontSize(12).TextColor(p.OnSurfaceVariant)
-				})
-
-				// 1. 存储与文件
-				SettingsSection(c, p, "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
-							ui.TextInput(c.Key("set-dldir-in"), &a.dlDirInput).Placeholder("下载目录路径").FillWidth()
-						})
-						if OutlinedBtn(c.Key("set-dldir-pick"), p, "浏览选择…").Clicked() {
-							go func() {
-								paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-									Parent:      a.win,
-									Title:       "选择默认下载目录",
-									DefaultPath: cfg.DownloadDir,
-									Directory:   true,
-								})
-								if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
-									a.mu.Lock()
-									a.dlDirInput = paths[0]
-									_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = paths[0] })
-									a.setToastLocked("默认下载目录已设为：" + paths[0])
-									a.mu.Unlock()
-									a.invalidate()
+	groups := []string{"全部", "下载与存储", "网络", "外观与通知", "账号与扩展", "备份与隐私", "关于"}
+	ui.Column(c).Fill().Padding(24, 26, 0, 26).Gap(16).Children(func() {
+		ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+				for index, group := range groups {
+					id := group
+					if index == 0 {
+						id = ""
+					}
+					active := a.desktopSettingsFilter == id
+					color := p.OnSurfaceVariant
+					if active {
+						color = p.Primary
+					}
+					if ui.ButtonBase(c.Key("settings-group-" + group)).Radius(6).HoverBackground(p.SurfaceContainer).Children(func() {
+						ui.Column(c).Gap(7).Children(func() {
+							ui.Row(c).Padding(7, 9, 0, 9).AlignItems(ui.Center).Children(func() {
+								t := ui.Text(c, group).TextColor(color).FontSize(14)
+								if active {
+									t.Bold()
 								}
-							}()
-						}
-						if OutlinedBtn(c.Key("set-dldir-open"), p, "打开目录").Clicked() {
-							_ = platform.OpenFolder(cfg.DownloadDir)
-						}
-						if TonalButton(c.Key("set-dldir-save"), p, "保存目录").Clicked() {
-							d := strings.TrimSpace(a.dlDirInput)
-							if d != "" {
-								_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = d })
-								a.setToastLocked("默认下载目录已更新")
+							})
+							bar := ui.Box(c).FillWidth().Height(2).Radius(1)
+							if active {
+								bar.Background(color)
 							}
-						}
+						})
+					}).Clicked() {
+						a.desktopSettingsFilter = id
+					}
+				}
+			})
+			HDivider(c, p)
+		})
+		selected := a.desktopSettingsFilter
+		section := func(group, title, description string, body func()) {
+			if selected == "" || selected == group {
+				SettingsSection(c, p, title, description, body)
+			}
+		}
+		ui.Scroll(c.Key("set-scroll" + selected)).FillWidth().Grow(1).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 0, 28, 0).Gap(24).Children(func() {
+				// 1. 存储与文件
+				section("下载与存储", "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
+						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+							ui.TextInput(c.Key("set-dldir-in"), &a.dlDirInput).Placeholder("下载目录路径").Grow(1)
+							if OutlinedBtn(c.Key("set-dldir-pick"), p, "浏览选择…").Clicked() {
+								go func() {
+									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+										Parent:      a.win,
+										Title:       "选择默认下载目录",
+										DefaultPath: cfg.DownloadDir,
+										Directory:   true,
+									})
+									if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+										a.mu.Lock()
+										a.dlDirInput = paths[0]
+										_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = paths[0] })
+										a.setToastLocked("默认下载目录已设为：" + paths[0])
+										a.mu.Unlock()
+										a.invalidate()
+									}
+								}()
+							}
+							if OutlinedBtn(c.Key("set-dldir-open"), p, "打开目录").Clicked() {
+								_ = platform.OpenFolder(cfg.DownloadDir)
+							}
+							if PrimaryBtn(c.Key("set-dldir-save"), p, "保存目录").Padding(8, 14).Clicked() {
+								d := strings.TrimSpace(a.dlDirInput)
+								if d != "" {
+									_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = d })
+									a.setToastLocked("默认下载目录已更新")
+								}
+							}
+						})
 					})
 					HDivider(c, p)
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "重名文件处理策略").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Row(c).Gap(8).Wrap().Children(func() {
-							if FilterChip(c.Key("cp-auto"), p, "自动重命名", cfg.ConflictPolicy == store.ConflictAutoRename).Clicked() {
+						SegmentedControl(c, p, []SegmentOption{
+							{Key: "cp-auto", Label: "自动重命名", Selected: cfg.ConflictPolicy == store.ConflictAutoRename, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = store.ConflictAutoRename })
-							}
-							if FilterChip(c.Key("cp-keep"), p, "保留原文件并提示", cfg.ConflictPolicy == store.ConflictKeepExisting).Clicked() {
+							}},
+							{Key: "cp-keep", Label: "保留原文件并提示", Selected: cfg.ConflictPolicy == store.ConflictKeepExisting, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = store.ConflictKeepExisting })
-							}
-							if FilterChip(c.Key("cp-over"), p, "直接覆盖", cfg.ConflictPolicy == store.ConflictOverwrite).Clicked() {
+							}},
+							{Key: "cp-over", Label: "直接覆盖", Selected: cfg.ConflictPolicy == store.ConflictOverwrite, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ConflictPolicy = store.ConflictOverwrite })
-							}
+							}},
 						})
 						desc := "目标文件已存在时自动生成新文件名（如 file (1).zip）"
 						switch cfg.ConflictPolicy {
@@ -175,8 +209,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 2. TurboDL 下载引擎
-				SettingsSection(c, p, "TurboDL 下载引擎", "协议策略、并发任务数、单任务分片线程数与全局限速。", func() {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
+				section("下载与存储", "TurboDL 下载引擎", "协议策略、并发任务数、单任务分片线程数与全局限速。", func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "HTTP 协议策略").FontSize(14).Bold().TextColor(p.OnSurface)
 						httpOpts := []struct {
 							val   int
@@ -187,14 +221,19 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							{2, "HTTP/2"},
 							{3, "HTTP/3 (QUIC)"},
 						}
-						ui.Row(c).Gap(8).Wrap().Children(func() {
-							for _, o := range httpOpts {
-								opt := o
-								if FilterChip(c.Key(fmt.Sprintf("hp-%d", opt.val)), p, opt.label, cfg.HTTPPolicy == opt.val).Clicked() {
+						segs := make([]SegmentOption, 0, len(httpOpts))
+						for _, o := range httpOpts {
+							opt := o
+							segs = append(segs, SegmentOption{
+								Key:      fmt.Sprintf("hp-%d", opt.val),
+								Label:    opt.label,
+								Selected: cfg.HTTPPolicy == opt.val,
+								OnSelect: func() {
 									_ = a.store.UpdateSettings(func(s *store.Settings) { s.HTTPPolicy = opt.val })
-								}
-							}
-						})
+								},
+							})
+						}
+						SegmentedControl(c, p, segs)
 					})
 					HDivider(c, p)
 					StepperRow(c, p, "st-maxtasks", "最大同时下载任务数", "超过上限的新任务将自动排队等待（即时生效）", cfg.MaxConcurrentTasks, 1, 8, 1, "个", func(v int) {
@@ -209,14 +248,20 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					StepperRow(c, p, "st-conns", "单任务并发连接数", "HTTP 分片上限取决于服务器的 Range 支持和实际传输情况", cfg.GlobalThreads, 1, policy.MaxDownloadThreads, step, "线程", func(v int) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
 					})
-					ui.Row(c).Gap(8).Wrap().Children(func() {
-						for _, n := range []int{16, 32, 64, 128, 256, 512} {
-							v := n
-							if FilterChip(c.Key(fmt.Sprintf("th-%d", v)), p, fmt.Sprintf("%d 线程", v), cfg.GlobalThreads == v).Clicked() {
+					threadPresets := []int{16, 32, 64, 128, 256, 512}
+					threadSegs := make([]SegmentOption, 0, len(threadPresets))
+					for _, n := range threadPresets {
+						v := n
+						threadSegs = append(threadSegs, SegmentOption{
+							Key:      fmt.Sprintf("th-%d", v),
+							Label:    fmt.Sprintf("%d 线程", v),
+							Selected: cfg.GlobalThreads == v,
+							OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
-							}
-						}
-					})
+							},
+						})
+					}
+					SegmentedControl(c, p, threadSegs)
 					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -227,26 +272,29 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 							ui.Text(c, sub).FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
-						if TonalButton(c.Key("set-prov-quick"), p, "快捷调节").Clicked() {
+						if OutlinedBtn(c.Key("set-prov-quick"), p, "快捷调节").Clicked() {
 							a.showProviderConcurrency = true
 						}
 					})
 					HDivider(c, p)
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.TextInput(c.Key("set-spdlmt"), &a.speedLimitInput).Placeholder("全局限速（MB/s，留空或 0 表示不限速）").Grow(1)
-						if TonalButton(c.Key("set-spdlmt-apply"), p, "应用").Clicked() {
-							v, _ := strconv.ParseFloat(strings.TrimSpace(a.speedLimitInput), 64)
-							if v < 0 {
-								v = 0
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						ui.Text(c, "全局下载限速").FontSize(14).Bold().TextColor(p.OnSurface)
+						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+							ui.TextInput(c.Key("set-spdlmt"), &a.speedLimitInput).Placeholder("输入限速值（MB/s，留空或 0 表示不限速）").Grow(1)
+							if PrimaryBtn(c.Key("set-spdlmt-apply"), p, "应用").Padding(8, 14).Clicked() {
+								v, _ := strconv.ParseFloat(strings.TrimSpace(a.speedLimitInput), 64)
+								if v < 0 {
+									v = 0
+								}
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.SpeedLimitMBPerSec = v })
+								_ = a.engine.SetSpeedLimit(uint64(v * 1024 * 1024))
+								if v <= 0 {
+									a.setToastLocked("已取消全局限速")
+								} else {
+									a.setToastLocked(fmt.Sprintf("全局限速已设为 %.1f MB/s", v))
+								}
 							}
-							_ = a.store.UpdateSettings(func(s *store.Settings) { s.SpeedLimitMBPerSec = v })
-							_ = a.engine.SetSpeedLimit(uint64(v * 1024 * 1024))
-							if v <= 0 {
-								a.setToastLocked("已取消全局限速")
-							} else {
-								a.setToastLocked(fmt.Sprintf("全局限速已设为 %.1f MB/s", v))
-							}
-						}
+						})
 					})
 					HDivider(c, p)
 					prewarmOn := cfg.PrewarmConnections
@@ -409,7 +457,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 3. 网络、代理与镜像加速（含 SFTP）
-				SettingsSection(c, p, "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
+				section("网络", "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
 					saveProxy := func() {
 						px := strings.TrimSpace(a.proxyInput)
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.ProxyURL = px })
@@ -497,25 +545,25 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 4. 外观与主题
-				SettingsSection(c, p, "外观与主题", "支持浅色/深色主题、现代/经典风格与 Windows 11 液态玻璃质感。", func() {
+				section("外观与通知", "外观与主题", "支持浅色/深色主题、现代/经典风格与 Windows 11 液态玻璃质感。", func() {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "主题模式").FontSize(14).Bold().TextColor(p.OnSurface)
 							ui.Text(c, "支持跟随系统或手动切换浅色 / 深色主题").FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
-						ui.Row(c).Gap(8).Children(func() {
-							if FilterChip(c.Key("tm-sys"), p, "跟随系统", cfg.ThemeMode == store.ThemeSystem).Clicked() {
+						SegmentedControl(c, p, []SegmentOption{
+							{Key: "tm-sys", Label: "跟随系统", Selected: cfg.ThemeMode == store.ThemeSystem, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeSystem })
 								a.syncNativeThemeSourceLocked(store.ThemeSystem, false)
-							}
-							if FilterChip(c.Key("tm-lt"), p, "浅色", cfg.ThemeMode == store.ThemeLight).Clicked() {
+							}},
+							{Key: "tm-lt", Label: "浅色", Selected: cfg.ThemeMode == store.ThemeLight, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeLight })
 								a.syncNativeThemeSourceLocked(store.ThemeLight, false)
-							}
-							if FilterChip(c.Key("tm-dk"), p, "深色", cfg.ThemeMode == store.ThemeDark).Clicked() {
+							}},
+							{Key: "tm-dk", Label: "深色", Selected: cfg.ThemeMode == store.ThemeDark, OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeMode = store.ThemeDark })
 								a.syncNativeThemeSourceLocked(store.ThemeDark, false)
-							}
+							}},
 						})
 					})
 					HDivider(c, p)
@@ -524,13 +572,13 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							ui.Text(c, "界面风格（现代 / 经典）").FontSize(14).Bold().TextColor(p.OnSurface)
 							ui.Text(c, "现代风格采用 Astryx 蓝灰色板，经典风格采用原版高亮蓝 + 深色纯黑 OLED 色板").FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
-						ui.Row(c).Gap(8).Children(func() {
-							if FilterChip(c.Key("st-mod"), p, "现代风格", cfg.UIStyle != "classic").Clicked() {
+						SegmentedControl(c, p, []SegmentOption{
+							{Key: "st-mod", Label: "现代风格", Selected: cfg.UIStyle != "classic", OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.UIStyle = "modern" })
-							}
-							if FilterChip(c.Key("st-cls"), p, "经典风格", cfg.UIStyle == "classic").Clicked() {
+							}},
+							{Key: "st-cls", Label: "经典风格", Selected: cfg.UIStyle == "classic", OnSelect: func() {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.UIStyle = "classic" })
-							}
+							}},
 						})
 					})
 					HDivider(c, p)
@@ -543,28 +591,32 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						if curColor == "" {
 							curColor = "blue"
 						}
-						ui.Row(c).Gap(8).Wrap().Children(func() {
-							for _, opt := range []struct {
-								key, label string
-							}{
-								{"blue", "蓝"},
-								{"teal", "青"},
-								{"green", "绿"},
-								{"purple", "紫"},
-								{"orange", "橙"},
-								{"red", "红"},
-							} {
-								cOpt := opt
-								if FilterChip(c.Key("tc-"+cOpt.key), p, cOpt.label, curColor == cOpt.key).Clicked() {
+						colorOpts := []struct{ key, label string }{
+							{"blue", "蓝"},
+							{"teal", "青"},
+							{"green", "绿"},
+							{"purple", "紫"},
+							{"orange", "橙"},
+							{"red", "红"},
+						}
+						colorSegs := make([]SegmentOption, 0, len(colorOpts))
+						for _, opt := range colorOpts {
+							cOpt := opt
+							colorSegs = append(colorSegs, SegmentOption{
+								Key:      "tc-" + cOpt.key,
+								Label:    cOpt.label,
+								Selected: curColor == cOpt.key,
+								OnSelect: func() {
 									_ = a.store.UpdateSettings(func(s *store.Settings) { s.ThemeColor = cOpt.key })
 									a.setToastLocked("已切换主题强调色：" + cOpt.label)
-								}
-							}
-						})
+								},
+							})
+						}
+						SegmentedControl(c, p, colorSegs)
 					})
 					HDivider(c, p)
 					glassOn := cfg.LiquidGlassEnabled
-					if ToggleRow(c, p, "set-glass", "液态玻璃质感（Windows 11 原生 Acrylic + 悬浮透镜玻璃）", "开启后侧边栏直接透出系统亚克力毛玻璃背景，浮层采用 GPU 着色器液态玻璃（即时生效）", &glassOn) {
+					if ToggleRow(c, p, "set-glass", "液态玻璃质感（Windows 11 原生 Acrylic + 悬浮透镜玻璃）", "仅作用于窗口亚克力底板与侧边栏半透明层，不覆盖正文与提示浮条（即时生效）", &glassOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.LiquidGlassEnabled = glassOn })
 						if a.win != nil {
 							a.win.SetVibrancy(vibrancyFor(a.store.Settings()))
@@ -573,7 +625,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 5. 账号与凭证（17 大网盘 + 视频/GitHub，点击打开多账号管理弹窗）
-				SettingsSection(c, p, "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
+				section("账号与扩展", "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
 					ui.Text(c, "网盘账号（17 大网盘）").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
 					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
 						for _, k := range AllDriveKinds {
@@ -598,7 +650,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 6. 桌面体验与通知
-				SettingsSection(c, p, "桌面体验与通知", "控制系统托盘常驻、下载完成通知、剪贴板自动识别、防休眠与下载后自动关机。", func() {
+				section("外观与通知", "桌面体验与通知", "控制系统托盘常驻、下载完成通知、剪贴板自动识别、防休眠与下载后自动关机。", func() {
 					trayOn := cfg.MinimizeToTray
 					if ToggleRow(c, p, "set-tray", "关闭窗口时最小化到系统托盘", "在后台继续运行下载任务", &trayOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.MinimizeToTray = trayOn })
@@ -619,31 +671,37 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.PreventSleepWhileDL = sleepOn })
 					}
 					HDivider(c, p)
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "全部任务完成后动作").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Row(c).Gap(8).Wrap().Children(func() {
-							for _, pa := range []struct {
-								act   store.PostDownloadAction
-								label string
-							}{
-								{store.PostActionNone, "无操作"},
-								{store.PostActionOpenFolder, "打开下载目录"},
-								{store.PostActionSleep, "系统睡眠"},
-								{store.PostActionHibernate, "休眠"},
-								{store.PostActionShutdownPC, "60 秒后自动关机"},
-								{store.PostActionQuit, "退出应用"},
-							} {
-								item := pa
-								if FilterChip(c.Key("pa-"+string(item.act)), p, item.label, cfg.PostDownloadAction == item.act).Clicked() {
+						postOpts := []struct {
+							act   store.PostDownloadAction
+							label string
+						}{
+							{store.PostActionNone, "无操作"},
+							{store.PostActionOpenFolder, "打开下载目录"},
+							{store.PostActionSleep, "系统睡眠"},
+							{store.PostActionHibernate, "休眠"},
+							{store.PostActionShutdownPC, "60 秒后自动关机"},
+							{store.PostActionQuit, "退出应用"},
+						}
+						postSegs := make([]SegmentOption, 0, len(postOpts))
+						for _, pa := range postOpts {
+							item := pa
+							postSegs = append(postSegs, SegmentOption{
+								Key:      "pa-" + string(item.act),
+								Label:    item.label,
+								Selected: cfg.PostDownloadAction == item.act,
+								OnSelect: func() {
 									_ = a.store.UpdateSettings(func(s *store.Settings) { s.PostDownloadAction = item.act })
-								}
-							}
-						})
+								},
+							})
+						}
+						SegmentedControl(c, p, postSegs)
 					})
 				})
 
 				// 7. 浏览器扩展接管与手机局域网推送
-				SettingsSection(c, p, "浏览器扩展接管与手机局域网推送", "配合「云取链接助手」浏览器扩展一键发送网页链接，或让手机端云取把大文件推送到电脑满速下载。", func() {
+				section("网络", "浏览器扩展接管与手机局域网推送", "配合「云取链接助手」浏览器扩展一键发送网页链接，或让手机端云取把大文件推送到电脑满速下载。", func() {
 					relayOn := cfg.RelayEnabled
 					if ToggleRow(c, p, "set-relay", "启用本地链接接收服务", fmt.Sprintf("监听 127.0.0.1:%d，接收本机浏览器「云取链接助手」扩展发来的链接", cfg.RelayPort), &relayOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RelayEnabled = relayOn })
@@ -694,7 +752,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 8. JS 插件沙箱与插件市场
-				SettingsSection(c, p, "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
+				section("账号与扩展", "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
 					plDisabled := a.isPluginMarketDisabledLocked()
 					if plDisabled {
 						ui.Text(c, "当前版本处于安全受限状态，插件市场与扩展入口已暂不可用；核心下载、已有网盘与配置导出保持正常。").FontSize(12).TextColor(p.Error)
@@ -734,7 +792,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 9. 配置备份、诊断与更新
-				SettingsSection(c, p, "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或应用内自动更新（当前版本 v"+version.Current+"）。", func() {
+				section("备份与隐私", "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或应用内自动更新（当前版本 v"+version.Current+"）。", func() {
 					autoUpd := cfg.AutoCheckUpdate
 					if ToggleRow(c, p, "cfg-auto-upd", "启动时自动检查更新", "优先通过官网 Cloudflare 镜像源秒速检测，失败自动回退 GitHub（遵守代理设置）", &autoUpd) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AutoCheckUpdate = autoUpd })
@@ -785,7 +843,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 9.5 隐私与匿名统计（Cloudflare Workers Analytics Engine · 零 D1 · 免谷歌账号）
-				SettingsSection(c, p, "隐私与最小化匿名统计", "自建于 Cloudflare Workers Analytics Engine（不占 D1 写入、无需谷歌账号）。仅上报版本/平台/架构与解析下载成败计数，绝不采集任何链接、文件名、账号、Cookie、剪贴板或 IP。", func() {
+				section("备份与隐私", "隐私与最小化匿名统计", "自建于 Cloudflare Workers Analytics Engine（不占 D1 写入、无需谷歌账号）。仅上报版本/平台/架构与解析下载成败计数，绝不采集任何链接、文件名、账号、Cookie、剪贴板或 IP。", func() {
 					anOn := cfg.AnonymousAnalyticsEnabled
 					if ToggleRow(c, p, "set-anon-stats", "启用最小化匿名健康统计（默认关闭，随时可关）", "仅包含 5 类基础健康事件（启动/解析成败/下载成败），服务端仅存不可逆哈希", &anOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AnonymousAnalyticsEnabled = anOn })
@@ -799,7 +857,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 10. 引擎能力与数据目录
-				SettingsSection(c, p, "关于云取与引擎能力", "原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL C++20 原生高速内核。", func() {
+				section("关于", "关于云取与引擎能力", "原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL C++20 原生高速内核。", func() {
 					ui.Row(c).FillWidth().Gap(14).Padding(12).Radius(14).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
 						RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 52)
 						ui.Column(c).Grow(1).Gap(2).Children(func() {

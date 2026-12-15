@@ -131,6 +131,10 @@ class XunleiApi(
     @Volatile
     private var currentUserId: String = ""
 
+    /** 最近一次成功签发网页 captcha 的 client_version，避免 X-Client-Version 与签发版本错配吃 HTTP 400 */
+    @Volatile
+    private var activeWebClientVersion: String = XunleiWebCredential.WEB_CLIENT_VERSION
+
     // ---------- 登录 ----------
 
     /**
@@ -384,9 +388,12 @@ class XunleiApi(
     ): Boolean = withContext(Dispatchers.IO) {
         if (accessToken.isBlank()) return@withContext false
         runCatching {
+            val effectiveCaptcha = captchaToken.ifBlank {
+                initCaptchaForBearer(deviceId, "GET:/drive/v1/about", "", accessToken)?.token.orEmpty()
+            }
             val request = panRequest(
                 "${XunleiConstants.PAN_BASE}/drive/v1/about",
-                accessToken, deviceId, captchaToken
+                accessToken, deviceId, effectiveCaptcha
             )
             client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@use false
@@ -951,7 +958,7 @@ class XunleiApi(
             .header("User-Agent", if (web) XunleiWebCredential.DESKTOP_UA else XunleiConstants.APP_UA)
             .header("X-Client-Id", if (web) XunleiWebCredential.CLIENT_ID else XunleiConstants.APP_CLIENT_ID)
             .header("X-Device-Id", deviceId)
-            .header("X-Client-Version", if (web) XunleiWebCredential.WEB_CLIENT_VERSION_LEGACY else XunleiConstants.APP_CLIENT_VERSION)
+            .header("X-Client-Version", if (web) activeWebClientVersion else XunleiConstants.APP_CLIENT_VERSION)
             .header("Content-Type", "application/json")
             .header("Origin", "https://pan.xunlei.com")
             .header("Referer", "https://pan.xunlei.com/")
@@ -978,7 +985,7 @@ class XunleiApi(
             .header("User-Agent", if (web) XunleiWebCredential.DESKTOP_UA else XunleiConstants.APP_UA)
             .header("X-Client-Id", if (web) XunleiWebCredential.CLIENT_ID else XunleiConstants.APP_CLIENT_ID)
             .header("X-Device-Id", deviceId)
-            .header("X-Client-Version", if (web) XunleiWebCredential.WEB_CLIENT_VERSION_LEGACY else XunleiConstants.APP_CLIENT_VERSION)
+            .header("X-Client-Version", if (web) activeWebClientVersion else XunleiConstants.APP_CLIENT_VERSION)
             .header("Content-Type", "application/json")
             .header("Origin", "https://pan.xunlei.com")
             .header("Referer", "https://pan.xunlei.com/")
@@ -1269,6 +1276,7 @@ class XunleiApi(
                             ?: return@use WebCaptchaInit.Failed
                         val token = json.optString("captcha_token")
                         if (resp.isSuccessful && token.isNotBlank()) {
+                            activeWebClientVersion = version
                             val ttl = json.optLong("expires_in", 300L).coerceAtLeast(1L)
                             val expiresAt = System.currentTimeMillis() + ttl * 1000L - 30_000L
                             WebCaptchaInit.Ok(PanCaptcha(token, expiresAt))

@@ -658,202 +658,307 @@ func (a *App) retryFailedLocked() {
 }
 
 // renderDownloadsTab 1:1 复刻 DesktopDownloadsTab.kt。
+func (a *App) clearCompletedLocked() {
+	next := make([]store.DownloadRecord, 0, len(a.tasks))
+	for _, t := range a.tasks {
+		if t.State != turbodl.StateCompleted {
+			next = append(next, t)
+			continue
+		}
+		if t.EngineTaskID > 0 {
+			_ = a.engine.Forget(t.EngineTaskID)
+		}
+		delete(a.speedHistory, t.ID)
+		delete(a.autoRefreshed, t.ID)
+	}
+	a.replaceTasksLocked(next)
+	a.saveTasksAsyncLocked()
+	a.setToastLocked("已清理已完成记录")
+}
+
 func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
-	activeCount, doneCount, issueCount, totalSpeed := a.activeStatsLocked()
+	activeCount, doneCount, issueCount, _ := a.activeStatsLocked()
 	failedCount := 0
 	for _, t := range a.tasks {
 		if t.State == turbodl.StateFailed {
 			failedCount++
 		}
 	}
-
-	ui.Scroll(c.Key("dl-scroll")).Fill().Padding(24).Children(func() {
-		ui.Column(c).FillWidth().Gap(14).Children(func() {
-			// Header & 5 Global Buttons（1:1 对齐 L101-136）
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "下载队列").FontSize(24).Bold().TextColor(p.OnSurface)
-					sub := fmt.Sprintf("当前空闲 · 共 %d 个任务（%d 个已完成）", len(a.tasks), doneCount)
-					if activeCount > 0 {
-						sub = fmt.Sprintf("总速率 %s · %d 个进行中 · %d 个已完成", FormatSpeed(totalSpeed), activeCount, doneCount)
-					}
-					ui.Text(c, sub).FontSize(12).TextColor(p.OnSurfaceVariant)
-				})
-				ui.Row(c).Gap(8).Wrap().Children(func() {
-					if PrimaryBtn(c.Key("dl-new"), p, "新建任务").Clicked() {
-						a.showNewDownload = true
-					}
-					if OutlinedBtn(c.Key("dl-pall"), p, "全部暂停").Disabled(activeCount == 0).Clicked() {
-						a.pauseAllLocked()
-					}
-					if OutlinedBtn(c.Key("dl-rall"), p, "全部继续").Disabled(issueCount == 0).Clicked() {
-						a.resumeAllLocked()
-					}
-					if failedCount > 0 {
-						if OutlinedBtn(c.Key("dl-retry-fail"), p, fmt.Sprintf("重试失败 (%d)", failedCount)).Clicked() {
-							a.retryFailedLocked()
-						}
-					}
-					if OutlinedBtn(c.Key("dl-clrdone"), p, "清理已完成").Disabled(doneCount == 0).Clicked() {
-						next := make([]store.DownloadRecord, 0, len(a.tasks))
-						for _, t := range a.tasks {
-							if t.State != turbodl.StateCompleted {
-								next = append(next, t)
-								continue
+	w, _ := c.Size()
+	compact := w-desktopWidth(c) < 820
+	pad := float32(30)
+	if compact {
+		pad = 18
+	}
+	ui.Column(c).Fill().Padding(24, pad, 0, pad).Gap(16).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Text(c, "下载管理").FontSize(24).Bold().TextColor(p.OnSurface)
+			ui.Box(c).Grow(1)
+			if desktopButton(c.Key("dl-opendir"), p, IconFolder, "下载目录", false).Clicked() {
+				_ = platform.OpenFolder(cfg.DownloadDir)
+			}
+			if desktopButton(c.Key("dl-new"), p, deskPlus, "新建任务", true).Clicked() {
+				a.showNewDownload = true
+			}
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			for _, filter := range []struct {
+				key, label string
+				id, count  int
+			}{
+				{"all", "全部", DlFilterAll, len(a.tasks)},
+				{"act", "进行中", DlFilterActive, activeCount},
+				{"done", "已完成", DlFilterDone, doneCount},
+				{"iss", "暂停与异常", DlFilterIssues, issueCount},
+			} {
+				selected := a.dlFilter == filter.id
+				color := p.OnSurfaceVariant
+				if selected {
+					color = p.Primary
+				}
+				if ui.ButtonBase(c.Key("dlf-" + filter.key)).Radius(6).HoverBackground(p.SurfaceContainer).Children(func() {
+					ui.Column(c).Gap(7).Children(func() {
+						ui.Row(c).Gap(7).Padding(7, 8, 0, 8).AlignItems(ui.Center).Children(func() {
+							t := ui.Text(c, filter.label).TextColor(color).FontSize(14)
+							if selected {
+								t.Bold()
 							}
-							if t.EngineTaskID > 0 {
-								_ = a.engine.Forget(t.EngineTaskID)
-							}
-							delete(a.speedHistory, t.ID)
-							delete(a.autoRefreshed, t.ID)
+							ui.Textf(c, "%d", filter.count).TextColor(color).FontSize(12)
+						})
+						bar := ui.Box(c).FillWidth().Height(2).Radius(1)
+						if selected {
+							bar.Background(color)
 						}
-						a.replaceTasksLocked(next)
-						a.saveTasksAsyncLocked()
-						a.setToastLocked("已清理已完成记录")
+					})
+				}).Clicked() {
+					a.dlFilter = filter.id
+					a.desktopTaskTools = ""
+				}
+			}
+			ui.Box(c).Grow(1)
+			if !compact {
+				ui.TextInput(c.Key("dl-search"), &a.dlSearch).Placeholder("搜索文件名、来源或链接").Width(222)
+			}
+		})
+		if len(a.tasks) > 0 {
+			if compact {
+				ui.TextInput(c.Key("dl-search"), &a.dlSearch).Placeholder("搜索文件名、来源或链接").FillWidth()
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+				if activeCount > 0 && OutlinedBtn(c.Key("dl-pall"), p, "全部暂停").Clicked() {
+					a.pauseAllLocked()
+				}
+				if issueCount > 0 && OutlinedBtn(c.Key("dl-rall"), p, "全部继续").Clicked() {
+					a.resumeAllLocked()
+				}
+				if failedCount > 0 {
+					if ui.ButtonBase(c.Key("dl-retry-fail")).Padding(8, 13).Radius(8).Background(p.ErrorContainer).Children(func() {
+						ui.Text(c, fmt.Sprintf("重试失败 (%d)", failedCount)).FontSize(13).Bold().TextColor(p.OnErrorContainer)
+					}).Clicked() {
+						a.retryFailedLocked()
 					}
-					if OutlinedBtn(c.Key("dl-opendir"), p, "打开下载目录").Clicked() {
-						_ = platform.OpenFolder(cfg.DownloadDir)
+				}
+				ui.Box(c).Grow(1)
+				if a.dlMultiSelect {
+					if FilterChip(c.Key("dl-multiselect"), p, "多选", true).Clicked() {
+						a.dlMultiSelect = false
+						a.dlSelectedIDs = map[string]bool{}
 					}
-					if FilterChip(c.Key("dl-multiselect"), p, "多选", a.dlMultiSelect).Clicked() {
-						a.dlMultiSelect = !a.dlMultiSelect
+				} else if OutlinedBtn(c.Key("dl-multiselect"), p, "多选").Clicked() {
+					a.dlMultiSelect = true
+				}
+				if deskAction(c.Key("dl-tools"), p, deskDots, "更多下载工具", a.desktopQueueTools).Clicked() {
+					a.desktopQueueTools = !a.desktopQueueTools
+				}
+			})
+			if a.desktopQueueTools {
+				ui.Row(c).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainerLow).AlignItems(ui.Center).Wrap().Children(func() {
+					if OutlinedBtn(c.Key("dl-prov-cap"), p, "分盘并发").Clicked() {
+						a.showProviderConcurrency = true
 					}
 					if OutlinedBtn(c.Key("dl-auto-cfg"), p, "自动与定时").Clicked() {
 						a.showWave5Automation = true
 					}
-					if OutlinedBtn(c.Key("dl-partial-repair"), p, "半成品修补").Clicked() {
+					if OutlinedBtn(c.Key("dl-partial-repair"), p, "修复文件").Clicked() {
 						a.openPartialRepairLocked()
 					}
 					if OutlinedBtn(c.Key("dl-diag-zip"), p, "导出诊断包").Disabled(a.diagExportBusy).Clicked() {
 						a.startExportDiagnosticsBundleLocked()
 					}
+					if OutlinedBtn(c.Key("dl-clrdone"), p, "清理已完成记录").Disabled(doneCount == 0).Clicked() {
+						a.clearCompletedLocked()
+					}
+					ui.Textf(c, "最多 %d 个任务  ·  每项 %d 线程", cfg.MaxConcurrentTasks, cfg.GlobalThreads).FontSize(12).TextColor(p.OnSurfaceVariant)
 				})
+			}
+		}
+		q := strings.ToLower(strings.TrimSpace(a.dlSearch))
+		var filteredIdx []int
+		var visibleIDs []string
+		for i := range a.tasks {
+			row := a.tasks[i]
+			if a.dlFilter == DlFilterActive && (row.State == turbodl.StateCompleted || row.State == turbodl.StatePaused || row.State == turbodl.StateFailed || row.State == turbodl.StateCancelled) {
+				continue
+			}
+			if a.dlFilter == DlFilterDone && row.State != turbodl.StateCompleted {
+				continue
+			}
+			if a.dlFilter == DlFilterIssues && (row.State != turbodl.StatePaused && row.State != turbodl.StateFailed && row.State != turbodl.StateCancelled) {
+				continue
+			}
+			if q != "" && !strings.Contains(strings.ToLower(row.FileName), q) && !strings.Contains(strings.ToLower(row.SourceLabel), q) && !strings.Contains(strings.ToLower(row.URL), q) {
+				continue
+			}
+			filteredIdx = append(filteredIdx, i)
+			visibleIDs = append(visibleIDs, row.ID)
+		}
+
+		a.renderBatchActionBar(c, p, visibleIDs)
+
+		if len(filteredIdx) == 0 {
+			if len(a.tasks) == 0 {
+				emptyPanel(c, p, IconDownload, "还没有下载任务", "新建任务，或从链接解析和网盘中选择文件。", "新建任务", func() { a.showNewDownload = true })
+			} else {
+				emptyPanel(c, p, IconFolder, "没有匹配的任务", "", "显示全部任务", func() { a.dlSearch = ""; a.dlFilter = DlFilterAll })
+			}
+			return
+		}
+		ui.Scroll(c.Key("dl-scroll")).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 0, 20, 0).Children(func() {
+				if !compact {
+					ui.Row(c).FillWidth().Padding(9, 12).Gap(22).Background(p.SurfaceContainerLow).Children(func() {
+						if a.dlMultiSelect {
+							ui.Box(c).Width(22)
+						}
+						ui.Text(c, "文件名称").Grow(1).FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Text(c, "进度与大小").Width(186).FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Text(c, "状态").Width(116).FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Text(c, "操作").Width(110).FontSize(12).TextColor(p.OnSurfaceVariant)
+					})
+					HDivider(c, p)
+				}
+				for _, i := range filteredIdx {
+					a.renderTaskCard(c, p, compact, i, a.tasks[i])
+					HDivider(c, p)
+				}
 			})
-
-			// Filter chips + Limit pills + 分盘并发按钮 + 搜索任务框（1:1 对齐 L139-190）
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if FilterChip(c.Key("dlf-all"), p, fmt.Sprintf("全部 (%d)", len(a.tasks)), a.dlFilter == DlFilterAll).Clicked() {
-					a.dlFilter = DlFilterAll
-				}
-				if FilterChip(c.Key("dlf-act"), p, fmt.Sprintf("进行中 (%d)", activeCount), a.dlFilter == DlFilterActive).Clicked() {
-					a.dlFilter = DlFilterActive
-				}
-				if FilterChip(c.Key("dlf-done"), p, fmt.Sprintf("已完成 (%d)", doneCount), a.dlFilter == DlFilterDone).Clicked() {
-					a.dlFilter = DlFilterDone
-				}
-				if FilterChip(c.Key("dlf-iss"), p, fmt.Sprintf("异常 / 暂停 (%d)", issueCount), a.dlFilter == DlFilterIssues).Clicked() {
-					a.dlFilter = DlFilterIssues
-				}
-				ui.Box(c).Grow(1)
-				DesktopPill(c, p, fmt.Sprintf("并发上限 %d", cfg.MaxConcurrentTasks))
-				DesktopPill(c, p, fmt.Sprintf("单任务 %d 线程", cfg.GlobalThreads))
-				provLbl := "分盘并发"
-				if !cfg.ProviderSafeCapEnabled {
-					provLbl = "分盘并发：已关兜底"
-				} else if len(cfg.ProviderThreadOverrides) > 0 {
-					provLbl = fmt.Sprintf("分盘并发 (%d 自定义)", len(cfg.ProviderThreadOverrides))
-				}
-				if OutlinedBtn(c.Key("dl-prov-cap"), p, provLbl).Clicked() {
-					a.showProviderConcurrency = true
-				}
-				if cfg.SpeedLimitMBPerSec > 0 {
-					DesktopPill(c, p, fmt.Sprintf("限速 %.1f MB/s", cfg.SpeedLimitMBPerSec))
-				}
-				ui.TextInput(c.Key("dl-search"), &a.dlSearch).Placeholder("搜索任务…").Width(190)
-			})
-
-			q := strings.ToLower(strings.TrimSpace(a.dlSearch))
-			var filteredIdx []int
-			var visibleIDs []string
-			for i := range a.tasks {
-				row := a.tasks[i]
-				if a.dlFilter == DlFilterActive && (row.State == turbodl.StateCompleted || row.State == turbodl.StatePaused || row.State == turbodl.StateFailed || row.State == turbodl.StateCancelled) {
-					continue
-				}
-				if a.dlFilter == DlFilterDone && row.State != turbodl.StateCompleted {
-					continue
-				}
-				if a.dlFilter == DlFilterIssues && (row.State != turbodl.StatePaused && row.State != turbodl.StateFailed && row.State != turbodl.StateCancelled) {
-					continue
-				}
-				if q != "" && !strings.Contains(strings.ToLower(row.FileName), q) && !strings.Contains(strings.ToLower(row.SourceLabel), q) && !strings.Contains(strings.ToLower(row.URL), q) {
-					continue
-				}
-				filteredIdx = append(filteredIdx, i)
-				visibleIDs = append(visibleIDs, row.ID)
-			}
-
-			a.renderBatchActionBar(c, p, visibleIDs)
-
-			shown := len(filteredIdx)
-			for _, i := range filteredIdx {
-				a.renderTaskCard(c, p, cfg, i, a.tasks[i])
-			}
-
-			if shown == 0 {
-				title := "当前筛选下没有任务"
-				sub := "尝试切换上方筛选条件查看其他任务。"
-				act := ""
-				var onAct func()
-				if len(a.tasks) == 0 {
-					title = "暂无下载任务"
-					sub = "在「解析」或「网盘」页选择文件下载，或点击右上角「新建任务」直接输入链接/种子。"
-					act = "新建下载任务"
-					onAct = func() { a.showNewDownload = true }
-				}
-				DesktopEmptyCard(c, p, title, sub, act, onAct)
-			}
 		})
 	})
 }
 
-func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx int, row store.DownloadRecord) {
-	statusLabel := turbodl.StateLabel(row.State)
-	statusBg, statusFg := p.SecondaryContainer, p.OnSecondaryContainer
+func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, row store.DownloadRecord) {
+	color := p.OnSurfaceVariant
 	switch row.State {
 	case turbodl.StateTransferring:
-		statusBg, statusFg = p.PrimaryContainer, p.OnPrimaryContainer
+		color = p.Primary
 	case turbodl.StateCompleted:
-		statusBg, statusFg = p.TertiaryContainer, p.OnTertiaryContainer
+		color = p.Tertiary
 	case turbodl.StateFailed:
-		statusBg, statusFg = p.ErrorContainer, p.OnErrorContainer
-	case turbodl.StatePaused:
-		statusBg, statusFg = p.SurfaceContainerHighest, p.OnSurfaceVariant
+		color = p.Error
 	}
-
-	cardEl := CardSurface(c.Key("tcard-"+row.ID), p, 16, func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+	expanded := a.desktopTaskTools == row.ID
+	card := ui.Column(c.Key("tcard-"+row.ID)).FillWidth().Padding(15, 12, 16, 12).Gap(10).Radius(8).HoverBackground(p.SurfaceContainerLow)
+	if expanded {
+		card.Background(p.SurfaceContainerLow)
+	}
+	cardEl := card.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
 			if a.dlMultiSelect {
 				a.ensureSelectedMapLocked()
-				checked := a.dlSelectedIDs[row.ID]
-				if ui.Checkbox(c.Key("tsel-"+row.ID), &checked, "").Changed() {
-					if checked {
+				selected := a.dlSelectedIDs[row.ID]
+				if ui.Checkbox(c.Key("tsel-"+row.ID), &selected, "").Width(22).Changed() {
+					if selected {
 						a.dlSelectedIDs[row.ID] = true
 					} else {
 						delete(a.dlSelectedIDs, row.ID)
 					}
 				}
 			}
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					FileIconBadge(c, p, row.FileName, false, 28, 16)
-					DesktopPillColors(c, statusLabel, statusBg, statusFg)
-					if row.SourceLabel != "" {
-						DesktopPill(c, p, row.SourceLabel)
+			ui.Row(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+				FileIconBadge(c, p, row.FileName, false, 40, 21)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+					ui.Text(c, row.FileName).FillWidth().FontSize(14).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
+					sub := row.SourceLabel
+					if row.ErrorMessage != "" {
+						if sub != "" {
+							sub += "  ·  " + row.ErrorMessage
+						} else {
+							sub = row.ErrorMessage
+						}
+					} else if row.SavePath != "" {
+						if sub != "" {
+							sub += "  ·  "
+						}
+						sub += filepath.Dir(row.SavePath)
 					}
-					ui.Text(c, row.FileName).FontSize(14).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
+					subColor := p.OnSurfaceVariant
+					if row.ErrorMessage != "" {
+						subColor = p.Error
+					}
+					if sub != "" {
+						ui.Text(c, sub).FillWidth().FontSize(12).TextColor(subColor).MaxLines(1).TooltipTruncated()
+					}
 				})
-				ui.Text(c, filepath.Dir(row.SavePath)).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).TooltipTruncated()
 			})
-			ui.Row(c).Gap(6).Wrap().Children(func() {
+			if !compact {
+				taskProgress(c, p, row, color, 186)
+			}
+			ui.Column(c).Width(116).Gap(4).Children(func() {
+				status := turbodl.StateLabel(row.State)
+				extra := ""
+				if row.State == turbodl.StateTransferring && row.SpeedBytesSec > 0 {
+					status = FormatSpeed(row.SpeedBytesSec)
+					if row.TotalBytes > int64(row.Downloaded) {
+						extra = "剩余 " + FormatETA((row.TotalBytes-int64(row.Downloaded))/int64(row.SpeedBytesSec))
+					}
+				}
+				ui.Text(c, status).FontSize(13).Bold().TextColor(color)
+				if extra != "" {
+					ui.Text(c, extra).FontSize(12).TextColor(p.OnSurfaceVariant)
+				}
+			})
+			ui.Row(c).Width(110).Gap(4).AlignItems(ui.Center).Children(func() {
 				switch row.State {
 				case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
-					if TonalButton(c.Key("tpause-"+row.ID), p, "暂停").Clicked() {
+					if deskAction(c.Key("tpause-"+row.ID), p, deskPause, "暂停", true).Clicked() {
 						_ = a.engine.Control(row.EngineTaskID, turbodl.CmdPause)
 					}
 				case turbodl.StateCompleted:
-					if TonalButton(c.Key("topen-"+row.ID), p, "打开文件").Clicked() {
+					if deskAction(c.Key("topen-"+row.ID), p, deskOpen, "打开文件", true).Clicked() {
 						_ = platform.OpenFile(row.SavePath)
 					}
+				case turbodl.StatePausing, turbodl.StateVerifying:
+					ui.Box(c).Width(34)
+				default:
+					icon, label := deskPlay, "继续"
+					if row.State == turbodl.StateFailed {
+						icon, label = deskRetry, "重试"
+					}
+					if deskAction(c.Key("tresume-"+row.ID), p, icon, label, true).Clicked() {
+						a.resumeTaskLocked(idx)
+					}
+				}
+				if deskAction(c.Key("tdet-"+row.ID), p, deskInfo, "任务详情", false).Clicked() {
+					a.detailTaskID = row.ID
+				}
+				if deskAction(c.Key("tmore-"+row.ID), p, deskDots, "更多操作", expanded).Clicked() {
+					if expanded {
+						a.desktopTaskTools = ""
+					} else {
+						a.desktopTaskTools = row.ID
+					}
+				}
+			})
+		})
+		if compact {
+			taskProgress(c, p, row, color, 0)
+		}
+		if expanded {
+			if len(a.speedHistory[row.ID]) > 1 {
+				a.renderTaskCardSpeedStrip(c, p, row)
+			}
+			ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				if row.State == turbodl.StateCompleted {
 					if OutlinedBtn(c.Key("treveal-"+row.ID), p, "定位目录").Clicked() {
 						_ = platform.RevealInExplorer(row.SavePath)
 					}
@@ -863,77 +968,24 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 					if OutlinedBtn(c.Key("trename-"+row.ID), p, "重命名").Clicked() {
 						a.openRenameTaskLocked(row)
 					}
-				default:
-					lbl := "继续"
-					if row.State == turbodl.StateFailed {
-						lbl = "重试"
+				} else if len(row.SourceMeta) > 0 && (row.State == turbodl.StatePaused || row.State == turbodl.StateFailed || row.State == turbodl.StateCancelled) {
+					if OutlinedBtn(c.Key("trefresh-"+row.ID), p, "刷新直链重试").Clicked() {
+						a.refreshAndResumeTaskLocked(idx)
 					}
-					if TonalButton(c.Key("tresume-"+row.ID), p, lbl).Clicked() {
-						a.resumeTaskLocked(idx)
-					}
-					if len(row.SourceMeta) > 0 {
-						if OutlinedBtn(c.Key("trefresh-"+row.ID), p, "刷新直链重试").Clicked() {
-							a.refreshAndResumeTaskLocked(idx)
-						}
-					}
-				}
-				if OutlinedBtn(c.Key("tdet-"+row.ID), p, "详情").Clicked() {
-					a.detailTaskID = row.ID
 				}
 				if OutlinedBtn(c.Key("tcopy-"+row.ID), p, "复制链接").Clicked() {
 					mygo.Clipboard.WriteText(row.URL)
 					a.setToastLocked("已复制任务源地址")
 				}
-				if OutlinedBtn(c.Key("tdel-"+row.ID), p, "移除").Clicked() {
+				if DangerBtn(c.Key("tdel-"+row.ID), p, "移除").Clicked() {
 					a.removeTaskID = row.ID
 					a.removeDeleteLocal = false
 				}
 			})
-		})
-
-		if row.State != turbodl.StateCompleted {
-			var frac float64
-			if row.TotalBytes > 0 {
-				frac = float64(row.Downloaded) / float64(row.TotalBytes)
-			} else if row.State == turbodl.StateTransferring {
-				frac = -1
-			}
-			ui.Progress(c, frac).Label(row.FileName)
 		}
-
-		// 指标行（大小/百分比/速度/剩余时间/连接数）
-		ui.Row(c).FillWidth().Gap(12).Wrap().Children(func() {
-			sizeText := FormatBytes(int64(row.Downloaded))
-			if row.TotalBytes > 0 {
-				pct := int(float64(row.Downloaded) * 100 / float64(row.TotalBytes))
-				if pct > 100 {
-					pct = 100
-				}
-				sizeText = fmt.Sprintf("%s / %s (%d%%)", FormatBytes(int64(row.Downloaded)), FormatBytes(row.TotalBytes), pct)
-			}
-			ui.Text(c, sizeText).FontSize(12).TextColor(p.OnSurface)
-			if row.State == turbodl.StateTransferring {
-				ui.Text(c, FormatSpeed(row.SpeedBytesSec)).FontSize(12).Bold().TextColor(p.Primary)
-				if row.TotalBytes > int64(row.Downloaded) && row.SpeedBytesSec > 0 {
-					eta := (row.TotalBytes - int64(row.Downloaded)) / int64(row.SpeedBytesSec)
-					ui.Text(c, "剩余 "+FormatETA(eta)).FontSize(12).TextColor(p.OnSurfaceVariant)
-				}
-				conns := row.ActiveConns
-				if conns == 0 {
-					conns = uint32(row.Connections)
-				}
-				ui.Textf(c, "%d 连接", conns).FontSize(12).TextColor(p.OnSurfaceVariant)
-			} else {
-				ui.Textf(c, "目标 %d 线程", row.Connections).FontSize(12).TextColor(p.OnSurfaceVariant)
-			}
-		})
-		if row.ErrorMessage != "" {
-			ui.Text(c, row.ErrorMessage).FontSize(12).TextColor(p.Error)
-		}
-		a.renderTaskCardSpeedStrip(c, p, row)
 	})
 	recCopy := row
-	cardEl.HoverBorder(p.Primary).ContextMenu(func(m *ui.Menu) {
+	cardEl.ContextMenu(func(m *ui.Menu) {
 		switch recCopy.State {
 		case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
 			m.Item("暂停任务").OnClick(func() {
@@ -1013,6 +1065,40 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, cfg store.Settings, idx i
 			a.removeDeleteLocal = false
 			a.mu.Unlock()
 			a.invalidate()
+		})
+	})
+}
+
+func taskProgress(c *ui.Context, p Palette, row store.DownloadRecord, color ui.Color, width float32) {
+	column := ui.Column(c).Gap(7)
+	if width > 0 {
+		column.Width(width)
+	} else {
+		column.FillWidth()
+	}
+	column.Children(func() {
+		size := FormatBytes(int64(row.Downloaded))
+		if row.State == turbodl.StateCompleted {
+			if row.TotalBytes > 0 {
+				size = FormatBytes(row.TotalBytes)
+			}
+			ui.Text(c, size).FontSize(13).TextColor(p.OnSurface)
+			return
+		}
+		if row.TotalBytes <= 0 {
+			ui.Text(c, "已下载 "+size).FontSize(12).TextColor(p.OnSurfaceVariant)
+			return
+		}
+		fraction := min(float64(1), float64(row.Downloaded)/float64(row.TotalBytes))
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, size+" / "+FormatBytes(row.TotalBytes)).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1).MaxLines(1).TooltipTruncated()
+			ui.Textf(c, "%d%%", int(fraction*100)).FontSize(12).Bold().TextColor(p.OnSurface)
+		})
+		ui.Box(c).Height(5).FillWidth().Radius(3).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if fraction > 0 {
+				r.W *= float32(fraction)
+				pt.Fill(r, color, 3)
+			}
 		})
 	})
 }

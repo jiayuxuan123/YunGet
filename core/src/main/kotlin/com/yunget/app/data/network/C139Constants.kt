@@ -134,6 +134,12 @@ object C139Constants {
     /** 删除（异步移入回收站，返回 taskId） */
     const val BATCH_TRASH_URL = "$CLOUD_BASE/hcy/recyclebin/batchTrash"
 
+    /** 彻底删除（跳过回收站 / 清除回收站内文件，立即释放配额，返回 taskId） */
+    const val BATCH_DELETE_URL = "$CLOUD_BASE/hcy/file/batchDelete"
+
+    /** 分页列举回收站条目（pageInfo: {pageSize, pageCursor}） */
+    const val RECYCLE_LIST_URL = "$CLOUD_BASE/hcy/recyclebin/list"
+
     /** 下载直链（OBS 预签名，900s 有效） */
     const val DOWNLOAD_URL = "$CLOUD_BASE/hcy/file/getDownloadUrl"
 

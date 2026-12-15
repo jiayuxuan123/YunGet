@@ -3122,9 +3122,111 @@ func (r *Resolver) DeleteDriveItems(ctx context.Context, platform, cookie string
 			}
 		}
 		return nil
+	case "c139":
+		fids := make([]string, 0, len(items))
+		for _, it := range items {
+			if strings.TrimSpace(it.ID) != "" {
+				fids = append(fids, it.ID)
+			}
+		}
+		if len(fids) == 0 {
+			return nil
+		}
+		return r.c139PermanentDelete(ctx, cookie, fids)
 	default:
 		return fmt.Errorf("%s 批量删除暂未支持", platform)
 	}
+}
+
+func (r *Resolver) c139PermanentDelete(ctx context.Context, cookie string, fileIDs []string) error {
+	raw, _ := json.Marshal(map[string]any{"fileIds": fileIDs})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/file/batchDelete", bytes.NewReader(raw))
+	applyC139CloudHeaders(req, string(raw), cookie)
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("139 彻底删除失败（HTTP %d）", resp.StatusCode)
+	}
+	var out struct {
+		Success bool   `json:"success"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
+	if !out.Success && out.Code != "" && out.Code != "0000" {
+		return fmt.Errorf("139 彻底删除失败（%s: %s）", out.Code, out.Message)
+	}
+	return nil
+}
+
+// EmptyDriveRecycleBin 清空个人网盘回收站并释放配额（当前支持 139 移动云盘）。
+func (r *Resolver) EmptyDriveRecycleBin(ctx context.Context, platform, cookie string) (int, error) {
+	if strings.TrimSpace(cookie) == "" {
+		return 0, fmt.Errorf("未登录")
+	}
+	if platform != "c139" {
+		return 0, fmt.Errorf("%s 清空回收站暂未支持", platform)
+	}
+	var allIDs []string
+	var cursor any = nil
+	for page := 0; page < 20; page++ {
+		raw, _ := json.Marshal(map[string]any{
+			"pageInfo": map[string]any{
+				"pageSize":   100,
+				"pageCursor": cursor,
+			},
+		})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://personal-kd-njs.yun.139.com/hcy/recyclebin/list", bytes.NewReader(raw))
+		applyC139CloudHeaders(req, string(raw), cookie)
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		var out struct {
+			Success bool   `json:"success"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Data    struct {
+				Items []struct {
+					FileID string `json:"fileId"`
+				} `json:"items"`
+				NextPageCursor string `json:"nextPageCursor"`
+			} `json:"data"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out)
+		resp.Body.Close()
+		if !out.Success && out.Code != "" && out.Code != "0000" {
+			return 0, fmt.Errorf("读取 139 回收站失败（%s: %s）", out.Code, out.Message)
+		}
+		if len(out.Data.Items) == 0 {
+			break
+		}
+		for _, it := range out.Data.Items {
+			if strings.TrimSpace(it.FileID) != "" {
+				allIDs = append(allIDs, it.FileID)
+			}
+		}
+		if out.Data.NextPageCursor == "" || out.Data.NextPageCursor == cursor {
+			break
+		}
+		cursor = out.Data.NextPageCursor
+	}
+	if len(allIDs) == 0 {
+		return 0, nil
+	}
+	for i := 0; i < len(allIDs); i += 100 {
+		end := i + 100
+		if end > len(allIDs) {
+			end = len(allIDs)
+		}
+		if err := r.c139PermanentDelete(ctx, cookie, allIDs[i:end]); err != nil {
+			return i, err
+		}
+	}
+	return len(allIDs), nil
 }
 
 // FetchQuota 拉取个人网盘容量配额（夸克 / 百度 / 115）。

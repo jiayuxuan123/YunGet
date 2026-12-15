@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	realui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
@@ -112,7 +111,7 @@ func (a *App) setupNative10Features(raw *realui.Context, ctrl *ui.ViewController
 	realui.Shortcut(realui.Ctrl, realui.KeyMinus, func() { adjustZoom(-0.10, false) })
 	realui.Shortcut(realui.Ctrl, realui.Key0, func() { adjustZoom(0, true) })
 
-	// 1.0 原生堆叠 Toast 视口（最多同时显示 3 条、悬停暂停计时、支持操作按钮与液态玻璃材质）
+	// 1.0 原生堆叠 Toast 视口（最多同时显示 3 条、悬停暂停计时，保持不透明清晰可读，不套毛玻璃糊字）
 	realui.ToastViewportBase(func(v realui.Element) {
 		v.Style(
 			s.Position(s.Absolute),
@@ -122,13 +121,12 @@ func (a *App) setupNative10Features(raw *realui.Context, ctrl *ui.ViewController
 			s.Align(s.End),
 		)
 	}, func(t realui.ToastParts) {
-		useGlass := a.store.Settings().LiquidGlassEnabled
 		t.Root.Style(
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
 			s.Gap(10),
 			s.Padding(10, 14),
-			s.Radius(14),
+			s.Radius(10),
 			s.MaxWidth(420),
 			s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border),
@@ -138,8 +136,6 @@ func (a *App) setupNative10Features(raw *realui.Context, ctrl *ui.ViewController
 		)
 		if t.Type == "error" {
 			t.Root.Style(s.Background(s.Palette.Danger))
-		} else if useGlass {
-			t.Root.Material(glass.Glass{Interactive: true})
 		} else {
 			t.Root.Style(s.Background(s.Palette.Surface))
 		}

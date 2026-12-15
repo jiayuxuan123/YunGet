@@ -24,6 +24,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -134,7 +138,6 @@ import com.yunget.app.data.download.FileHashes
 import com.yunget.app.data.download.TaskTransferPolicies
 import com.yunget.app.data.update.UpdateChecker
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.components.AppChoiceGroup
 import com.yunget.app.ui.components.FileNameText
 import com.yunget.app.ui.components.SpeedChart
 import com.yunget.app.ui.components.YunGetLoading
@@ -397,8 +400,8 @@ private fun DownloadPageContent(
             completedListState.scrollToItem(0)
         }
     }
-    val completedCount = listItems.count { it.isCompleted }
-    val activeCount = listItems.size - completedCount
+    val completedCount = filteredListItems.count { it.isCompleted }
+    val activeCount = filteredListItems.size - completedCount
     LaunchedEffect(activeTabRequest) {
         if (shouldSwitchToActiveDownloadTab(activeTabRequest, handledActiveTabRequest)) {
             handledActiveTabRequest = activeTabRequest
@@ -464,7 +467,7 @@ private fun DownloadPageContent(
                         .fillMaxWidth()
                         .padding(horizontal = ui.space(14.dp), vertical = ui.space(4.dp)),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     DownloadTabs(
                         completedTab = completedTab,
@@ -489,6 +492,7 @@ private fun DownloadPageContent(
                         Icon(Icons.Filled.Add, contentDescription = "添加下载任务")
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 AnimatedVisibility(
                     visible = showSearch,
                     enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
@@ -659,7 +663,7 @@ private fun DownloadTaskPage(
             start = ui.space(14.dp), end = ui.space(14.dp),
             top = ui.space(4.dp), bottom = ui.space(96.dp),
         ),
-        verticalArrangement = Arrangement.spacedBy(ui.space(8.dp)),
+        verticalArrangement = Arrangement.spacedBy(if (completedTab) ui.space(8.dp) else ui.space(10.dp)),
     ) {
         if (!selectionMode || listItems.isNotEmpty()) {
             item(key = "download_overview", contentType = "overview") {
@@ -909,13 +913,49 @@ private fun DownloadTabs(
     onSelect: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AppChoiceGroup(
-        labels = listOf("下载  $activeCount", "已完成  $completedCount"),
-        selected = if (completedTab) 1 else 0,
-        onSelected = { onSelect(it == 1) },
-        modifier = modifier,
-        role = Role.Tab,
-    )
+    val colors = MaterialTheme.colorScheme
+    val large = LocalDensity.current.fontScale > 1.3f
+    Row(modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (done in listOf(false, true)) {
+            val selected = completedTab == done
+            val count = if (done) completedCount else activeCount
+            val label = if (done) "已完成" else "下载中"
+            val tint = if (selected) colors.primary else colors.onSurfaceVariant
+            Column(
+                modifier = Modifier.weight(1f)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(done) })
+                    .heightIn(min = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                ) {
+                    Text(
+                        label, color = tint, modifier = Modifier.align(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    ) {
+                        Text(
+                            count.toString(), Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = if (large) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                Box(Modifier.width(32.dp).height(3.dp).background(
+                    if (selected) colors.primary else androidx.compose.ui.graphics.Color.Transparent,
+                    RoundedCornerShape(2.dp),
+                ))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -945,7 +985,7 @@ private fun DownloadOverview(
         listItems.filter { it.status == DownloadTaskEntity.STATUS_DOWNLOADING }.map { it.id }.toSet()
     }
     val headline = when {
-        completedTab -> if (showSearch) "匹配 $completed 项" else "文件列表"
+        completedTab -> if (showSearch) "匹配 $completed 项" else "已保存"
         listItems.isEmpty() -> "下载队列"
         downloading > 0 -> "$downloading 项正在下载"
         pending > 0 -> "$pending 项等待下载"
@@ -959,7 +999,7 @@ private fun DownloadOverview(
         horizontalArrangement = Arrangement.Start,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(headline, style = MaterialTheme.typography.titleSmall)
+            Text(headline, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!completedTab && activeIds.size > 1) DownloadTotalSpeed(activeIds, stats)
             if (!completedTab) {
                 val otherStates = listOfNotNull(
@@ -975,23 +1015,39 @@ private fun DownloadOverview(
             }
         }
         val currentTabHasItems = if (completedTab) completed > 0 else (downloading + pending + paused + failed) > 0
+        val toolbarIconTint = MaterialTheme.colorScheme.onSurfaceVariant
         if (!selectionMode) {
             IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                Icon(if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
-                    contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务")
+                Icon(
+                    if (showSearch) Icons.Filled.Close else Icons.Outlined.Search,
+                    contentDescription = if (showSearch) "关闭搜索" else "搜索下载任务",
+                    tint = if (showSearch) MaterialTheme.colorScheme.primary else toolbarIconTint,
+                )
             }
             IconButton(onClick = onFolder, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Folder, contentDescription = "打开下载文件夹")
+                Icon(
+                    Icons.Outlined.Folder,
+                    contentDescription = "打开下载文件夹",
+                    tint = toolbarIconTint,
+                )
             }
         }
-        if (!selectionMode && currentTabHasItems && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.25f) {
+        if (!selectionMode && currentTabHasItems && LocalDensity.current.fontScale <= 1.25f) {
             IconButton(onClick = onStartSelectionMode, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Checklist, contentDescription = "多选批量操作")
+                Icon(
+                    Icons.Outlined.Checklist,
+                    contentDescription = "多选批量操作",
+                    tint = toolbarIconTint,
+                )
             }
         }
         if (!selectionMode && currentTabHasItems) Box {
             IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.MoreVert, contentDescription = "批量操作")
+                Icon(
+                    Icons.Outlined.MoreVert,
+                    contentDescription = "批量操作",
+                    tint = toolbarIconTint,
+                )
             }
             DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
                 if (!selectionMode && currentTabHasItems) {

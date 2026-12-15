@@ -614,7 +614,7 @@ func applyXunleiHeaders(req *http.Request, xc xunleiCred, captchaToken string) {
 	if xc.IsWeb {
 		req.Header.Set("User-Agent", uaChromeDesktop)
 		req.Header.Set("X-Client-Id", xunleiWebClientID)
-		req.Header.Set("X-Client-Version", "1.93.9")
+		req.Header.Set("X-Client-Version", "1.93.10")
 	} else {
 		req.Header.Set("User-Agent", xunleiAppUA)
 		req.Header.Set("X-Client-Id", xunleiAppClientID)

@@ -251,7 +251,11 @@ class C139ResolveRepository(private val api: C139Api) : ShareResolveRepository {
 
     override suspend fun cleanupTempDir(dirFid: String, cookie: String) {
         if (dirFid.isBlank() || cookie.isBlank()) return
-        runCatching { api.deleteFiles(listOf(dirFid), cookie) }
+        // 优先彻底删除临时转存目录，避免持续堆积在 139 回收站中占满云盘配额
+        val purged = runCatching { api.permanentDeleteFiles(listOf(dirFid), cookie) }.isSuccess
+        if (!purged) {
+            runCatching { api.deleteFiles(listOf(dirFid), cookie) }
+        }
     }
 
     companion object {

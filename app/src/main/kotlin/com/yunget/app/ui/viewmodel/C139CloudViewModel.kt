@@ -495,6 +495,29 @@ class C139CloudViewModel(
         }
     }
 
+    /** 清空 139 回收站，彻底释放已删除文件占用的云盘空间 */
+    fun emptyRecycleBin() {
+        viewModelScope.launch {
+            isOperating = true
+            try {
+                val removed = api.emptyRecycleBin(cookie())
+                cloudMessage = if (removed > 0) {
+                    "已彻底清空回收站（共 $removed 项），云盘空间即将释放"
+                } else {
+                    "回收站当前已为空"
+                }
+                if (removed > 0) {
+                    delay(1000)
+                    reloadCurrent()
+                }
+            } catch (e: Exception) {
+                cloudMessage = e.message ?: "清空回收站失败"
+            } finally {
+                isOperating = false
+            }
+        }
+    }
+
     /** 删除（异步任务 → 轮询） */
     fun deleteFile() {
         val file = actionFile ?: return

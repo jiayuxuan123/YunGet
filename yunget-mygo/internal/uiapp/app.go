@@ -16,10 +16,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui/command"
-	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 	mobile "github.com/jiayuxuan123/yunget-mygo/internal/mygomobile"
+	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/analytics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
@@ -233,6 +232,10 @@ type App struct {
 	pendingDeleteLocal       map[string]string
 	dlFilter                 int
 	dlSearch                 string
+	desktopQueueTools        bool
+	desktopTaskTools         string
+	desktopSources           bool
+	desktopSettingsFilter    string
 	prevActive               int
 	lastBadgeCount           int
 	keepRunningOff           func()
@@ -244,15 +247,15 @@ type App struct {
 	taskSaveDone             chan struct{}
 
 	// Settings input buffers
-	speedLimitInput string
-	proxyInput      string
-	dohInput        string
-	mirrorInput     string
-	sftpUserInput   string
-	sftpPassInput   string
-	sftpKnownInput  string
-	sftpPubInput    string
-	sftpPrivInput   string
+	speedLimitInput    string
+	proxyInput         string
+	dohInput           string
+	mirrorInput        string
+	sftpUserInput      string
+	sftpPassInput      string
+	sftpKnownInput     string
+	sftpPubInput       string
+	sftpPrivInput      string
 	relayPortInput     string
 	dlDirInput         string
 	customUAInput      string
@@ -285,16 +288,16 @@ type App struct {
 	showLogViewer bool
 	logFilter     string
 
-	showWebDAV    bool
-	webdavURLIn   string
-	webdavUserIn  string
-	webdavPassIn  string
-	webdavStatus  string
-	webdavBusy    bool
+	showWebDAV         bool
+	webdavURLIn        string
+	webdavUserIn       string
+	webdavPassIn       string
+	webdavStatus       string
+	webdavBusy         bool
 	autoRefreshed      map[string]int
 	autoStallRecovered map[string]int
 	rangeFallbackUsed  map[string]bool
-	driveAutoInit bool
+	driveAutoInit      bool
 
 	detailTaskID      string
 	removeTaskID      string
@@ -309,10 +312,10 @@ type App struct {
 	webDriveViews           map[string]*mygo.WebView
 	webViewInitCooldown     map[string]time.Time
 	suppressFreezeThisFrame bool
-	previewItem     *parser.ResolvedItem
-	previewImg      ui.ImageSource
-	previewBusy     bool
-	previewErr      string
+	previewItem             *parser.ResolvedItem
+	previewImg              ui.ImageSource
+	previewBusy             bool
+	previewErr              string
 
 	shutdownScheduled    bool
 	quitting             bool
@@ -1306,6 +1309,10 @@ func (a *App) view(c *ui.Context) {
 	cfg := a.store.Settings()
 	sysDark := a.resolveSystemDarkLocked(c, cfg.ThemeMode)
 	p := a.paletteFor(cfg, sysDark)
+	vw, _ := c.Size()
+	if runtime.GOOS != "android" && vw >= 680 {
+		p = desktopPalette(p, cfg)
+	}
 	p.ApplyTo(c)
 	vibrant := c.Vibrancy() && cfg.LiquidGlassEnabled
 	if vibrant {
@@ -1406,6 +1413,10 @@ func (a *App) view(c *ui.Context) {
 				}
 			case a.showPluginMarket:
 				a.showPluginMarket = false
+			case a.currentTab == TabDownload && a.desktopTaskTools != "":
+				a.desktopTaskTools = ""
+			case a.currentTab == TabDownload && a.desktopQueueTools:
+				a.desktopQueueTools = false
 			case a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()):
 				a.popMobilePage()
 			}
@@ -1413,7 +1424,6 @@ func (a *App) view(c *ui.Context) {
 	}
 
 	activeCount, _, _, totalSpeed := a.activeStatsLocked()
-	vw, _ := c.Size()
 
 	// Android 真机或移动端窄视口：1:1 渲染原版 Android 2.7.39+ Material 3 专属移动界面，与 Windows 桌面界面完全解耦
 	if runtime.GOOS == "android" || vw < 680 {
@@ -1465,18 +1475,18 @@ func (a *App) view(c *ui.Context) {
 			a.renderBottomBar(c, p, cfg.LiquidGlassEnabled, activeCount)
 		}
 
-		// Toast Snackbar（窗口挂载 1.0 原生 ToastViewportBase 后由原生堆叠 Toast 渲染，无头测试走旧兜底）
+		// Toast Snackbar（采用干净高对比不透明浮条，绝不套液态玻璃糊住底下文字）
 		if a.toastText != "" && !a.nativeToastMounted {
-			toast := ui.Box(c).Absolute().Bottom(20).Right(24).Padding(10, 16).Radius(16)
-			if cfg.LiquidGlassEnabled {
-				toast.Material(glass.Glass{Interactive: true}).Border(1, p.OutlineVariant).Children(func() {
-					ui.Text(c, a.toastText).FontSize(12).Bold().TextColor(p.OnSurface)
-				})
-			} else {
-				toast.Background(p.OnSurface).Children(func() {
-					ui.Text(c, a.toastText).FontSize(12).TextColor(p.Surface)
-				})
+			toastMaxW := vw - 48
+			if toastMaxW > 520 {
+				toastMaxW = 520
 			}
+			if toastMaxW < 220 {
+				toastMaxW = 220
+			}
+			ui.Box(c).Absolute().Bottom(20).Right(24).MaxWidth(toastMaxW).Padding(10, 16).Radius(10).Background(p.OnSurface).Children(func() {
+				ui.Text(c, a.toastText).FontSize(12).TextColor(p.Surface)
+			})
 		}
 
 		if blockedByPolicy {
@@ -1496,122 +1506,8 @@ func (a *App) view(c *ui.Context) {
 	})
 }
 
-func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, activeCount int, totalSpeed uint64) {
-	rail := ui.Column(c).Width(84).FillHeight().Padding(12, 8).Gap(8).AlignItems(ui.Center)
-	if vibrant {
-		// Windows 11 原生 Acrylic + 主题自适应半透明色罩：保留亚克力穿透质感，同时防止浅色壁纸洗白深色侧边栏文字
-		rail.Background(navRailVibrantScrim(p))
-	} else if useGlass {
-		rail.Material(glass.Glass{Clarity: 0.72, Interactive: true})
-	} else {
-		rail.Background(p.Surface)
-	}
-	mutedFg := navRailMutedForeground(p, vibrant)
-	rail.Children(func() {
-		// 原版 Header：统一品牌图标 + 云取 + Windows
-		cfgNow := a.store.Settings()
-		hasUpd := a.hasUnreadUpdateLocked(cfgNow)
-		ui.Column(c).Padding(4, 0, 10, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-			RenderAppMark(c, ResolveMobileScheme(cfgNow, p.Dark), 36)
-			ui.Text(c, "云取").FontSize(15).Bold().TextColor(p.Primary)
-			osTag := "Windows"
-			if runtime.GOOS == "android" {
-				osTag = "Android"
-			}
-			ui.Text(c, osTag).FontSize(10).TextColor(mutedFg)
-		})
-
-		tabs := []struct {
-			id      int
-			title   string
-			tooltip string
-			icon    *ui.SVG
-		}{
-			{TabResolve, "解析", "智能解析 (Ctrl+1)", IconLink},
-			{TabDrive, "网盘", "个人网盘 (Ctrl+2)", IconCloud},
-			{TabDownload, "下载", "下载队列 (Ctrl+3)", IconDownload},
-			{TabSettings, "设置", "设置与运维 (Ctrl+4)", IconSettings},
-		}
-		for _, tb := range tabs {
-			selected := a.currentTab == tb.id
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("rail-%d", tb.id))).Width(68).Padding(4).Radius(12).
-				Tooltip(tb.tooltip).
-				HoverBackground(ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.14)).
-				Children(func() {
-					ui.Column(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-						pill := ui.Row(c).Width(56).Height(32).Center().Gap(3).Radius(16)
-						if selected {
-							pill.Background(p.PrimaryContainer)
-						}
-						pill.Children(func() {
-							ic := ui.Icon(c, tb.icon).Size(20, 20)
-							if selected {
-								ic.TextColor(p.Primary)
-							} else {
-								ic.TextColor(mutedFg)
-							}
-							if tb.id == TabDownload && activeCount > 0 {
-								ui.Box(c).Padding(1, 5).Radius(8).Background(p.Error).Children(func() {
-									ui.Textf(c, "%d", activeCount).FontSize(10).Bold().TextColor(p.OnPrimary)
-								})
-							} else if tb.id == TabSettings && hasUpd {
-								ui.Box(c).Width(8).Height(8).Radius(4).Background(p.Error)
-							}
-						})
-						lbl := ui.Text(c, tb.title).FontSize(12)
-						if selected {
-							lbl.Bold().TextColor(p.Primary)
-						} else {
-							lbl.TextColor(mutedFg)
-						}
-					})
-				})
-			if btn.Clicked() {
-				a.currentTab = tb.id
-			}
-		}
-
-		ui.Box(c).Grow(1)
-
-		// 底部快捷限速切换胶囊 + Ctrl+K 按钮与活跃速度
-		qmb := cfgNow.QuickThrottleMB
-		if qmb <= 0 {
-			qmb = 2.0
-		}
-		throttleLbl := "全速"
-		if cfgNow.QuickThrottleActive {
-			if qmb == float64(int(qmb)) {
-				throttleLbl = fmt.Sprintf("限速%.0fM", qmb)
-			} else {
-				throttleLbl = fmt.Sprintf("限速%.1fM", qmb)
-			}
-			if TonalButton(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 8).Tooltip("当前已开启快捷限速，点击恢复全速").Clicked() {
-				a.toggleQuickThrottleLocked()
-			}
-		} else {
-			if OutlinedBtn(c.Key("rail-throttle"), p, throttleLbl).Padding(5, 10).Tooltip(fmt.Sprintf("当前全速下载，点击切换为 %.1f MB/s 低占用限速", qmb)).Clicked() {
-				a.toggleQuickThrottleLocked()
-			}
-		}
-		if OutlinedBtn(c.Key("rail-cmdk"), p, "Ctrl+K").Padding(5, 10).Tooltip("打开命令面板 (Ctrl+K)").Clicked() {
-			a.openCommandPaletteLocked()
-		}
-		if activeCount > 0 {
-			ui.Column(c).Padding(4, 0, 4, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(11).Bold().TextColor(p.Primary)
-				ui.Textf(c, "%d 个活跃", activeCount).FontSize(10).TextColor(mutedFg)
-			})
-		}
-	})
-}
-
 func (a *App) renderBottomBar(c *ui.Context, p Palette, useGlass bool, activeCount int) {
-	bar := ui.Row(c).Absolute().Bottom(0).Left(0).Right(0).Padding(8, 10).Gap(6).Border(1, p.OutlineVariant)
-	if useGlass {
-		bar.Material(glass.Glass{})
-	} else {
-		bar.Background(p.Surface)
-	}
+	bar := ui.Row(c).Absolute().Bottom(0).Left(0).Right(0).Padding(8, 10).Gap(6).Background(p.Surface).Border(1, p.OutlineVariant)
 	bar.Children(func() {
 		tabs := []struct {
 			id    int

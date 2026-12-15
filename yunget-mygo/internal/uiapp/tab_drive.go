@@ -195,13 +195,18 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 	}
 
 	ui.Row(c).Fill().Children(func() {
-		// 左侧 240dp 网盘列表（与 DesktopDriveTab.kt L315-439 完全一致）
-		ui.Column(c).Width(240).FillHeight().Padding(14, 10).Gap(8).Background(p.Surface).Children(func() {
+		width, _ := c.Size()
+		listWidth := float32(218)
+		if width < 980 {
+			listWidth = 174
+		}
+		ui.Column(c).Width(listWidth).Shrink(0).FillHeight().Padding(24, 12).Gap(12).Background(p.SurfaceContainerLow).Children(func() {
+			ui.Text(c, "我的网盘").FontSize(18).Bold().TextColor(p.OnSurface).Padding(0, 6)
 			ui.TextInput(c.Key("drv-list-search"), &a.driveSearch).Placeholder("搜索网盘…").FillWidth()
 			term := strings.ToLower(strings.TrimSpace(a.driveSearch))
 
 			ui.Scroll(c.Key("drv-nav-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 12, 0).Gap(4).Children(func() {
 					matchedNative := 0
 					for _, k := range AllDriveKinds {
 						kind := k
@@ -214,26 +219,41 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						matchedNative++
 						acc, logged := a.store.PrimaryAccount(kind.Key)
 						selected := a.selectedWebDrive == "" && a.selectedDrive == kind.Key
-						bg := p.SurfaceContainerLow
-						bd := p.OutlineVariant
+						bg := ui.Transparent
 						if selected {
-							bg = p.PrimaryContainer
-							bd = p.Primary
+							bg = p.SurfaceContainerHigh
+							if p.Dark {
+								bg = p.SurfaceContainerHighest
+							}
 						}
-						card := ui.ButtonBase(c.Key("dside-"+kind.Key)).FillWidth().Padding(10, 12).Radius(12).Background(bg).Border(1, bd).Children(func() {
+						card := ui.ButtonBase(c.Key("dside-"+kind.Key)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
 							ui.Column(c).FillWidth().Gap(4).Children(func() {
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-									ui.Row(c).Grow(1).Gap(7).AlignItems(ui.Center).Children(func() {
-										StatusDot(c, p, logged)
-										t := ui.Text(c, kind.DisplayName).FontSize(13).TextColor(p.OnSurface)
+									ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
+										if selected {
+											ui.Box(c).Width(3).Height(16).Radius(2).Background(p.Primary).Shrink(0)
+										}
+										badgeBg, badgeFg := p.SurfaceContainer, p.OnSurfaceVariant
+										if selected {
+											badgeBg, badgeFg = p.PrimaryContainer, p.OnPrimaryContainer
+										}
+										mark := driveShortMark(kind.Key, kind.DisplayName)
+										markSize := float32(11)
+										if len([]rune(mark)) >= 3 {
+											markSize = 8.5
+										} else if len([]rune(mark)) == 2 {
+											markSize = 9.5
+										}
+										ui.Box(c).Size(22, 22).Radius(6).Background(badgeBg).Shrink(0).Center().Children(func() {
+											ui.Text(c, mark).FontSize(markSize).Bold().TextColor(badgeFg)
+										})
+										t := ui.Text(c, kind.DisplayName).FontSize(14).TextColor(p.OnSurface).MaxLines(1)
 										if selected {
 											t.Bold()
 										}
 									})
 									if logged {
 										ui.Text(c, "已登录").FontSize(11).TextColor(p.Primary)
-									} else {
-										ui.Text(c, "未登录").FontSize(11).TextColor(p.OnSurfaceVariant)
 									}
 								})
 								if logged {
@@ -275,11 +295,14 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						}
 						matchedWeb++
 						selected := a.selectedWebDrive == wd.ID
-						bg := p.SurfaceContainerLow
+						bg := ui.Transparent
 						if selected {
-							bg = p.PrimaryContainer
+							bg = p.SurfaceContainerHigh
+							if p.Dark {
+								bg = p.SurfaceContainerHighest
+							}
 						}
-						btn := ui.ButtonBase(c.Key("wside-"+wd.ID)).FillWidth().Padding(10, 12).Radius(12).Background(bg).Border(1, p.OutlineVariant).Children(func() {
+						btn := ui.ButtonBase(c.Key("wside-"+wd.ID)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 								ui.Text(c, wd.DisplayName).FontSize(13).TextColor(p.OnSurface).Grow(1)
 								DesktopPill(c, p, "网页")
@@ -398,7 +421,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 					if logged {
 						accBtnLbl = "账号管理"
 					}
-					if OutlinedBtn(c.Key("drv-acc-btn"), p, accBtnLbl).Clicked() {
+					if logged && OutlinedBtn(c.Key("drv-acc-btn"), p, accBtnLbl).Clicked() {
 						a.openAccountDialogLocked(kind.Key)
 					}
 					if logged {
@@ -411,6 +434,28 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 						if OutlinedBtn(c.Key("drv-up-toggle"), p, "上传文件").Clicked() {
 							a.showUploadBar = !a.showUploadBar
 						}
+						if kind.Key == "c139" && OutlinedBtn(c.Key("drv-empty-trash"), p, "清空回收站").Disabled(a.driveBusy).Clicked() {
+							drvKey := kind.Key
+							a.driveBusy = true
+							go func() {
+								_, sec, _ := a.store.AccountSecret(drvKey)
+								ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+								defer cancel()
+								n, err := a.resolver.EmptyDriveRecycleBin(ctx, drvKey, sec)
+								a.mu.Lock()
+								a.driveBusy = false
+								if err != nil {
+									a.setToastLocked("清空回收站失败：" + err.Error())
+								} else if n == 0 {
+									a.setToastLocked("139 回收站当前已为空")
+								} else {
+									a.setToastLocked(fmt.Sprintf("已彻底清空 139 回收站（共 %d 项），云盘空间即将释放", n))
+									a.refreshDriveQuotaLocked(drvKey)
+								}
+								a.mu.Unlock()
+								a.invalidate()
+							}()
+						}
 						if OutlinedBtn(c.Key("drv-refresh"), p, "刷新").Disabled(a.driveBusy).Clicked() {
 							a.loadDriveFilesLocked()
 						}
@@ -419,10 +464,10 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 			})
 
 			if !logged {
-				DesktopEmptyCard(
-					c, p,
-					"尚未登录 "+kind.DisplayName,
-					kind.CredentialHint,
+				emptyPanel(
+					c, p, IconCloud,
+					"连接"+kind.DisplayName,
+					"登录后可以浏览文件、上传和下载。",
 					"立即登录 "+kind.DisplayName,
 					func() { a.openAccountDialogLocked(kind.Key) },
 				)
@@ -847,4 +892,58 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 			}
 		})
 	})
+}
+
+func driveShortMark(key, displayName string) string {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "quark":
+		return "夸"
+	case "baidu":
+		return "百"
+	case "aliyun", "alipan":
+		return "阿"
+	case "uc":
+		return "UC"
+	case "115", "pan115":
+		return "115"
+	case "123", "pan123":
+		return "123"
+	case "139", "c139", "caiyun":
+		return "139"
+	case "189", "tianyi":
+		return "天"
+	case "xunlei":
+		return "迅"
+	case "ilanzou":
+		return "优"
+	case "guangya":
+		return "光"
+	case "lanzou":
+		return "蓝"
+	case "weiyun":
+		return "微"
+	case "wopan":
+		return "沃"
+	case "ctfile":
+		return "城"
+	case "feijipan", "xiaofeiji":
+		return "飞"
+	case "pikpak":
+		return "PP"
+	case "onedrive":
+		return "OD"
+	case "googledrive", "gdrive":
+		return "GD"
+	case "webdav":
+		return "WD"
+	case "alist", "openlist":
+		return "AL"
+	case "github":
+		return "GH"
+	}
+	runes := []rune(strings.TrimSpace(displayName))
+	if len(runes) > 0 {
+		return string(runes[0])
+	}
+	return "云"
 }

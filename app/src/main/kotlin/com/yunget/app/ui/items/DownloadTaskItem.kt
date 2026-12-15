@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yunget.app.data.db.DownloadTaskEntity
@@ -120,15 +123,17 @@ internal fun DownloadTaskItem(
         return
     }
     val name = if (inFolder) item.fileName.substringAfter('/') else item.fileName
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = if (dark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.55f else 0.45f)),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f
             Column(
-                modifier = Modifier.padding(vertical = ui.space(12.dp)),
+                modifier = Modifier.padding(vertical = ui.space(14.dp)),
                 verticalArrangement = Arrangement.spacedBy(ui.space(10.dp)),
             ) {
                 Row(
@@ -231,16 +236,22 @@ private fun CompletedFileRow(
         else -> "打开"
     }
     val metadata = listOfNotNull(ext?.uppercase(), size?.let { formatDownloadSize(it) }).joinToString("  ·  ")
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (dark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.55f else 0.45f)),
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
-            val stacked = maxWidth < 284.dp || LocalDensity.current.fontScale > 1.25f
+            val stacked = maxWidth < 266.dp || LocalDensity.current.fontScale > 1.25f
             val primary: @Composable () -> Unit = {
-                FilledTonalButton(
+                TextButton(
                     onClick = { if (install) onInstall(item.id) else onOpen(item.id) },
                     modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) { Text(action, style = MaterialTheme.typography.labelLarge) }
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text(action, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.yunget.app.ui.components.FileTypeIconBadge(
@@ -274,7 +285,11 @@ private fun TaskOverflow(
     var showMore by remember(item.id) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { showMore = true }, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作 ${item.fileName}")
+            Icon(
+                Icons.Outlined.MoreVert,
+                contentDescription = "更多操作 ${item.fileName}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
             if (onDetails != null) {
@@ -491,6 +506,8 @@ private fun DownloadTaskProgress(
                     else -> MaterialTheme.colorScheme.primary
                 },
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
             )
         }
         FlowRow(

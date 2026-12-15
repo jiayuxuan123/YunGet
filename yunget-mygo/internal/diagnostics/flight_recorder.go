@@ -842,10 +842,12 @@ func (d *TaskAnomalyDetector) Inspect(snaps []TaskWatchSnapshot, now time.Time) 
 			continue
 		}
 
-		// 1. stuck_99：进度 >= 99% 且连续 >= 30s 未完成
+		// 1. stuck_99：进度 >= 99% 且连续 >= 30s 未完成（若非校验态且单次推进 >= 256 KiB，说明大文件尾段正常传输中，重置计时防误报）
 		is99 := snap.TotalBytes > 0 && float64(snap.Downloaded)/float64(snap.TotalBytes) >= 0.99
 		if is99 {
 			if ts.stuck99Since.IsZero() {
+				ts.stuck99Since = now
+			} else if snap.State != turbodl.StateVerifying && snap.Downloaded >= ts.lastBytes+256*1024 {
 				ts.stuck99Since = now
 			} else if now.Sub(ts.stuck99Since) >= d.stuck99Thresh && d.canAlertLocked(ts, "stuck_99", now) {
 				anomalies = append(anomalies, FlightEvent{

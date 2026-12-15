@@ -21,12 +21,25 @@ var (
 	IconAudio    = navIcon(`<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>`)
 	IconImage    = navIcon(`<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>`)
 	IconArchive  = navIcon(`<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>`)
-	IconApk      = navIcon(`<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>`)
-	IconDoc      = navIcon(`<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>`)
+	IconDisc     = navIcon(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/>`)
+	IconApk      = navIcon(`<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>`)
+	IconApp      = navIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/><path d="M7 6.5h.01M10 6.5h.01"/>`)
+	IconDoc      = navIcon(`<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>`)
 	IconCode     = navIcon(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`)
 	IconTorrent  = navIcon(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>`)
 	IconFile     = navIcon(`<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>`)
+	IconHistory  = navIcon(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`)
 	IconInfo     = navIcon(`<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>`)
+
+	// 原生折角文档与双层文件夹矢量图层（40x40 像素网格）
+	fileSheetBodySVG   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><path d="M9.5 3H25.5L35 12.5V33.5A3.5 3.5 0 0 1 31.5 37H9.5A3.5 3.5 0 0 1 6 33.5V6.5A3.5 3.5 0 0 1 9.5 3Z"/></svg>`))
+	fileSheetFoldSVG   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><path d="M25.5 3V10.5A2 2 0 0 0 27.5 12.5H35Z"/></svg>`))
+	fileSheetStrokeSVG = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M9.5 3H25.5L35 12.5V33.5A3.5 3.5 0 0 1 31.5 37H9.5A3.5 3.5 0 0 1 6 33.5V6.5A3.5 3.5 0 0 1 9.5 3Z"/><path d="M25.5 3V10.5A2 2 0 0 0 27.5 12.5H35"/></svg>`))
+	fileSheetLinesSVG  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><rect x="10.5" y="10" width="10.5" height="2" rx="1"/><rect x="10.5" y="15" width="16.5" height="2" rx="1"/></svg>`))
+
+	folderBackSVG  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><path d="M4 11.5A3 3 0 0 1 7 8.5H15.5L18.8 12.2H33A3 3 0 0 1 36 15.2V31A3 3 0 0 1 33 34H7A3 3 0 0 1 4 31Z"/></svg>`))
+	folderFrontSVG = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><path d="M4 15.5A2.5 2.5 0 0 1 6.5 13H33.5A2.5 2.5 0 0 1 36 15.5V31A3 3 0 0 1 33 34H7A3 3 0 0 1 4 31Z"/></svg>`))
+	folderEdgeSVG  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"><path d="M4 15.5A2.5 2.5 0 0 1 6.5 13H33.5A2.5 2.5 0 0 1 36 15.5V31A3 3 0 0 1 33 34H7A3 3 0 0 1 4 31Z"/></svg>`))
 )
 
 func fileExtLower(name string) string {
@@ -53,10 +66,14 @@ func FileIconFor(name string, isDir bool) *ui.SVG {
 		return IconAudio
 	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic", "avif", "ico", "psd":
 		return IconImage
-	case "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst", "iso", "jar":
+	case "iso", "img":
+		return IconDisc
+	case "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst", "jar", "cab":
 		return IconArchive
-	case "apk", "apks", "xapk", "aab", "exe", "msi", "dmg", "pkg", "deb", "rpm", "appimage":
+	case "apk", "apks", "xapk", "aab":
 		return IconApk
+	case "exe", "msi", "dmg", "pkg", "deb", "rpm", "appimage", "msix":
+		return IconApp
 	case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "csv", "epub", "mobi":
 		return IconDoc
 	case "kt", "java", "py", "go", "js", "mjs", "tsx", "jsx", "json", "xml", "yaml", "yml", "html", "css", "c", "cpp", "h", "rs", "sh", "ps1", "sql":
@@ -132,11 +149,143 @@ func FileIconColors(p Palette, name string, isDir bool) (ui.Color, ui.Color) {
 	}
 }
 
-// FileIconBadge 渲染带分类色彩底板的圆角文件类型图标。
+func fileExtTag(name string) string {
+	ext := fileExtLower(name)
+	switch ext {
+	case "":
+		return "FILE"
+	case "jpeg":
+		return "JPG"
+	case "markdown":
+		return "MD"
+	case "torrent":
+		return "BT"
+	case "metalink", "meta4":
+		return "META"
+	case "appimage":
+		return "APP"
+	case "properties":
+		return "CFG"
+	}
+	var b strings.Builder
+	for _, r := range ext {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			if b.Len() == 4 {
+				break
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "FILE"
+	}
+	return strings.ToUpper(b.String())
+}
+
+func fileTagAccent(p Palette, name string) ui.Color {
+	switch fileExtLower(name) {
+	case "mp4", "mkv", "avi", "mov", "flv", "webm", "m4v", "m4s", "ts", "m3u8", "mpd", "wmv", "rmvb":
+		if p.Dark {
+			return ui.RGB(0xCF, 0x4D, 0x6B)
+		}
+		return ui.RGB(0xBE, 0x34, 0x55)
+	case "mp3", "flac", "wav", "aac", "ogg", "opus", "m4a", "wma", "ape":
+		if p.Dark {
+			return ui.RGB(0x86, 0x61, 0xC2)
+		}
+		return ui.RGB(0x6D, 0x46, 0xA8)
+	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic", "avif", "ico", "psd":
+		if p.Dark {
+			return ui.RGB(0x2B, 0x94, 0x80)
+		}
+		return ui.RGB(0x1B, 0x7A, 0x68)
+	case "iso", "img", "dmg":
+		if p.Dark {
+			return ui.RGB(0x53, 0x76, 0xAA)
+		}
+		return ui.RGB(0x3B, 0x5B, 0x8A)
+	case "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst", "jar", "cab":
+		if p.Dark {
+			return ui.RGB(0xC9, 0x6F, 0x30)
+		}
+		return ui.RGB(0xB4, 0x58, 0x1B)
+	case "apk", "apks", "xapk", "aab", "apkm":
+		if p.Dark {
+			return ui.RGB(0x38, 0x96, 0x5F)
+		}
+		return ui.RGB(0x28, 0x7D, 0x4B)
+	case "exe", "msi", "pkg", "deb", "rpm", "appimage", "msix":
+		if p.Dark {
+			return ui.RGB(0x32, 0x85, 0x96)
+		}
+		return ui.RGB(0x1F, 0x6B, 0x7A)
+	case "pdf":
+		if p.Dark {
+			return ui.RGB(0xCF, 0x48, 0x48)
+		}
+		return ui.RGB(0xB9, 0x2E, 0x2E)
+	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "markdown", "rtf", "csv", "epub", "mobi":
+		if p.Dark {
+			return ui.RGB(0x46, 0x7B, 0xC7)
+		}
+		return ui.RGB(0x29, 0x5D, 0xA8)
+	case "kt", "kts", "java", "py", "go", "js", "mjs", "tsx", "jsx", "json", "xml", "yaml", "yml", "html", "css", "c", "cpp", "h", "rs", "sh", "ps1", "sql":
+		if p.Dark {
+			return ui.RGB(0x63, 0x70, 0xC2)
+		}
+		return ui.RGB(0x48, 0x54, 0xA3)
+	case "torrent", "metalink", "meta4":
+		if p.Dark {
+			return ui.RGB(0x33, 0x8F, 0xA8)
+		}
+		return ui.RGB(0x1E, 0x73, 0x8A)
+	default:
+		if p.Dark {
+			return ui.RGB(0x69, 0x7A, 0x94)
+		}
+		return ui.RGB(0x56, 0x65, 0x7A)
+	}
+}
+
+// FileIconBadge 渲染原生折角文档图标（带底部精炼扩展名色标）或双层文件夹图标。
 func FileIconBadge(c *ui.Context, p Palette, name string, isDir bool, boxSize, iconSize float32) {
-	bg, fg := FileIconColors(p, name, isDir)
-	ui.Box(c).Width(boxSize).Height(boxSize).Radius(boxSize * 0.28).Background(bg).Center().Children(func() {
-		ui.Icon(c, FileIconFor(name, isDir)).Size(iconSize, iconSize).TextColor(fg)
+	if isDir {
+		backCol, frontCol, edgeCol := ui.RGB(0xD4, 0x95, 0x35), ui.RGB(0xF2, 0xC0, 0x5C), ui.RGB(0xC4, 0x84, 0x22)
+		if p.Dark {
+			backCol, frontCol, edgeCol = ui.RGB(0x9E, 0x6E, 0x24), ui.RGB(0xC7, 0x92, 0x38), ui.RGB(0xDD, 0xA7, 0x48)
+		}
+		ui.Box(c).Width(boxSize).Height(boxSize).Shrink(0).Children(func() {
+			ui.Icon(c, folderBackSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(backCol)
+			ui.Icon(c, folderFrontSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(frontCol)
+			ui.Icon(c, folderEdgeSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(edgeCol)
+		})
+		return
+	}
+	paperFill, foldFill, strokeCol, lineCol := ui.RGB(0xFF, 0xFF, 0xFF), ui.RGB(0xE3, 0xEA, 0xF4), ui.RGB(0xC5, 0xD0, 0xE0), ui.RGB(0xD9, 0xE2, 0xEF)
+	if p.Dark {
+		paperFill, foldFill, strokeCol, lineCol = ui.RGB(0x28, 0x33, 0x45), ui.RGB(0x3B, 0x49, 0x62), ui.RGB(0x48, 0x58, 0x74), ui.RGB(0x3D, 0x4B, 0x63)
+	}
+	tag := fileExtTag(name)
+	tagBg := fileTagAccent(p, name)
+	tagW := boxSize * 0.78
+	tagH := boxSize * 0.35
+	tagLeft := boxSize * 0.04
+	tagBottom := boxSize * 0.125
+	fontSize := boxSize * 0.235
+	if len(tag) >= 4 {
+		fontSize = boxSize * 0.205
+	}
+	if fontSize < 7.5 {
+		fontSize = 7.5
+	}
+	ui.Box(c).Width(boxSize).Height(boxSize).Shrink(0).Children(func() {
+		ui.Icon(c, fileSheetBodySVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(paperFill)
+		ui.Icon(c, fileSheetFoldSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(foldFill)
+		ui.Icon(c, fileSheetLinesSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(lineCol)
+		ui.Icon(c, fileSheetStrokeSVG).Absolute().Top(0).Left(0).Size(boxSize, boxSize).TextColor(strokeCol)
+		ui.Box(c).Absolute().Left(tagLeft).Bottom(tagBottom).Width(tagW).Height(tagH).Radius(boxSize * 0.085).Background(tagBg).Center().Children(func() {
+			ui.Text(c, tag).FontSize(fontSize).Bold().TextColor(ui.RGB(255, 255, 255)).MaxLines(1)
+		})
 	})
 }
 
@@ -160,87 +309,133 @@ func StatusDot(c *ui.Context, p Palette, active bool) {
 	ui.Box(c).Width(8).Height(8).Radius(4).Background(col)
 }
 
-// CardSurface 复刻原版 Surface(shape = large/16dp, color = surfaceContainerLow, border = 1dp outlineVariant)。
+// Cards group form controls and dialogs via clean surface contrast without nested borders.
 func CardSurface(c *ui.Context, p Palette, padding float32, body func()) ui.Element {
-	return ui.Column(c).FillWidth().Padding(padding).Gap(12).Radius(16).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(body)
+	bg := p.SurfaceContainerLow
+	if p.Dark {
+		bg = p.Surface
+	}
+	return ui.Column(c).FillWidth().Padding(padding).Gap(12).Radius(12).Background(bg).Children(body)
 }
 
-// DesktopEmptyCard 1:1 复刻 DesktopUiCommon.kt 中 DesktopEmptyCard。
 func DesktopEmptyCard(c *ui.Context, p Palette, title, subtitle, actionLabel string, onAction func()) {
-	ui.Column(c).FillWidth().Padding(32, 24).Gap(8).Radius(16).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(16).Bold().TextColor(p.OnSurface)
-		ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
-		if actionLabel != "" && onAction != nil {
+	emptyPanel(c, p, IconFolder, title, subtitle, actionLabel, onAction)
+}
+
+func emptyPanel(c *ui.Context, p Palette, icon *ui.SVG, title, subtitle, action string, run func()) {
+	ui.Column(c).FillWidth().Padding(46, 24).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(54, 54).Radius(27).Background(p.SurfaceContainer).Center().Children(func() {
+			ui.Icon(c, icon).Size(24, 24).TextColor(p.OnSurfaceVariant)
+		})
+		ui.Text(c, title).FontSize(17).Bold().TextColor(p.OnSurface)
+		if subtitle != "" {
+			ui.Text(c, subtitle).MaxWidth(460).TextAlign(ui.Center).FontSize(13).TextColor(p.OnSurfaceVariant)
+		}
+		if run != nil && action != "" {
 			ui.Box(c).Height(4)
-			if TonalButton(c.Key("empty-act"), p, actionLabel).Clicked() {
-				onAction()
+			if PrimaryBtn(c.Key("empty-act"), p, action).Clicked() {
+				run()
 			}
 		}
 	})
 }
 
-// FilterChip 1:1 复刻 Material3 FilterChip 样式。
 func FilterChip(c *ui.Context, p Palette, label string, selected bool) ui.Element {
-	bg := p.Surface
-	fg := p.OnSurfaceVariant
-	bd := p.OutlineVariant
+	bg, fg := p.SurfaceContainer, p.OnSurfaceVariant
 	if selected {
-		bg = p.PrimaryContainer
-		fg = p.OnPrimaryContainer
-		bd = p.Primary
+		bg, fg = p.PrimaryContainer, p.OnPrimaryContainer
 	}
-	btn := ui.ButtonBase(c).Padding(6, 12).Radius(8).Background(bg).Border(1, bd).Children(func() {
-		txt := ui.Text(c, label).FontSize(12).TextColor(fg)
+	return ui.ButtonBase(c).Padding(7, 12).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+		labelEl := ui.Text(c, label).FontSize(13).TextColor(fg)
 		if selected {
-			txt.Bold()
+			labelEl.Bold()
 		}
 	})
-	return btn
 }
 
-// TonalButton 1:1 复刻 Material3 FilledTonalButton。
-func TonalButton(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(8, 16).Radius(20).Background(p.SecondaryContainer).Children(func() {
-		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnSecondaryContainer)
+// SegmentOption 描述一体式分段控件（Segmented Control）中的单个选项。
+type SegmentOption struct {
+	Key      string
+	Label    string
+	Selected bool
+	OnSelect func()
+}
+
+// SegmentedControl 渲染无框嵌套的色阶凹槽分段控件（仅靠底色与滑块明暗分层，零多余细边框）。
+func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
+	trackBg := p.SurfaceContainerHigh
+	activeBg := p.Surface
+	if p.Dark {
+		trackBg = p.SurfaceContainerLow
+		activeBg = p.SurfaceContainerHighest
+	}
+	ui.Row(c).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(3).Gap(2).Radius(9).Background(trackBg).Wrap().AlignItems(ui.Center).Children(func() {
+			for _, opt := range opts {
+				o := opt
+				btn := ui.ButtonBase(c.Key(o.Key)).Padding(6, 13).Radius(6.5)
+				if o.Selected {
+					btn.Background(activeBg)
+				} else {
+					btn.Background(ui.Transparent).HoverBackground(p.SurfaceContainer)
+				}
+				if btn.Children(func() {
+					fg := p.OnSurfaceVariant
+					if o.Selected {
+						fg = p.OnSurface
+					}
+					t := ui.Text(c, o.Label).FontSize(13).TextColor(fg)
+					if o.Selected {
+						t.Bold()
+					}
+				}).Clicked() && o.OnSelect != nil {
+					o.OnSelect()
+				}
+			}
+		})
 	})
 }
 
-// DangerBtn 1:1 复刻 Material3 危险操作按钮。
+func TonalButton(c *ui.Context, p Palette, label string) ui.Element {
+	return ui.ButtonBase(c).Padding(9, 14).Radius(8).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest).Children(func() {
+		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnPrimaryContainer)
+	})
+}
+
 func DangerBtn(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(8, 16).Radius(20).Background(p.ErrorContainer).Border(1, p.Error).Children(func() {
+	return ui.ButtonBase(c).Padding(9, 14).Radius(8).Background(p.ErrorContainer).Children(func() {
 		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnErrorContainer)
 	})
 }
 
-// OutlinedBtn 1:1 复刻 Material3 OutlinedButton。
 func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(8, 14).Radius(20).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
-		ui.Text(c, label).FontSize(13).TextColor(p.Primary)
+	bg := p.SurfaceContainer
+	if p.Dark {
+		bg = p.SurfaceContainerHigh
+	}
+	return ui.ButtonBase(c).Padding(8, 13).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHighest).Children(func() {
+		ui.Text(c, label).FontSize(13).TextColor(p.OnSurface)
 	})
 }
 
-// PrimaryBtn 1:1 复刻 Material3 Filled Button。
 func PrimaryBtn(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(9, 18).Radius(20).Background(p.Primary).Children(func() {
-		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnPrimary)
+	return ui.ButtonBase(c).Padding(9, 16).Radius(8).Background(p.Primary).Children(func() {
+		ui.Text(c, label).FontSize(14).Bold().TextColor(p.OnPrimary)
 	})
 }
 
-// HDivider 1:1 复刻 HorizontalDivider。
 func HDivider(c *ui.Context, p Palette) {
 	ui.Box(c).FillWidth().Height(1).Background(p.OutlineVariant)
 }
 
-// SettingsSection 1:1 复刻 shared-ui SettingsSection。
 func SettingsSection(c *ui.Context, p Palette, title, description string, body func()) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(15).Bold().TextColor(p.OnSurface)
-			if description != "" {
-				ui.Text(c, description).FontSize(12).TextColor(p.OnSurfaceVariant)
-			}
-		})
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(16).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(body)
+	bg := p.SurfaceContainerLow
+	if p.Dark {
+		bg = p.Surface
+	}
+	ui.Column(c).FillWidth().Gap(9).Children(func() {
+		ui.Text(c, title).FontSize(16).Bold().TextColor(p.OnSurface).Tooltip(description)
+		ui.Column(c).FillWidth().Padding(18).Gap(14).Radius(12).Background(bg).Children(body)
 	})
 }
 
@@ -259,23 +454,43 @@ func ToggleRow(c *ui.Context, p Palette, key, title, subtitle string, val *bool)
 	return changed
 }
 
-// StepperRow 1:1 复刻 DesktopSettingsTab.kt StepperRow。
+// StepperRow 渲染无框嵌套的色阶一体式紧凑步进控件（[ −  数值  + ]）。
 func StepperRow(c *ui.Context, p Palette, key, title, subtitle string, value, minVal, maxVal, step int, unit string, onChange func(int)) {
+	trackBg := p.SurfaceContainerHigh
+	valBg := p.Surface
+	if p.Dark {
+		trackBg = p.SurfaceContainerLow
+		valBg = p.SurfaceContainerHighest
+	}
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
 			ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if OutlinedBtn(c.Key(key+"-dec"), p, "−").Disabled(value <= minVal).Clicked() {
+		ui.Row(c).Padding(3).Gap(3).Radius(9).Background(trackBg).AlignItems(ui.Center).Children(func() {
+			if ui.ButtonBase(c.Key(key+"-dec")).Size(28, 28).Radius(6.5).Center().Background(ui.Transparent).HoverBackground(p.SurfaceContainer).Disabled(value <= minVal).Children(func() {
+				col := p.OnSurface
+				if value <= minVal {
+					col = p.OnSurfaceVariant
+				}
+				ui.Text(c, "−").FontSize(14).Bold().TextColor(col)
+			}).Clicked() {
 				nv := value - step
 				if nv < minVal {
 					nv = minVal
 				}
 				onChange(nv)
 			}
-			ui.Text(c, fmt.Sprintf("%d %s", value, unit)).FontSize(13).Bold().Width(72).TextAlign(ui.Center)
-			if OutlinedBtn(c.Key(key+"-inc"), p, "+").Disabled(value >= maxVal).Clicked() {
+			ui.Box(c).Height(28).Width(72).Radius(6.5).Background(valBg).Center().Children(func() {
+				ui.Text(c, fmt.Sprintf("%d %s", value, unit)).FontSize(13).Bold().TextColor(p.OnSurface).TextAlign(ui.Center)
+			})
+			if ui.ButtonBase(c.Key(key+"-inc")).Size(28, 28).Radius(6.5).Center().Background(ui.Transparent).HoverBackground(p.SurfaceContainer).Disabled(value >= maxVal).Children(func() {
+				col := p.OnSurface
+				if value >= maxVal {
+					col = p.OnSurfaceVariant
+				}
+				ui.Text(c, "+").FontSize(14).Bold().TextColor(col)
+			}).Clicked() {
 				nv := value + step
 				if nv > maxVal {
 					nv = maxVal

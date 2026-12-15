@@ -428,154 +428,175 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 	history := a.store.History()
 	favs := a.store.Favorites()
 
-	ui.Scroll(c.Key("res-scroll")).Fill().Padding(24).Children(func() {
-		ui.Column(c).FillWidth().Gap(16).Children(func() {
-			// Header 行（顶栏减负分组 + Wrap 防窄窗溢出）
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "智能链接解析").FontSize(24).Bold().TextColor(p.OnSurface)
-					ui.Text(c, "支持 17 大网盘及口令、主流视频/图集（抖音/快手/B站/小红书/微博/Pixiv/AcFun）、GitHub、HTTP/3、HLS/DASH 与 BT/磁力").FontSize(12).TextColor(p.OnSurfaceVariant)
-				})
-				ui.Column(c).Gap(6).AlignItems(ui.End).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-						if PrimaryBtn(c.Key("res-paste"), p, "粘贴并解析").Clicked() {
-							clip := strings.TrimSpace(mygo.Clipboard.ReadText())
-							if clip == "" {
-								a.setToastLocked("剪贴板为空")
-							} else {
-								a.rawInput = clip
-								resolveLastAutoRawMap[a] = clip
-								if detected := parser.Detect(clip); detected != nil && detected.Password != "" {
-									a.passcode = detected.Password
-								} else {
-									a.passcode = ""
-								}
-								a.startResolveLocked(clip)
-							}
-						}
-						if TonalButton(c.Key("res-newdl"), p, "打开种子 / 新建").Clicked() {
-							a.showNewDownload = true
-						}
-						clipLbl := "剪贴板监听：关"
-						if cfg.ClipboardMonitor {
-							clipLbl = "剪贴板监听：开"
-						}
-						if FilterChip(c.Key("res-clip-toggle"), p, clipLbl, cfg.ClipboardMonitor).Clicked() {
-							next := !cfg.ClipboardMonitor
-							_ = a.store.UpdateSettings(func(s *store.Settings) { s.ClipboardMonitor = next })
-							if next {
-								a.setToastLocked("已开启剪贴板监听")
-							} else {
-								a.setToastLocked("已关闭剪贴板监听")
-							}
-						}
-					})
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-						if strings.TrimSpace(a.rawInput) != "" {
-							fav := a.store.IsFavorite(a.rawInput)
-							lbl := "收藏"
-							if fav {
-								lbl = "已收藏 ★"
-							}
-							if OutlinedBtn(c.Key("res-fav"), p, lbl).Padding(5, 10).Clicked() {
-								favTitle := a.resolvedSource
-								if len(a.resolvedItems) > 0 && strings.TrimSpace(a.resolvedItems[0].Name) != "" {
-									favTitle = a.resolvedItems[0].Name
-								}
-								added := a.store.ToggleFavorite(a.rawInput, a.passcode, favTitle, a.resolvedSource)
-								if added {
-									a.setToastLocked("已加入收藏夹")
-								} else {
-									a.setToastLocked("已取消收藏")
-								}
-							}
-						}
-						if len(a.resolvedItems) > 0 {
-							if OutlinedBtn(c.Key("res-back-hist"), p, "历史 / 收藏").Padding(5, 10).Clicked() {
-								a.resolvedItems = nil
-								a.selectedResIDs = map[string]bool{}
-								a.resolveNotice = ""
-								a.resolveErr = ""
-							}
-						}
-						if OutlinedBtn(c.Key("res-bm"), p, "书签").Padding(5, 10).Clicked() {
-							a.showBookmarks = true
-						}
-						if OutlinedBtn(c.Key("res-ann"), p, "公告").Padding(5, 10).Clicked() {
-							a.showAnnouncements = true
-							if len(a.announcements) == 0 {
-								a.fetchAnnouncementsLocked()
-							}
-						}
-						if OutlinedBtn(c.Key("res-com"), p, "社区").Padding(5, 10).Clicked() {
-							a.showCommunity = true
-							if len(a.communityPosts) == 0 {
-								a.fetchCommunityPostsLocked()
-							}
-						}
-					})
-				})
+	w, h := c.Size()
+	pad := float32(30)
+	if w < 980 {
+		pad = 18
+	}
+	ui.Scroll(c.Key("res-scroll")).Fill().Padding(24, pad).Children(func() {
+		ui.Column(c).FillWidth().Gap(22).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, "链接解析").FontSize(24).Bold().TextColor(p.OnSurface)
+				ui.Box(c).Grow(1)
+				monitor := cfg.ClipboardMonitor
+				ui.Text(c, "监听剪贴板").FontSize(13).TextColor(p.OnSurfaceVariant)
+				if ui.Switch(c.Key("res-clip-toggle"), &monitor).Label("监听剪贴板").Changed() {
+					_ = a.store.UpdateSettings(func(st *store.Settings) { st.ClipboardMonitor = monitor })
+				}
+				if desktopButton(c.Key("res-newdl"), p, deskPlus, "新建任务", false).Tooltip("打开种子或新建下载").Clicked() {
+					a.showNewDownload = true
+				}
 			})
-
-			// Input Card（多行 TextArea + 自动回填提取码 + 批量解析）
-			CardSurface(c, p, 16, func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Wrap().Children(func() {
-					urlArea := ui.TextArea(c.Key("res-url-in"), &a.rawInput).Placeholder("粘贴分享链接、口令、视频链接、GitHub 或直链（支持多行批量链接，Ctrl+Enter 解析）…").Height(74).Grow(1)
-					if urlArea.Changed() || resolveLastAutoRawMap[a] != a.rawInput {
-						resolveLastAutoRawMap[a] = a.rawInput
-						if detected := parser.Detect(a.rawInput); detected != nil && detected.Password != "" {
-							a.passcode = detected.Password
+			if h < 610 || w < 720 {
+				ui.Row(c).Gap(8).Wrap().Children(func() {
+					if OutlinedBtn(c.Key("res-bm"), p, "书签").Padding(5, 10).Clicked() {
+						a.showBookmarks = true
+					}
+					if OutlinedBtn(c.Key("res-ann"), p, "公告").Padding(5, 10).Clicked() {
+						a.showAnnouncements = true
+						if len(a.announcements) == 0 {
+							a.fetchAnnouncementsLocked()
 						}
 					}
-					if urlArea.Submitted() || urlArea.Shortcut(ui.Ctrl, ui.KeyEnter) {
+					if OutlinedBtn(c.Key("res-com"), p, "社区").Padding(5, 10).Clicked() {
+						a.showCommunity = true
+						if len(a.communityPosts) == 0 {
+							a.fetchCommunityPostsLocked()
+						}
+					}
+				})
+			}
+			resolveCardBg := p.SurfaceContainerLow
+			if p.Dark {
+				resolveCardBg = p.Surface
+			}
+			ui.Column(c).FillWidth().Padding(20).Gap(14).Radius(14).Background(resolveCardBg).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Icon(c, IconLink).Size(19, 19).TextColor(p.Primary)
+					ui.Text(c, "分享链接或口令").FontSize(15).Bold().TextColor(p.OnSurface)
+					ui.Box(c).Grow(1)
+					ui.Text(c, "每行一个链接，支持批量解析").FontSize(12).TextColor(p.OnSurfaceVariant)
+				})
+				urlArea := ui.TextArea(c.Key("res-url-in"), &a.rawInput).Placeholder("粘贴网盘分享、视频链接、GitHub 地址或下载直链…").Height(116).FillWidth().Background(p.Surface).Radius(9).FontSize(14)
+				if urlArea.Changed() || resolveLastAutoRawMap[a] != a.rawInput {
+					resolveLastAutoRawMap[a] = a.rawInput
+					if detected := parser.Detect(a.rawInput); detected != nil && detected.Password != "" {
+						a.passcode = detected.Password
+					}
+				}
+				if urlArea.Submitted() || urlArea.Shortcut(ui.Ctrl, ui.KeyEnter) {
+					a.startResolveLocked("")
+				}
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动识别）").Width(166).Submitted() {
 						a.startResolveLocked("")
 					}
-					ui.Column(c).Gap(8).Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动提取）").Width(140).Submitted() {
-								a.startResolveLocked("")
-							}
-							if PrimaryBtn(c.Key("res-submit"), p, "解析").Disabled(a.resolveBusy || strings.TrimSpace(a.rawInput) == "").Clicked() {
-								a.startResolveLocked("")
-							}
-							if strings.TrimSpace(a.rawInput) != "" {
-								if OutlinedBtn(c.Key("res-clear"), p, "清空").Clicked() {
-									a.rawInput = ""
-									resolveLastAutoRawMap[a] = ""
-									a.passcode = ""
-									a.resolveErr = ""
-									a.resolveNotice = ""
-									a.resolvedItems = nil
-									a.selectedResIDs = map[string]bool{}
-								}
-							}
-						})
-					})
-				})
-
-				// 15 平台状态胶囊（点击直接打开账号弹窗，与原版 L402-429 完全一致！）
-				ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-					for _, k := range AllDriveKinds {
-						kind := k
-						_, logged := a.store.PrimaryAccount(kind.Key)
-						bg := p.SurfaceContainerHighest
-						fg := p.OnSurfaceVariant
-						if logged {
-							bg = p.PrimaryContainer
-							fg = p.OnPrimaryContainer
+					if strings.TrimSpace(a.rawInput) != "" && OutlinedBtn(c.Key("res-clear"), p, "清空").Clicked() {
+						a.rawInput = ""
+						resolveLastAutoRawMap[a] = ""
+						a.passcode = ""
+						a.resolveErr = ""
+						a.resolveNotice = ""
+						a.resolvedItems = nil
+						a.selectedResIDs = map[string]bool{}
+					}
+					if strings.TrimSpace(a.rawInput) != "" {
+						fav := a.store.IsFavorite(a.rawInput)
+						lbl := "收藏"
+						if fav {
+							lbl = "已收藏 ★"
 						}
-						chip := ui.ButtonBase(c.Key("plat-"+kind.Key)).Padding(4, 9).Radius(8).Background(bg).Children(func() {
-							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-								StatusDot(c, p, logged)
-								ui.Text(c, kind.DisplayName).FontSize(11).TextColor(fg)
-							})
-						})
-						if chip.Clicked() {
-							a.openAccountDialogLocked(kind.Key)
+						if OutlinedBtn(c.Key("res-fav"), p, lbl).Padding(5, 10).Clicked() {
+							favTitle := a.resolvedSource
+							if len(a.resolvedItems) > 0 && strings.TrimSpace(a.resolvedItems[0].Name) != "" {
+								favTitle = a.resolvedItems[0].Name
+							}
+							added := a.store.ToggleFavorite(a.rawInput, a.passcode, favTitle, a.resolvedSource)
+							if added {
+								a.setToastLocked("已加入收藏夹")
+							} else {
+								a.setToastLocked("已取消收藏")
+							}
 						}
 					}
-				})
+					if len(a.resolvedItems) > 0 {
+						if OutlinedBtn(c.Key("res-back-hist"), p, "历史 / 收藏").Padding(5, 10).Clicked() {
+							a.resolvedItems = nil
+							a.selectedResIDs = map[string]bool{}
+							a.resolveNotice = ""
+							a.resolveErr = ""
+						}
+					}
 
+					ui.Box(c).Grow(1)
+					blank := strings.TrimSpace(a.rawInput) == ""
+					if desktopButton(c.Key("res-paste"), p, deskPaste, "粘贴并解析", blank).Disabled(a.resolveBusy).Clicked() {
+						clip := strings.TrimSpace(mygo.Clipboard.ReadText())
+						if clip == "" {
+							a.setToastLocked("剪贴板为空")
+						} else {
+							a.rawInput = clip
+							resolveLastAutoRawMap[a] = clip
+							if detected := parser.Detect(clip); detected != nil && detected.Password != "" {
+								a.passcode = detected.Password
+							} else {
+								a.passcode = ""
+							}
+							a.startResolveLocked(clip)
+						}
+					}
+					if !blank && desktopButton(c.Key("res-submit"), p, IconLink, "开始解析", true).Tooltip("Ctrl+Enter").Disabled(a.resolveBusy).Clicked() {
+						a.startResolveLocked("")
+					}
+				})
+			})
+			ui.Column(c).FillWidth().Gap(12).Children(func() {
+				var loggedNames []string
+				for _, k := range AllDriveKinds {
+					if _, logged := a.store.PrimaryAccount(k.Key); logged {
+						loggedNames = append(loggedNames, k.DisplayName)
+					}
+				}
+				summary := "暂未登录网盘账号"
+				if len(loggedNames) > 0 {
+					summary = fmt.Sprintf("已登录 %d 个平台（%s）", len(loggedNames), strings.Join(loggedNames, "、"))
+				}
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, IconCloud).Size(17, 17).TextColor(p.OnSurfaceVariant)
+					ui.Text(c, "平台账号").FontSize(14).Bold().TextColor(p.OnSurface)
+					ui.Text(c, summary).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1).MaxLines(1).TooltipTruncated()
+					label := fmt.Sprintf("查看全部平台 (%d)", len(AllDriveKinds))
+					if a.desktopSources {
+						label = "收起平台"
+					}
+					if OutlinedBtn(c.Key("res-sources"), p, label).Padding(6, 12).Clicked() {
+						a.desktopSources = !a.desktopSources
+					}
+				})
+				if a.desktopSources {
+					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+						for _, k := range AllDriveKinds {
+							kind := k
+							_, logged := a.store.PrimaryAccount(kind.Key)
+							bg := p.SurfaceContainer
+							fg := p.OnSurfaceVariant
+							if logged {
+								bg = p.PrimaryContainer
+								fg = p.OnPrimaryContainer
+							}
+							chip := ui.ButtonBase(c.Key("plat-"+kind.Key)).Padding(7, 11).Radius(7).Background(bg).Children(func() {
+								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+									StatusDot(c, p, logged)
+									ui.Text(c, kind.DisplayName).FontSize(13).TextColor(fg)
+								})
+							})
+							if chip.Clicked() {
+								a.openAccountDialogLocked(kind.Key)
+							}
+						}
+					})
+
+				}
 				// 主页固定书签快捷网格（1:1 对齐 Android ResolveScreen homePinned）
 				var pinned []store.Bookmark
 				for _, bm := range a.store.Bookmarks() {
@@ -621,12 +642,8 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 			// 结果区域 / 空态与历史收藏夹（1:1 对齐 DesktopResolveTab.kt L458-560）
 			if len(a.resolvedItems) == 0 {
 				if len(history) == 0 && len(favs) == 0 {
-					DesktopEmptyCard(
-						c, p,
-						"粘贴链接即可开始解析",
-						"点击上方任意平台标签可快速登录；支持剪贴板自动监听、浏览器「云取链接助手」推送与插件扩展。",
-						"", nil,
-					)
+					HDivider(c, p)
+					emptyPanel(c, p, IconHistory, "暂无解析记录", "解析过的链接会保存在这里，常用链接可以加入收藏。", "", nil)
 				} else {
 					CardSurface(c, p, 14, func() {
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

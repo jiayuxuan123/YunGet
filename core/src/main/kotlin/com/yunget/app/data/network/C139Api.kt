@@ -743,6 +743,55 @@ class C139Api(
         resp.optJSONObject("data")?.optString("taskId")?.takeIf { it.isNotBlank() }
     }
 
+    /** 彻底删除（跳过回收站 / 永久删除回收站内文件，立即释放空间），返回 taskId */
+    suspend fun permanentDeleteFiles(fileIds: List<String>, cookie: String): String? = withContext(Dispatchers.IO) {
+        if (fileIds.isEmpty()) return@withContext null
+        val authorization = C139Constants.extractAuthorization(cookie)
+            ?: throw IllegalStateException("登录态缺少 authorization，请重新登录")
+        val req = JSONObject().put("fileIds", JSONArray().apply { fileIds.forEach { put(it) } })
+        val resp = cloudPost(C139Constants.BATCH_DELETE_URL, req.toString(), authorization)
+        checkCloud(resp, "彻底删除失败")
+        resp.optJSONObject("data")?.optString("taskId")?.takeIf { it.isNotBlank() }
+    }
+
+    /** 分页列举 139 回收站文件 ID */
+    suspend fun listRecycleBinFileIds(cookie: String, maxPages: Int = 20): List<String> = withContext(Dispatchers.IO) {
+        val authorization = C139Constants.extractAuthorization(cookie)
+            ?: throw IllegalStateException("登录态缺少 authorization，请重新登录")
+        val ids = mutableListOf<String>()
+        var cursor: String? = null
+        repeat(maxPages) {
+            val pageInfo = JSONObject().put("pageSize", 100)
+            if (cursor.isNullOrBlank()) pageInfo.put("pageCursor", JSONObject.NULL) else pageInfo.put("pageCursor", cursor)
+            val req = JSONObject().put("pageInfo", pageInfo)
+            val resp = cloudPost(C139Constants.RECYCLE_LIST_URL, req.toString(), authorization)
+            checkCloud(resp, "读取回收站失败")
+            val data = resp.optJSONObject("data") ?: return@withContext ids
+            val items = data.optJSONArray("items")
+            if (items == null || items.length() == 0) return@withContext ids
+            for (i in 0 until items.length()) {
+                val fid = items.optJSONObject(i)?.optString("fileId").orEmpty()
+                if (fid.isNotBlank()) ids += fid
+            }
+            val next = data.optString("nextPageCursor")
+            if (next.isBlank() || next == cursor) return@withContext ids
+            cursor = next
+        }
+        ids
+    }
+
+    /** 清空 139 回收站（分页列举并按每批 100 项调用 batchDelete 彻底释放空间），返回已清理条数 */
+    suspend fun emptyRecycleBin(cookie: String): Int = withContext(Dispatchers.IO) {
+        val ids = listRecycleBinFileIds(cookie)
+        if (ids.isEmpty()) return@withContext 0
+        var removed = 0
+        for (chunk in ids.chunked(100)) {
+            permanentDeleteFiles(chunk, cookie)
+            removed += chunk.size
+        }
+        removed
+    }
+
     /** 异步任务轮询（移动/删除），返回状态 */
     suspend fun getTask(taskId: String, cookie: String): C139TaskStatus = withContext(Dispatchers.IO) {
         val authorization = C139Constants.extractAuthorization(cookie)
