@@ -113,6 +113,7 @@ fun Pan123LoginScreen(
     // 0 = 网页登录，1 = 账号密码直登（兼容旧版 Android / 平板 WebView 白屏与渲染进程崩溃）
     var loginTab by remember { mutableIntStateOf(0) }
     var webRenderCrashed by remember { mutableStateOf(false) }
+    var webPageBlank by remember { mutableStateOf(false) }
     var accountInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -130,18 +131,33 @@ fun Pan123LoginScreen(
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true   // 123 云盘把登录态（authorToken）存在 localStorage，必须开启
+            settings.databaseEnabled = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.setSupportZoom(true)
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
-            settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NARROW_COLUMNS
             setInitialScale(0)
+            runCatching { android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) }
             // 桌面 UA：yun.123pan.cn 个人盘是桌面 SPA；移动 UA 会跳到不完整的移动版页面
             settings.userAgentString = Pan123Constants.WEB_UA
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     isLoading = true
+                    webPageBlank = false
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?,
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        isLoading = false
+                        webPageBlank = true
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -151,9 +167,13 @@ fun Pan123LoginScreen(
                         "(function(){var m=document.querySelector('meta[name=\"viewport\"]');" +
                             "var c='width=device-width,initial-scale=1.0,maximum-scale=5.0,user-scalable=yes';" +
                             "if(m){m.setAttribute('content',c);}else{var n=document.createElement('meta');n.name='viewport';n.content=c;document.head.appendChild(n);}" +
-                            "window.dispatchEvent(new Event('resize'));})()",
-                        null
-                    )
+                            "window.dispatchEvent(new Event('resize'));" +
+                            "var txt=(document.body&&document.body.innerText)?document.body.innerText.trim():'';" +
+                            "return txt.length;})()"
+                    ) { lenStr ->
+                        val n = lenStr?.trim()?.trim('"')?.toIntOrNull() ?: -1
+                        if (n == 0) webPageBlank = true
+                    }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -281,6 +301,33 @@ fun Pan123LoginScreen(
                     )
                     if (isLoading) {
                         YunGetLoading(modifier = Modifier.align(Alignment.Center).size(40.dp))
+                    }
+                    if (webPageBlank && !isLoading) {
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "检测到当前系统 WebView 渲染 123 云盘网页为空白（常见于旧版 Android WebView）。建议直接切换为「账号密码登录」。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Button(
+                                    onClick = { loginTab = 1 },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("切换为账号密码登录")
+                                }
+                            }
+                        }
                     }
                 }
                 if (existingCount > 0) {

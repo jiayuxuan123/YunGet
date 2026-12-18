@@ -15,6 +15,10 @@ var (
 	procGetDiskFreeSpaceEx = kernel32Diag.NewProc("GetDiskFreeSpaceExW")
 )
 
+func FreeDiskSpaceBytes(dir string) (uint64, bool) {
+	return freeDiskSpaceBytes(dir)
+}
+
 func freeDiskSpaceBytes(dir string) (uint64, bool) {
 	target := strings.TrimSpace(dir)
 	if target == "" {

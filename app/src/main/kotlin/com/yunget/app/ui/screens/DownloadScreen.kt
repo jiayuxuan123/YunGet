@@ -287,6 +287,17 @@ fun DownloadScreen(
             },
             onFinishRecording = viewModel::finishRecording,
             terminalDiagnostics = viewModel::terminalDiagnostics,
+            retryCooldownUntil = viewModel::retryCooldownUntil,
+            onCancelWait = { taskId ->
+                viewModel.cancelWaitAndRetry(taskId)
+                SnackbarController.show("已取消等待，立即重试")
+            },
+            onReplaceLink = { taskId, newUrl ->
+                viewModel.replaceTaskUrlInPlace(taskId, newUrl) { res ->
+                    res.onSuccess { SnackbarController.show("已原位换链并从断点续传") }
+                        .onFailure { err -> SnackbarController.show("换链失败：${err.message ?: "请检查链接"}") }
+                }
+            },
         )
     }
     hashTargetId?.let { id ->
@@ -1234,6 +1245,9 @@ internal fun DownloadTaskDetails(
     onRename: (Long, String) -> Unit = { _, _ -> },
     onFinishRecording: (Long) -> Unit = {},
     terminalDiagnostics: (Long) -> DownloadDiagnostics? = { null },
+    retryCooldownUntil: (Long) -> Long? = { null },
+    onCancelWait: (Long) -> Unit = {},
+    onReplaceLink: (Long, String) -> Unit = { _, _ -> },
 ) {
     val taskFlow = remember(tasks, id) { tasks.map { it.firstOrNull { task -> task.id == id } }.distinctUntilChanged() }
     val task by taskFlow.collectAsState(initial = tasks.value.firstOrNull { it.id == id })
@@ -1244,6 +1258,8 @@ internal fun DownloadTaskDetails(
     }
     var showHashDialog by rememberSaveable(id) { mutableStateOf(false) }
     var showRenameDialog by rememberSaveable(id) { mutableStateOf(false) }
+    var showReplaceLinkDialog by rememberSaveable(id) { mutableStateOf(false) }
+    val detailContext = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1292,6 +1308,64 @@ internal fun DownloadTaskDetails(
             if (current.avgSpeed > 0) DownloadDetailField("平均速度", formatDownloadSpeed(current.avgSpeed))
             DownloadSpeedHistory(id, speedSeries)
             if (current.errorMsg.isNotBlank()) DownloadDetailField("失败原因", current.errorMsg, isError = true)
+            if (current.status == DownloadTaskEntity.STATUS_FAILED) {
+                val failDiag = terminalDiagnostics(id)
+                val cooldownUntil = retryCooldownUntil(id)
+                val failInfo = com.yunget.app.data.download.DownloadFailureClassifier.classify(
+                    task = current,
+                    diag = failDiag,
+                    retryUntilMs = cooldownUntil,
+                )
+                DownloadDetailField(
+                    "失败分类与定位",
+                    "${failInfo.category.label}（${failInfo.origin.label}） · 阶段：${failInfo.stageLabel}",
+                    isError = true,
+                )
+                DownloadDetailField("建议下一步", failInfo.actionHint)
+                if (failInfo.retryAfterSec > 0) {
+                    DownloadDetailField("下次重试等待", "约 ${failInfo.retryAfterSec} 秒后可继续")
+                }
+                if (failInfo.category == com.yunget.app.data.download.FailureCategory.STORAGE_SPACE ||
+                    failInfo.category == com.yunget.app.data.download.FailureCategory.STORAGE_PERM
+                ) {
+                    val freeExt = runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+                    DownloadDetailField("外部存储可用空间", formatDownloadSize(freeExt))
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (failInfo.retryAfterSec > 0) {
+                        FilledTonalButton(onClick = { onCancelWait(id) }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("取消等待立即重试")
+                        }
+                    }
+                    FilledTonalButton(onClick = { showReplaceLinkDialog = true }) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("原位换链")
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            val sanitized = com.yunget.app.data.download.DownloadFailureClassifier.sanitizedReason(
+                                task = current,
+                                diag = failDiag,
+                                retryUntilMs = cooldownUntil,
+                            )
+                            val cm = detailContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("yunget-failure", sanitized))
+                            SnackbarController.show("已复制脱敏失败原因（不含链接与文件名）")
+                        },
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("复制脱敏原因")
+                    }
+                }
+            }
             DownloadDetailField("保存位置", current.savePath.ifBlank { "完成后保存到设置的下载目录" })
             DownloadDetailField("下载地址", current.url)
             if (current.platform.isNotBlank()) DownloadDetailField("来源", current.platform)
@@ -1337,6 +1411,44 @@ internal fun DownloadTaskDetails(
             fileName = current.fileName,
             savePath = current.savePath,
             onDismiss = { showHashDialog = false },
+        )
+    }
+    if (showReplaceLinkDialog) {
+        var newUrlInput by rememberSaveable(current.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showReplaceLinkDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("原位换链续传") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "粘贴同一文件的新高速直链后，将在原任务原地替换下载地址并保留已下载断点继续传输：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = newUrlInput,
+                        onValueChange = { newUrlInput = it },
+                        label = { Text("新的 http:// 或 https:// 直链") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReplaceLinkDialog = false
+                        onReplaceLink(current.id, newUrlInput.trim())
+                    },
+                    enabled = newUrlInput.trim().startsWith("http://", ignoreCase = true) ||
+                        newUrlInput.trim().startsWith("https://", ignoreCase = true),
+                ) { Text("原位替换并续传") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReplaceLinkDialog = false }) { Text("取消") }
+            },
         )
     }
     if (showRenameDialog) {
@@ -2043,11 +2155,14 @@ private fun AddDownloadDialog(
         title = { Text(if (isBatch) "批量添加下载任务" else "添加下载任务") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val freeBytes = remember {
+                    runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+                }
                 Text(
                     text = if (isBatch) {
-                        "已识别 ${parsedLines.size} 条链接，将自动推断文件名并批量入队。"
+                        "已识别 ${parsedLines.size} 条链接，将自动推断文件名并批量入队。当前存储可用空间：${formatDownloadSize(freeBytes)}"
                     } else {
-                        "保存到设置的下载目录（默认 ${Environment.DIRECTORY_DOWNLOADS}），支持换行粘贴多条链接批量下载。"
+                        "保存到设置的下载目录（默认 ${Environment.DIRECTORY_DOWNLOADS}），当前存储可用空间：${formatDownloadSize(freeBytes)}。支持换行粘贴多条链接批量下载。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

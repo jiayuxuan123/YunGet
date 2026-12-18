@@ -996,8 +996,11 @@ func buildDesktopTaskOptions(cfg store.Settings, dlURL, dst, stableKey, cooldown
 		blockMB = 16
 	}
 	var xferFlags uint32 = turbodl.TransferSkipFinalHash
-	if conns >= 8 && (cfg.AdaptiveThroughput || cfg.SlowStartEnabled) {
+	if conns >= 8 && cfg.AdaptiveThroughput {
 		xferFlags |= turbodl.TransferAutoConcurrency
+	}
+	if conns >= 8 && cfg.SlowStartEnabled {
+		xferFlags |= turbodl.TransferSlowStart
 	}
 	if !cfg.DynamicSplit {
 		xferFlags |= turbodl.TransferDisableDynamicSplit

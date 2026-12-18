@@ -303,7 +303,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 					HDivider(c, p)
 					slowStartOn := cfg.SlowStartEnabled
-					if ToggleRow(c, p, "set-slowstart", "慢启动", "关闭（推荐）：立即按设定的线程数起跑，网盘限速场景更快；开启：从少量连接逐步爬升到目标线程数", &slowStartOn) {
+					if ToggleRow(c, p, "set-slowstart", "慢启动", "独立于吞吐自适应：关闭（推荐）立即按设定线程起跑；开启后从少量连接平滑爬升至目标线程并保持，不会因波动回落", &slowStartOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.SlowStartEnabled = slowStartOn })
 					}
 					HDivider(c, p)
@@ -357,7 +357,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 							HDivider(c, p)
 							adapOn := cfg.AdaptiveThroughput
-							if ToggleRow(c, p, "set-adaptive", "吞吐自适应", "默认关闭：网盘多为每连接独立限速，关闭后直接全开并发速度更快；开启则按实测总吞吐自动增减并发", &adapOn) {
+							if ToggleRow(c, p, "set-adaptive", "吞吐自适应", "独立于慢启动：按实测总吞吐与磁盘写入压力持续增减并发（网盘单连接限速场景建议关闭）", &adapOn) {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.AdaptiveThroughput = adapOn })
 								if adapOn {
 									a.setToastLocked("已开启吞吐自适应（网盘单连接限速场景建议保持关闭）")
@@ -368,7 +368,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							if blockMB < 1 || blockMB > 64 {
 								blockMB = 16
 							}
-							StepperRow(c, p, "set-blockmb", "单块大小上限", "单次 Range 请求分片上限（默认 16 MB）；关闭动态分片时直接作为固定块大小", blockMB, 1, 64, 1, "MB", func(v int) {
+							StepperRow(c, p, "set-blockmb", "单块大小上限", "单次 Range 请求分片上限（1–64 MB，默认 16 MB）；开启或关闭动态分片时均严格遵守此上限", blockMB, 1, 64, 1, "MB", func(v int) {
 								_ = a.store.UpdateSettings(func(s *store.Settings) { s.BlockSizeMB = v })
 							})
 							ui.Row(c).Gap(8).Wrap().Children(func() {

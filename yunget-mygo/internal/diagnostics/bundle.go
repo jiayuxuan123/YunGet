@@ -330,6 +330,46 @@ func getDefaultFlightRecorder() *FlightRecorder {
 	return fr
 }
 
+// BuildSanitizedPreview 生成导出前可读的脱敏诊断预览（严格剔除分享地址、文件名、凭证与账号信息）。
+func BuildSanitizedPreview(st *store.Store, eng turbodl.Engine) string {
+	var extraSecrets []string
+	if st != nil {
+		for _, tk := range st.Tasks() {
+			if fn := strings.TrimSpace(tk.FileName); len(fn) >= 3 {
+				extraSecrets = append(extraSecrets, fn)
+			}
+			if sp := strings.TrimSpace(tk.SavePath); len(sp) >= 4 {
+				extraSecrets = append(extraSecrets, sp)
+			}
+			if u := strings.TrimSpace(tk.URL); len(u) >= 8 {
+				extraSecrets = append(extraSecrets, u)
+			}
+		}
+		for _, acc := range st.AllAccounts() {
+			if n := strings.TrimSpace(acc.Nickname); len(n) >= 2 {
+				extraSecrets = append(extraSecrets, n)
+			}
+			if r := strings.TrimSpace(acc.Remark); len(r) >= 2 {
+				extraSecrets = append(extraSecrets, r)
+			}
+			if id := strings.TrimSpace(acc.ID); len(id) >= 4 {
+				extraSecrets = append(extraSecrets, id)
+			}
+		}
+	}
+	sort.Slice(extraSecrets, func(i, j int) bool { return len(extraSecrets[i]) > len(extraSecrets[j]) })
+	raw := BuildCommunitySummary(st, eng)
+	sanitized := scrubSecrets(raw, extraSecrets)
+	// 预览中移除所有完整 URL，只保留协议+主机提示
+	sanitized = reURLWithQuery.ReplaceAllStringFunc(sanitized, func(u string) string {
+		if parsed, err := url.Parse(strings.TrimSpace(u)); err == nil && parsed.Hostname() != "" {
+			return parsed.Scheme + "://" + parsed.Hostname() + "/[REDACTED]"
+		}
+		return "[REDACTED_URL]"
+	})
+	return "【已脱敏预览：分享链接、文件名、Cookie/Token 与账号信息均已移除】\n\n" + sanitized
+}
+
 // BuildCommunitySummary 生成适合社区反馈粘贴的精简脱敏诊断摘要（<= 1800 字符）。
 func BuildCommunitySummary(st *store.Store, eng turbodl.Engine) string {
 	return BuildCommunitySummaryWithRecorder(st, eng, getDefaultFlightRecorder())

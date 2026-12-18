@@ -528,7 +528,7 @@ func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint6
 	runtime.KeepAlive(pol)
 	runtime.KeepAlive(&cOpts)
 	if int32(rc) != ResultOK {
-		return 0, fmt.Errorf("td_task_submit failed: rc=%d (conns=%d, hdrs=%d, dst=%q)", int32(rc), cOpts.Connections, cOpts.HeaderCount, filepath.Base(opts.Destination))
+		return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q)", ResultLabel(int32(rc)), int32(rc), cOpts.Connections, cOpts.HeaderCount, filepath.Base(opts.Destination))
 	}
 	return taskID, nil
 }

@@ -947,26 +947,44 @@ fun SettingsScreen(
         }
     }
 
-    // 导出日志方式选择弹窗
+    // 导出日志方式选择弹窗（2.8.14 新增脱敏诊断预览，导出前先确认不含隐私信息）
     if (showLogDialog) {
+        val sanitizedPreview = remember { LogExporter.buildSanitizedPreview(context) }
         AlertDialog(
             onDismissRequest = { showLogDialog = false },
-            title = { Text("导出日志") },
+            title = { Text("诊断预览与日志导出") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        text = "选择日志导出方式：",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "导出前脱敏预览（已移除分享链接、文件名、凭证与账号信息）：",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "「关键诊断」段落会记录每次下载的启动信息（探测耗时、是否复用断点分片等），" +
-                            "不受系统日志缓冲影响。若要排查断点续传，请先点一次「继续下载」再导出。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    androidx.compose.material3.Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = sanitizedPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp),
+                            maxLines = 12,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("yunget-diag", sanitizedPreview))
+                            SnackbarController.show("已复制脱敏诊断预览")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("复制脱敏诊断预览")
+                    }
                     TextButton(
                         onClick = {
                             showLogDialog = false

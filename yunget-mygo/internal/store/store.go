@@ -205,9 +205,14 @@ type DownloadRecord struct {
 	SpeedBytesSec uint64            `json:"speedBytesSec"`
 	ActiveConns   uint32            `json:"activeConns"`
 	Connections   int               `json:"connections"`
-	State         uint32            `json:"state"`
-	ErrorMessage  string            `json:"errorMessage,omitempty"`
-	SourceMeta    map[string]string `json:"sourceMeta,omitempty"`
+	State          uint32            `json:"state"`
+	ErrorMessage   string            `json:"errorMessage,omitempty"`
+	AccountID      string            `json:"accountId,omitempty"`
+	FailureStage   string            `json:"failureStage,omitempty"`
+	FailureHTTP    int               `json:"failureHttp,omitempty"`
+	RetryAfterUnix int64             `json:"retryAfterUnix,omitempty"`
+	DurableBytes   uint64            `json:"durableBytes,omitempty"`
+	SourceMeta     map[string]string `json:"sourceMeta,omitempty"`
 	CreatedAt     int64             `json:"createdAt"`
 }
 
@@ -721,6 +726,22 @@ func (s *Store) PrimaryAccount(platform string) (Account, bool) {
 		return *fallback, true
 	}
 	return Account{}, false
+}
+
+func (s *Store) PrimaryAccountID(platform string) string {
+	acc, ok := s.PrimaryAccount(platform)
+	if !ok {
+		return ""
+	}
+	return acc.ID
+}
+
+func (s *Store) AllAccounts() []Account {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Account, len(s.state.Accounts))
+	copy(out, s.state.Accounts)
+	return out
 }
 
 func (s *Store) AccountsOf(platform string) []Account {

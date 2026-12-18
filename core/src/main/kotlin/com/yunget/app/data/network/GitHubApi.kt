@@ -52,12 +52,34 @@ class GitHubApi(
 
     private var unauthorizedNotified = false
 
-    /** 统一检查响应码：401 → 清空缓存（失败条目会缓存 1 分钟，不清会让「修好之后」仍失败）并通知上层 */
-    private fun noteResponseCode(code: Int) {
-        if (code != 401 || unauthorizedNotified) return
-        unauthorizedNotified = true
-        GitHubResponseCache.clear()
-        onUnauthorized?.invoke()
+    @Volatile
+    var lastFailureHint: String? = null
+        private set
+
+    /** 统一检查响应码：401 → 清空缓存并通知上层；403/429 限流 → 记录明确指引，不吞为「无法识别」 */
+    private fun noteResponseCode(code: Int, rateLimitRemaining: String? = null) {
+        when {
+            code == 401 -> {
+                lastFailureHint = "GitHub Token 无效或已过期，已自动回退匿名访问，请重试"
+                if (!unauthorizedNotified) {
+                    unauthorizedNotified = true
+                    GitHubResponseCache.clear()
+                    onUnauthorized?.invoke()
+                }
+            }
+            (code == 403 && rateLimitRemaining == "0") || code == 429 -> {
+                lastFailureHint = "GitHub 匿名 API 限额已用尽（每小时 60 次）。请在「设置 → GitHub Token」配置个人令牌，或直接粘贴 Release 下载直链"
+            }
+            code == 403 -> {
+                lastFailureHint = "GitHub 访问受限（HTTP 403），可能触发匿名限流或仓库无权访问，可配置 GitHub Token 后重试"
+            }
+            code == 404 -> {
+                lastFailureHint = "未找到该 GitHub 仓库或资源（私有仓库需先配置 GitHub Token）"
+            }
+            code in 200..299 -> {
+                lastFailureHint = null
+            }
+        }
     }
 
     /** 获取单个仓库信息：GET /repos/{owner}/{repo}（结果经统一缓存） */
@@ -324,7 +346,7 @@ class GitHubApi(
     private suspend fun cachedBody(key: String, url: String): String? =
         GitHubResponseCache.getOrFetch(key) {
             client.newCall(buildRequest(url)).execute().use { resp ->
-                noteResponseCode(resp.code)
+                noteResponseCode(resp.code, resp.header("X-RateLimit-Remaining"))
                 if (!resp.isSuccessful) return@use null
                 resp.body?.string()
             }
@@ -334,7 +356,7 @@ class GitHubApi(
     private fun requestJsonArray(url: String): JSONArray? {
         val request = buildRequest(url)
         client.newCall(request).execute().use { response ->
-            noteResponseCode(response.code)
+            noteResponseCode(response.code, response.header("X-RateLimit-Remaining"))
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null
             return runCatching { JSONArray(body) }.getOrNull()

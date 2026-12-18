@@ -43,6 +43,7 @@ sealed class GitHubLinkType {
 object GitHubLinkParser {
 
     private val urlRegex = Regex("""https?://[^\s]+""")
+    private val bareGithubRegex = Regex("""(?:^|\s)((?:www\.|raw\.|codeload\.|objects\.)?(?:github\.com|githubusercontent\.com)/[^\s]+)""", RegexOption.IGNORE_CASE)
 
     // raw.githubusercontent.com/{owner}/{repo}/{branch}/{path...}
     private val rawRegex = Regex(
@@ -52,7 +53,13 @@ object GitHubLinkParser {
 
     // github.com/{owner}/{repo}/releases/download/{tag}/{file...}
     private val releaseDownloadRegex = Regex(
-        """github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases/download/[^/]+/(.+)""",
+        """github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases/(?:download/[^/]+|latest/download)/(.+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // github.com/{owner}/{repo}/archive/... or codeload.github.com / objects.githubusercontent.com
+    private val archiveOrCodeloadRegex = Regex(
+        """(?:github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/archive/(.+)|(?:codeload\.github\.com|objects\.githubusercontent\.com)/(.+))""",
         RegexOption.IGNORE_CASE
     )
 
@@ -83,11 +90,12 @@ object GitHubLinkParser {
     )
 
     fun parse(text: String): GitHubLinkType? {
-        val url = urlRegex.find(text.trim())?.value
-            ?.trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'')
+        val rawFound = urlRegex.find(text.trim())?.value
+            ?: bareGithubRegex.find(text.trim())?.groupValues?.getOrNull(1)?.let { "https://$it" }
             ?: return null
+        val url = rawFound.trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'')
 
-        // 1) 文件直链（优先级最高）
+        // 1) 文件直链（优先级最高，直下且不消耗 GitHub API 限额）
         rawRegex.find(url)?.let { m ->
             fileNameOf(m.groupValues[3])?.let { name ->
                 return GitHubLinkType.DirectFile(url, name)
@@ -97,6 +105,11 @@ object GitHubLinkParser {
             fileNameOf(m.groupValues[3])?.let { name ->
                 return GitHubLinkType.DirectFile(url, name)
             }
+        }
+        archiveOrCodeloadRegex.find(url)?.let { m ->
+            val path = m.groupValues[3].ifBlank { m.groupValues[4] }
+            val name = fileNameOf(path) ?: "github-archive.zip"
+            return GitHubLinkType.DirectFile(url, name)
         }
         githubRawRegex.find(url)?.let { m ->
             fileNameOf(m.groupValues[3])?.let { name ->

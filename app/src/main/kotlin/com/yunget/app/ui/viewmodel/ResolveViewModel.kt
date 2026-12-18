@@ -1704,7 +1704,9 @@ class ResolveViewModel(
                     val repo = githubApi?.getRepo(linkType.owner, linkType.repo)
                     kotlin.coroutines.coroutineContext.ensureActive()
                     if (repo == null) {
-                        uiState = ResolveUiState.Error("无法获取仓库信息：${linkType.owner}/${linkType.repo}")
+                        uiState = ResolveUiState.Error(
+                            githubApi?.lastFailureHint ?: "无法获取仓库信息：${linkType.owner}/${linkType.repo}"
+                        )
                         return@launchResolve
                     }
                     session = ShareSession(shareId = "github:${repo.fullName}", stoken = "", title = repo.fullName)
@@ -1747,7 +1749,7 @@ class ResolveViewModel(
             pathNames = emptyList()
             val repo = githubApi?.getRepo(owner, repoName)
             if (repo == null) {
-                uiState = ResolveUiState.Error("无法打开上游仓库：$parent")
+                uiState = ResolveUiState.Error(githubApi?.lastFailureHint ?: "无法打开上游仓库：$parent")
                 return@launch
             }
             session = ShareSession(shareId = "github:${repo.fullName}", stoken = "", title = repo.fullName)

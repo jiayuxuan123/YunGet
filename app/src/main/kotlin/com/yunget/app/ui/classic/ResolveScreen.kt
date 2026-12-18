@@ -264,19 +264,27 @@ fun ResolveScreen(
                     onDownloadAll = { viewModel.downloadAllVideoMedia() },
                 )
 
-                is ResolveUiState.OpenWeb -> Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(s.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        "该网盘使用应用内官方网页连接器。登录后可浏览文件，网页触发的下载会交给云取。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 10.dp, bottom = 20.dp),
-                    )
-                    Button(onClick = { onOpenExternalWeb(s.platform, s.url) }) {
-                        Text("打开应用内网页")
+                is ResolveUiState.OpenWeb -> {
+                    androidx.activity.compose.BackHandler { viewModel.backToInput() }
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(s.title, style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "该网盘使用应用内官方网页连接器。登录后可浏览文件，网页触发的下载会交给云取。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 20.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { onOpenExternalWeb(s.platform, s.url) }) {
+                                Text("打开应用内网页")
+                            }
+                            androidx.compose.material3.OutlinedButton(onClick = { viewModel.backToInput() }) {
+                                Text("返回解析输入")
+                            }
+                        }
                     }
                 }
 

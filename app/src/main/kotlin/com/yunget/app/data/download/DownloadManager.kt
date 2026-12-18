@@ -91,6 +91,22 @@ interface DownloadManager {
     /** Only coarse terminal diagnostics; implementations without HTTP metrics return null. */
     fun terminalDiagnostics(id: Long): DownloadDiagnostics? = null
 
+    /** 返回任务的限流/重试等待截止时间戳（毫秒），无等待返回 null（YG-2.8.14-002）。 */
+    fun retryCooldownUntil(id: Long): Long? = null
+
+    /** 取消当前限流等待并立即重试（YG-2.8.14-009）。 */
+    fun cancelWaitAndRetry(id: Long) = start(id)
+
+    /** 原位替换任务下载直链并保留原任务与已下载断点（YG-2.8.14-003）。 */
+    suspend fun replaceTaskUrlInPlace(id: Long, newUrl: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("当前引擎暂不支持原位换链"))
+
+    /** 账号撤权/注销后立即停止该平台关联的活跃与等待任务请求（YG-2.8.14-018）。 */
+    fun stopTasksForRevokedAccount(platform: String) {}
+
+    /** 重新登录后按平台自动恢复因登录失效挂起的关联任务（YG-2.8.14-006 / 014）。 */
+    fun autoResumeTasksForAccount(platform: String): Int = 0
+
     suspend fun finishRecording(id: Long): Boolean = false
 
     // ---------- 引擎专有：链接解析（默认不支持）----------

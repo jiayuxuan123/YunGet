@@ -129,7 +129,11 @@ func (a *App) submitSmsLoginLocked(kind DriveKind) {
 			a.accSmsChallenge = nil
 			a.accSmsHint = ""
 			a.accountDialogKey = ""
-			a.setToastLocked(kind.DisplayName + " 短信登录成功并已加密保存")
+			reloginID := a.reloginAccountID
+			a.reloginAccountID = ""
+			if resumed := a.autoResumeTasksForReloggedAccountLocked(kind.Key, reloginID); resumed == 0 {
+				a.setToastLocked(kind.DisplayName + " 短信登录成功并已加密保存")
+			}
 		}
 		a.mu.Unlock()
 		a.invalidate()
@@ -158,7 +162,11 @@ func (a *App) submitPasswordLoginLocked(kind DriveKind) {
 			_ = a.store.SaveAccountEx(kind.Key, nick, rem, sec, -1, -1, addNew)
 			a.accPassInput = ""
 			a.accountDialogKey = ""
-			a.setToastLocked(kind.DisplayName + " 密码登录成功并已加密保存")
+			reloginID := a.reloginAccountID
+			a.reloginAccountID = ""
+			if resumed := a.autoResumeTasksForReloggedAccountLocked(kind.Key, reloginID); resumed == 0 {
+				a.setToastLocked(kind.DisplayName + " 密码登录成功并已加密保存")
+			}
 		}
 		a.mu.Unlock()
 		a.invalidate()
@@ -265,6 +273,12 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 	if a.renderUpdateModal(c, p, cfg) {
 		return
 	}
+	if a.renderDiagnosticsPreviewModal(c, p) {
+		return
+	}
+	if a.renderReplaceLinkModal(c, p) {
+		return
+	}
 
 	// 1. 更新后分网盘安全并发说明弹窗
 	if cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency {
@@ -367,7 +381,12 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 						if OutlinedBtn(c.Key("acc-del-"+acc.ID), p, "移除").Clicked() {
 							_ = a.store.DeleteAccountByID(acc.ID)
-							a.setToastLocked("已移除账号")
+							stopped := a.pauseTasksForRevokedAccountLocked(kind.Key, acc.ID)
+							if stopped > 0 {
+								a.setToastLocked(fmt.Sprintf("已移除账号，并立即停止 %d 个关联下载任务", stopped))
+							} else {
+								a.setToastLocked("已移除账号")
+							}
 						}
 					})
 				}
@@ -477,7 +496,11 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 									_ = a.store.SaveAccountEx(k.Key, nick, rem, ck, -1, -1, addNew)
 									a.cdpStatus = ""
 									a.accountDialogKey = ""
-									a.setToastLocked(k.DisplayName + " 登录成功（" + nick + "），已加密保存")
+									reloginID := a.reloginAccountID
+									a.reloginAccountID = ""
+									if resumed := a.autoResumeTasksForReloggedAccountLocked(k.Key, reloginID); resumed == 0 {
+										a.setToastLocked(k.DisplayName + " 登录成功（" + nick + "），已加密保存")
+									}
 								}
 								a.mu.Unlock()
 								a.invalidate()
@@ -528,8 +551,12 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 							if err := a.store.SaveAccountEx(kind.Key, nick, a.accRemarkInput, sec, -1, -1, a.accAddAsNew); err != nil {
 								a.accErr = "保存失败：" + err.Error()
 							} else {
-								a.setToastLocked(kind.DisplayName + " 账号已加密保存")
+								reloginID := a.reloginAccountID
+								a.reloginAccountID = ""
 								a.accountDialogKey = ""
+								if resumed := a.autoResumeTasksForReloggedAccountLocked(kind.Key, reloginID); resumed == 0 {
+									a.setToastLocked(kind.DisplayName + " 账号已加密保存")
+								}
 							}
 						}
 					}
@@ -542,6 +569,13 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 	// 4. 新建下载任务弹窗
 	if a.showNewDownload {
 		a.renderModalShell(c, p, "new-dl", 560, "新建下载任务", func() { a.showNewDownload = false }, func() {
+			if hint, low := FormatDiskFreeHint(cfg.DownloadDir, 0); hint != "" {
+				hintCol := p.OnSurfaceVariant
+				if low {
+					hintCol = p.Error
+				}
+				ui.Text(c, "保存目录："+cfg.DownloadDir+" · "+hint).FontSize(12).TextColor(hintCol)
+			}
 			if ui.TextInput(c.Key("ndl-url"), &a.newDlURL).Placeholder("输入 HTTP/HTTPS 直链、HLS/DASH 或磁力链接…").FillWidth().Submitted() {
 				a.submitNewDownloadLocked()
 			}

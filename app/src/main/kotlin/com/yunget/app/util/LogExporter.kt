@@ -40,6 +40,30 @@ object LogExporter {
     /** 单份崩溃报告保留的字节数：堆栈超长时截断（根因异常段在文件开头，保头不保尾）。 */
     private const val MAX_CRASH_REPORT_BYTES = 16 * 1024
 
+    private val previewUrlRegex = Regex("""https?://[^\s"'<>]+""")
+    private val previewSecretRegex = Regex("""(?i)(token|cookie|password|passwd|pwd|secret|authorization|auth_key|sign|uid)=([^&\s;"']+)""")
+
+    /** 生成导出前的脱敏诊断预览（移除分享链接、文件路径、Cookie/Token 与账号信息，YG-2.8.14-005）。 */
+    fun buildSanitizedPreview(context: Context): String = runCatching {
+        val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+        val rawErrors = DiagLog.readErrors(context).orEmpty().takeLast(2400)
+        val sanitizedErrors = rawErrors
+            .let { previewSecretRegex.replace(it, "$1=[REDACTED]") }
+            .let { previewUrlRegex.replace(it, "[REDACTED_URL]") }
+            .replace(Regex("""/storage/emulated/\d+/[^\s]+"""), "[REDACTED_PATH]")
+            .replace(Regex("""[A-Za-z0-9_\-\u4e00-\u9fa5]+\.(zip|rar|7z|mp4|mkv|apk|exe|iso|pdf|tar|gz)""", RegexOption.IGNORE_CASE), "[FILE]")
+        buildString {
+            appendLine("【已脱敏预览：分享链接、文件名、凭证与账号信息已移除】")
+            appendLine("应用版本：${pkg.versionName} (${pkg.versionCode})")
+            appendLine("系统与机型：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
+            val freeExt = runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+            appendLine("外部存储可用：${String.format(Locale.US, "%.2f GB", freeExt / (1024.0 * 1024.0 * 1024.0))}")
+            appendLine()
+            appendLine("最近错误摘要：")
+            append(sanitizedErrors.ifBlank { "（无错误记录）" })
+        }
+    }.getOrElse { "无法生成诊断预览" }
+
     /** 生成日志文件（cacheDir 内）并返回；失败返回 null（不抛异常） */
     fun export(context: Context): File? = runCatching {
         val dir = File(context.cacheDir, EXPORT_DIR).apply { mkdirs() }

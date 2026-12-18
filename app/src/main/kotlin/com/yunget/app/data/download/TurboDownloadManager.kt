@@ -1397,6 +1397,8 @@ class TurboDownloadManager(
         val serialAtStart = pauseSerials[id] ?: 0L
         scope.launch {
             val task = dao.get(id) ?: return@launch
+            // YG-2.8.14-016: 严格保护已完成任务，绝不被重试/恢复覆盖或重下
+            if (task.status == DownloadTaskEntity.STATUS_COMPLETED) return@launch
             if ((pauseSerials[id] ?: 0L) != serialAtStart) return@launch
             val now = System.currentTimeMillis()
             val until = rateLimitUntil[id]
@@ -1434,6 +1436,76 @@ class TurboDownloadManager(
             sourceRefreshAttempts.remove(id)
             startTransfer(id, headers, requiredPauseSerial = serialAtStart)
         }
+    }
+
+    override fun retryCooldownUntil(id: Long): Long? {
+        val now = System.currentTimeMillis()
+        val taskUntil = rateLimitUntil[id]?.takeIf { it > now }
+        return taskUntil
+    }
+
+    override fun cancelWaitAndRetry(id: Long) {
+        rateLimitUntil.remove(id)
+        scope.launch {
+            val task = dao.get(id) ?: return@launch
+            if (task.status == DownloadTaskEntity.STATUS_COMPLETED) return@launch
+            RateLimitCooldown.sourceKey(task.platform, task.url)?.let { sourceRateLimitUntil.remove(it) }
+            start(id)
+        }
+    }
+
+    override suspend fun replaceTaskUrlInPlace(id: Long, newUrl: String): Result<Unit> {
+        val clean = newUrl.trim()
+        if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("请输入有效的 http:// 或 https:// 下载直链"))
+        }
+        val task = dao.get(id) ?: return Result.failure(IllegalStateException("未找到目标任务"))
+        if (task.status == DownloadTaskEntity.STATUS_COMPLETED) {
+            return Result.failure(IllegalStateException("已完成任务无需换链"))
+        }
+        dao.replaceSource(id, task.attemptGeneration, clean, task.requestHeadersJson)
+        rateLimitUntil.remove(id)
+        sourceRefreshAttempts.remove(id)
+        start(id)
+        return Result.success(Unit)
+    }
+
+    override fun stopTasksForRevokedAccount(platform: String) {
+        val norm = platform.trim().lowercase(java.util.Locale.ROOT)
+        if (norm.isEmpty()) return
+        scope.launch {
+            val all = dao.getAllOnce()
+            for (t in all) {
+                if (t.platform.lowercase(java.util.Locale.ROOT) != norm) continue
+                if (t.status == DownloadTaskEntity.STATUS_COMPLETED) continue
+                if (t.status == DownloadTaskEntity.STATUS_DOWNLOADING || t.status == DownloadTaskEntity.STATUS_PENDING || rateLimitUntil.containsKey(t.id)) {
+                    pause(t.id)
+                    rateLimitUntil.remove(t.id)
+                    networkReconnectMonitor.clearTask(t.id)
+                    dao.failGeneration(t.id, t.attemptGeneration, "原账号已退出或撤权，已立即停止请求；重新登录后可自动恢复")
+                }
+            }
+        }
+    }
+
+    override fun autoResumeTasksForAccount(platform: String): Int {
+        val norm = platform.trim().lowercase(java.util.Locale.ROOT)
+        if (norm.isEmpty()) return 0
+        var count = 0
+        scope.launch {
+            val all = dao.getAllOnce()
+            for (t in all) {
+                if (t.platform.lowercase(java.util.Locale.ROOT) != norm) continue
+                if (t.status != DownloadTaskEntity.STATUS_FAILED) continue
+                val info = DownloadFailureClassifier.classify(t, terminalDetails[t.id], rateLimitUntil[t.id])
+                if (info.category == FailureCategory.AUTH_EXPIRED || info.category == FailureCategory.EXPIRED_LINK) {
+                    rateLimitUntil.remove(t.id)
+                    start(t.id)
+                    count++
+                }
+            }
+        }
+        return count
     }
 
     private fun startTransfer(
@@ -1503,6 +1575,17 @@ class TurboDownloadManager(
                 dao.updateStatus(id, DownloadTaskEntity.STATUS_DOWNLOADING)
                 onTurboCompleted(id, cached, task.totalSize,
                     alreadyProcessed = task.pipelineStage != "PROCESSING")
+                return@withLock
+            }
+            // YG-2.8.14-017: 禁止同一目标文件名并发重复写入
+            val activeConflict = dao.getAllOnce().firstOrNull { other ->
+                other.id != id &&
+                    other.status == DownloadTaskEntity.STATUS_DOWNLOADING &&
+                    other.fileName.equals(task.fileName, ignoreCase = true) &&
+                    turboIds.containsKey(other.id)
+            }
+            if (activeConflict != null) {
+                dao.failGeneration(id, task.attemptGeneration, "禁止重复写入：另一活跃任务正在写入同名文件，请等待完成或切换保存位置")
                 return@withLock
             }
             // 下载前剩余空间预检：中转目录 + 目标落盘同盘时按 2× 峰值空间（remaining + knownSize）预检。
@@ -2616,6 +2699,9 @@ class TurboDownloadManager(
                 dao.failGeneration(roomId, expectedGeneration,
                     DownloadRecoveryPolicy.processingFailure(error, saveFailed),
                     if (saveFailed) "SAVE_FAILED" else null)
+                // YG-2.8.14-018: SAF 存储权限撤权或保存失败后立即清掉自动重连/重试，杜绝 save_failed 刷屏
+                networkReconnectMonitor.clearTask(roomId)
+                rateLimitUntil.remove(roomId)
             }
             clearSdkMapping(roomId, expectedGeneration)
             _stats.update { it - roomId }
@@ -2867,7 +2953,8 @@ class TurboDownloadManager(
                     ?: DownloadDiagnostics(null, 0L, 0L, status, diagStage)).let { details ->
                     synchronized(terminalDetails) { terminalDetails[roomId] = details.copy(refinedError = refinedError) }
                 }
-                val delayMs = RateLimitCooldown.delayMs((failures - 1).coerceAtLeast(1))
+                val parsedRetryMs = DownloadFailureClassifier.parseRetryAfterMs(event.reason)
+                val delayMs = maxOf(RateLimitCooldown.delayMs((failures - 1).coerceAtLeast(1)), parsedRetryMs)
                 val until = System.currentTimeMillis() + delayMs
                 rateLimitUntil[roomId] = until
                 val sourceKey = RateLimitCooldown.sourceKey(task.platform, task.url)

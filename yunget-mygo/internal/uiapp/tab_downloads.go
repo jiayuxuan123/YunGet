@@ -105,8 +105,11 @@ func buildDownloadTaskOptions(cfg store.Settings, urlStr, dst, stableKey, expect
 	if strings.TrimSpace(expectedSHA) == "" {
 		xferFlags |= turbodl.TransferSkipFinalHash
 	}
-	if conns >= 8 && (cfg.AdaptiveThroughput || cfg.SlowStartEnabled) {
+	if conns >= 8 && cfg.AdaptiveThroughput {
 		xferFlags |= turbodl.TransferAutoConcurrency
+	}
+	if conns >= 8 && cfg.SlowStartEnabled {
+		xferFlags |= turbodl.TransferSlowStart
 	}
 	if !cfg.DynamicSplit {
 		xferFlags |= turbodl.TransferDisableDynamicSplit
@@ -324,6 +327,7 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		FileName:     fileName,
 		URL:          item.URL,
 		Platform:     item.Platform,
+		AccountID:    a.store.PrimaryAccountID(item.Platform),
 		SourceLabel:  srcLabel,
 		SavePath:     dst,
 		Headers:      item.Headers,
@@ -556,12 +560,24 @@ func (a *App) resumeTaskLocked(idx int) {
 	}
 	cfg := a.store.Settings()
 	rec := &a.tasks[idx]
+	if rec.State == turbodl.StateCompleted {
+		return
+	}
+	if conflictName, busy := a.hasActivePathConflictLocked(rec.ID, rec.SavePath); busy {
+		rec.State = turbodl.StateFailed
+		rec.FailureStage = "probe"
+		rec.ErrorMessage = fmt.Sprintf("禁止重复写入：目标路径正被另一活跃任务「%s」写入，请切换保存位置", conflictName)
+		a.setToastLocked(rec.ErrorMessage)
+		return
+	}
 	conns := policy.EffectiveConnections(
 		rec.Platform, rec.URL, cfg.GlobalThreads, 0,
 		cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
 	)
 	rec.Connections = conns
 	rec.ErrorMessage = ""
+	rec.FailureHTTP = 0
+	rec.RetryAfterUnix = 0
 	if rec.EngineTaskID > 0 {
 		if err := a.engine.Control(rec.EngineTaskID, turbodl.CmdResume); err == nil {
 			rec.State = turbodl.StateQueued
@@ -647,13 +663,18 @@ func (a *App) resumeAllLocked() {
 func (a *App) retryFailedLocked() {
 	n := 0
 	for i := range a.tasks {
-		if a.tasks[i].State == turbodl.StateFailed {
-			a.resumeTaskLocked(i)
-			n++
+		if a.tasks[i].State != turbodl.StateFailed {
+			continue
 		}
+		// 撤权停止的任务需先重新登录，避免盲目发起无效请求（YG-2.8.14-018）
+		if strings.Contains(a.tasks[i].ErrorMessage, "撤权") || strings.Contains(a.tasks[i].ErrorMessage, "已移除") {
+			continue
+		}
+		a.resumeTaskLocked(i)
+		n++
 	}
 	if n > 0 {
-		a.setToastLocked(fmt.Sprintf("已重新启动 %d 个失败任务", n))
+		a.setToastLocked(fmt.Sprintf("已重新启动 %d 个失败任务（已完成项不受影响）", n))
 	}
 }
 
@@ -782,8 +803,8 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					if OutlinedBtn(c.Key("dl-partial-repair"), p, "修复文件").Clicked() {
 						a.openPartialRepairLocked()
 					}
-					if OutlinedBtn(c.Key("dl-diag-zip"), p, "导出诊断包").Disabled(a.diagExportBusy).Clicked() {
-						a.startExportDiagnosticsBundleLocked()
+					if OutlinedBtn(c.Key("dl-diag-zip"), p, "诊断预览与导出").Disabled(a.diagExportBusy).Clicked() {
+						a.openDiagnosticsPreviewLocked()
 					}
 					if OutlinedBtn(c.Key("dl-clrdone"), p, "清理已完成记录").Disabled(doneCount == 0).Clicked() {
 						a.clearCompletedLocked()
@@ -879,7 +900,17 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 					ui.Text(c, row.FileName).FillWidth().FontSize(14).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 					sub := row.SourceLabel
-					if row.ErrorMessage != "" {
+					var failInfo TaskFailureInfo
+					hasFail := row.State == turbodl.StateFailed
+					if hasFail {
+						failInfo = ClassifyTaskFailure(row, time.Now())
+						prefix := fmt.Sprintf("[%s·%s·%s] ", failInfo.Label, failInfo.StageLabel, failInfo.Origin)
+						if row.ErrorMessage != "" {
+							sub = prefix + row.ErrorMessage
+						} else {
+							sub = prefix + failInfo.ActionHint
+						}
+					} else if row.ErrorMessage != "" {
 						if sub != "" {
 							sub += "  ·  " + row.ErrorMessage
 						} else {
@@ -892,7 +923,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 						sub += filepath.Dir(row.SavePath)
 					}
 					subColor := p.OnSurfaceVariant
-					if row.ErrorMessage != "" {
+					if hasFail || row.ErrorMessage != "" {
 						subColor = p.Error
 					}
 					if sub != "" {
@@ -910,6 +941,14 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 					status = FormatSpeed(row.SpeedBytesSec)
 					if row.TotalBytes > int64(row.Downloaded) {
 						extra = "剩余 " + FormatETA((row.TotalBytes-int64(row.Downloaded))/int64(row.SpeedBytesSec))
+					}
+				} else if row.State == turbodl.StateFailed {
+					fi := ClassifyTaskFailure(row, time.Now())
+					status = fi.Label
+					if fi.RetryAfterSec > 0 {
+						extra = fmt.Sprintf("%d 秒后重试", fi.RetryAfterSec)
+					} else {
+						extra = fi.StageLabel
 					}
 				}
 				ui.Text(c, status).FontSize(13).Bold().TextColor(color)
@@ -952,6 +991,62 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		})
 		if compact {
 			taskProgress(c, p, row, color, 0)
+		}
+		if row.State == turbodl.StateFailed {
+			fi := ClassifyTaskFailure(row, time.Now())
+			ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fi.ActionHint).FontSize(12).TextColor(p.OnSurfaceVariant)
+				if fi.Category == FailStorageSpace || fi.Category == FailStoragePerm {
+					if hint, _ := FormatDiskFreeHint(filepath.Dir(row.SavePath), row.TotalBytes); hint != "" {
+						ui.Text(c, "· "+hint).FontSize(12).TextColor(p.Error)
+					}
+				}
+				ui.Box(c).Grow(1)
+				if fi.RetryAfterSec > 0 {
+					if TonalButton(c.Key("tnow-"+row.ID), p, fmt.Sprintf("立即重试（取消 %ds 等待）", fi.RetryAfterSec)).Clicked() {
+						a.cancelTaskWaitAndRetryLocked(idx)
+					}
+				}
+				switch fi.NextAction {
+				case "replace_link":
+					if TonalButton(c.Key("trepl-"+row.ID), p, "原位换链").Clicked() {
+						a.openReplaceLinkModalLocked(row.ID)
+					}
+				case "relogin":
+					if TonalButton(c.Key("trelog-"+row.ID), p, "按原账号重登").Clicked() {
+						a.openReloginForTaskLocked(row)
+					}
+				case "switch_dir":
+					if TonalButton(c.Key("tswdir-"+row.ID), p, "切换保存位置").Clicked() {
+						taskID := row.ID
+						defaultDir := filepath.Dir(row.SavePath)
+						go func() {
+							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+								Parent:      a.win,
+								Title:       "为失败任务选择新的保存目录",
+								DefaultPath: defaultDir,
+								Directory:   true,
+							})
+							if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+								a.mu.Lock()
+								if curIdx := a.findTaskIndexByIDLocked(taskID); curIdx >= 0 {
+									if serr := a.switchTaskSaveDirLocked(curIdx, paths[0]); serr != nil {
+										a.setToastLocked("切换目录失败：" + serr.Error())
+									} else {
+										a.setToastLocked("已切换保存目录并继续下载")
+									}
+								}
+								a.mu.Unlock()
+								a.invalidate()
+							}
+						}()
+					}
+				}
+				if OutlinedBtn(c.Key("tsan-"+row.ID), p, "复制脱敏原因").Clicked() {
+					mygo.Clipboard.WriteText(SanitizedFailureReason(row, time.Now()))
+					a.setToastLocked("已复制脱敏失败原因（不含链接与文件名）")
+				}
+			})
 		}
 		if expanded {
 			if len(a.speedHistory[row.ID]) > 1 {

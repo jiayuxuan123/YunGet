@@ -804,6 +804,21 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 			Author:   m[1],
 		}}, fmt.Sprintf("GitHub Release 文件直链：%s/%s", m[1], strings.TrimSuffix(m[2], ".git")), nil
 	}
+	lowRaw := strings.ToLower(strings.TrimSpace(rawURL))
+	if strings.Contains(lowRaw, "codeload.github.com/") || strings.Contains(lowRaw, "objects.githubusercontent.com/") ||
+		strings.Contains(lowRaw, "/archive/") || strings.Contains(lowRaw, "/releases/latest/download/") {
+		clean := strings.Split(strings.Split(rawURL, "?")[0], "#")[0]
+		name := filepath.Base(clean)
+		if name == "" || name == "." || name == "/" {
+			name = "github-download.zip"
+		}
+		return []ResolvedItem{{
+			ID:       clean,
+			Name:     name,
+			URL:      applyGitHubMirror(clean, mirrorPrefix),
+			Platform: "github",
+		}}, "GitHub 文件直链（免 API 限额）", nil
+	}
 	if m := reGHRaw.FindStringSubmatch(rawURL); len(m) == 5 {
 		owner, repo, branch, fpath := m[1], strings.TrimSuffix(m[2], ".git"), m[3], m[4]
 		raw := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, branch, fpath)
@@ -842,6 +857,9 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 			return nil, "", err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			return nil, "", fmt.Errorf("GitHub 匿名 API 限额已用尽（HTTP %d），请在设置中配置 GitHub Token，或直接粘贴 Release 下载直链", resp.StatusCode)
+		}
 		var entries []struct {
 			Name        string `json:"name"`
 			Path        string `json:"path"`

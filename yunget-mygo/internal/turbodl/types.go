@@ -41,6 +41,7 @@ const (
 	TransferAutoConcurrency          uint32 = 8
 	TransferDisableDynamicSplit      uint32 = 16
 	TransferDisableTailAssist        uint32 = 32
+	TransferSlowStart                uint32 = 64
 
 	NetInsecureTLS uint32 = 1
 )
@@ -178,5 +179,26 @@ func StateLabel(state uint32) string {
 		return "已取消"
 	default:
 		return "未知"
+	}
+}
+
+func ResultLabel(rc int32) string {
+	switch rc {
+	case ResultOK:
+		return "成功"
+	case ResultInvalid:
+		return "任务参数无效"
+	case ResultNotFound:
+		return "任务不存在"
+	case ResultBusy:
+		return "目标文件正在由另一任务写入或任务繁忙"
+	case ResultIOError:
+		return "目标目录不可访问、路径受限或文件被占用"
+	case ResultUnsupported:
+		return "当前协议或链接不受支持"
+	case ResultInternal:
+		return "引擎内部异常（请检查保存目录权限或磁盘状态）"
+	default:
+		return "未知引擎错误"
 	}
 }

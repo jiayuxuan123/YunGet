@@ -117,6 +117,16 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
     fun resume(id: Long) = manager.start(id)
     fun terminalDiagnostics(id: Long) = manager.terminalDiagnostics(id)
 
+    fun retryCooldownUntil(id: Long): Long? = manager.retryCooldownUntil(id)
+
+    fun cancelWaitAndRetry(id: Long) = manager.cancelWaitAndRetry(id)
+
+    fun replaceTaskUrlInPlace(id: Long, newUrl: String, onDone: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            onDone(manager.replaceTaskUrlInPlace(id, newUrl))
+        }
+    }
+
     fun finishRecording(id: Long) {
         viewModelScope.launch {
             try {
@@ -160,9 +170,13 @@ class DownloadViewModel(private val manager: DownloadManager) : ViewModel() {
         }.forEach { manager.start(it.id) }
     }
 
-    /** 仅重试失败任务：不影响用户主动暂停的任务 */
+    /** 仅重试失败任务：严格保护已完成任务，并跳过已撤权待重登的任务（YG-2.8.14-016 / 018） */
     fun retryFailed(): Int {
-        val failedTasks = tasks.value.filter { it.status == DownloadTaskEntity.STATUS_FAILED }
+        val failedTasks = tasks.value.filter { task ->
+            task.status == DownloadTaskEntity.STATUS_FAILED &&
+                !task.errorMsg.contains("撤权") &&
+                !task.errorMsg.contains("存储权限不可用")
+        }
         failedTasks.forEach { manager.start(it.id) }
         return failedTasks.size
     }

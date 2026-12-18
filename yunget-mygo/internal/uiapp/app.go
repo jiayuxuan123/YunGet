@@ -302,6 +302,12 @@ type App struct {
 	detailTaskID      string
 	removeTaskID      string
 	removeDeleteLocal bool
+	replaceLinkTaskID string
+	replaceLinkInput  string
+	showDiagPreview   bool
+	diagPreviewText   string
+	reloginAccountID  string
+	errorDedupe       map[string]*errorDedupeEntry
 
 	// Embedded WebView login, 6 official web drives & in-app image preview
 	webLoginKind            string
@@ -788,6 +794,9 @@ func (a *App) pollLoop() {
 				lastBytes[tid] = snap.DownloadedBytes
 				a.tasks[i].SpeedBytesSec = spd
 				a.tasks[i].Downloaded = snap.DownloadedBytes
+				if snap.DurableBytes > a.tasks[i].DurableBytes {
+					a.tasks[i].DurableBytes = snap.DurableBytes
+				}
 				a.tasks[i].ActiveConns = snap.ActiveRequests
 				if snap.TotalBytes > 0 {
 					a.tasks[i].TotalBytes = snap.TotalBytes
@@ -797,8 +806,27 @@ func (a *App) pollLoop() {
 				saveTasksNow = saveTasksNow || prevState != snap.State
 				if snap.State == turbodl.StateTransferring || snap.State == turbodl.StateCompleted {
 					a.tasks[i].ErrorMessage = ""
+					a.tasks[i].FailureHTTP = 0
+					a.tasks[i].RetryAfterUnix = 0
 				} else if snap.Message != "" {
 					a.tasks[i].ErrorMessage = snap.Message
+				}
+				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed {
+					a.tasks[i].FailureHTTP = int(snap.HTTPStatus)
+					switch prevState {
+					case turbodl.StateQueued, turbodl.StateProbing:
+						a.tasks[i].FailureStage = "probe"
+					case turbodl.StateVerifying:
+						a.tasks[i].FailureStage = "verify"
+					default:
+						a.tasks[i].FailureStage = "transfer"
+					}
+					if wait := ParseRetryAfter(snap.Message, now); wait > 0 {
+						a.tasks[i].RetryAfterUnix = now.Add(wait).Unix()
+					}
+					info := ClassifyTaskFailure(a.tasks[i], now)
+					dedupeKey := fmt.Sprintf("%s|%s|%d", a.tasks[i].ID, info.Category, a.tasks[i].FailureHTTP)
+					a.dedupeErrorLogLocked(dedupeKey, "download", fmt.Sprintf("任务失败 [%s/%s] %s", info.Label, info.StageLabel, SanitizedFailureReason(a.tasks[i], now)), now)
 				}
 				if isTerminalState(snap.State) {
 					delete(lastBytes, tid)
@@ -936,6 +964,16 @@ func (a *App) pollLoop() {
 		}
 		for _, idx := range rangeFallbackIdx {
 			a.retryTaskSingleConnectionLocked(idx)
+		}
+		// 限流/退避倒计时到期后按账号隔离自动重试（YG-2.8.14-002 / 013 / 014）
+		nowUnix := now.Unix()
+		for i := range a.tasks {
+			t := a.tasks[i]
+			if t.State == turbodl.StateFailed && t.RetryAfterUnix > 0 && nowUnix >= t.RetryAfterUnix {
+				a.tasks[i].RetryAfterUnix = 0
+				a.resumeTaskLocked(i)
+				changed = true
+			}
 		}
 
 		active, _, _, totalSpd := a.activeStatsLocked()
@@ -1396,6 +1434,10 @@ func (a *App) view(c *ui.Context) {
 				if !a.webdavBusy {
 					a.showWebDAV = false
 				}
+			case a.showDiagPreview:
+				a.showDiagPreview = false
+			case a.replaceLinkTaskID != "":
+				a.replaceLinkTaskID = ""
 			case a.detailTaskID != "":
 				a.detailTaskID = ""
 			case a.removeTaskID != "":

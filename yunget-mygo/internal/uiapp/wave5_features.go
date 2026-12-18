@@ -713,7 +713,7 @@ func (a *App) renderWave5CommandPalette(c *ui.Context, p Palette, cfg store.Sett
 			{"nav-2", "跳转到：下载队列", "管理 TurboDL 多协议并发任务", "Ctrl+3", "download xiazai queue", func() { a.currentTab = TabDownload }},
 			{"nav-3", "跳转到：设置与运维", "引擎、代理、主题、插件与日志", "Ctrl+4", "settings shezhi", func() { a.currentTab = TabSettings }},
 			{"new-dl", "新建下载任务", "手动输入直链 / HLS / 磁力链接", "Ctrl+N", "new download", func() { a.showNewDownload = true }},
-			{"diag-zip", "导出诊断包", "生成脱敏系统信息、配置、任务摘要与最新 300 条日志 ZIP", "", "diagnostics zip bundle export debug", func() { a.startExportDiagnosticsBundleLocked() }},
+			{"diag-zip", "诊断预览与导出", "先预览脱敏系统信息、配置、任务摘要与日志，确认后导出 ZIP", "", "diagnostics zip bundle export debug preview", func() { a.openDiagnosticsPreviewLocked() }},
 			{"toggle-cat", "切换分类归档", "当前：" + catState + "（按视频/音乐/压缩包/文档/安装包/图片归类）", "", "category categorize folder archive", func() {
 				_ = a.store.UpdateSettings(func(s *store.Settings) { s.AutoCategorizeDownloads = !s.AutoCategorizeDownloads })
 				if a.store.Settings().AutoCategorizeDownloads {
