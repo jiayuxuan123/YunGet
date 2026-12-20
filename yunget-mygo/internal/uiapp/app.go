@@ -351,6 +351,11 @@ type App struct {
 	bmPwdInput         string
 	bmPinNew           bool
 	showAnnouncements  bool
+	showWhatsNew       bool
+	showSupport        bool
+	migrationReport    *store.SelfCheckReport
+	migrationStatus    string
+	migrationSnapPath  string
 	announceBusy       bool
 	announceErr        string
 	announceSource     string
@@ -505,7 +510,8 @@ func NewApp() *App {
 		driveSelectedIDs:   map[string]bool{},
 		marketIndexes:      map[string]*plugin.MarketIndex{},
 		tasks:              loadedTasks,
-		speedHistory:       map[string][]uint64{},
+		desktopSettingsFilter: "下载与引擎",
+		speedHistory:          map[string][]uint64{},
 		pendingForget:      map[uint64]*pendingForgetEntry{},
 		pendingDeleteLocal: map[string]string{},
 		autoRefreshed:      map[string]int{},
@@ -561,9 +567,19 @@ func NewApp() *App {
 			a.mu.Unlock()
 		}()
 	}
-	if runtime.GOOS == "windows" && cfg.AutoCheckUpdate {
+	if runtime.GOOS == "windows" && cfg.LastSeenWhatsNewVersion != version.Current && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" {
+		a.showWhatsNew = true
+	}
+	if runtime.GOOS == "windows" && cfg.AutoCheckUpdate && store.ShouldAutoCheckUpdate(cfg, time.Now()) {
+		_ = st.UpdateSettings(func(s *store.Settings) {
+			s.LastUpdateCheckUnix = time.Now().Unix()
+		})
 		go func() {
-			time.Sleep(3 * time.Second)
+			select {
+			case <-a.stopCh:
+				return
+			case <-time.After(3 * time.Second):
+			}
 			a.mu.Lock()
 			a.checkUpdateInternalLocked(false)
 			a.mu.Unlock()
@@ -1444,6 +1460,10 @@ func (a *App) view(c *ui.Context) {
 				a.removeTaskID = ""
 			case a.showBookmarks:
 				a.showBookmarks = false
+			case a.showWhatsNew:
+				a.closeWhatsNewLocked()
+			case a.showSupport:
+				a.showSupport = false
 			case a.showAnnouncements:
 				a.showAnnouncements = false
 			case a.showCommunity:
@@ -1540,10 +1560,13 @@ func (a *App) view(c *ui.Context) {
 			return
 		}
 
-		// Wave 5B 弹窗与增强命令面板
-		if !a.renderWave5Modals(c, p, cfg) {
-			// 全部原版弹窗覆盖层
-			a.renderModals(c, p, cfg)
+		// 2.8.15 新增弹窗（更新内容 / 赞助与求星标）优先于通用弹窗
+		if !a.renderDesktop2815Modals(c, p, cfg) {
+			// Wave 5B 弹窗与增强命令面板
+			if !a.renderWave5Modals(c, p, cfg) {
+				// 全部原版弹窗覆盖层
+				a.renderModals(c, p, cfg)
+			}
 		}
 	})
 }

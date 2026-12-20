@@ -87,6 +87,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import com.yunget.app.util.AppLinks
 
 /**
  * 支持页（P7）—— **内容由插件提供，宿主只提供骨架**。
@@ -177,6 +181,96 @@ fun SupportScreen(
                 list.isEmpty() -> BuiltinSupport(initialPage = initialPage)
 
                 else -> list.forEach { item -> SupportEntryCard(item) }
+            }
+
+            if (list != null) {
+                Spacer(Modifier.height(4.dp))
+                GitHubStarSection()
+            }
+        }
+    }
+}
+
+/**
+ * 「求星标」区块：固定展示在「求赞助」下方，零施压、一键跳转 GitHub 点亮 Star。
+ */
+@Composable
+private fun GitHubStarSection() {
+    val context = LocalContext.current
+    val openRepo: (String) -> Unit = { url ->
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure {
+            SnackbarController.show("无法打开浏览器，请手动访问 GitHub")
+        }
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "免费支持 · 点亮 GitHub 星标",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "不方便赞赏也没关系，给开源仓库点一颗 Star 同样是对项目最大的鼓励。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("云取 YunGet", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        AppLinks.GITHUB_REPO_DISPLAY,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(onClick = { openRepo(AppLinks.GITHUB_REPO) }) {
+                    Text("去点星标")
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("TurboDL 下载引擎", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        "github.com/jiayuxuan123/TurboDL",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(onClick = { openRepo(AppLinks.ENGINE_REPO) }) {
+                    Text("去点星标")
+                }
             }
         }
     }
@@ -323,6 +417,8 @@ private fun BuiltinSupport(initialPage: Int = 0) {
                     }
                 }
 
+                Spacer(Modifier.height(14.dp))
+
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
@@ -413,8 +509,10 @@ internal fun SupportBuiltinPreviewContent(initialPage: Int = 0) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BuiltinSupport(initialPage = initialPage)
+        GitHubStarSection()
     }
 }
 

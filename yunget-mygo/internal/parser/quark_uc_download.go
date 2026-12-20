@@ -13,10 +13,73 @@ import (
 )
 
 const (
-	quarkDownloadUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
-	ucDownloadUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
-	tempSaveDirName = "YunGet临时转存"
+	quarkDownloadUA            = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
+	ucDownloadUA               = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
+	tempSaveDirName            = "YunGet临时转存"
+	quarkGuestFallbackMaxBytes = 50 * 1024 * 1024
 )
+
+type quarkUCConfig struct {
+	isUC       bool
+	label      string
+	apiBase    string
+	pr         string
+	referer    string
+	ua         string
+	dlEndpoint string
+}
+
+func quarkUCPlatformConfig(platform string) (quarkUCConfig, bool) {
+	switch platform {
+	case "quark":
+		apiBase := "https://drive-pc.quark.cn"
+		return quarkUCConfig{
+			isUC:       false,
+			label:      "夸克",
+			apiBase:    apiBase,
+			pr:         "ucpro",
+			referer:    "https://pan.quark.cn/",
+			ua:         quarkDownloadUA,
+			dlEndpoint: apiBase + "/1/clouddrive/file/download?pr=ucpro&fr=pc&sys=win32&ve=3.23.2",
+		}, true
+	case "uc":
+		apiBase := "https://pc-api.uc.cn"
+		return quarkUCConfig{
+			isUC:       true,
+			label:      "UC",
+			apiBase:    apiBase,
+			pr:         "UCBrowser",
+			referer:    "https://drive.uc.cn/",
+			ua:         ucDownloadUA,
+			dlEndpoint: apiBase + "/1/clouddrive/file/download?pr=UCBrowser&fr=pc&sys=win32&ve=1.6.1",
+		}, true
+	default:
+		return quarkUCConfig{}, false
+	}
+}
+
+func isQuarkUCSpaceFullError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{"32003", "空间不足", "空间已满", "容量不足", "容量已满", "not enough space", "space full", "capacity"} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatQuarkUCTransferError(label string, isUC bool, err error) error {
+	if isQuarkUCSpaceFullError(err) {
+		if isUC {
+			return fmt.Errorf("%s网盘空间不足，请先清理%s网盘空间后重试（%w）", label, label, err)
+		}
+		return fmt.Errorf("夸克网盘空间不足，请先清理夸克网盘空间，或使用未登录游客模式下载 50MB 以内的小文件（%w）", err)
+	}
+	return fmt.Errorf("%s临时转存分享文件失败：%w", label, err)
+}
 
 // mergeSetCookies 将响应 Set-Cookie 中刷新的 Cookie 键值合并进已有 Cookie 头。
 func mergeSetCookies(baseCookie string, setCookies []string) string {
@@ -86,21 +149,17 @@ func extractPugsCookie(setCookies []string) string {
 // - 个人网盘文件（ShareID 为空）：直接 POST /1/clouddrive/file/download 取直链；
 // - 分享文件（ShareID 非空且已登录）：静默转存到唯一临时子目录 → 轮询 /1/clouddrive/task 拿 save_as_top_fids[0] → 取高速直链 → 安全延迟清理临时文件。
 func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cookie string, item ResolvedItem) (string, map[string]string, error) {
-	isUC := platform == "uc"
-	label := "夸克"
-	apiBase := "https://drive-pc.quark.cn"
-	pr := "ucpro"
-	referer := "https://pan.quark.cn/"
-	ua := quarkDownloadUA
-	dlEndpoint := apiBase + "/1/clouddrive/file/download?pr=ucpro&fr=pc&sys=win32&ve=3.23.2"
-	if isUC {
-		label = "UC"
-		apiBase = "https://pc-api.uc.cn"
-		pr = "UCBrowser"
-		referer = "https://drive.uc.cn/"
-		ua = ucDownloadUA
-		dlEndpoint = apiBase + "/1/clouddrive/file/download?pr=UCBrowser&fr=pc&sys=win32&ve=1.6.1"
+	cfg, ok := quarkUCPlatformConfig(platform)
+	if !ok {
+		cfg, _ = quarkUCPlatformConfig("quark")
 	}
+	isUC := cfg.isUC
+	label := cfg.label
+	apiBase := cfg.apiBase
+	pr := cfg.pr
+	referer := cfg.referer
+	ua := cfg.ua
+	dlEndpoint := cfg.dlEndpoint
 
 	targetFID := strings.TrimSpace(item.ID)
 	if targetFID == "" {
@@ -108,6 +167,7 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 	}
 
 	isGuestShare := false
+	var transferFallbackErr error
 	var savedTempFID string
 	var cleanupSubDirFID string
 	var cleanupBaseDirFID string
@@ -118,28 +178,21 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			}
 			isGuestShare = true
 		} else {
-			tempDirFID, subDirFID, err := r.ensureQuarkUCTempDir(ctx, apiBase, pr, referer, ua, cookie)
-			if err != nil {
-				return "", nil, fmt.Errorf("%s准备临时转存目录失败：%w", label, err)
+			baseDir, subDir, newFID, transferErr := r.transferQuarkUCShareFile(ctx, apiBase, pr, referer, ua, cookie, item, targetFID)
+			if transferErr != nil {
+				// 已登录夸克转存失败（如空间已满或触发风控）时，≤50MB 文件自动降级为游客免登直链
+				if !isUC && item.Size > 0 && item.Size <= quarkGuestFallbackMaxBytes {
+					isGuestShare = true
+					transferFallbackErr = transferErr
+				} else {
+					return "", nil, formatQuarkUCTransferError(label, isUC, transferErr)
+				}
+			} else {
+				cleanupBaseDirFID = baseDir
+				cleanupSubDirFID = subDir
+				savedTempFID = newFID
+				targetFID = newFID
 			}
-			if tempDirFID != "" && tempDirFID != "0" {
-				cleanupBaseDirFID = tempDirFID
-			}
-			saveParent := tempDirFID
-			if subDirFID != "" {
-				saveParent = subDirFID
-				cleanupSubDirFID = subDirFID
-			}
-			taskID, err := r.saveQuarkUCShareFile(ctx, apiBase, pr, referer, ua, cookie, item.ShareID, item.ShareToken, targetFID, item.FIDToken, saveParent)
-			if err != nil {
-				return "", nil, fmt.Errorf("%s临时转存分享文件失败：%w", label, err)
-			}
-			newFID, err := r.pollQuarkUCTask(ctx, apiBase, pr, referer, ua, cookie, taskID)
-			if err != nil {
-				return "", nil, fmt.Errorf("%s等待转存完成失败：%w", label, err)
-			}
-			savedTempFID = newFID
-			targetFID = newFID
 		}
 	}
 
@@ -191,12 +244,19 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 	}
 	if (qr.Status != 0 && qr.Status != 200) || qr.Code != 0 || len(qr.Data) == 0 || qr.Data[0].DownloadURL == "" {
 		if isGuestShare {
+			var guestErr error
 			switch qr.Code {
 			case 23018:
-				return "", nil, fmt.Errorf("该文件超出夸克游客可获取的大小上限（约 50MB），请先登录夸克网盘再下载")
+				guestErr = fmt.Errorf("该文件超出夸克游客可获取的大小上限（约 50MB），请先登录夸克网盘再下载")
 			case 31001:
-				return "", nil, fmt.Errorf("该分享需要登录夸克网盘后才能下载")
+				guestErr = fmt.Errorf("该分享需要登录夸克网盘后才能下载")
+			default:
+				guestErr = fmt.Errorf("%s取链失败（code=%d %s）", label, qr.Code, qr.Message)
 			}
+			if transferFallbackErr != nil {
+				return "", nil, fmt.Errorf("%w（已登录转存亦失败：%v）", guestErr, formatQuarkUCTransferError(label, isUC, transferFallbackErr))
+			}
+			return "", nil, guestErr
 		}
 		return "", nil, fmt.Errorf("%s取链失败（code=%d %s）", label, qr.Code, qr.Message)
 	}
@@ -283,6 +343,160 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 		hdrs["Cookie"] = mergedCookie
 	}
 	return qr.Data[0].DownloadURL, hdrs, nil
+}
+
+func (r *Resolver) transferQuarkUCShareFile(ctx context.Context, apiBase, pr, referer, ua, cookie string, item ResolvedItem, targetFID string) (baseDirFID, subDirFID, savedFID string, err error) {
+	tempDirFID, subDir, err := r.ensureQuarkUCTempDir(ctx, apiBase, pr, referer, ua, cookie)
+	if err != nil {
+		return "", "", "", fmt.Errorf("准备临时转存目录失败：%w", err)
+	}
+	if tempDirFID != "" && tempDirFID != "0" {
+		baseDirFID = tempDirFID
+	}
+	saveParent := tempDirFID
+	if subDir != "" {
+		saveParent = subDir
+		subDirFID = subDir
+	}
+	taskID, err := r.saveQuarkUCShareFile(ctx, apiBase, pr, referer, ua, cookie, item.ShareID, item.ShareToken, targetFID, item.FIDToken, saveParent)
+	if err != nil {
+		return baseDirFID, subDirFID, "", err
+	}
+	newFID, err := r.pollQuarkUCTask(ctx, apiBase, pr, referer, ua, cookie, taskID)
+	if err != nil {
+		return baseDirFID, subDirFID, "", fmt.Errorf("等待转存完成失败：%w", err)
+	}
+	return baseDirFID, subDirFID, newFID, nil
+}
+
+// CleanupQuarkUCStaleTempDirs 扫描并清理夸克/UC 根目录下 YunGet临时转存 中遗留的 tr_* 临时子目录；
+// 当临时子目录全部清空且无其他内容时，一并删除空壳 YunGet临时转存 目录，返回已清理的 tr_* 子目录数量。
+func (r *Resolver) CleanupQuarkUCStaleTempDirs(ctx context.Context, platform, cookie string) int {
+	cookie = strings.TrimSpace(cookie)
+	if cookie == "" || r == nil || r.Client == nil {
+		return 0
+	}
+	cfg, ok := quarkUCPlatformConfig(platform)
+	if !ok {
+		return 0
+	}
+	type dirEntry struct {
+		FID      string `json:"fid"`
+		FileName string `json:"file_name"`
+		Dir      bool   `json:"dir"`
+	}
+	listDir := func(pdirFID string, page int) ([]dirEntry, bool) {
+		listURL := fmt.Sprintf("%s/1/clouddrive/file/sort?pr=%s&fr=pc&pdir_fid=%s&_page=%d&_size=100&_sort=file_type:asc,updated_at:desc", cfg.apiBase, cfg.pr, url.QueryEscape(pdirFID), page)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+		if err != nil {
+			return nil, false
+		}
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("User-Agent", cfg.ua)
+		req.Header.Set("Referer", cfg.referer)
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			return nil, false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, false
+		}
+		var lr struct {
+			Code int `json:"code"`
+			Data struct {
+				List []dirEntry `json:"list"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&lr); err != nil || lr.Code != 0 {
+			return nil, false
+		}
+		return lr.Data.List, true
+	}
+	deleteFIDs := func(fids []string) bool {
+		if len(fids) == 0 {
+			return true
+		}
+		delRaw, _ := json.Marshal(map[string]any{
+			"action_type":  2,
+			"filelist":     fids,
+			"exclude_fids": []string{},
+		})
+		delURL := fmt.Sprintf("%s/1/clouddrive/file/delete?pr=%s&fr=pc&uc_param_str=", cfg.apiBase, cfg.pr)
+		delReq, err := http.NewRequestWithContext(ctx, http.MethodPost, delURL, bytes.NewReader(delRaw))
+		if err != nil {
+			return false
+		}
+		delReq.Header.Set("Content-Type", "application/json")
+		delReq.Header.Set("Cookie", cookie)
+		delReq.Header.Set("User-Agent", cfg.ua)
+		delReq.Header.Set("Referer", cfg.referer)
+		delResp, err := r.Client.Do(delReq)
+		if err != nil {
+			return false
+		}
+		defer delResp.Body.Close()
+		if delResp.StatusCode < 200 || delResp.StatusCode >= 300 {
+			return false
+		}
+		var dr struct {
+			Code int `json:"code"`
+		}
+		if err := json.NewDecoder(io.LimitReader(delResp.Body, 512<<10)).Decode(&dr); err != nil {
+			return true
+		}
+		return dr.Code == 0
+	}
+
+	rootItems, ok := listDir("0", 1)
+	if !ok {
+		return 0
+	}
+	baseDirFID := ""
+	for _, f := range rootItems {
+		if f.Dir && f.FileName == tempSaveDirName && f.FID != "" {
+			baseDirFID = f.FID
+			break
+		}
+	}
+	if baseDirFID == "" {
+		return 0
+	}
+
+	staleFIDs := make([]string, 0)
+	hasOtherEntries := false
+	hasMorePages := false
+	for page := 1; page <= 10; page++ {
+		items, ok := listDir(baseDirFID, page)
+		if !ok {
+			return 0
+		}
+		for _, f := range items {
+			if f.Dir && strings.HasPrefix(f.FileName, "tr_") && f.FID != "" {
+				staleFIDs = append(staleFIDs, f.FID)
+			} else {
+				hasOtherEntries = true
+			}
+		}
+		if len(items) < 100 {
+			break
+		}
+		if page == 10 {
+			hasMorePages = true
+		}
+	}
+
+	cleaned := 0
+	if len(staleFIDs) > 0 {
+		if !deleteFIDs(staleFIDs) {
+			return 0
+		}
+		cleaned = len(staleFIDs)
+	}
+	if !hasOtherEntries && !hasMorePages {
+		_ = deleteFIDs([]string{baseDirFID})
+	}
+	return cleaned
 }
 
 func (r *Resolver) ensureQuarkUCTempDir(ctx context.Context, apiBase, pr, referer, ua, cookie string) (string, string, error) {

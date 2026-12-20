@@ -114,12 +114,13 @@ class Site:
 <meta property="og:image" content="{esc(og_image)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F6F8FC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111620" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="{rel(page["dir"], "assets/favicon-32.png")}" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="{rel(page["dir"], "assets/apple-touch-icon.png")}">
 <link rel="preload" href="{rel(page["dir"], "assets/fonts/schibsted-grotesk-latin.woff2")}" as="font" type="font/woff2" crossorigin>
-<script>document.documentElement.classList.add("js");try{{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}}catch(e){{}}</script>
+<script>document.documentElement.classList.add("js");document.documentElement.setAttribute("data-yun-theme","yunget-3");try{{var t=localStorage.getItem("theme");if(t==="light"||t==="dark"){{document.documentElement.setAttribute("data-theme",t);document.documentElement.setAttribute("data-yun-appearance",t)}}}}catch(e){{}}</script>
+<link rel="stylesheet" href="{asset(page["dir"], "yunui-tokens.css")}">
 <link rel="stylesheet" href="{asset(page["dir"], "site.css")}">
 </head>
 <body class="{esc(cfg.get('body_class', ''))}" data-page="{esc(page["key"])}" data-kind="{esc(self.page_kind(page))}">

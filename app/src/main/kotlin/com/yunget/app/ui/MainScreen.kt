@@ -258,6 +258,8 @@ fun MainScreen(
     var communityUseWeb by rememberSaveable { mutableStateOf(false) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
+    var showWhatsNew by rememberSaveable { mutableStateOf(false) }
+    var showMigrationPrep by rememberSaveable { mutableStateOf(false) }
     /** 网盘链接收藏（解析页标题栏入口，独立覆盖层）。 */
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -331,19 +333,39 @@ fun MainScreen(
     }
 
     LaunchedEffect(Unit) {
-        val includePrerelease = SettingsRepository(context).acceptPrereleaseUpdate
+        val repo = SettingsRepository(context)
+        val now = System.currentTimeMillis()
+        if (!com.yunget.app.data.backup.MigrationPrepManager.shouldAutoCheckUpdate(
+                frequency = repo.updateCheckFrequency,
+                remindWindow = repo.updateRemindWindow,
+                lastCheckAtMs = repo.lastUpdateCheckAtMs,
+                nowMs = now,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        repo.lastUpdateCheckAtMs = now
+        val includePrerelease = repo.acceptPrereleaseUpdate
         val release = UpdateChecker.fetchLatestRelease(
             includePrerelease = includePrerelease,
             context = context,
         ) ?: return@LaunchedEffect
         val current = UpdateChecker.currentVersion(context)
-        val prefs = context.getSharedPreferences("yunget_prefs", android.content.Context.MODE_PRIVATE)
-        val ignored = prefs.getString("ignored_version", "")
+        val ignored = repo.skippedUpdateVersion
         if (UpdateChecker.compareVersions(release.tagName, current) > 0 &&
-            release.tagName != ignored
+            !com.yunget.app.data.backup.MigrationPrepManager.isVersionSkipped(release.tagName, ignored)
         ) {
             pendingRelease = release
             showUpdateDialog = true
+        }
+    }
+    LaunchedEffect(showOnboarding) {
+        if (!showOnboarding) {
+            val repo = SettingsRepository(context)
+            val current = UpdateChecker.currentVersion(context)
+            if (current.isNotBlank() && repo.lastSeenWhatsNewVersion != current) {
+                showWhatsNew = true
+            }
         }
     }
     val api = remember { QuarkApi() }
@@ -1131,20 +1153,44 @@ fun MainScreen(
             unreadNotifications = communityUnread,
         )
     }
-    // Tab 内容区（竖屏 / 横屏共用）：每个页面独立保存状态，切换 Tab 再切回来不丢失；带 Material3 过渡动画（按 Tab 顺序决定方向）
+    // Tab 内容区（竖屏 / 横屏共用）：每个页面独立保存状态，切换 Tab 再切回来不丢失；
+    // 使用 M3 Expressive 弹簧驱动翻页，并在快速连续点击被打断时保证精确落位，杜绝卡在两页中间。
     val tabPager = rememberPagerState(initialPage = currentTab.ordinal) { MainTab.entries.size }
+    var programmaticTargetTab by remember { mutableStateOf<Int?>(null) }
+    val tabSpatialSpec = spatialFast<Float>()
     LaunchedEffect(currentTab) {
-        if (tabPager.settledPage != currentTab.ordinal) {
-            tabPager.animateScrollToPage(currentTab.ordinal)
+        val target = currentTab.ordinal
+        val misaligned = tabPager.currentPage != target ||
+            tabPager.settledPage != target ||
+            kotlin.math.abs(tabPager.currentPageOffsetFraction) > 0.001f
+        if (misaligned) {
+            programmaticTargetTab = target
+            try {
+                tabPager.animateScrollToPage(
+                    page = target,
+                    animationSpec = tabSpatialSpec,
+                )
+            } finally {
+                if (currentTab.ordinal == target &&
+                    (tabPager.currentPage != target || kotlin.math.abs(tabPager.currentPageOffsetFraction) > 0.001f)
+                ) {
+                    tabPager.scrollToPage(target)
+                }
+                if (programmaticTargetTab == target) {
+                    programmaticTargetTab = null
+                }
+            }
         }
     }
     LaunchedEffect(tabPager) {
-        // 只在整个翻页动画停稳后回写 Tab。若观察 currentPage，跨两个页面时会
-        // 被中间页短暂抢占，动画会在网盘/下载等中间页提前停下。
-        snapshotFlow { tabPager.settledPage }.collect { page ->
-            val pageTab = MainTab.entries[page]
-            if (currentTab != pageTab) currentTab = pageTab
-        }
+        // 仅在用户手势自由滑动并停稳时回写 currentTab，避免程序化快速连点时被中间页抢占或卡滞。
+        snapshotFlow { Triple(tabPager.settledPage, tabPager.isScrollInProgress, tabPager.currentPageOffsetFraction) }
+            .collect { (settled, scrolling, offset) ->
+                if (!scrolling && programmaticTargetTab == null && kotlin.math.abs(offset) < 0.001f) {
+                    val pageTab = MainTab.entries[settled]
+                    if (currentTab != pageTab) currentTab = pageTab
+                }
+            }
     }
     val tabContent: @Composable () -> Unit = {
         HorizontalPager(
@@ -1322,6 +1368,7 @@ fun MainScreen(
                         onAboutClick = { showAbout = true },
                         onFaqClick = { showFaq = true },
                         onSupportClick = { showSupport = true },
+                        onWhatsNewClick = { showWhatsNew = true },
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
                         onAccountsRestored = { externalAccountRefresh++ },
@@ -1442,66 +1489,91 @@ fun MainScreen(
         }
     }
 
-    // 关于云取：叠加覆盖层（淡入 + 轻微缩放过渡）
+    // 关于云取：M3 Expressive 弹簧过渡 + Android 预测性返回
     AnimatedVisibility(
         visible = showAbout,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        AboutScreen(
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showAbout,
             onBack = { showAbout = false },
-            onFaqClick = {
-                showAbout = false
-                showFaq = true
-            },
-            onPreviewOnboarding = {
-                // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
-                showAbout = false
-                showOnboarding = true
-            }
-        )
+        ) {
+            AboutScreen(
+                onBack = { showAbout = false },
+                onFaqClick = {
+                    showAbout = false
+                    showFaq = true
+                },
+                onWhatsNewClick = {
+                    showWhatsNew = true
+                },
+                onSupportClick = {
+                    showAbout = false
+                    showSupport = true
+                },
+                onPreviewOnboarding = {
+                    // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
+                    showAbout = false
+                    showOnboarding = true
+                }
+            )
+        }
     }
 
-    // 常见问题汇总（离线原生可搜索 + 跳转社区答题认证）
+    // 常见问题汇总（离线原生可搜索 + 预测性返回）
     AnimatedVisibility(
         visible = showFaq,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        com.yunget.app.ui.screens.FaqScreen(
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showFaq,
             onBack = { showFaq = false },
-            quizPassed = settings.faqQuizPassed,
-            onStartQuiz = {
-                showFaq = false
-                communityFromAnnouncement = false
-                communityUseWeb = false
-                communityOpenQuiz = true
-                communityUrl = CommunityApi.BASE_URL
-                showCommunity = true
-            },
-        )
+        ) {
+            com.yunget.app.ui.screens.FaqScreen(
+                onBack = { showFaq = false },
+                quizPassed = settings.faqQuizPassed,
+                onStartQuiz = {
+                    showFaq = false
+                    communityFromAnnouncement = false
+                    communityUseWeb = false
+                    communityOpenQuiz = true
+                    communityUrl = CommunityApi.BASE_URL
+                    showCommunity = true
+                },
+            )
+        }
     }
 
-    // 支持开发：叠加覆盖层（淡入 + 轻微缩放过渡）
-    // 实时日志：叠加覆盖层，与其它设置子页同一套过渡
+    // 实时日志：叠加覆盖层 + 预测性返回
     AnimatedVisibility(
         visible = showLogViewer,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        LogViewerScreen(onBack = { showLogViewer = false })
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showLogViewer,
+            onBack = { showLogViewer = false },
+        ) {
+            LogViewerScreen(onBack = { showLogViewer = false })
+        }
     }
 
-    // 账号管理（全平台多账号）
+    // 账号管理（全平台多账号）：M3 Expressive 弹簧过渡 + 预测性返回
     AnimatedVisibility(
         visible = showAccountManager,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showAccountManager,
+            onBack = { showAccountManager = false },
+        ) {
         // 平台 id 与显示名：顺序按"常用程度"排，与网盘页一致。
         // 每个平台的账号列表映射成统一的 MultiAccountRow —— 各平台实体字段不同，
         // 但这一页只关心"谁是谁、谁是主账号"，所以在这里收敛。
@@ -1726,6 +1798,7 @@ fun MainScreen(
                 }
             },
         )
+        }
     }
 
     AnimatedVisibility(
@@ -1820,32 +1893,37 @@ fun MainScreen(
         }
     }
 
-    // 公告与社区
+    // 公告与社区：M3 Expressive 弹簧过渡 + 预测性返回
     AnimatedVisibility(
         visible = showAnnouncement,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        com.yunget.app.ui.screens.AnnouncementScreen(
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showAnnouncement,
             onBack = { showAnnouncement = false },
-            onOpenCommunity = {
-                if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
-                    showRestrictNoticeDialog = true
-                } else {
-                    communityUrl = CommunityApi.BASE_URL
+        ) {
+            com.yunget.app.ui.screens.AnnouncementScreen(
+                onBack = { showAnnouncement = false },
+                onOpenCommunity = {
+                    if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
+                        showRestrictNoticeDialog = true
+                    } else {
+                        communityUrl = CommunityApi.BASE_URL
+                        communityFromAnnouncement = true
+                        showAnnouncement = false
+                        showCommunity = true
+                    }
+                },
+                onOpenDeveloper = {
+                    communityUrl = CommunityApi.developerUrl
                     communityFromAnnouncement = true
                     showAnnouncement = false
                     showCommunity = true
-                }
-            },
-            onOpenDeveloper = {
-                communityUrl = CommunityApi.developerUrl
-                communityFromAnnouncement = true
-                showAnnouncement = false
-                showCommunity = true
-            },
-        )
+                },
+            )
+        }
     }
 
     var communityNativeRefreshKey by remember { mutableStateOf(0) }
@@ -1908,43 +1986,58 @@ fun MainScreen(
 
     AnimatedVisibility(
         visible = showSupport,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        SupportScreen(
-            onBack = { showSupport = false }
-        )
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showSupport,
+            onBack = { showSupport = false },
+        ) {
+            SupportScreen(
+                onBack = { showSupport = false }
+            )
+        }
     }
 
-    // 主题与外观：叠加覆盖层（淡入 + 轻微缩放过渡）
+    // 主题与外观：M3 Expressive 弹簧过渡 + 预测性返回
     AnimatedVisibility(
         visible = showTheme,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        ThemeScreen(
-            onBack = { showTheme = false }
-        )
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showTheme,
+            onBack = { showTheme = false },
+        ) {
+            ThemeScreen(
+                onBack = { showTheme = false }
+            )
+        }
     }
 
-    // 网盘链接收藏：叠加覆盖层。选中条目后关闭本层并跳到解析页开始解析。
+    // 网盘链接收藏：叠加覆盖层 + 预测性返回
     AnimatedVisibility(
         visible = showBookmarks,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
+        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
+        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize()
     ) {
-        BookmarkScreen(
-            viewModel = bookmarkViewModel,
+        com.yunget.app.ui.components.PredictiveBackContainer(
+            enabled = showBookmarks,
             onBack = { showBookmarks = false },
-            onResolve = { link, pwd ->
-                showBookmarks = false
-                currentTab = MainTab.Resolve
-                resolveViewModel.startResolve(link, pwd)
-            }
-        )
+        ) {
+            BookmarkScreen(
+                viewModel = bookmarkViewModel,
+                onBack = { showBookmarks = false },
+                onResolve = { link, pwd ->
+                    showBookmarks = false
+                    currentTab = MainTab.Resolve
+                    resolveViewModel.startResolve(link, pwd)
+                }
+            )
+        }
     }
     }
     }
@@ -1983,6 +2076,44 @@ fun MainScreen(
     }
 
     // 发现新版本弹窗（覆盖在主页之上）
+    if (showWhatsNew) {
+        val pkgInfo = remember(context) {
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        }
+        val verName = pkgInfo?.versionName ?: UpdateChecker.currentVersion(context)
+        val verCode = pkgInfo?.versionCode ?: 125
+        com.yunget.app.ui.components.YunWhatsNewSheet(
+            versionName = verName,
+            versionCode = verCode,
+            onDismiss = {
+                showWhatsNew = false
+                settings.lastSeenWhatsNewVersion = verName
+            },
+            onOpenSupport = {
+                settings.lastSeenWhatsNewVersion = verName
+                showSupport = true
+            },
+            onOpenAbout = {
+                settings.lastSeenWhatsNewVersion = verName
+                showAbout = true
+            },
+            onOpenMigrationCenter = {
+                settings.lastSeenWhatsNewVersion = verName
+                showMigrationPrep = true
+            },
+        )
+    }
+
+    if (showMigrationPrep) {
+        com.yunget.app.ui.components.MigrationPrepDialog(
+            onDismiss = { showMigrationPrep = false },
+            onRepairDownloadDir = {
+                showMigrationPrep = false
+                currentTab = MainTab.Settings
+            },
+        )
+    }
+
     pendingRelease?.let { release ->
         if (showUpdateDialog) {
             UpdateDialog(

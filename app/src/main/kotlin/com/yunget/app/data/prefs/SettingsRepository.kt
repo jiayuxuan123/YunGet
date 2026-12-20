@@ -746,4 +746,127 @@ class SettingsRepository(context: Context) {
     var sftpPrivateKey: String
         get() = prefs.getString("sftp_private_key", "") ?: ""
         set(value) { prefs.edit().putString("sftp_private_key", value.trim()).apply() }
+
+    /** 下载完成 .apk 后自动调起系统安装器（默认关闭，需用户主动开启）。 */
+    var autoInstallApk: Boolean
+        get() = prefs.getBoolean("auto_install_apk", false)
+        set(value) { prefs.edit().putBoolean("auto_install_apk", value).apply() }
+
+    /** 更新提醒频率：startup / daily / weekly / manual（YG-2.8.15-004）。 */
+    var updateCheckFrequency: String
+        get() = prefs.getString("update_check_frequency", "daily") ?: "daily"
+        set(value) {
+            val safe = value.takeIf { it in setOf("startup", "daily", "weekly", "manual") } ?: "daily"
+            prefs.edit().putString("update_check_frequency", safe).apply()
+        }
+
+    /** 更新提醒时段：anytime / daytime / evening（YG-2.8.15-010）。 */
+    var updateRemindWindow: String
+        get() = prefs.getString("update_remind_window", "anytime") ?: "anytime"
+        set(value) {
+            val safe = value.takeIf { it in setOf("anytime", "daytime", "evening") } ?: "anytime"
+            prefs.edit().putString("update_remind_window", safe).apply()
+        }
+
+    /** 用户明确跳过提示的版本号（YG-2.8.15-009）。 */
+    var skippedUpdateVersion: String
+        get() = prefs.getString("ignored_version", "") ?: ""
+        set(value) { prefs.edit().putString("ignored_version", value.trim()).apply() }
+
+    /** 上次自动检查更新时间戳（毫秒）。 */
+    var lastUpdateCheckAtMs: Long
+        get() = prefs.getLong("last_update_check_at_ms", 0L)
+        set(value) { prefs.edit().putLong("last_update_check_at_ms", value.coerceAtLeast(0L)).apply() }
+
+    /** 上次已展示「更新内容」弹窗的版本号（每版本仅自动弹出一次）。 */
+    var lastSeenWhatsNewVersion: String
+        get() = prefs.getString("last_seen_whats_new_version", "") ?: ""
+        set(value) { prefs.edit().putString("last_seen_whats_new_version", value.trim()).apply() }
+
+    /** 最近一次迁移批次摘要 JSON（YG-2.8.15-014）。 */
+    var lastMigrationBatchJson: String
+        get() = prefs.getString("last_migration_batch_json", "") ?: ""
+        set(value) { prefs.edit().putString("last_migration_batch_json", value).apply() }
+
+    /** 进行中的迁移标记；进程意外中断后再次启动可识别并提示恢复（YG-2.8.15-017）。 */
+    var pendingMigrationId: String
+        get() = prefs.getString("pending_migration_id", "") ?: ""
+        set(value) { prefs.edit().putString("pending_migration_id", value.trim()).apply() }
+
+    /** 已完成的迁移 ID 集合，用于幂等跳过不重复重建（YG-2.8.15-019）。 */
+    var completedMigrationIds: Set<String>
+        get() = prefs.getStringSet("completed_migration_ids", emptySet())?.toSet() ?: emptySet()
+        set(value) { prefs.edit().putStringSet("completed_migration_ids", value.toSet()).apply() }
+
+    /** 白名单导出非敏感设置（严格排除所有账号凭证、SFTP 密码与令牌，YG-2.8.15-020）。 */
+    fun exportSafeSettingsMap(): Map<String, Any?> = linkedMapOf(
+        "download_threads" to downloadThreads,
+        "max_concurrent_downloads" to maxConcurrentDownloads,
+        "download_speed_limit" to downloadSpeedLimit,
+        "download_retry_count" to downloadRetryCount,
+        "auto_categorize_downloads" to autoCategorizeDownloads,
+        "file_conflict_policy" to fileConflictPolicy,
+        "auto_resolve_on_paste" to autoResolveOnPaste,
+        "auto_install_apk" to autoInstallApk,
+        "warm_up_connections" to warmUpConnections,
+        "slow_start" to slowStart,
+        "dynamic_segmentation" to dynamicSegmentation,
+        "tail_assist" to tailAssist,
+        "adaptive_concurrency" to adaptiveConcurrency,
+        "provider_safe_cap_enabled" to providerSafeCapEnabled,
+        "engine_http_version_policy" to engineHttpVersionPolicy,
+        "update_check_frequency" to updateCheckFrequency,
+        "update_remind_window" to updateRemindWindow,
+        "accept_prerelease_update" to acceptPrereleaseUpdate,
+        "github_mirror_prefix" to (githubMirrorPrefix ?: ""),
+        "doh_url" to (dohUrl ?: ""),
+    )
+
+    /** 仅恢复白名单内的非敏感设置项（YG-2.8.15-008）。 */
+    fun importSafeSettingsMap(map: Map<String, Any?>): Int {
+        var count = 0
+        (map["download_threads"] as? Number)?.toInt()?.let { downloadThreads = it; count++ }
+        (map["max_concurrent_downloads"] as? Number)?.toInt()?.let { maxConcurrentDownloads = it; count++ }
+        (map["download_speed_limit"] as? Number)?.toLong()?.let { downloadSpeedLimit = it; count++ }
+        (map["download_retry_count"] as? Number)?.toInt()?.let { downloadRetryCount = it; count++ }
+        (map["auto_categorize_downloads"] as? Boolean)?.let { autoCategorizeDownloads = it; count++ }
+        (map["file_conflict_policy"] as? String)?.let { fileConflictPolicy = it; count++ }
+        (map["auto_resolve_on_paste"] as? Boolean)?.let { autoResolveOnPaste = it; count++ }
+        (map["auto_install_apk"] as? Boolean)?.let { autoInstallApk = it; count++ }
+        (map["warm_up_connections"] as? Boolean)?.let { warmUpConnections = it; count++ }
+        (map["slow_start"] as? Boolean)?.let { slowStart = it; count++ }
+        (map["dynamic_segmentation"] as? Boolean)?.let { dynamicSegmentation = it; count++ }
+        (map["tail_assist"] as? Boolean)?.let { tailAssist = it; count++ }
+        (map["adaptive_concurrency"] as? Boolean)?.let { adaptiveConcurrency = it; count++ }
+        (map["provider_safe_cap_enabled"] as? Boolean)?.let { providerSafeCapEnabled = it; count++ }
+        (map["engine_http_version_policy"] as? Number)?.toInt()?.let { engineHttpVersionPolicy = it; count++ }
+        (map["update_check_frequency"] as? String)?.let { updateCheckFrequency = it; count++ }
+        (map["update_remind_window"] as? String)?.let { updateRemindWindow = it; count++ }
+        (map["accept_prerelease_update"] as? Boolean)?.let { acceptPrereleaseUpdate = it; count++ }
+        (map["github_mirror_prefix"] as? String)?.let { githubMirrorPrefix = it.ifBlank { null }; count++ }
+        (map["doh_url"] as? String)?.let { dohUrl = it.ifBlank { null }; count++ }
+        return count
+    }
+
+    /** 恢复下载与更新相关设置为推荐默认值，保留网盘账号凭证不动（YG-2.8.15-008）。 */
+    fun resetSafeSettingsToDefault() {
+        downloadThreads = DEFAULT_DOWNLOAD_THREADS
+        maxConcurrentDownloads = DEFAULT_MAX_CONCURRENT_DOWNLOADS
+        downloadSpeedLimit = 0L
+        downloadRetryCount = DEFAULT_DOWNLOAD_RETRY_COUNT
+        autoCategorizeDownloads = false
+        fileConflictPolicy = CONFLICT_RENAME
+        autoResolveOnPaste = false
+        autoInstallApk = false
+        warmUpConnections = true
+        slowStart = false
+        dynamicSegmentation = true
+        tailAssist = true
+        adaptiveConcurrency = false
+        providerSafeCapEnabled = true
+        engineHttpVersionPolicy = 0
+        updateCheckFrequency = "daily"
+        updateRemindWindow = "anytime"
+        skippedUpdateVersion = ""
+    }
 }

@@ -76,6 +76,39 @@ class ProviderDownloadPolicyTest {
     }
 
     @Test
+    fun clampsHighConcurrencyXunleiImmediatelyOnFirstRateLimitFailure() {
+        val url = "https://cdn.sandai.net/file.bin"
+        // 关闭安全上限并配置 512 线程的迅雷：无失败时保持 512，首次 503/429 立即收敛到 8 再逐轮减半
+        assertEquals(listOf(512, 8, 4, 2, 1, 1), (0..5).map {
+            ProviderDownloadPolicy.effectiveConnections(
+                platform = "xunlei",
+                url = url,
+                configured = 512,
+                failures = it,
+                enforceSafeCap = false,
+            )
+        })
+        assertEquals(listOf(64, 8, 4, 2, 1), (0..4).map {
+            ProviderDownloadPolicy.effectiveConnections(
+                platform = "xunlei",
+                url = url,
+                configured = 64,
+                failures = it,
+                providerOverrides = mapOf("xunlei" to 64),
+            )
+        })
+        assertEquals(listOf(256, 4, 2, 1, 1), (0..4).map {
+            ProviderDownloadPolicy.effectiveConnections(
+                platform = "baidu",
+                url = "https://d.baidupcs.com/f",
+                configured = 256,
+                failures = it,
+                enforceSafeCap = false,
+            )
+        })
+    }
+
+    @Test
     fun recognizesSourceFromLabelAndHost() {
         assertEquals("xunlei", ProviderDownloadPolicy.sourceKey("", "https://example.invalid/a", "迅雷云盘·个人盘"))
         assertEquals("pan123", ProviderDownloadPolicy.sourceKey("", "https://dl.123pan.cn/file"))

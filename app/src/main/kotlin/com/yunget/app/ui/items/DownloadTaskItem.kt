@@ -495,20 +495,31 @@ private fun DownloadTaskProgress(
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (progress.total == 0L && status == DownloadTaskEntity.STATUS_DOWNLOADING) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            com.yunget.app.ui.components.YunGetWavyLoading(modifier = Modifier.fillMaxWidth())
         } else if (!completed) {
-            LinearProgressIndicator(
-                progress = { animatedProgress.value.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-                color = when (status) {
-                    DownloadTaskEntity.STATUS_FAILED -> MaterialTheme.colorScheme.error
-                    DownloadTaskEntity.STATUS_PAUSED -> MaterialTheme.colorScheme.outline
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
+            val barColor = when (status) {
+                DownloadTaskEntity.STATUS_FAILED -> MaterialTheme.colorScheme.error
+                DownloadTaskEntity.STATUS_PAUSED -> MaterialTheme.colorScheme.outline
+                else -> MaterialTheme.colorScheme.primary
+            }
+            if (status == DownloadTaskEntity.STATUS_DOWNLOADING) {
+                com.yunget.app.ui.components.YunGetWavyProgress(
+                    progress = { animatedProgress.value.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = barColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    waving = true,
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { animatedProgress.value.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = barColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),

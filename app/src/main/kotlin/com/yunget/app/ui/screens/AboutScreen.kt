@@ -30,10 +30,12 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.yunget.app.BuildConfig
 import com.yunget.app.R
 import com.yunget.app.data.download.EngineBuildInfo
 import com.yunget.app.ui.SnackbarController
@@ -70,15 +73,19 @@ fun AboutScreen(
     onBack: () -> Unit,
     onPreviewOnboarding: () -> Unit,
     onFaqClick: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onWhatsNewClick: () -> Unit = {},
+    onSupportClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    previewVersionName: String? = null,
+    previewVersionCode: Int? = null,
 ) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
     val pkgInfo = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
     }
-    val versionName = pkgInfo?.versionName ?: "1.0"
-    val versionCode = pkgInfo?.versionCode ?: 1
+    val versionName = previewVersionName ?: pkgInfo?.versionName ?: BuildConfig.VERSION_NAME
+    val versionCode = previewVersionCode ?: pkgInfo?.versionCode ?: BuildConfig.VERSION_CODE
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val openLink: (String) -> Unit = { url ->
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -114,6 +121,16 @@ fun AboutScreen(
                 item(key = "project_links") {
                     AboutPanel("项目与帮助", Icons.Outlined.Public) {
                         AboutActionRow(
+                            Icons.Outlined.Campaign, "本版更新内容", "查看 v$versionName 的重点更新、声明与修复",
+                            onClick = onWhatsNewClick, external = false
+                        )
+                        AboutDivider()
+                        AboutActionRow(
+                            Icons.Outlined.VolunteerActivism, "支持开发与 GitHub 星标", "赞赏支持或前往 GitHub 为项目点亮 Star",
+                            onClick = onSupportClick, external = false
+                        )
+                        AboutDivider()
+                        AboutActionRow(
                             Icons.Outlined.Code, "开源仓库", AppLinks.GITHUB_REPO_DISPLAY,
                             onClick = { openLink(AppLinks.GITHUB_REPO) }
                         )
@@ -142,8 +159,8 @@ fun AboutScreen(
                 item(key = "introduction") {
                     AboutPanel("应用简介", Icons.Outlined.Cloud) {
                         Text(
-                            "云取（YunGet）是一款网盘分享链接解析与高速下载工具（基于上游 YunX 的二次开发，重写升级了多线程下载引擎）。" +
-                                "粘贴分享链接，登录网盘账号后即可浏览分享内容并直接高速下载文件。",
+                            "云取（YunGet）是一款跨平台网盘分享链接解析与本地高速下载客户端，内置自研 TurboDL C++20 原生多线程引擎。" +
+                                "粘贴分享链接即可浏览目录、多账号切换并直接高速下载文件，全程本地直连无中转。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -156,12 +173,13 @@ fun AboutScreen(
                 item(key = "credits") {
                     Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "本项目基于 GNU AGPL-3.0 协议开源",
+                            "本项目基于 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "云取 v$versionName · TurboDL ${EngineBuildInfo.TURBO_DL_VERSION}\nMade with ❤ and deepseek",
+                            "云取 v$versionName · TurboDL ${EngineBuildInfo.TURBO_DL_VERSION}\n" +
+                                "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（拒绝 Claude 参与，详见仓库 CLAUDE.md）",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -302,7 +320,7 @@ private fun FeatureCard() {
 private fun TechCard() {
     AboutPanel("技术栈", Icons.Outlined.Code) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Kotlin", "Jetpack Compose", "Material 3", "Room", "OkHttp", "KSP").forEach { name ->
+            listOf("Kotlin", "Jetpack Compose", "YunUI", "TurboDL C++20", "Room", "OkHttp").forEach { name ->
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(name, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -316,8 +334,7 @@ private fun DisclaimerCard() {
     AboutPanel("免责声明", Icons.Outlined.Shield) {
         Text(
             "本应用仅供个人学习与技术交流使用，请勿用于任何商业用途。" +
-                "下载内容版权归原作者所有，请于下载后 24 小时内删除。" +
-                "本项目为基于上游 CYQawa/YunX 的二次开发（AGPL-3.0），与上游作者无隐性关联；" +
+                "下载内容版权归原作者所有，请遵守当地法律法规与相关平台服务条款；" +
                 "使用本应用产生的任何后果由使用者自行承担。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant

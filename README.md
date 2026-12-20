@@ -1,10 +1,8 @@
 # YunGet（云取）
 
-> 开源跨平台网盘分享链接解析与本地高速下载客户端，支持 **Android 7.0+** 与 **Windows 10/11 x64**。粘贴分享链接，即可浏览目录并由本机直连下载。
->
-> **本项目是 [CYQawa/YunX（云析）](https://github.com/CYQawa/YunX) 的二次开发版本**，遵循 **GNU AGPL-3.0** 协议开源，底层下载核心统一集成独立的 [TurboDL](https://github.com/jiayuxuan123/TurboDL) 原生引擎。
+> 开源跨平台网盘分享链接解析与本地高速下载客户端，支持 **Android 7.0+** 与 **Windows 10/11 x64**。粘贴分享链接，即可浏览目录并由本机直连下载，底层下载核心统一集成自研的 [TurboDL](https://github.com/jiayuxuan123/TurboDL) C++20 原生引擎，遵循 **GNU AGPL-3.0** 协议开源。
 
-当前版本 **2.8.3**（Android versionCode 109），内置 **TurboDL 0.5.0.12** C++20 统一原生引擎。2.8.3 改进了断点续传和 Windows 下载列表刷新，修复了删除任务后又被加回的问题，Android 上取消覆盖同名文件时会保留原文件。详见 [2.8.3 更新日志](engineering/releases/2.8.3.md)。
+当前版本 **2.8.15**（Android versionCode 125），内置 **TurboDL 0.6.3** 共享 C++20 原生内核（Windows x64 与 Android 四架构逐字节一致）。2.8.15 对设置页进行了收敛整理，新增全新「关于云取」与更新内容弹窗、赞助与求星标、大版本迁移准备与低打扰更新控制，并落地 YunUI 统一设计令牌及小飞机 / WebDAV / 迅雷 / Windows 内核修复。历史发行说明见[官网更新日志](https://yunget.yunl.us.ci/changelog/)与 [GitHub Releases](https://github.com/jiayuxuan123/YunGet/releases)。
 
 - **官网**：[yunget.yunl.us.ci](https://yunget.yunl.us.ci/)（边缘加速下载、使用说明、常见问题、隐私与条款）
 - **云取社区**：[community.yunget.yunl.us.ci](https://community.yunget.yunl.us.ci/)（公告、讨论与问题反馈）
@@ -13,17 +11,11 @@
 
 ---
 
-## 与上游（YunX）的关系
-
-- 本仓库 fork 自上游 [CYQawa/YunX](https://github.com/CYQawa/YunX)，感谢原作者的工作。
-- 上游协议为 **GNU AGPL-3.0**，本项目同样以 **AGPL-3.0** 开源并保留原始版权与协议声明（见 [NOTICE](NOTICE)）。
-- **赞赏渠道说明**：应用内「支持开发」页的赞赏码仅面向本二次开发版本的维护；若需支持上游原作者，请前往上游仓库渠道。
-
 ## 近期版本摘要
 
-- **2.8.3**：升级至共享 TurboDL 0.5.0.12 原生内核；缩短断点恢复等待并限制短读无限重试；优化 Windows 多任务列表刷新与写盘频次，修复删除任务后换链又把任务加回的问题；修复 Android 覆盖同名文件取消时可能损坏原文件的问题。详见 [2.8.3 更新日志](engineering/releases/2.8.3.md)。
-- **2.8.2**：同步更新共享原生内核（高并发均衡分批、尾段工作窃取、直写优化与 429/503 冷却恢复）；修复 Android 百度网盘 403 自动换链、全选删除与诊断停滞计时。详见 [2.8.2 更新日志](engineering/releases/2.8.2.md)。
-- **2.8.1 / 2.8.0**：双端全面切换至 TurboDL C++20 统一原生引擎；推出 Windows 原生桌面端与 Manifest V3 浏览器链接助手；完善版本策略、诊断导出与大文件保存校验。
+- **2.8.15**：内置 **TurboDL 0.6.3** 共享 C++20 原生内核；设置页收敛整理，上线全新「关于云取」与更新内容弹窗、赞助与求星标、大版本迁移准备与低打扰更新控制；统一 YunUI 设计令牌；集中修复小飞机、WebDAV、迅雷及 Windows 内核相关问题。
+- **2.8.14**：围绕失败恢复重构双端体验——新增失败原因分类与步骤定位、原位换链保留断点、限流重试倒计时与取消等待、按原账号重登自动恢复与撤权止损、以及导出前脱敏诊断预览；共享内核彻底拆离「慢启动」与「吞吐自适应」并严格遵守动态分片上限。
+- **2.8.13**：双端视觉升级与网盘兼容修复，焕新桌面端与 Android 界面细节，完善 139 网盘回收站清理并修复迅雷 400 等高频问题。
 
 完整历史发布记录见[官网更新日志](https://yunget.yunl.us.ci/changelog/)与 [GitHub Releases](https://github.com/jiayuxuan123/YunGet/releases)。
 
@@ -55,14 +47,15 @@
 
 ## 核心能力
 
-- **纯本地直连，无中转服务器**：分享解析、账号登录态与文件下载均由设备直连网盘；Android 端凭证使用 Keystore AES-256-GCM 加密，Windows 端采用本机密文保护，支持口令加密导出 `.yunget` 备份。
-- **双端统一原生下载引擎**：Android（arm64-v8a / armeabi-v7a / x86_64 / x86）与 Windows x64 共享同一份 **TurboDL 0.5.0.12** C++20 原生内核，按偏移直接写入目标文件、消除 99% 合并等待，原生支持 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力、断点快速校验与 SHA-256 完整性核验。Android 端同时保留可选 Gopeed 内核。详见 [下载引擎](docs/ENGINES.md)。
-- **Windows 桌面端与浏览器扩展**：原生桌面端支持多任务高速下载、批量解析与自更新；搭配「云取链接助手（Manifest V3）」浏览器扩展，可拦截网页下载并嗅探 HLS/DASH 音视频直链（仅与本机 `127.0.0.1` 通信）。
+- **纯本地直连，多账号与加密备份**：分享解析、账号登录态与文件下载均由设备直连网盘，支持**多账号切换**；Android 端凭证使用 Keystore AES-256-GCM 加密，Windows 端采用本机密文保护，支持口令加密导出 `.yunget` 备份及 **WebDAV 加密备份**同步。
+- **双端统一原生下载引擎与安全分盘并发**：Android（arm64-v8a / armeabi-v7a / x86_64 / x86）与 Windows x64 共享同一份 **TurboDL 0.6.3** C++20 原生内核（逐字节一致），按偏移直接写入目标文件、消除 99% 合并等待，支持**安全分盘并发**、慢启动与吞吐自适应解耦、动态分片上限约束、断点快速校验与 SHA-256 完整性核验，并覆盖 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH、BT/磁力。Android 端同时保留可选 Gopeed 内核。详见 [下载引擎](docs/ENGINES.md)。
+- **YunUI 统一视觉与跨端协同**：双端采用 **YunUI 统一视觉令牌**，提供一致的层级、色彩与交互体验；支持**局域网手机推送**链接与任务；Windows 原生桌面端支持多任务高速下载、批量解析与自更新，搭配「云取链接助手（Manifest V3）」浏览器扩展可拦截网页下载并嗅探 HLS/DASH 音视频直链（仅与本机 `127.0.0.1` 通信）。
+- **离线常见问题、社区与低打扰更新**：内置**离线常见问题**与**云取社区**入口，支持大版本迁移准备、失败诊断脱敏预览与低打扰更新控制。
 - **受限权限 JavaScript 插件**：支持通过官方插件源或本地脚本扩展新站点解析，采用六道校验链与四级来源信任标识，底层下载与文件系统权限始终由宿主隔离。详见 [插件安全模型](docs/PLUGIN-SECURITY.md)。
 
 ## 正式发行包
 
-每个正式 Release 提供 7 个已校验附件：
+每个正式 Release 提供 7 个核心已校验附件，并附带增量差分更新文件：
 
 | 附件 | 适用平台与说明 |
 |---|---|
@@ -70,11 +63,11 @@
 | `app-arm64-v8a-release.apk` | Android 64 位 ARM 手机（绝大多数现代机型，体积更小） |
 | `app-armeabi-v7a-release.apk` | Android 32 位 ARM 设备 |
 | `app-x86_64-release.apk` | Android x86_64 平板、模拟器或 Chromebook |
-| `YunGet-2.8.3-x64-Setup.exe` | Windows 10/11 x64 标准安装版（覆盖升级保留数据） |
-| `YunGet-2.8.3-windows-x64-portable.zip` | Windows 10/11 x64 免安装便携版 |
+| `YunGet-2.8.15-x64-Setup.exe` | Windows 10/11 x64 标准安装版（覆盖升级保留数据） |
+| `YunGet-2.8.15-windows-x64-portable.zip` | Windows 10/11 x64 免安装便携版 |
 | `YunGet-Link-Helper-Extension.zip` | 配套 Chrome/Edge 浏览器链接助手扩展（Manifest V3） |
 
-完整大小与 SHA-256 校验值见[官网下载页](https://yunget.yunl.us.ci/download/)与 GitHub Release 页面。
+**增量差分更新**：正式发行版同步提供双端 `.ygdp` 差分补丁与 `delta-manifest.json` 校验清单，应用内检测更新可按需执行增量升级，并在安装前强制校验包名、版本、签名与 SHA-256。完整大小与校验值见[官网下载页](https://yunget.yunl.us.ci/download/)与 GitHub Release 页面。
 
 ## 技术栈
 
@@ -97,6 +90,7 @@
 
 ## 致谢
 
-- [CYQawa/YunX](https://github.com/CYQawa/YunX)
 - [TurboDL](https://github.com/jiayuxuan123/TurboDL)
+- AI 协作伙伴：**DeepSeek**、**ChatGPT**、**Gemini**
+- 早期版本源自 [CYQawa/YunX](https://github.com/CYQawa/YunX)（AGPL-3.0，详见 [NOTICE](NOTICE)）
 - 以及所有参与测试、提交反馈和改进项目的用户。

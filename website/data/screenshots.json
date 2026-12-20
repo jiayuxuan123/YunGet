@@ -1,16 +1,115 @@
 {
-  "version": "2.7.39",
-  "source": "Production Compose previews; illustrative data; not device captures",
-  "screens": [
+  "version": "2.8.15",
+  "source": "Production Compose & Windows GPU previews (v2.8.15); illustrative data; not device captures",
+  "desktop_screens": [
+    {
+      "title": "下载管理",
+      "light": {
+        "file": "pc-2.8.15-downloads-light.webp",
+        "width": 1200,
+        "height": 800
+      },
+      "dark": {
+        "file": "pc-2.8.15-downloads-dark.webp",
+        "width": 1200,
+        "height": 762
+      }
+    },
     {
       "title": "解析链接",
       "light": {
-        "file": "ui-2.7.39-resolve-light.webp",
+        "file": "pc-2.8.15-resolve-light.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "网盘账号",
+      "light": {
+        "file": "pc-2.8.15-drive-light.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "设置中心",
+      "light": {
+        "file": "pc-2.8.15-settings-light.webp",
+        "width": 1200,
+        "height": 800
+      },
+      "dark": {
+        "file": "pc-2.8.15-settings-dark.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "备份与迁移中心",
+      "light": {
+        "file": "pc-2.8.15-backup-light.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "关于云取",
+      "light": {
+        "file": "pc-2.8.15-about-light.webp",
+        "width": 1200,
+        "height": 800
+      },
+      "dark": {
+        "file": "pc-2.8.15-about-dark.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "更新内容",
+      "light": {
+        "file": "pc-2.8.15-whats-new-light.webp",
+        "width": 1200,
+        "height": 800
+      },
+      "dark": {
+        "file": "pc-2.8.15-whats-new-dark.webp",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "title": "赞赏与求星标",
+      "light": {
+        "file": "pc-2.8.15-support-light.webp",
+        "width": 1200,
+        "height": 800
+      }
+    }
+  ],
+  "screens": [
+    {
+      "title": "下载管理",
+      "light": {
+        "file": "ui-2.8.15-downloads-light.webp",
         "width": 720,
         "height": 1558
       },
       "dark": {
-        "file": "ui-2.7.39-resolve-dark.webp",
+        "file": "ui-2.8.15-downloads-dark.webp",
+        "width": 720,
+        "height": 1558
+      }
+    },
+    {
+      "title": "解析链接",
+      "light": {
+        "file": "ui-2.8.15-resolve-light.webp",
+        "width": 720,
+        "height": 1558
+      },
+      "dark": {
+        "file": "ui-2.8.15-resolve-dark.webp",
         "width": 720,
         "height": 1558
       }
@@ -18,56 +117,67 @@
     {
       "title": "网盘账号",
       "light": {
-        "file": "ui-2.7.39-drive-light.webp",
+        "file": "ui-2.8.15-drive-light.webp",
         "width": 720,
         "height": 1558
       }
     },
     {
-      "title": "下载任务",
+      "title": "设置中心",
       "light": {
-        "file": "ui-2.7.39-downloads-light.webp",
+        "file": "ui-2.8.15-settings-light.webp",
         "width": 720,
-        "height": 1558
+        "height": 2795
       },
       "dark": {
-        "file": "ui-2.7.39-downloads-dark.webp",
+        "file": "ui-2.8.15-settings-dark.webp",
         "width": 720,
-        "height": 1558
+        "height": 1677
       }
     },
     {
-      "title": "设置",
+      "title": "大版本迁移准备",
       "light": {
-        "file": "ui-2.7.39-settings-light.webp",
+        "file": "ui-2.8.15-migration-light.webp",
         "width": 720,
-        "height": 1558
+        "height": 2096
+      }
+    },
+    {
+      "title": "更新内容",
+      "light": {
+        "file": "ui-2.8.15-whats-new-light.webp",
+        "width": 720,
+        "height": 1677
       },
       "dark": {
-        "file": "ui-2.7.39-settings-dark.webp",
+        "file": "ui-2.8.15-whats-new-dark.webp",
+        "width": 720,
+        "height": 1677
+      }
+    },
+    {
+      "title": "赞赏与求星标",
+      "light": {
+        "file": "ui-2.8.15-support-light.webp",
+        "width": 720,
+        "height": 2009
+      }
+    },
+    {
+      "title": "多网盘解析引导",
+      "light": {
+        "file": "ui-2.8.15-onboarding-drives-light.webp",
         "width": 720,
         "height": 1558
       }
     },
     {
-      "title": "下载引擎",
+      "title": "TurboDL 引擎引导",
       "light": {
-        "file": "ui-2.7.39-engine-light.webp",
+        "file": "ui-2.8.15-onboarding-engine-light.webp",
         "width": 720,
         "height": 1558
-      }
-    },
-    {
-      "title": "主题与外观",
-      "light": {
-        "file": "ui-2.7.39-theme-light.webp",
-        "width": 720,
-        "height": 1558
-      },
-      "dark": {
-        "file": "ui-2.7.39-theme-dark.webp",
-        "width": 720,
-        "height": 1747
       }
     }
   ]

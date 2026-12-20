@@ -30,11 +30,13 @@
 
   function syncTheme() {
     var dark = effectiveDark();
+    root.setAttribute("data-yun-theme", "yunget-3");
+    root.setAttribute("data-yun-appearance", dark ? "dark" : "light");
     themeButtons.forEach(function (button) {
       button.setAttribute("aria-pressed", dark ? "true" : "false");
       button.setAttribute("aria-label", dark ? "切换到浅色主题" : "切换到深色主题");
     });
-    var value = dark ? "#121212" : "#FFFFFF";
+    var value = dark ? "#111620" : "#F6F8FC";
     Array.prototype.forEach.call(
       document.querySelectorAll('meta[name="theme-color"]'),
       function (meta) {

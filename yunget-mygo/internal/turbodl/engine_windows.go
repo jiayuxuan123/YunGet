@@ -179,8 +179,19 @@ type cHTTPMetrics struct {
 	PeakConnections          uint32
 }
 
+const fallbackTaskIDBit uint64 = 1 << 62
+
+func isFallbackTaskID(taskID uint64) bool {
+	return taskID&fallbackTaskIDBit != 0
+}
+
+func stripFallbackTaskID(taskID uint64) uint64 {
+	return taskID &^ fallbackTaskIDBit
+}
+
 type windowsNativeEngine struct {
 	mu               sync.Mutex
+	opts             EngineOptions
 	dll              *syscall.DLL
 	handle           uintptr
 	abiVersion       *syscall.Proc
@@ -201,7 +212,9 @@ type windowsNativeEngine struct {
 	mediaSubmit      *syscall.Proc
 	enginePoll       *syscall.Proc
 	caps             *syscall.Proc
+	lastError        *syscall.Proc
 	dllPath          string
+	fallback         Engine
 }
 
 // Open 优先加载原生 turbodl_engine.dll（零 JVM、零 CGO），找不到 DLL 时优雅回退到内置纯 Go 引擎。
@@ -274,7 +287,7 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		return nil, fmt.Errorf("unexpected TurboDL ABI version: %d", ver)
 	}
 
-	e := &windowsNativeEngine{dll: dll, abiVersion: abiProc, dllPath: dllPath}
+	e := &windowsNativeEngine{opts: opts, dll: dll, abiVersion: abiProc, dllPath: dllPath}
 	if e.create, err = find("td_engine_create"); err != nil {
 		_ = dll.Release()
 		return nil, err
@@ -304,6 +317,7 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 		return nil, err
 	}
 	e.caps, _ = find("td_engine_capabilities")
+	e.lastError, _ = find("td_last_error")
 	e.taskForget, _ = find("td_task_forget")
 	e.taskReplace, _ = find("td_task_replace_source")
 	e.torrentSubmit, _ = find("td_torrent_submit")
@@ -359,7 +373,11 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	runtime.KeepAlive(cpBytes)
 	runtime.KeepAlive(&cOpts)
 	if int32(rc) != ResultOK || handle == 0 {
+		detail := e.lastErrorDetail()
 		_ = dll.Release()
+		if detail != "" {
+			return nil, fmt.Errorf("td_engine_create failed: rc=%d detail=%s", int32(rc), detail)
+		}
 		return nil, fmt.Errorf("td_engine_create failed: rc=%d", int32(rc))
 	}
 	e.handle = handle
@@ -513,24 +531,106 @@ func buildCTaskOptions(opts TaskOptions, defaultConns uint32) (cTaskOptions, [][
 	return cOpts, keepAlive, headers, netOpts, pol
 }
 
-func (e *windowsNativeEngine) Submit(_ context.Context, opts TaskOptions) (uint64, error) {
+func (e *windowsNativeEngine) lastErrorDetail() string {
+	if e.lastError == nil || e.dll == nil {
+		return ""
+	}
+	ptr, _, _ := e.lastError.Call()
+	if ptr == 0 {
+		return ""
+	}
+	return strings.TrimSpace(readCStringPtr(ptr, 1024))
+}
+
+func (e *windowsNativeEngine) getOrInitFallback() Engine {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.fallback == nil {
+		e.fallback = newFallbackEngine(e.opts, "TurboDL 原生内核内部异常，已自动回退纯 Go HTTP 引擎")
+	}
+	return e.fallback
+}
+
+func (e *windowsNativeEngine) getFallback() Engine {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.fallback
+}
+
+func normalizeSubmitDestination(raw string) string {
+	clean := filepath.Clean(strings.TrimSpace(raw))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	return clean
+}
+
+func (e *windowsNativeEngine) submitWithRetryAndFallback(ctx context.Context, opts TaskOptions, nativeSubmit func(TaskOptions) (int32, uint64, string, uint32, uint32)) (uint64, error) {
+	rc, taskID, detail, conns, hdrCount := nativeSubmit(opts)
+	if rc == ResultOK {
+		return taskID, nil
+	}
+	if rc == ResultInternal {
+		normOpts := opts
+		if normDst := normalizeSubmitDestination(opts.Destination); normDst != "" {
+			normOpts.Destination = normDst
+			_ = os.MkdirAll(filepath.Dir(normDst), 0o755)
+		}
+		rc, taskID, detail, conns, hdrCount = nativeSubmit(normOpts)
+		if rc == ResultOK {
+			return taskID, nil
+		}
+		if rc == ResultInternal {
+			fb := e.getOrInitFallback()
+			fbID, fbErr := fb.Submit(ctx, normOpts)
+			if fbErr == nil {
+				return fallbackTaskIDBit | fbID, nil
+			}
+			if detail != "" {
+				return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q, detail=%s, fallback_err=%v)", ResultLabel(rc), rc, conns, hdrCount, filepath.Base(opts.Destination), detail, fbErr)
+			}
+			return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q, fallback_err=%v)", ResultLabel(rc), rc, conns, hdrCount, filepath.Base(opts.Destination), fbErr)
+		}
+	}
+	if detail != "" {
+		return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q, detail=%s)", ResultLabel(rc), rc, conns, hdrCount, filepath.Base(opts.Destination), detail)
+	}
+	return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q)", ResultLabel(rc), rc, conns, hdrCount, filepath.Base(opts.Destination))
+}
+
+func (e *windowsNativeEngine) Submit(ctx context.Context, opts TaskOptions) (uint64, error) {
+	e.mu.Lock()
 	if e.handle == 0 {
+		e.mu.Unlock()
 		return 0, errors.New("engine closed")
 	}
-	cOpts, keepAlive, headers, netOpts, pol := buildCTaskOptions(opts, 16)
-	var taskID uint64
-	rc, _, _ := e.taskSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&taskID)))
-	runtime.KeepAlive(keepAlive)
-	runtime.KeepAlive(headers)
-	runtime.KeepAlive(netOpts)
-	runtime.KeepAlive(pol)
-	runtime.KeepAlive(&cOpts)
-	if int32(rc) != ResultOK {
-		return 0, fmt.Errorf("%s (td_task_submit rc=%d, conns=%d, hdrs=%d, dst=%q)", ResultLabel(int32(rc)), int32(rc), cOpts.Connections, cOpts.HeaderCount, filepath.Base(opts.Destination))
+	e.mu.Unlock()
+
+	callNative := func(cur TaskOptions) (int32, uint64, string, uint32, uint32) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.handle == 0 {
+			return ResultInternal, 0, "engine closed", 0, 0
+		}
+		cOpts, keepAlive, headers, netOpts, pol := buildCTaskOptions(cur, 16)
+		var taskID uint64
+		rc, _, _ := e.taskSubmit.Call(e.handle, uintptr(unsafe.Pointer(&cOpts)), uintptr(unsafe.Pointer(&taskID)))
+		runtime.KeepAlive(keepAlive)
+		runtime.KeepAlive(headers)
+		runtime.KeepAlive(netOpts)
+		runtime.KeepAlive(pol)
+		runtime.KeepAlive(&cOpts)
+		code := int32(rc)
+		var detail string
+		if code != ResultOK {
+			detail = e.lastErrorDetail()
+		}
+		return code, taskID, detail, cOpts.Connections, cOpts.HeaderCount
 	}
-	return taskID, nil
+	return e.submitWithRetryAndFallback(ctx, opts, callNative)
 }
 
 func (e *windowsNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, protocol uint32, parallelSegments uint32) (uint64, error) {
@@ -568,6 +668,9 @@ func (e *windowsNativeEngine) SubmitMedia(_ context.Context, opts TaskOptions, p
 	runtime.KeepAlive(&cTransfer)
 	runtime.KeepAlive(&cMedia)
 	if int32(rc) != ResultOK {
+		if detail := e.lastErrorDetail(); detail != "" {
+			return 0, fmt.Errorf("td_media_submit failed: rc=%d detail=%s", int32(rc), detail)
+		}
 		return 0, fmt.Errorf("td_media_submit failed: rc=%d", int32(rc))
 	}
 	return taskID, nil
@@ -606,6 +709,9 @@ func (e *windowsNativeEngine) SubmitTorrent(_ context.Context, torrentOrMagnet, 
 	runtime.KeepAlive(keyB)
 	runtime.KeepAlive(&cTor)
 	if int32(rc) != ResultOK {
+		if detail := e.lastErrorDetail(); detail != "" {
+			return 0, fmt.Errorf("td_torrent_submit failed: rc=%d detail=%s", int32(rc), detail)
+		}
 		return 0, fmt.Errorf("td_torrent_submit failed: rc=%d", int32(rc))
 	}
 	return taskID, nil
@@ -647,6 +753,13 @@ func buildCSourceOptions(newURL string, headers map[string]string) (cSourceOptio
 }
 
 func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, headers map[string]string) error {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return errors.New("fallback engine unavailable")
+		}
+		return fb.ReplaceSource(stripFallbackTaskID(taskID), newURL, headers)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 {
@@ -664,12 +777,22 @@ func (e *windowsNativeEngine) ReplaceSource(taskID uint64, newURL string, header
 	runtime.KeepAlive(cHdrs)
 	runtime.KeepAlive(&cSrc)
 	if int32(rc) != ResultOK {
+		if detail := e.lastErrorDetail(); detail != "" {
+			return fmt.Errorf("td_task_replace_source failed: rc=%d detail=%s", int32(rc), detail)
+		}
 		return fmt.Errorf("td_task_replace_source failed: rc=%d", int32(rc))
 	}
 	return nil
 }
 
 func (e *windowsNativeEngine) Control(taskID uint64, command uint32) error {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return errors.New("fallback engine unavailable")
+		}
+		return fb.Control(stripFallbackTaskID(taskID), command)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 {
@@ -677,12 +800,22 @@ func (e *windowsNativeEngine) Control(taskID uint64, command uint32) error {
 	}
 	rc, _, _ := e.taskControl.Call(e.handle, uintptr(taskID), uintptr(command))
 	if int32(rc) != ResultOK {
+		if detail := e.lastErrorDetail(); detail != "" {
+			return fmt.Errorf("td_task_control(%d) failed: rc=%d detail=%s", command, int32(rc), detail)
+		}
 		return fmt.Errorf("td_task_control(%d) failed: rc=%d", command, int32(rc))
 	}
 	return nil
 }
 
 func (e *windowsNativeEngine) Forget(taskID uint64) error {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return nil
+		}
+		return fb.Forget(stripFallbackTaskID(taskID))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 || e.taskForget == nil || taskID == 0 {
@@ -696,6 +829,18 @@ func (e *windowsNativeEngine) Forget(taskID uint64) error {
 }
 
 func (e *windowsNativeEngine) Query(taskID uint64) (Snapshot, error) {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return Snapshot{}, errors.New("fallback engine unavailable")
+		}
+		snap, err := fb.Query(stripFallbackTaskID(taskID))
+		if err != nil {
+			return Snapshot{}, err
+		}
+		snap.TaskID = taskID
+		return snap, nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 {
@@ -712,38 +857,51 @@ func (e *windowsNativeEngine) Query(taskID uint64) (Snapshot, error) {
 }
 
 func (e *windowsNativeEngine) Poll(maxEvents int) ([]Event, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handle == 0 {
-		return nil, nil
-	}
 	if maxEvents <= 0 {
 		maxEvents = 32
 	}
-	buf := make([]cEvent, maxEvents)
-	for i := range buf {
-		buf[i].StructSize = uint32(unsafe.Sizeof(cEvent{}))
-		buf[i].ABIVersion = ABIVersion
-		buf[i].Snapshot.StructSize = uint32(unsafe.Sizeof(cSnapshot{}))
-		buf[i].Snapshot.ABIVersion = ABIVersion
+	var out []Event
+	e.mu.Lock()
+	if e.handle != 0 && e.enginePoll != nil {
+		buf := make([]cEvent, maxEvents)
+		for i := range buf {
+			buf[i].StructSize = uint32(unsafe.Sizeof(cEvent{}))
+			buf[i].ABIVersion = ABIVersion
+			buf[i].Snapshot.StructSize = uint32(unsafe.Sizeof(cSnapshot{}))
+			buf[i].Snapshot.ABIVersion = ABIVersion
+		}
+		var count uint32
+		rc, _, _ := e.enginePoll.Call(
+			e.handle,
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(uint32(maxEvents)),
+			uintptr(unsafe.Pointer(&count)),
+		)
+		if int32(rc) != ResultOK {
+			e.mu.Unlock()
+			return nil, fmt.Errorf("td_engine_poll failed: rc=%d", int32(rc))
+		}
+		out = make([]Event, 0, count)
+		for i := uint32(0); i < count && int(i) < len(buf); i++ {
+			out = append(out, Event{
+				Sequence: buf[i].Sequence,
+				Kind:     buf[i].Kind,
+				Snapshot: convertSnapshot(buf[i].Snapshot),
+			})
+		}
 	}
-	var count uint32
-	rc, _, _ := e.enginePoll.Call(
-		e.handle,
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(uint32(maxEvents)),
-		uintptr(unsafe.Pointer(&count)),
-	)
-	if int32(rc) != ResultOK {
-		return nil, fmt.Errorf("td_engine_poll failed: rc=%d", int32(rc))
-	}
-	out := make([]Event, 0, count)
-	for i := uint32(0); i < count && int(i) < len(buf); i++ {
-		out = append(out, Event{
-			Sequence: buf[i].Sequence,
-			Kind:     buf[i].Kind,
-			Snapshot: convertSnapshot(buf[i].Snapshot),
-		})
+	fb := e.fallback
+	e.mu.Unlock()
+
+	if fb != nil && len(out) < maxEvents {
+		fbEvents, err := fb.Poll(maxEvents - len(out))
+		if err == nil {
+			for _, ev := range fbEvents {
+				ev.Sequence |= fallbackTaskIDBit
+				ev.Snapshot.TaskID |= fallbackTaskIDBit
+				out = append(out, ev)
+			}
+		}
 	}
 	return out, nil
 }
@@ -762,6 +920,13 @@ func (e *windowsNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 }
 
 func (e *windowsNativeEngine) SetTaskSpeedLimit(taskID uint64, bytesPerSec uint64) error {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return nil
+		}
+		return fb.SetTaskSpeedLimit(stripFallbackTaskID(taskID), bytesPerSec)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 || e.setTaskLimit == nil || taskID == 0 {
@@ -807,6 +972,13 @@ func (e *windowsNativeEngine) NotifyNetworkChanged() error {
 }
 
 func (e *windowsNativeEngine) QueryTransferStats(taskID uint64) (TransferStats, error) {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return TransferStats{}, nil
+		}
+		return fb.QueryTransferStats(stripFallbackTaskID(taskID))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 || e.taskStats == nil || taskID == 0 {
@@ -831,6 +1003,13 @@ func (e *windowsNativeEngine) QueryTransferStats(taskID uint64) (TransferStats, 
 }
 
 func (e *windowsNativeEngine) QueryHTTPMetrics(taskID uint64) (HTTPMetrics, error) {
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return HTTPMetrics{}, nil
+		}
+		return fb.QueryHTTPMetrics(stripFallbackTaskID(taskID))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handle == 0 || e.taskHTTPMetrics == nil || taskID == 0 {
@@ -857,7 +1036,8 @@ func (e *windowsNativeEngine) QueryHTTPMetrics(taskID uint64) (HTTPMetrics, erro
 
 func (e *windowsNativeEngine) Close() error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	fb := e.fallback
+	e.fallback = nil
 	if e.handle != 0 {
 		_, _, _ = e.destroy.Call(e.handle)
 		e.handle = 0
@@ -865,6 +1045,10 @@ func (e *windowsNativeEngine) Close() error {
 	if e.dll != nil {
 		_ = e.dll.Release()
 		e.dll = nil
+	}
+	e.mu.Unlock()
+	if fb != nil {
+		_ = fb.Close()
 	}
 	return nil
 }

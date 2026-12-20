@@ -116,12 +116,14 @@ def _empty_plugin_state(facts: dict) -> str:
 
 
 def _hero_showcase(facts: dict) -> str:
-    """双端产品主视觉：后层 Windows 桌面端界面窗口 + 前层可切换实机 Android 手机预览。"""
+    """双端产品主视觉：真实 Windows 桌面端 2.8.15 渲染图 + 真实 Android 2.8.15 渲染图，支持 Tab 同步联动与深浅色切换。"""
     gallery = facts["screenshots"]
     screens = gallery["screens"]
-    chosen = [screens[0], screens[2], screens[3], screens[5]] if len(screens) >= 6 else screens[:4]
+    desktop_screens = gallery.get("desktop_screens", [])
+    chosen = screens[:4]
     tabs = []
-    panels = []
+    phone_panels = []
+    desktop_panels = []
     for idx, screen in enumerate(chosen):
         light = screen["light"]
         dark = screen.get("dark")
@@ -139,64 +141,42 @@ def _hero_showcase(facts: dict) -> str:
             f'{esc(screen["title"])}</button>'
         )
         hidden = "" if active else " hidden"
-        panels.append(
+        phone_panels.append(
             f'<div class="phone-panel" role="tabpanel" id="{panel_id}" aria-labelledby="{tab_id}" data-preview-panel="{idx}"{hidden}>'
-            f'<a href="{light_url}" aria-label="查看 {esc(screen["title"])} 原图">'
+            f'<a href="{light_url}" aria-label="查看 Android {esc(screen["title"])} 原图">'
             f'<img src="{light_url}"{dark_attr} width="{light["width"]}" height="{light["height"]}" '
-            f'decoding="async" alt="云取 Android {esc(screen["title"])} 界面预览">'
+            f'decoding="async" alt="云取 Android {esc(screen["title"])} 实拍界面预览">'
             "</a></div>"
         )
+        if idx < len(desktop_screens):
+            dscreen = desktop_screens[idx]
+            dlight = dscreen["light"]
+            ddark = dscreen.get("dark")
+            dlight_url = "{IMG:" + dlight["file"].rsplit(".", 1)[0] + "}"
+            ddark_attr = ""
+            if ddark:
+                ddark_url = "{IMG:" + ddark["file"].rsplit(".", 1)[0] + "}"
+                ddark_attr = f' data-dark-src="{ddark_url}" data-light-src="{dlight_url}"'
+            desktop_panels.append(
+                f'<div class="desktop-panel" data-preview-panel="{idx}"{hidden}>'
+                f'<a href="{dlight_url}" aria-label="查看 Windows {esc(dscreen["title"])} 原图">'
+                f'<img src="{dlight_url}"{ddark_attr} width="{dlight["width"]}" height="{dlight["height"]}" '
+                f'decoding="async" alt="云取 Windows {esc(dscreen["title"])} 实拍界面预览">'
+                "</a></div>"
+            )
 
     desktop_window = (
-        '<div class="desktop-mock" aria-hidden="true">'
+        '<div class="desktop-mock">'
         '<div class="desktop-titlebar">'
         '<div class="desktop-title-left">'
         '<img src="{ASSET:yunget-logo.png}" width="18" height="18" alt="">'
-        f'<span>云取桌面端 · v{esc(facts["version"])}</span>'
+        f'<span>云取桌面端 · v{esc(gallery.get("version", facts["version"]))}</span>'
         "</div>"
-        '<div class="win-controls"><i></i><i></i><i></i></div>'
+        '<div class="win-controls" aria-hidden="true"><i></i><i></i><i></i></div>'
         "</div>"
-        '<div class="desktop-body">'
-        '<div class="desktop-rail">'
-        '<span class="rail-item">解析</span>'
-        '<span class="rail-item">网盘</span>'
-        '<span class="rail-item is-active">下载</span>'
-        '<span class="rail-item">插件</span>'
-        '<span class="rail-item">设置</span>'
-        "</div>"
-        '<div class="desktop-main">'
-        '<div class="desktop-main-head"><strong>下载任务</strong><span class="mono">TurboDL '
-        + esc(facts["turbodl_version"])
-        + "</span></div>"
-        '<div class="mock-task">'
-        '<div class="mock-task-top">'
-        '<img src="{ASSET:drives/quark.png}" width="20" height="20" alt="">'
-        '<span class="mock-task-name">4K 航拍素材归档.zip</span>'
-        '<span class="mock-task-badge">16 线程</span>'
-        "</div>"
-        '<div class="mock-progress"><i style="width:74%"></i></div>'
-        '<div class="mock-task-meta mono"><span>2.96 / 4.00 GB</span><span>74%</span></div>'
-        "</div>"
-        '<div class="mock-task">'
-        '<div class="mock-task-top">'
-        '<img src="{ASSET:drives/123pan.png}" width="20" height="20" alt="">'
-        '<span class="mock-task-name">开源镜像构建包.iso</span>'
-        '<span class="mock-task-badge is-ok">已校验</span>'
-        "</div>"
-        '<div class="mock-progress is-done"><i style="width:100%"></i></div>'
-        '<div class="mock-task-meta mono"><span>1.42 GB · 落盘完成</span><span>100%</span></div>'
-        "</div>"
-        '<div class="mock-task">'
-        '<div class="mock-task-top">'
-        '<img src="{ASSET:drives/xunlei.png}" width="20" height="20" alt="">'
-        '<span class="mock-task-name">设计规范源文件.fig</span>'
-        '<span class="mock-task-badge">下载中</span>'
-        "</div>"
-        '<div class="mock-progress"><i style="width:48%"></i></div>'
-        '<div class="mock-task-meta mono"><span>248 / 512 MB</span><span>48%</span></div>'
-        "</div>"
-        f'<div class="desktop-foot-bar"><span>本机直连 · 无中转</span><span class="mono">{len(facts["platforms"])} 网盘就绪</span></div>'
-        "</div></div></div>"
+        '<div class="desktop-screen">'
+        + "".join(desktop_panels)
+        + "</div></div>"
     )
 
     return (
@@ -206,13 +186,13 @@ def _hero_showcase(facts: dict) -> str:
         + '<div class="phone-device">'
         '<div class="phone-notch" aria-hidden="true"></div>'
         '<div class="phone-screen">'
-        + "".join(panels)
+        + "".join(phone_panels)
         + "</div></div></div>"
         '<div class="showcase-controls">'
-        '<div class="preview-tabs" role="tablist" aria-label="切换 Android 界面预览">'
+        '<div class="preview-tabs" role="tablist" aria-label="同步切换桌面端与 Android 界面预览">'
         + "".join(tabs)
         + "</div>"
-        '<span class="small muted">Windows 桌面示意 + Android 界面脱敏预览</span>'
+        '<span class="small muted">Windows 桌面端 + Android 真实渲染预览（深浅色同步）</span>'
         "</div></div>"
     )
 
@@ -297,27 +277,46 @@ def _bento_features(facts: dict, href) -> str:
 
 def _interface_gallery(facts: dict) -> str:
     gallery = facts["screenshots"]
-    figures = []
-    for screen in gallery["screens"]:
-        image = screen["light"]
-        image_url = "{IMG:" + image["file"].rsplit(".", 1)[0] + "}"
-        dark_link = ""
-        dark_attr = ""
-        if screen.get("dark"):
-            dark_url = "{IMG:" + screen["dark"]["file"].rsplit(".", 1)[0] + "}"
-            dark_link = f'<a href="{dark_url}" aria-label="查看 {esc(screen["title"])} 深色版">深色版</a>'
-            dark_attr = f' data-dark-src="{dark_url}" data-light-src="{image_url}"'
-        figures.append(
-            '<figure class="gallery-card">'
-            f'<a class="gallery-frame" href="{image_url}" aria-label="放大查看 {esc(screen["title"])} 界面">'
-            f'<img src="{image_url}"{dark_attr} width="{image["width"]}" height="{image["height"]}" '
-            f'loading="lazy" decoding="async" alt="云取 Android {esc(screen["title"])} 界面预览">'
-            f'</a><figcaption><span>{esc(screen["title"])}</span>{dark_link}</figcaption></figure>'
+
+    def render_cards(items: list[dict], frame_cls: str, alt_prefix: str) -> str:
+        cards = []
+        for screen in items:
+            image = screen["light"]
+            image_url = "{IMG:" + image["file"].rsplit(".", 1)[0] + "}"
+            dark_link = ""
+            dark_attr = ""
+            if screen.get("dark"):
+                dark_url = "{IMG:" + screen["dark"]["file"].rsplit(".", 1)[0] + "}"
+                dark_link = f'<a href="{dark_url}" aria-label="查看 {esc(screen["title"])} 深色版">深色版</a>'
+                dark_attr = f' data-dark-src="{dark_url}" data-light-src="{image_url}"'
+            cards.append(
+                '<figure class="gallery-card">'
+                f'<a class="gallery-frame {frame_cls}" href="{image_url}" aria-label="放大查看 {esc(screen["title"])} 界面">'
+                f'<img src="{image_url}"{dark_attr} width="{image["width"]}" height="{image["height"]}" '
+                f'loading="lazy" decoding="async" alt="{esc(alt_prefix)} {esc(screen["title"])} 界面预览">'
+                f'</a><figcaption><span>{esc(screen["title"])}</span>{dark_link}</figcaption></figure>'
+            )
+        return "".join(cards)
+
+    body = ""
+    desktop_items = gallery.get("desktop_screens", [])
+    if desktop_items:
+        body += (
+            f'<h3 class="gallery-group-title">Windows 桌面端（v{esc(gallery.get("version", facts["version"]))} 实拍渲染）</h3>'
+            '<div class="gallery-grid-desktop">'
+            + render_cards(desktop_items, "gallery-frame-desktop", "云取 Windows")
+            + "</div>"
         )
+    body += (
+        f'<h3 class="gallery-group-title">Android 移动端（v{esc(gallery.get("version", facts["version"]))} 实拍渲染）</h3>'
+        '<div class="gallery-grid">'
+        + render_cards(gallery["screens"], "", "云取 Android")
+        + "</div>"
+    )
     return _section(
         "完整界面一览",
-        "Android 客户端界面脱敏预览（深浅色主题同步切换，点击可查看原图）。",
-        '<div class="gallery-grid">' + "".join(figures) + "</div>",
+        f'Windows 桌面端与 Android 客户端 v{esc(gallery.get("version", facts["version"]))} 真实界面脱敏预览（深浅色主题自动同步，点击查看大图）。',
+        body,
         "screenshots",
         alt=True,
     )
@@ -416,7 +415,7 @@ def home(facts: dict, href) -> str:
         + "</div></section>"
         + _section(
             f"覆盖 {len(facts['platforms'])} 个主流网盘，粘贴即识别",
-            "复制网盘分享链接或口令，在客户端内即可完成目录浏览与直链下载；也可以先在下方本地检测链接所属平台。",
+            "复制网盘分享链接或口令，在客户端内即可完成目录浏览与直链下载，也可直接在下方检测链接所属平台。",
             _drive_wall_and_resolver(facts),
             "recognize",
         )
@@ -530,7 +529,7 @@ def download(facts: dict, href) -> str:
     win_card = ""
     if win_installer:
         portable_link = (
-            f'<a class="text-link" href="{esc(_edge(facts, win_portable["url"]))}">便携版 ZIP（{_mb(win_portable["size"])}）</a>'
+            f'<a class="text-link" href="{esc(_edge(facts, win_portable["url"]))}">便携版 ZIP ({_mb(win_portable["size"])})</a>'
             if win_portable
             else f'<a class="text-link" href="{esc(win_installer["url"])}" rel="noopener">GitHub 原始附件</a>'
         )

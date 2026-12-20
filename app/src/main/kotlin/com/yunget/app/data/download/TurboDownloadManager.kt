@@ -2664,6 +2664,29 @@ class TurboDownloadManager(
           rateLimitUntil.remove(roomId)
           rateLimitFailures.remove(roomId)
           dispatchToFileHandlers(task.copy(fileName = savedName), savedPath, actualSize)
+          if (savedName.endsWith(".apk", ignoreCase = true) &&
+              com.yunget.app.data.prefs.SettingsRepository(context).autoInstallApk
+          ) {
+              runCatching {
+                  val uri = if (savedPath.startsWith("content://", ignoreCase = true)) {
+                      android.net.Uri.parse(savedPath)
+                  } else {
+                      androidx.core.content.FileProvider.getUriForFile(
+                          context,
+                          "${context.packageName}.fileprovider",
+                          File(savedPath),
+                      )
+                  }
+                  val installIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                      setDataAndType(uri, "application/vnd.android.package-archive")
+                      addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                  }
+                  context.startActivity(installIntent)
+              }.onFailure { err ->
+                  DiagLog.w(context, DiagLog.Category.DOWNLOAD, "自动拉起 APK 安装失败：${err.message}")
+              }
+          }
           val callback = taskCallbacks.remove(roomId)
           if (callback != null) {
               runCatching { callback() }
@@ -2770,7 +2793,8 @@ class TurboDownloadManager(
                 analyticsSource(task.platform, task.url),
                 status,
             )
-            val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason)
+            val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason) ||
+                (status == 400 && ProviderDownloadPolicy.sourceKey(task.platform, task.url) == "xunlei")
             val refreshRef = CloudTaskRefresher.decodeReference(task.refreshReferenceJson)
             val attemptCount = sourceRefreshAttempts[roomId] ?: 0
             val canAttemptRefresh = expired && attemptCount < MAX_AUTO_SOURCE_REFRESHES && (

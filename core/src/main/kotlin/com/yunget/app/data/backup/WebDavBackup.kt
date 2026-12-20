@@ -16,7 +16,14 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /** Uses an exact WebDAV file URL. The server receives only the encrypted backup. */
-class WebDavBackup(url: String, private val user: String, private val serverPassword: String) {
+class WebDavBackup internal constructor(
+    url: String,
+    private val user: String,
+    private val serverPassword: String,
+    private val httpClient: OkHttpClient,
+) {
+    constructor(url: String, user: String, serverPassword: String) : this(url, user, serverPassword, client)
+
     private val endpoint = requireNotNull(url.trim().toHttpUrlOrNull()) { "请输入完整的 HTTPS 备份文件地址" }
 
     init {
@@ -37,18 +44,24 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
         val body = encrypted.toRequestBody("application/octet-stream".toMediaType())
         val request = request().put(body)
         val etag = current?.etag?.trim()
+        val lastModified = current?.lastModified?.trim()?.takeIf { it.isNotEmpty() }
+        val hasValidEtag = isValidEtag(etag)
+        var usedUnmodifiedSince = false
         if (current == null) {
             request.header("If-None-Match", "*")
         } else {
             if (!forceOverwrite) {
                 validate(JSONObject(AuthCrypto.decrypt(current.content, password)))
-                require(isValidEtag(etag)) { "服务器缺少可用于安全更新的 ETag" }
             }
-            if (etag != null && isValidEtag(etag)) {
+            if (hasValidEtag && etag != null) {
                 request.header("If-Match", etag)
+            } else if (lastModified != null) {
+                // 坚果云等 WebDAV 服务端可能不返回 ETag；在已解密校验远端备份合法后，优先用 Last-Modified 兜底并发检查。
+                request.header("If-Unmodified-Since", lastModified)
+                usedUnmodifiedSince = true
             }
         }
-        client.newCall(request.build()).execute().use { response ->
+        httpClient.newCall(request.build()).execute().use { response ->
             if (response.code == 412 && etag != null && isWeakEtag(etag)) {
                 // RFC 7232 §3.1 规定 If-Match 必须用强比较，部分服务端（如 Nginx/Caddy）会拒绝弱 ETag 返回 412；
                 // 重新读取确认远端 ETag 未变化后再走无条件 PUT，若确实变化仍报错拦截。
@@ -56,7 +69,15 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
                 if (latest == null || latest.etag?.trim() != etag) {
                     error("远端备份已变化，请重新读取后再上传")
                 }
-                client.newCall(request().put(body).build()).execute().use { retryResponse ->
+                httpClient.newCall(request().put(body).build()).execute().use { retryResponse ->
+                    if (retryResponse.code == 412) error("远端备份已变化，请重新读取后再上传")
+                    check(retryResponse.isSuccessful) { "上传失败（HTTP ${retryResponse.code}）" }
+                }
+                return@use
+            }
+            if (usedUnmodifiedSince && (response.code == 400 || response.code == 501)) {
+                // 部分服务端不支持 If-Unmodified-Since 条件头；已校验远端备份合法后降级为无条件 PUT。
+                httpClient.newCall(request().put(body).build()).execute().use { retryResponse ->
                     if (retryResponse.code == 412) error("远端备份已变化，请重新读取后再上传")
                     check(retryResponse.isSuccessful) { "上传失败（HTTP ${retryResponse.code}）" }
                 }
@@ -72,19 +93,23 @@ class WebDavBackup(url: String, private val user: String, private val serverPass
         JSONObject(AuthCrypto.decrypt(current.content, password)).also(::validate)
     }
 
-    private data class FileVersion(val content: String, val etag: String?)
+    private data class FileVersion(
+        val content: String,
+        val etag: String?,
+        val lastModified: String? = null,
+    )
 
     private fun request() = Request.Builder().url(endpoint).apply {
         if (user.isNotBlank()) header("Authorization", Credentials.basic(user, serverPassword, Charsets.UTF_8))
     }
 
-    private fun read(): FileVersion? = client.newCall(request().get().build()).execute().use { response ->
+    private fun read(): FileVersion? = httpClient.newCall(request().get().build()).execute().use { response ->
         if (response.code == 404) return null
         check(response.isSuccessful) { "读取失败（HTTP ${response.code}）" }
         val body = checkNotNull(response.body) { "备份文件为空" }
         val source = body.source()
         require(!source.request(MAX_BYTES + 1L)) { "备份超过大小限制" }
-        FileVersion(source.readUtf8(), response.header("ETag"))
+        FileVersion(source.readUtf8(), response.header("ETag"), response.header("Last-Modified"))
     }
 
     private companion object {

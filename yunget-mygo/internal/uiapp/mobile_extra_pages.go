@@ -82,7 +82,7 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 						ui.Icon(c, MatCloud).Size(22, 22).TextColor(s.Primary)
 						ui.Text(c, "应用简介").FontSize(16).Bold().TextColor(s.OnSurface)
 					})
-					ui.Text(c, "云取（YunGet）是一款网盘分享链接解析与高速下载工具（基于上游 YunX 的二次开发，重写升级了多线程下载引擎）。粘贴分享链接，登录网盘账号后即可浏览分享内容并直接高速下载文件。").FontSize(13).TextColor(s.OnSurfaceVariant)
+					ui.Text(c, "云取（YunGet）是一款跨平台网盘分享链接解析与本地高速下载客户端，搭载 TurboDL C++20 原生多线程引擎。粘贴分享链接即可浏览目录、多账号切换并高速下载文件。").FontSize(13).TextColor(s.OnSurfaceVariant)
 				})
 
 				// 支持平台（真实 20dp PNG/SVG 图标徽章，1:1 对齐 AboutScreen.kt PlatformCard）
@@ -108,7 +108,7 @@ func (a *App) renderMobileAboutPage(c *ui.Context, p Palette, dark bool) {
 					ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源。所有网盘凭证仅采用 AES-256-GCM 加密保存于用户本地设备，绝不上传至任何第三方服务器。").FontSize(12).TextColor(s.OnSurfaceVariant)
 				})
 
-				ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源\n云取 v"+version.Current+" · TurboDL").FontSize(12).TextColor(s.OnSurfaceVariant).Padding(4, 6)
+				ui.Text(c, "本项目基于 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX\n云取 v"+version.Current+" · 由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨").FontSize(12).TextColor(s.OnSurfaceVariant).Padding(4, 6)
 			})
 		})
 	})
@@ -146,8 +146,12 @@ func (a *App) renderMobileSupportPage(c *ui.Context, p Palette, dark bool) {
 					}
 				})
 				M3Card(c, s, 20, 12, func() {
-					if MobileNavRow(c, p, "msup-star", MatCode, "GitHub 点亮 Star", "jiayuxuan123/YunGet") {
+					if MobileNavRow(c, p, "msup-star", MatCode, "GitHub 点亮 Star · 云取 YunGet", "jiayuxuan123/YunGet") {
 						_ = platform.OpenURL("https://github.com/jiayuxuan123/YunGet")
+					}
+					M3Divider(c, s, 0, 0)
+					if MobileNavRow(c, p, "msup-star-tdl", MatMemory, "GitHub 点亮 Star · TurboDL 引擎", "jiayuxuan123/TurboDL") {
+						_ = platform.OpenURL("https://github.com/jiayuxuan123/TurboDL")
 					}
 					M3Divider(c, s, 0, 0)
 					if MobileNavRow(c, p, "msup-comm", MatPublic, "加入云取官方社区", "反馈问题与建议") {

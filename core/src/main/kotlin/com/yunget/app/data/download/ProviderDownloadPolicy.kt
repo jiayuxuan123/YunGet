@@ -60,7 +60,7 @@ object ProviderDownloadPolicy {
      *    - `0`（[FOLLOW_GLOBAL]）= 直接使用全局配置 [configured]；
      *    - `> 0` = 直接使用该网盘自定义上限（可自由高于默认安全值，最高受 [maxAllowed] 约束）；
      * 2. 否则若开启了 [enforceSafeCap]，按 [safeConnectionCap] 默认安全上限兜底封顶；
-     * 3. 强风控来源在连续触发 429/503（`failures > 0`）时逐轮减半退让（最低 1）。
+     * 3. 强风控来源在连续触发 429/503（`failures > 0`）时，若当前高于安全上限先立刻收敛到 [safeConnectionCap]，再逐轮减半退让（最低 1）。
      */
     fun effectiveConnections(
         platform: String,
@@ -90,7 +90,14 @@ object ProviderDownloadPolicy {
         }
         val strict = source != null && profileByKey[source]?.strictThrottle == true
         if (!strict || failures <= 0) return capped
-        return (capped shr failures.coerceIn(0, 3)).coerceAtLeast(1)
+        val safeCap = safeConnectionCap(source)
+        val baseAfterLimit = if (safeCap != null) minOf(capped, safeCap) else capped
+        val shifted = if (safeCap != null && capped > safeCap) {
+            baseAfterLimit shr (failures - 1).coerceIn(0, 3)
+        } else {
+            baseAfterLimit shr failures.coerceIn(0, 3)
+        }
+        return shifted.coerceAtLeast(1)
     }
 
     /** 解析 115 直链 URL 中 `c=<N>` 最大连接数限制（`c <= 0` 或缺失返回 null）。 */

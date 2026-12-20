@@ -20,6 +20,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
+	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -31,11 +32,13 @@ func newTestApp(t *testing.T) *App {
 	}
 	_ = st.UpdateSettings(func(s *store.Settings) {
 		s.ConcurrencyNoticeSeenVer = policy.ConcurrencyNoticeVersion
+		s.LastSeenWhatsNewVersion = version.Current
 	})
 	a := NewApp()
 	a.mu.Lock()
 	a.store = st
 	a.tasks = nil
+	a.showWhatsNew = false
 	a.mu.Unlock()
 	return a
 }

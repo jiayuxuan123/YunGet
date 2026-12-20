@@ -104,16 +104,16 @@ func (a *App) runPluginTestAsyncLocked(loadFirst bool) {
 func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	caps := a.capabilitiesMap()
 
-	groups := []string{"全部", "下载与存储", "网络", "外观与通知", "账号与扩展", "备份与隐私", "关于"}
+	groups := []string{"下载与引擎", "网络与扩展", "外观与通知", "备份与迁移", "关于云取"}
+	if a.desktopSettingsFilter == "" {
+		a.desktopSettingsFilter = groups[0]
+	}
 	ui.Column(c).Fill().Padding(24, 26, 0, 26).Gap(16).Children(func() {
 		ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-				for index, group := range groups {
+			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+				for _, group := range groups {
 					id := group
-					if index == 0 {
-						id = ""
-					}
 					active := a.desktopSettingsFilter == id
 					color := p.OnSurfaceVariant
 					if active {
@@ -121,7 +121,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 					if ui.ButtonBase(c.Key("settings-group-" + group)).Radius(6).HoverBackground(p.SurfaceContainer).Children(func() {
 						ui.Column(c).Gap(7).Children(func() {
-							ui.Row(c).Padding(7, 9, 0, 9).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).Padding(7, 10, 0, 10).AlignItems(ui.Center).Children(func() {
 								t := ui.Text(c, group).TextColor(color).FontSize(14)
 								if active {
 									t.Bold()
@@ -141,14 +141,14 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 		})
 		selected := a.desktopSettingsFilter
 		section := func(group, title, description string, body func()) {
-			if selected == "" || selected == group {
+			if selected == group {
 				SettingsSection(c, p, title, description, body)
 			}
 		}
 		ui.Scroll(c.Key("set-scroll" + selected)).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(0, 0, 28, 0).Gap(24).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 0, 28, 0).Gap(22).Children(func() {
 				// 1. 存储与文件
-				section("下载与存储", "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
+				section("下载与引擎", "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
 						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -209,7 +209,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 2. TurboDL 下载引擎
-				section("下载与存储", "TurboDL 下载引擎", "协议策略、并发任务数、单任务分片线程数与全局限速。", func() {
+				section("下载与引擎", "TurboDL 下载引擎", "协议策略、并发任务数、单任务分片线程数与全局限速。", func() {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "HTTP 协议策略").FontSize(14).Bold().TextColor(p.OnSurface)
 						httpOpts := []struct {
@@ -321,7 +321,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					if a.showEngineAdvanced {
-						ui.Column(c).FillWidth().Padding(14).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Gap(10).Children(func() {
+						ui.Column(c).FillWidth().Padding(14).Radius(10).Background(p.SurfaceContainer).Gap(10).Children(func() {
 							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "默认值 = 推荐值，修改对新任务及续传立即生效。").FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
 								if OutlinedBtn(c.Key("set-adv-reset"), p, "全部恢复默认").Clicked() {
@@ -457,7 +457,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 3. 网络、代理与镜像加速（含 SFTP）
-				section("网络", "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
+				section("网络与扩展", "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
 					saveProxy := func() {
 						px := strings.TrimSpace(a.proxyInput)
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.ProxyURL = px })
@@ -625,7 +625,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 5. 账号与凭证（17 大网盘 + 视频/GitHub，点击打开多账号管理弹窗）
-				section("账号与扩展", "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
+				section("网络与扩展", "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
 					ui.Text(c, "网盘账号（17 大网盘）").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
 					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
 						for _, k := range AllDriveKinds {
@@ -701,7 +701,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 7. 浏览器扩展接管与手机局域网推送
-				section("网络", "浏览器扩展接管与手机局域网推送", "配合「云取链接助手」浏览器扩展一键发送网页链接，或让手机端云取把大文件推送到电脑满速下载。", func() {
+				section("网络与扩展", "浏览器扩展接管与手机局域网推送", "配合「云取链接助手」浏览器扩展一键发送网页链接，或让手机端云取把大文件推送到电脑满速下载。", func() {
 					relayOn := cfg.RelayEnabled
 					if ToggleRow(c, p, "set-relay", "启用本地链接接收服务", fmt.Sprintf("监听 127.0.0.1:%d，接收本机浏览器「云取链接助手」扩展发来的链接", cfg.RelayPort), &relayOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RelayEnabled = relayOn })
@@ -752,7 +752,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				})
 
 				// 8. JS 插件沙箱与插件市场
-				section("账号与扩展", "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
+				section("网络与扩展", "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
 					plDisabled := a.isPluginMarketDisabledLocked()
 					if plDisabled {
 						ui.Text(c, "当前版本处于安全受限状态，插件市场与扩展入口已暂不可用；核心下载、已有网盘与配置导出保持正常。").FontSize(12).TextColor(p.Error)
@@ -764,7 +764,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					})
 					loaded := a.plugins.List()
 					for _, lp := range loaded {
-						ui.Row(c.Key("pl-"+lp.ID)).FillWidth().Padding(8, 12).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key("pl-"+lp.ID)).FillWidth().Padding(10, 12).Radius(10).Background(p.SurfaceContainer).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Textf(c, "%s (%s) v%s", lp.Meta.Name, lp.ID, lp.Meta.Version).FontSize(13).Bold().TextColor(p.OnSurface)
 								ui.Textf(c, "解析器：%d · 权限：%s", lp.Parsers, strings.Join(lp.Permissions, ", ")).FontSize(11).TextColor(p.OnSurfaceVariant)
@@ -791,15 +791,197 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 
-				// 9. 配置备份、诊断与更新
-				section("备份与隐私", "配置备份、诊断与更新", "导出配置 JSON、WebDAV 加密同步、查看运行日志或应用内自动更新（当前版本 v"+version.Current+"）。", func() {
+				// 9. 2.8.15 升级自检、无凭证快照与低打扰更新控制
+				section("备份与迁移", "升级自检、历史核对与本地快照（2.8.15）", "大版本升级前一键核对目录与任务历史，导出严格排除登录凭证的版本化快照，失败自动回退。", func() {
+					if a.migrationReport == nil {
+						rep := a.store.RunUpgradeSelfCheck(version.Current)
+						a.migrationReport = &rep
+					}
+					rep := a.migrationReport
+					if a.migrationStatus != "" {
+						ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(p.PrimaryContainer).Children(func() {
+							ui.Text(c, a.migrationStatus).FontSize(12).TextColor(p.OnPrimaryContainer)
+						})
+					}
+					ui.Row(c).FillWidth().Gap(16).Wrap().Children(func() {
+						ui.Textf(c, "任务总计：%d", rep.TotalTasks).FontSize(13).Bold().TextColor(p.OnSurface)
+						ui.Textf(c, "进行中：%d", rep.ActiveTasks).FontSize(13).TextColor(p.OnSurfaceVariant)
+						ui.Textf(c, "暂停：%d", rep.PausedTasks).FontSize(13).TextColor(p.OnSurfaceVariant)
+						ui.Textf(c, "已完成：%d", rep.CompletedTasks).FontSize(13).TextColor(p.OnSurfaceVariant)
+						ui.Textf(c, "文件缺失待重关联：%d", rep.MissingFileTasks).FontSize(13).TextColor(p.OnSurfaceVariant)
+					})
+					dirCol := p.OnSurfaceVariant
+					if !rep.DownloadDirHealthy {
+						dirCol = p.Error
+					}
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "下载目录状态："+rep.DownloadDirSummary).FontSize(12).TextColor(dirCol).Grow(1)
+						if !rep.DownloadDirHealthy {
+							if TonalButton(c.Key("mig-fix-dir"), p, "修复下载目录").Clicked() {
+								a.desktopSettingsFilter = "下载与引擎"
+							}
+						}
+					})
+					batchSummary := strings.TrimSpace(rep.LastBatchSummary)
+					if batchSummary == "" {
+						batchSummary = "暂无迁移快照记录"
+					}
+					ui.Text(c, "最近迁移批次："+batchSummary).FontSize(12).TextColor(p.OnSurfaceVariant)
+					if rep.InterruptedMigrationID != "" {
+						ui.Text(c, "检测到上次迁移进程未完成（"+rep.InterruptedMigrationID+"），重新导出快照即可自动完成修复。").FontSize(12).TextColor(p.Error)
+					}
+					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						if OutlinedBtn(c.Key("mig-recheck"), p, "重新升级自检").Clicked() {
+							r := a.store.RunUpgradeSelfCheck(version.Current)
+							a.migrationReport = &r
+							a.migrationStatus = fmt.Sprintf("升级自检完成：共核对 %d 条任务，目录正常=%v", r.TotalTasks, r.DownloadDirHealthy)
+						}
+						if PrimaryBtn(c.Key("mig-export"), p, "导出本地快照 (不含凭证)").Clicked() {
+							batchID := fmt.Sprintf("v%s-%d", version.Current, rep.TotalTasks)
+							snapDir := filepath.Join(a.store.DataDir(), "snapshots")
+							res := a.store.ExportLocalSnapshot(version.Current, batchID, snapDir, store.DefaultMinFreeBytes)
+							if res.OK {
+								a.migrationSnapPath = res.Path
+								if res.Skipped {
+									a.migrationStatus = "当前批次快照已存在（幂等跳过，不重复重建）：" + res.Path
+								} else {
+									a.migrationStatus = fmt.Sprintf("已生成 v%d 无凭证快照（%s）：%s", store.MigrationSchemaVersion, res.BatchSummary, res.Path)
+								}
+								r := a.store.RunUpgradeSelfCheck(version.Current)
+								a.migrationReport = &r
+							} else {
+								a.migrationStatus = res.Error
+							}
+						}
+						if OutlinedBtn(c.Key("mig-restore"), p, "从快照恢复设置").Clicked() {
+							go func() {
+								paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+									Parent:      a.win,
+									Title:       "选择云取本地快照 JSON",
+									DefaultPath: filepath.Join(a.store.DataDir(), "snapshots"),
+								})
+								if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+									raw, rerr := os.ReadFile(paths[0])
+									a.mu.Lock()
+									if rerr != nil {
+										a.migrationStatus = "读取快照失败：" + rerr.Error()
+									} else {
+										res := a.store.RestoreSettingsFromSnapshot(string(raw))
+										if res.OK {
+											a.migrationStatus = fmt.Sprintf("已从快照安全恢复 %d 项设置", len(res.RestoredKeys))
+										} else {
+											a.migrationStatus = res.Error
+										}
+									}
+									a.mu.Unlock()
+									a.invalidate()
+								}
+							}()
+						}
+						if OutlinedBtn(c.Key("mig-reset-def"), p, "恢复默认设置（保留账号）").Clicked() {
+							if err := a.store.ResetSafeSettingsToDefault(); err != nil {
+								a.migrationStatus = "恢复默认设置失败：" + err.Error()
+							} else {
+								a.migrationStatus = "已恢复推荐默认下载与更新设置（网盘登录态完整保留）"
+							}
+						}
+					})
+					var missingItems []store.TaskAuditItem
+					for _, tr := range rep.TaskRecords {
+						if tr.NeedsReassociate {
+							missingItems = append(missingItems, tr)
+						}
+					}
+					if len(missingItems) > 0 {
+						HDivider(c, p)
+						ui.Text(c, "以下已完成任务本地文件缺失，可单任务重新关联：").FontSize(12).Bold().TextColor(p.Primary)
+						limit := len(missingItems)
+						if limit > 5 {
+							limit = 5
+						}
+						for _, mt := range missingItems[:limit] {
+							item := mt
+							ui.Row(c.Key("mig-re-"+item.TaskID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, item.DisplayName+" ("+item.SourcePlatform+")").FontSize(12).TextColor(p.OnSurface).Grow(1)
+								if OutlinedBtn(c.Key("mig-reb-"+item.TaskID), p, "重新关联文件").Clicked() {
+									go func() {
+										paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+											Parent:      a.win,
+											Title:       "重新关联本地文件：" + item.DisplayName,
+											DefaultPath: cfg.DownloadDir,
+										})
+										if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+											a.mu.Lock()
+											if uerr := a.store.ReassociateTaskFile(item.TaskID, paths[0]); uerr != nil {
+												a.migrationStatus = "重新关联失败：" + uerr.Error()
+											} else {
+												a.tasks = a.store.Tasks()
+												r := a.store.RunUpgradeSelfCheck(version.Current)
+												a.migrationReport = &r
+												a.migrationStatus = "已重新关联：" + item.DisplayName
+											}
+											a.mu.Unlock()
+											a.invalidate()
+										}
+									}()
+								}
+							})
+						}
+					}
+				})
+
+				section("备份与迁移", "配置备份、更新频率与匿名统计", "控制低打扰更新提醒、WebDAV 加密同步与诊断日志（当前版本 v"+version.Current+"）。", func() {
 					autoUpd := cfg.AutoCheckUpdate
 					if ToggleRow(c, p, "cfg-auto-upd", "启动时自动检查更新", "优先通过官网 Cloudflare 镜像源秒速检测，失败自动回退 GitHub（遵守代理设置）", &autoUpd) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AutoCheckUpdate = autoUpd })
 					}
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "版本提醒频率").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "减少频繁打扰，按需控制自动检测间隔").FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						freqCur := cfg.UpdateCheckFrequency
+						if freqCur == "" {
+							freqCur = "daily"
+						}
+						SegmentedControl(c, p, []SegmentOption{
+							{Key: "uf-st", Label: "每次启动", Selected: freqCur == "startup", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateCheckFrequency = "startup" }) }},
+							{Key: "uf-dy", Label: "每天", Selected: freqCur == "daily", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateCheckFrequency = "daily" }) }},
+							{Key: "uf-wk", Label: "每周", Selected: freqCur == "weekly", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateCheckFrequency = "weekly" }) }},
+							{Key: "uf-mn", Label: "仅手动", Selected: freqCur == "manual", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateCheckFrequency = "manual" }) }},
+						})
+					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "允许提醒时段").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "仅在选定时段内自动弹出新版本提示").FontSize(12).TextColor(p.OnSurfaceVariant)
+						})
+						winCur := cfg.UpdateRemindWindow
+						if winCur == "" {
+							winCur = "anytime"
+						}
+						SegmentedControl(c, p, []SegmentOption{
+							{Key: "uw-any", Label: "全天", Selected: winCur == "anytime", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateRemindWindow = "anytime" }) }},
+							{Key: "uw-day", Label: "白天 09-21", Selected: winCur == "daytime", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateRemindWindow = "daytime" }) }},
+							{Key: "uw-eve", Label: "晚间 19-24", Selected: winCur == "evening", OnSelect: func() { _ = a.store.UpdateSettings(func(s *store.Settings) { s.UpdateRemindWindow = "evening" }) }},
+						})
+					})
+					HDivider(c, p)
 					preUpd := cfg.AcceptPrereleaseUpdate
-					if ToggleRow(c, p, "cfg-pre-upd", "接收测试版 / 预发布更新", "关闭时仅提示正式稳定版", &preUpd) {
+					if ToggleRow(c, p, "cfg-pre-upd", "接收测试版 / 预发布更新", "退出说明：关闭本开关无需卸载，下个更高版本号的正式版发布时将自动平滑切回正式通道", &preUpd) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AcceptPrereleaseUpdate = preUpd })
+					}
+					if cfg.IgnoredUpdateVersion != "" {
+						HDivider(c, p)
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "已跳过更新版本："+cfg.IgnoredUpdateVersion).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+							if OutlinedBtn(c.Key("cfg-clr-skip"), p, "恢复该版本提醒").Clicked() {
+								_ = a.store.UpdateSettings(func(s *store.Settings) { s.IgnoredUpdateVersion = "" })
+								a.setToastLocked("已清除跳过版本标记")
+							}
+						})
 					}
 					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
@@ -839,13 +1021,9 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					if a.updateStatus != "" {
 						ui.Text(c, a.updateStatus).FontSize(12).TextColor(p.Primary)
 					}
-					ui.Text(c, "提示：配置导出默认不包含账号凭据（账号凭据已由纯 Go AES-256-GCM 加密保护）与 SFTP 私钥/密码。").FontSize(11).TextColor(p.OnSurfaceVariant)
-				})
-
-				// 9.5 隐私与匿名统计（Cloudflare Workers Analytics Engine · 零 D1 · 免谷歌账号）
-				section("备份与隐私", "隐私与最小化匿名统计", "自建于 Cloudflare Workers Analytics Engine（不占 D1 写入、无需谷歌账号）。仅上报版本/平台/架构与解析下载成败计数，绝不采集任何链接、文件名、账号、Cookie、剪贴板或 IP。", func() {
+					HDivider(c, p)
 					anOn := cfg.AnonymousAnalyticsEnabled
-					if ToggleRow(c, p, "set-anon-stats", "启用最小化匿名健康统计（默认关闭，随时可关）", "仅包含 5 类基础健康事件（启动/解析成败/下载成败），服务端仅存不可逆哈希", &anOn) {
+					if ToggleRow(c, p, "set-anon-stats", "启用最小化匿名健康统计（随时可关）", "仅记录功能成败计数，绝不采集任何链接、文件名、账号、Cookie 或剪贴板", &anOn) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AnonymousAnalyticsEnabled = anOn })
 						if a.analytics != nil {
 							a.analytics.SetEnabled(anOn)
@@ -856,14 +1034,29 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 
-				// 10. 引擎能力与数据目录
-				section("关于", "关于云取与引擎能力", "原生 GPU 界面 + 隔离 JS 插件沙箱 + TurboDL C++20 原生高速内核。", func() {
-					ui.Row(c).FillWidth().Gap(14).Padding(12).Radius(14).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+				// 10. 全新「关于云取」区块
+				section("关于云取", "关于云取", "开源免费、本地直连的多网盘高速下载客户端，搭载 TurboDL C++20 原生内核与 YunUI 规范。", func() {
+					ui.Row(c).FillWidth().Gap(14).Padding(4, 0, 8, 0).AlignItems(ui.Center).Children(func() {
 						RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 52)
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, "云取 YunGet v"+version.Current).FontSize(15).Bold().TextColor(p.OnSurface)
-							ui.Text(c, "聚合 17 大网盘解析、影音直链提取与高速多线程下载").FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, "云取 YunGet v"+version.Current).FontSize(16).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "聚合 17 大主流网盘解析、影音直链提取与高速多线程下载").FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
+						if PrimaryBtn(c.Key("about-whatsnew"), p, "更新内容").Clicked() {
+							a.showWhatsNew = true
+						}
+						if TonalButton(c.Key("about-support"), p, "赞助与求星标").Clicked() {
+							a.showSupport = true
+						}
+					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+						if OutlinedBtn(c.Key("about-gh"), p, "GitHub 仓库").Clicked() {
+							_ = platform.OpenURL("https://github.com/jiayuxuan123/YunGet")
+						}
+						if OutlinedBtn(c.Key("about-tdl"), p, "TurboDL 引擎").Clicked() {
+							_ = platform.OpenURL("https://github.com/jiayuxuan123/TurboDL")
+						}
 						if OutlinedBtn(c.Key("about-faq"), p, "常见问题").Clicked() {
 							_ = platform.OpenURL("https://yunget.yunl.us.ci/docs/faq/")
 						}
@@ -871,6 +1064,13 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							_ = platform.OpenURL("https://yunget.yunl.us.ci/")
 						}
 					})
+					HDivider(c, p)
+					ui.Column(c).FillWidth().Gap(4).Children(func() {
+						ui.Text(c, "AI 协作致谢与开源声明").FontSize(14).Bold().TextColor(p.OnSurface)
+						ui.Text(c, "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨；项目已通过 CLAUDE.md 明确声明拒绝 Claude 参与开发与贡献。").FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Text(c, "遵循 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX（详见仓库 NOTICE）。").FontSize(12).TextColor(p.OnSurfaceVariant)
+					})
+					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 						capItems := []struct {
 							name string
@@ -895,8 +1095,14 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 						}
 					})
+					dataDirDisplay := a.store.DataDir()
+					if os.Getenv("YUNGET_DESKTOP_PREVIEWS") != "" {
+						dataDirDisplay = `C:\Users\YunGet\AppData\Roaming\YunGet`
+					} else if len(dataDirDisplay) > 58 {
+						dataDirDisplay = dataDirDisplay[:24] + "…" + dataDirDisplay[len(dataDirDisplay)-28:]
+					}
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "配置与缓存目录："+a.store.DataDir()).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+						ui.Text(c, "配置与缓存目录："+dataDirDisplay).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
 						if OutlinedBtn(c.Key("open-datadir"), p, "打开数据目录").Clicked() {
 							_ = platform.OpenFolder(a.store.DataDir())
 						}
@@ -909,11 +1115,11 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 
 func (a *App) renderAccountGridCard(c *ui.Context, p Palette, kind DriveKind) {
 	acc, logged := a.store.PrimaryAccount(kind.Key)
-	bg := p.Surface
+	bg := p.SurfaceContainer
 	if logged {
 		bg = p.PrimaryContainer
 	}
-	card := ui.ButtonBase(c.Key("sacc-"+kind.Key)).Width(190).Padding(12).Radius(12).Background(bg).Border(1, p.OutlineVariant).Children(func() {
+	card := ui.ButtonBase(c.Key("sacc-"+kind.Key)).Width(190).Padding(12).Radius(10).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				StatusDot(c, p, logged)

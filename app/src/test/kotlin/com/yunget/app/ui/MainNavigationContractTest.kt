@@ -21,7 +21,11 @@ class MainNavigationContractTest {
     fun tabStateIsSynchronizedOnlyAfterPagerSettles() {
         assertTrue(
             "主 Tab 应在翻页停稳后从 settledPage 同步",
-            mainScreen.contains("snapshotFlow { tabPager.settledPage }"),
+            mainScreen.contains("tabPager.settledPage") && mainScreen.contains("snapshotFlow {"),
+        )
+        assertTrue(
+            "快速连点被打断时必须有落位兜底，防止页面卡在两页中间",
+            mainScreen.contains("currentPageOffsetFraction") && mainScreen.contains("tabPager.scrollToPage(target)"),
         )
         assertFalse(
             "不能用 currentPage 回写 Tab，否则跨页会被中间页截断",

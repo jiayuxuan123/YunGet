@@ -46,21 +46,30 @@ func TestDesktopPreviews(t *testing.T) {
 		a.tasks[i].SavePath = filepath.Join(`D:\Downloads`, a.tasks[i].FileName)
 	}
 	for _, shot := range []struct {
-		name      string
-		tab, w, h int
-		dark      bool
+		name         string
+		tab, w, h    int
+		dark         bool
+		setFilter    string
+		showWhatsNew bool
+		showSupport  bool
 	}{
-		{"downloads", TabDownload, 1200, 800, false}, {"compact", TabDownload, 820, 680, false},
-		{"dark", TabDownload, 1260, 800, true}, {"resolve", TabResolve, 1200, 800, false},
-		{"settings", TabSettings, 1200, 800, false}, {"drive", TabDrive, 1200, 800, false},
-		{"small", TabDownload, 720, 540, false}, {"resolve-small", TabResolve, 760, 620, false},
-		{"settings-small", TabSettings, 760, 650, false}, {"drive-small", TabDrive, 760, 660, false},
-		{"empty", TabDownload, 1080, 720, false},
+		{"downloads", TabDownload, 1200, 800, false, "下载与引擎", false, false},
+		{"dark", TabDownload, 1260, 800, true, "下载与引擎", false, false},
+		{"resolve", TabResolve, 1200, 800, false, "下载与引擎", false, false},
+		{"drive", TabDrive, 1200, 800, false, "下载与引擎", false, false},
+		{"settings-engine", TabSettings, 1200, 800, false, "下载与引擎", false, false},
+		{"settings-backup", TabSettings, 1200, 800, false, "备份与迁移", false, false},
+		{"settings-about", TabSettings, 1200, 800, false, "关于云取", false, false},
+		{"settings-dark", TabSettings, 1200, 800, true, "关于云取", false, false},
+		{"settings-engine-dark", TabSettings, 1200, 800, true, "下载与引擎", false, false},
+		{"whats-new", TabDownload, 1200, 800, false, "下载与引擎", true, false},
+		{"whats-new-dark", TabDownload, 1200, 800, true, "下载与引擎", true, false},
+		{"support", TabSettings, 1200, 800, false, "关于云取", false, true},
 	} {
 		a.currentTab = shot.tab
-		if shot.name == "empty" {
-			a.tasks = nil
-		}
+		a.desktopSettingsFilter = shot.setFilter
+		a.showWhatsNew = shot.showWhatsNew
+		a.showSupport = shot.showSupport
 		if err := a.store.UpdateSettings(func(s *store.Settings) {
 			s.ThemeMode = store.ThemeLight
 			if shot.dark {

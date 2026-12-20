@@ -34,7 +34,17 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.graphics.graphicsLayer
+import com.yunget.app.ui.theme.effectsFast
+import com.yunget.app.ui.theme.spatialDefault
+import com.yunget.app.ui.theme.spatialFast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +72,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -70,6 +81,7 @@ import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Power
@@ -78,6 +90,7 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VolunteerActivism
@@ -110,10 +123,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.yunget.app.data.backup.AuthBackupManager
 import com.yunget.app.data.backup.AuthCrypto
+import com.yunget.app.data.backup.MigrationPrepManager
+import com.yunget.app.ui.components.MigrationPrepDialog
 import com.yunget.app.ui.components.WebDavBackupDialog
 import com.yunget.app.data.download.DownloadSaver
 import com.yunget.app.data.download.DownloadSource
 import com.yunget.app.data.download.DownloadEngineRegistry
+import com.yunget.app.data.download.EngineBuildInfo
 import com.yunget.app.data.download.ThreadCountAdvice
 import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.plugin.PluginRepository
@@ -204,6 +220,8 @@ fun SettingsScreen(
     /** 版本策略处于 RESTRICT 受限模式时拦截插件市场等在线功能入口。 */
     restrictOnlineFeatures: Boolean = false,
     onRestrictedFeatureClick: (() -> Unit)? = null,
+    /** 打开本版 BiliPai 风格「更新内容」底部弹窗。 */
+    onWhatsNewClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -316,10 +334,12 @@ fun SettingsScreen(
     var retryCount by remember { mutableStateOf(settingsRepo.downloadRetryCount) }
     var autoCategorize by remember { mutableStateOf(settingsRepo.autoCategorizeDownloads) }
     var conflictPolicy by remember { mutableStateOf(settingsRepo.fileConflictPolicy) }
+    var autoInstallApk by remember { mutableStateOf(settingsRepo.autoInstallApk) }
+    var expandFileRules by remember { mutableStateOf(false) }
+    var showBackupMenuDialog by remember { mutableStateOf(false) }
+    var showMigrationPrepDialog by remember { mutableStateOf(false) }
     var autoResolveOnPaste by remember { mutableStateOf(settingsRepo.autoResolveOnPaste) }
     var dohUrl by remember { mutableStateOf(settingsRepo.dohUrl) }
-    var warmUp by remember { mutableStateOf(settingsRepo.warmUpConnections) }
-    var slowStartOn by remember { mutableStateOf(settingsRepo.slowStart) }
     var showConcurrencyDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showRetryDialog by remember { mutableStateOf(false) }
@@ -421,6 +441,10 @@ fun SettingsScreen(
     val activeConns = activeConnectionsProvider()
     val supports512 = ThreadCountAdvice.supports512(settingsRepo)
     val shownThreads = if (supports512) threads else threads.coerceAtMost(SettingsRepository.COMPAT_DOWNLOAD_THREADS)
+    val dirHealth = remember(downloadDirUri) {
+        MigrationPrepManager.checkDownloadDirHealth(context, downloadDirUri)
+    }
+    val currentVersionName = remember { UpdateChecker.currentVersion(context) }
     Box(
         modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentAlignment = Alignment.TopCenter
@@ -450,17 +474,18 @@ fun SettingsScreen(
                 )
             }
             item(key = "settings_group_0") {
-                SettingsGroup(title = "下载任务", description = "保存位置、并发与速度") {
+                SettingsGroup(title = "下载与引擎", description = "保存位置、并发限速、引擎参数与自动安装") {
                     SettingsItem(
                         icon = Icons.Outlined.FolderOpen,
                         title = "下载保存目录",
                         valueText = downloadDirUri?.let { DownloadSaver.safDirDisplay(it) } ?: "Download",
-                        description = downloadDirUri?.let { "已自定义：${DownloadSaver.safDirDisplay(it)}" }
-                            ?: "系统默认 Download（点击自定义）",
+                        description = if (!dirHealth.first) {
+                            dirHealth.second
+                        } else {
+                            downloadDirUri?.let { "已自定义：${DownloadSaver.safDirDisplay(it)}" }
+                                ?: "系统默认 Download（点击自定义）"
+                        },
                         onClick = {
-                            // 系统选择器被卸载或禁用时 launch 抛 ActivityNotFoundException：选中器的
-                            // Activity 属于系统组件，ROM 精简 / 被冻结 / 无「文件」应用时都可能缺失。
-                            // 不加这层兜底就是**点击即崩溃**，而用户只是想换个目录。
                             runCatching { dirLauncher.launch(null) }
                                 .onFailure { e ->
                                     SnackbarController.show(
@@ -483,9 +508,9 @@ fun SettingsScreen(
                                     modifier = Modifier.padding(start = 8.dp)
                                 ) {
                                     Text(
-                                        text = "恢复默认",
+                                        text = if (!dirHealth.first) "立即修复" else "恢复默认",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (!dirHealth.first) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -496,7 +521,7 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Layers,
-                        title = "最大同时下载任务数",
+                        title = "同时下载任务数",
                         valueText = "$maxConcurrent 个任务",
                         description = "同时下载 $maxConcurrent 个任务（限制后台并发，避免占满带宽）",
                         onClick = { showConcurrencyDialog = true }
@@ -508,9 +533,6 @@ fun SettingsScreen(
                         valueText = if (activeConns != null) "$shownThreads 条上限 · 当前 $activeConns 条" else "$shownThreads 条连接",
                         description = buildString {
                             append(ThreadCountAdvice.describe(shownThreads))
-                            // 有任务在跑时，把"引擎实际用到多少"也说出来。
-                            // 设定值与实际值不一致是**正常的**（引擎会按实测吞吐自行收敛），
-                            // 但用户看不见就会以为没生效。
                             if (activeConns != null) {
                                 append("\n当前生效：$activeConns 条连接（引擎按实测吞吐自动调整）")
                             }
@@ -520,152 +542,137 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Speed,
-                        title = "下载速度限制",
-                        valueText = speedLimitText(speedLimitBps),
-                        description = speedLimitText(speedLimitBps),
-                        onClick = { showSpeedDialog = true }
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.Outlined.Refresh,
-                        title = "失败自动重试",
-                        valueText = if (retryCount == 0) "不重试" else "$retryCount 次",
-                        description = if (retryCount == 0) "失败后不自动重试" else "失败后自动重试 $retryCount 次（断点续传）",
-                        onClick = { showRetryDialog = true }
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        checked = autoCategorize,
-                        icon = Icons.Outlined.FolderOpen,
-                        title = "按类型自动分类保存",
-                        description = if (autoCategorize) {
-                            "已开启：视频 / 音乐 / 压缩包 / 文档 / 安装包 / 图片自动分目录保存"
-                        } else {
-                            "关闭：所有文件直接保存到当前下载目录"
-                        },
-                        onClick = {
-                            autoCategorize = !autoCategorize
-                            settingsRepo.autoCategorizeDownloads = autoCategorize
-                        },
-                        trailing = { Switch(checked = autoCategorize, onCheckedChange = null) }
-                    )
-                    SettingsDivider()
-                    val conflictLabel = when (conflictPolicy) {
-                        "skip" -> "跳过保留原文件"
-                        "overwrite" -> "直接覆盖"
-                        else -> "自动重命名"
-                    }
-                    SettingsItem(
-                        icon = Icons.Outlined.ContentCopy,
-                        title = "重名文件处理",
-                        valueText = conflictLabel,
-                        description = "遇到同名文件时：$conflictLabel（点此切换）",
-                        onClick = {
-                            val next = when (conflictPolicy) {
-                                "rename" -> "skip"
-                                "skip" -> "overwrite"
-                                else -> "rename"
+                        title = "速度限制与失败重试",
+                        valueText = "${speedLimitText(speedLimitBps)} · 重试 ${if (retryCount == 0) "关闭" else "${retryCount}次"}",
+                        description = "限速：${speedLimitText(speedLimitBps)}（点此调整限速，长按调整重试次数）",
+                        onClick = { showSpeedDialog = true },
+                        onLongClick = { showRetryDialog = true },
+                        trailing = {
+                            TextButton(onClick = { showRetryDialog = true }) {
+                                Text("重试", style = MaterialTheme.typography.labelMedium)
                             }
-                            conflictPolicy = next
-                            settingsRepo.fileConflictPolicy = next
                         }
                     )
-                }
-            }
-            item(key = "settings_group_1") {
-                SettingsGroup(title = "下载引擎", description = "选择引擎，调整连接与高级参数") {
+                    SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Memory,
-                        title = "下载引擎",
+                        title = "下载引擎与高级参数",
                         valueText = if (engineChoice == SettingsRepository.ENGINE_GOPEED) {
                             "Gopeed"
                         } else {
                             DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.displayName ?: "TurboDL"
                         },
-                        description = if (engineChoice == SettingsRepository.ENGINE_GOPEED) {
-                            "Gopeed · 磁力 / BT"
-                        } else {
-                            DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.description
-                                ?: "TurboDL · 自适应并发与断点续传"
-                        },
-                        onClick = { showDownloadEngine = true }
+                        description = "切换下载引擎，或调整 HTTP、分片、连接预热、慢启动与超时",
+                        onClick = { showEngineAdvanced = true },
+                        trailing = {
+                            TextButton(onClick = { showDownloadEngine = true }) {
+                                Text("切换引擎", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     )
                     SettingsDivider()
+                    val conflictLabel = when (conflictPolicy) {
+                        "skip" -> "跳过保留"
+                        "overwrite" -> "直接覆盖"
+                        else -> "自动重命名"
+                    }
                     SettingsItem(
-                        icon = Icons.Outlined.Tune,
-                        title = "引擎高级参数",
-                        description = "HTTP、分片、并发、背压与超时",
-                        onClick = { showEngineAdvanced = true }
+                        icon = Icons.Outlined.ContentCopy,
+                        title = "文件归类、重名与自动安装",
+                        valueText = if (expandFileRules) "收起" else "$conflictLabel${if (autoInstallApk) " · 自动装APK" else ""}",
+                        description = "按类型自动归类目录、重名冲突策略与 APK 下载完成自动安装",
+                        onClick = { expandFileRules = !expandFileRules }
                     )
-                    SettingsDivider()
-                    SettingsItem(
-                        checked = warmUp,
-                        icon = Icons.Outlined.Bolt,
-                        title = "连接预热",
-                        description = if (warmUp) "开启：下载前预建连接并预解析 DNS，起步更快" else "关闭：直接开始下载",
-                        onClick = {
-                            warmUp = !warmUp
-                            settingsRepo.warmUpConnections = warmUp
-                        },
-                        trailing = { Switch(checked = warmUp, onCheckedChange = null) }
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        checked = slowStartOn,
-                        icon = Icons.AutoMirrored.Outlined.TrendingUp,
-                        title = "慢启动",
-                        description = if (slowStartOn) {
-                            "开启：并发从少量逐步爬升到设定值，减少瞬时连接冲击"
-                        } else {
-                            "关闭：立即全开并发；吞吐自适应仍会在聚合限速时向下收敛"
-                        },
-                        onClick = {
-                            slowStartOn = !slowStartOn
-                            settingsRepo.slowStart = slowStartOn
-                        },
-                        trailing = { Switch(checked = slowStartOn, onCheckedChange = null) }
-                    )
+                    AnimatedVisibility(
+                        visible = expandFileRules,
+                        enter = fadeIn(effectsFast()) + expandVertically(spatialDefault()),
+                        exit = fadeOut(effectsFast()) + shrinkVertically(spatialFast()),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsDivider()
+                            SettingsItem(
+                                checked = autoCategorize,
+                                icon = Icons.Outlined.FolderOpen,
+                                title = "按类型自动分类保存",
+                                description = if (autoCategorize) {
+                                    "已开启：视频 / 音乐 / 压缩包 / 文档 / 安装包 / 图片自动分目录保存"
+                                } else {
+                                    "关闭：所有文件直接保存到当前下载目录"
+                                },
+                                onClick = {
+                                    autoCategorize = !autoCategorize
+                                    settingsRepo.autoCategorizeDownloads = autoCategorize
+                                },
+                                trailing = { Switch(checked = autoCategorize, onCheckedChange = null) }
+                            )
+                            SettingsDivider()
+                            SettingsItem(
+                                icon = Icons.Outlined.ContentCopy,
+                                title = "重名文件处理",
+                                valueText = conflictLabel,
+                                description = "遇到同名文件时：$conflictLabel（点此切换）",
+                                onClick = {
+                                    val next = when (conflictPolicy) {
+                                        "rename" -> "skip"
+                                        "skip" -> "overwrite"
+                                        else -> "rename"
+                                    }
+                                    conflictPolicy = next
+                                    settingsRepo.fileConflictPolicy = next
+                                }
+                            )
+                            SettingsDivider()
+                            SettingsItem(
+                                checked = autoInstallApk,
+                                icon = Icons.Outlined.SystemUpdate,
+                                title = "APK 下载完成后自动安装",
+                                description = if (autoInstallApk) {
+                                    "已开启：下载并保存完 .apk 文件后自动调起系统安装器"
+                                } else {
+                                    "关闭：下载完成后需手动点击任务安装（默认）"
+                                },
+                                onClick = {
+                                    autoInstallApk = !autoInstallApk
+                                    settingsRepo.autoInstallApk = autoInstallApk
+                                },
+                                trailing = { Switch(checked = autoInstallApk, onCheckedChange = null) }
+                            )
+                        }
+                    }
                 }
             }
-            item(key = "settings_group_2") {
-                SettingsGroup(title = "链接解析与插件", description = "管理解析能力与链接识别") {
+            item(key = "settings_group_1") {
+                SettingsGroup(title = "解析、插件与网络", description = "插件扩展、剪贴板识别、镜像加速与 DoH") {
                     SettingsItem(
                         icon = Icons.Outlined.Extension,
-                        title = "插件",
-                        valueText = "已安装 $pluginTotal · 已启用 $pluginEnabled",
-                        description = when {
-                            pluginTotal == 0 -> "还没装插件 · 可以导入或粘贴 JS 脚本扩展解析能力"
-                            pluginEnabled == pluginTotal -> "$pluginTotal 个已安装，全部启用"
-                            pluginEnabled == 0 -> "$pluginTotal 个已安装，都已停用"
-                            else -> "$pluginTotal 个已安装，$pluginEnabled 个启用"
-                        },
-                        onClick = { showPlugins = true }
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.Outlined.Storefront,
-                        title = "插件市场",
+                        title = "插件与插件市场",
+                        valueText = "已安装 $pluginTotal · 启用 $pluginEnabled",
                         description = if (restrictOnlineFeatures) {
-                            "当前版本存在已知安全风险，请先升级至最新版本"
+                            "当前版本存在已知安全风险，插件市场暂受限"
                         } else {
-                            "从插件源浏览并安装 · 检查插件更新"
+                            "管理已安装的 JS 解析插件，或从插件市场浏览安装"
                         },
-                        onClick = {
-                            if (restrictOnlineFeatures) {
-                                if (onRestrictedFeatureClick != null) {
-                                    onRestrictedFeatureClick()
+                        onClick = { showPlugins = true },
+                        trailing = {
+                            TextButton(onClick = {
+                                if (restrictOnlineFeatures) {
+                                    if (onRestrictedFeatureClick != null) {
+                                        onRestrictedFeatureClick()
+                                    } else {
+                                        showRestrictMarketDialog = true
+                                    }
                                 } else {
-                                    showRestrictMarketDialog = true
+                                    showMarket = true
                                 }
-                            } else {
-                                showMarket = true
+                            }) {
+                                Text("市场", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     )
                     SettingsDivider()
                     SettingsItem(
                         checked = ThemeController.clipboardSuggestEnabled,
-                        icon = Icons.Outlined.Groups,
+                        icon = Icons.Outlined.ContentPaste,
                         title = "自动识别剪贴板",
                         description = if (ThemeController.clipboardSuggestEnabled) {
                             "复制分享链接后自动提示解析"
@@ -698,16 +705,13 @@ fun SettingsScreen(
                         },
                         trailing = { Switch(checked = autoResolveOnPaste, onCheckedChange = null) }
                     )
-                }
-            }
-            item(key = "settings_group_3") {
-                SettingsGroup(title = "网络访问", description = "镜像分发与域名解析") {
+                    SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Dns,
                         title = "GitHub 网络镜像",
                         valueText = if (mirrorDraft.isBlank()) "自动 / 直连" else mirrorDraft,
                         description = when {
-                            mirrorDraft.isNullOrBlank() -> "未设置（直连；国内可能加载不出图片与插件源）"
+                            mirrorDraft.isNullOrBlank() -> "未设置（直连；国内可按需填写镜像前缀）"
                             else -> "已启用：$mirrorDraft"
                         },
                         onClick = { showMirrorDialog = true }
@@ -718,7 +722,6 @@ fun SettingsScreen(
                         title = "自定义 DNS (DoH)",
                         valueText = if (dohUrl.isNullOrBlank()) "系统 DNS" else if (dohUrl == AUTO_DOH) "自动优选" else dohUrl,
                         description = when {
-                            // 哨兵值不能直接展示（对用户是无意义的内部标记）
                             dohUrl == AUTO_DOH -> "自动（并发探测最快的公共 DoH）"
                             dohUrl != null -> "已启用：$dohUrl"
                             else -> "使用系统 DNS（点击配置 DNS over HTTPS）"
@@ -727,8 +730,34 @@ fun SettingsScreen(
                     )
                 }
             }
-            item(key = "settings_group_4") {
-                SettingsGroup(title = "后台与通知", description = "让下载在后台继续，随时掌握进度") {
+            item(key = "settings_group_2") {
+                SettingsGroup(title = "外观与系统", description = "主题配色、缩略图、后台保活与通知") {
+                    SettingsItem(
+                        icon = Icons.Outlined.Palette,
+                        title = "主题与外观",
+                        description = "主题色、动态色彩、对比度与深色模式",
+                        onClick = onThemeClick
+                    )
+                    SettingsDivider()
+                    SettingsDescriptionsToggle()
+                    SettingsDivider()
+                    SettingsItem(
+                        checked = ThemeController.cloudThumbnails,
+                        icon = Icons.Outlined.Image,
+                        title = "列表缩略图",
+                        description = if (ThemeController.cloudThumbnails) {
+                            "图片文件在列表里显示小图（会消耗少量流量）"
+                        } else {
+                            "已关闭，列表仅显示文件图标"
+                        },
+                        onClick = {
+                            ThemeController.setCloudThumbnails(context, !ThemeController.cloudThumbnails)
+                        },
+                        trailing = {
+                            Switch(checked = ThemeController.cloudThumbnails, onCheckedChange = null)
+                        }
+                    )
+                    SettingsDivider()
                     SettingsItem(
                         checked = keepLocked,
                         icon = Icons.Outlined.Power,
@@ -760,7 +789,6 @@ fun SettingsScreen(
                             else -> "仅显示通知（隐藏下载速度）"
                         },
                         onClick = {
-                            // Android 13+ 未授权：先申请通知权限，授权后自动开启完整通知
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                                 PackageManager.PERMISSION_GRANTED
@@ -775,131 +803,28 @@ fun SettingsScreen(
                     )
                 }
             }
-            item(key = "settings_group_5") {
-                SettingsGroup(title = "外观与文件列表", description = "主题配色、显示与浏览体验") {
-                    SettingsDescriptionsToggle()
-                    SettingsDivider()
+            item(key = "settings_group_3") {
+                SettingsGroup(title = "备份、迁移与更新", description = "升级自检、无凭证快照、WebDAV 与低打扰更新控制") {
                     SettingsItem(
-                        icon = Icons.Outlined.Palette,
-                        title = "主题与外观",
-                        description = "主题色、动态色彩与深色模式",
-                        onClick = onThemeClick
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        checked = ThemeController.cloudThumbnails,
-                        icon = Icons.Outlined.Image,
-                        title = "列表缩略图",
-                        description = if (ThemeController.cloudThumbnails) {
-                            "图片文件在列表里显示小图（需要向网盘取图，会多花一点流量）"
-                        } else {
-                            "已关闭，列表只显示文件图标（不发取图请求）"
-                        },
-                        onClick = {
-                            ThemeController.setCloudThumbnails(context, !ThemeController.cloudThumbnails)
-                        },
-                        trailing = {
-                            Switch(checked = ThemeController.cloudThumbnails, onCheckedChange = null)
-                        }
-                    )
-                }
-            }
-            item(key = "settings_group_6") {
-                SettingsGroup(title = "认证与备份", description = "导入或加密备份网盘登录信息") {
-                    SettingsItem(
-                        icon = Icons.Outlined.Backup,
-                        title = "导出网盘认证",
-                        description = "使用至少 8 位口令加密 Cookie/JWT 后导出",
-                        onClick = { showExportAuthDialog = true }
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.Outlined.Restore,
-                        title = "导入网盘认证",
-                        description = "选择加密或明文的认证备份文件，恢复网盘登录",
-                        onClick = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }
+                        icon = Icons.Outlined.VerifiedUser,
+                        title = "升级自检、快照与更新策略",
+                        valueText = if (settingsRepo.pendingMigrationId.isNotBlank()) "待核对" else "v${MigrationPrepManager.SCHEMA_VERSION}",
+                        description = "历史任务核对、目录修复、单任务重新关联、无凭证本地快照、提醒频率与跳过版本",
+                        onClick = { showMigrationPrepDialog = true }
                     )
                     SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Backup,
-                        title = "WebDAV 加密备份",
-                        description = "在手机与电脑之间恢复网盘认证和下载设置",
-                        onClick = { showWebDavDialog = true }
-                    )
-                                    }
-            }
-            item(key = "settings_group_7") {
-                SettingsGroup(title = "帮助与反馈", description = "查看公告、定位问题与导出记录") {
-                    SettingsItem(
-                        icon = Icons.Outlined.Campaign,
-                        title = "公告与社区",
-                        description = "维护公告、已知问题与交流反馈",
-                        onClick = onAnnouncementClick
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                        title = "实时日志",
-                        description = "筛选、查看并复制最近日志",
-                        onClick = onLogViewClick
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.AutoMirrored.Outlined.Article,
-                        title = "导出日志",
-                        description = "导出诊断信息与崩溃日志",
-                        onClick = { showLogDialog = true }
-                    )
-                }
-            }
-            item(key = "settings_group_8") {
-                SettingsGroup(title = "关于与更新", description = "版本信息与项目支持") {
-                    SettingsItem(
-                        icon = Icons.Outlined.Analytics,
-                        title = "匿名使用统计",
-                        description = "仅记录功能结果和匿名安装标识，不包含链接、文件名、账号或 Cookie",
-                        onClick = {
-                            ThemeController.setAnonymousAnalyticsEnabled(
-                                context,
-                                !ThemeController.anonymousAnalyticsEnabled,
-                            )
-                        },
-                        checked = ThemeController.anonymousAnalyticsEnabled,
-                        trailing = {
-                            Switch(
-                                checked = ThemeController.anonymousAnalyticsEnabled,
-                                onCheckedChange = null,
-                            )
-                        },
-                    )
-                    SettingsDivider()
-                    SettingsItem(
-                        icon = Icons.Outlined.SystemUpdate,
-                        title = "接收预发布更新",
-                        description = if (ThemeController.acceptPrereleaseUpdate) {
-                            "检查更新时包含测试版（Pre-release）"
-                        } else {
-                            "仅检查正式稳定版本"
-                        },
-                        onClick = {
-                            ThemeController.setAcceptPrereleaseUpdate(
-                                context,
-                                !ThemeController.acceptPrereleaseUpdate,
-                            )
-                        },
-                        checked = ThemeController.acceptPrereleaseUpdate,
-                        trailing = {
-                            Switch(
-                                checked = ThemeController.acceptPrereleaseUpdate,
-                                onCheckedChange = null,
-                            )
-                        },
+                        title = "网盘认证备份与 WebDAV 同步",
+                        description = "口令加密导出/导入网盘登录态，或通过 WebDAV（含坚果云）跨设备同步",
+                        onClick = { showBackupMenuDialog = true }
                     )
                     SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.SystemUpdate,
                         title = "检查更新",
-                        description = "优先从官网镜像检查新版本，失败回退 GitHub",
+                        valueText = "v$currentVersionName",
+                        description = "优先从官网边缘源检查新版本，失败回退 GitHub",
                         onClick = {
                             scope.launch {
                                 SnackbarController.show("正在检查更新…")
@@ -922,29 +847,127 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsItem(
-                        icon = Icons.Outlined.HelpOutline,
-                        title = "常见问题汇总",
-                        description = "平台硬限制说明、各版本已修复清单与答题认证入口",
-                        onClick = onFaqClick
+                        icon = Icons.Outlined.Analytics,
+                        title = "匿名使用统计",
+                        description = "仅记录功能结果和匿名安装标识，绝不包含链接、文件名、账号或 Cookie",
+                        onClick = {
+                            ThemeController.setAnonymousAnalyticsEnabled(
+                                context,
+                                !ThemeController.anonymousAnalyticsEnabled,
+                            )
+                        },
+                        checked = ThemeController.anonymousAnalyticsEnabled,
+                        trailing = {
+                            Switch(
+                                checked = ThemeController.anonymousAnalyticsEnabled,
+                                onCheckedChange = null,
+                            )
+                        },
                     )
-                    SettingsDivider()
+                }
+            }
+            item(key = "settings_group_4") {
+                SettingsGroup(title = "关于云取", description = "更新内容、赞助与求星标、社区与 AI 协作致谢") {
                     SettingsItem(
-                        icon = Icons.Outlined.Info,
-                        title = "关于云取",
-                        description = "版本信息、支持平台与技术说明",
-                        onClick = onAboutClick,
-                        onLongClick = { showDevMenu = true } // 长按打开隐藏开发调试菜单
+                        icon = Icons.Outlined.Campaign,
+                        title = "本版更新内容",
+                        valueText = "v$currentVersionName",
+                        description = "查看 v$currentVersionName 更新亮点、项目声明与修复清单",
+                        onClick = onWhatsNewClick
                     )
                     SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.VolunteerActivism,
-                        title = "支持开发",
-                        description = "微信 / 支付宝扫码支持维护",
+                        title = "支持开发与求星标",
+                        description = "微信 / 支付宝扫码赞赏，或前往 GitHub 为云取与 TurboDL 点亮 Star",
                         onClick = onSupportClick
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.Outlined.HelpOutline,
+                        title = "常见问题与公告社区",
+                        description = "平台限制说明、已修复问题与社区反馈（点击看 FAQ，右侧进社区）",
+                        onClick = onFaqClick,
+                        trailing = {
+                            TextButton(onClick = onAnnouncementClick) {
+                                Text("社区", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        title = "实时日志与脱敏诊断导出",
+                        description = "查看实时运行日志，或预览脱敏后导出崩溃诊断记录",
+                        onClick = onLogViewClick,
+                        trailing = {
+                            TextButton(onClick = { showLogDialog = true }) {
+                                Text("导出", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.Outlined.Info,
+                        title = "关于云取与开源致谢",
+                        valueText = "TurboDL ${EngineBuildInfo.TURBO_DL_VERSION}",
+                        description = "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（长按打开调试菜单）",
+                        onClick = onAboutClick,
+                        onLongClick = { showDevMenu = true }
                     )
                 }
             }
         }
+    }
+
+    if (showBackupMenuDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupMenuDialog = false },
+            title = { Text("网盘认证备份与同步") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "导出与 WebDAV 同步均采用口令加密；若只需要迁移设置与任务清单（不含登录凭证），请使用「升级自检与本地快照」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            showBackupMenuDialog = false
+                            showExportAuthDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导出加密网盘认证文件") }
+                    TextButton(
+                        onClick = {
+                            showBackupMenuDialog = false
+                            importLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导入本地网盘认证文件") }
+                    TextButton(
+                        onClick = {
+                            showBackupMenuDialog = false
+                            showWebDavDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("WebDAV 加密云同步（支持坚果云）") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBackupMenuDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (showMigrationPrepDialog) {
+        MigrationPrepDialog(
+            onDismiss = { showMigrationPrepDialog = false },
+            onRepairDownloadDir = {
+                runCatching { dirLauncher.launch(null) }
+                    .onFailure { SnackbarController.show("无法打开目录选择器") }
+            },
+        )
     }
 
     // 导出日志方式选择弹窗（2.8.14 新增脱敏诊断预览，导出前先确认不含隐私信息）
@@ -1449,8 +1472,6 @@ fun SettingsScreen(
                     conflictPolicy = settingsRepo.fileConflictPolicy
                     autoResolveOnPaste = settingsRepo.autoResolveOnPaste
                     dohUrl = settingsRepo.dohUrl
-                    warmUp = settingsRepo.warmUpConnections
-                    slowStartOn = settingsRepo.slowStart
                     keepLocked = settingsRepo.keepDownloadWhenLocked
                     showSpeed = settingsRepo.notificationShowSpeed
                     onAccountsRestored()
@@ -2123,9 +2144,22 @@ private fun SettingsQuickAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spatialFast(),
+        label = "quickActionScale",
+    )
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 62.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 62.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -2288,50 +2322,31 @@ internal fun SettingsPreviewContent() {
             )
         }
         item {
-            SettingsGroup("下载任务", "保存位置、并发与速度") {
-                SettingsItem(Icons.Outlined.FolderOpen, "下载保存目录", "系统默认 Download", {}, valueText = "Download")
+            SettingsGroup("下载与引擎", "保存位置、并发限速、引擎参数与自动安装") {
+                SettingsItem(Icons.Outlined.FolderOpen, "下载保存目录", "系统默认 Download（点击自定义）", {}, valueText = "Download")
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Layers, "最大同时下载任务数", "同时下载 3 个任务", {}, valueText = "3 个任务")
+                SettingsItem(Icons.Outlined.Layers, "并发与速度限制", "3 并发 · 16 线程 · 不限速 · 自动重试 3 次", {}, valueText = "3 并发 · 16 线程")
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Tune, "最大下载线程数", "每任务最多 16 条连接，引擎按吞吐自动调整", {}, valueText = "16 条连接")
+                SettingsItem(Icons.Outlined.Memory, "TurboDL 下载引擎与高级参数", "自适应分片、慢启动、连接预热与分网盘安全并发", {}, valueText = "TurboDL")
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Speed, "下载速度限制", "不限速", {}, valueText = "不限速")
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Refresh, "失败自动重试", "失败后自动重试 3 次", {}, valueText = "3 次")
-            }
-        }
-        item {
-            SettingsGroup("下载引擎", "选择引擎，调整连接与高级参数") {
-                SettingsItem(Icons.Outlined.Memory, "下载引擎", "自适应并发与断点续传", {}, valueText = "TurboDL")
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Tune, "引擎高级参数", "HTTP、分片、并发、背压与超时", {})
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Bolt, "连接预热", "下载前预建连接并解析域名", {},
-                    checked = true, trailing = { Switch(checked = true, onCheckedChange = null) })
-                SettingsDivider()
-                SettingsItem(Icons.AutoMirrored.Outlined.TrendingUp, "慢启动", "逐步增加并发连接", {},
-                    checked = false, trailing = { Switch(checked = false, onCheckedChange = null) })
-            }
-        }
-        item {
-            SettingsGroup("链接解析与插件", "管理解析能力与链接识别") {
-                SettingsItem(Icons.Outlined.Extension, "插件", "管理解析脚本与插件", {}, valueText = "已安装 3 · 已启用 3")
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Storefront, "插件市场", "从插件源浏览并安装", {})
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Groups, "自动识别剪贴板", "复制分享链接后提示解析", {},
+                SettingsItem(Icons.Outlined.SystemUpdate, "APK 下载完成自动唤起安装", "仅在应用位于前台且校验通过时触发系统安装器", {},
                     checked = true, trailing = { Switch(checked = true, onCheckedChange = null) })
             }
         }
         item {
-            SettingsGroup("网络访问", "镜像分发与域名解析") {
-                SettingsItem(Icons.Outlined.Dns, "GitHub 网络镜像", "自动选择可用镜像", {}, valueText = "自动 / 直连")
+            SettingsGroup("解析与网络", "插件扩展、剪贴板识别、镜像与域名解析") {
+                SettingsItem(Icons.Outlined.Extension, "插件与插件市场", "已安装 3 · 已启用 3，支持自定义解析脚本", {}, valueText = "已启用 3")
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Dns, "自定义 DNS (DoH)", "使用系统 DNS", {}, valueText = "系统 DNS")
+                SettingsItem(Icons.Outlined.ContentPaste, "自动识别剪贴板", "复制分享链接后自动提示解析", {},
+                    checked = true, trailing = { Switch(checked = true, onCheckedChange = null) })
+                SettingsDivider()
+                SettingsItem(Icons.Outlined.Dns, "GitHub 网络镜像与自定义 DNS", "自动镜像加速 · 系统默认 DoH", {}, valueText = "自动 / 直连")
             }
         }
         item {
-            SettingsGroup("后台与通知", "让下载在后台继续，随时掌握进度") {
+            SettingsGroup("外观与后台", "主题配色、缩略图、锁屏保活与进度通知") {
+                SettingsItem(Icons.Outlined.Palette, "主题、配色与列表显示", "动态色彩、深浅色、缩略图与紧凑度设置", {})
+                SettingsDivider()
                 SettingsItem(
                     icon = Icons.Outlined.Power, title = "锁屏后保持下载",
                     description = "维持网络连接，并可加入忽略电池优化名单", onClick = {},
@@ -2340,47 +2355,27 @@ internal fun SettingsPreviewContent() {
                 SettingsDivider()
                 SettingsItem(
                     icon = Icons.Outlined.Notifications, title = "通知栏下载进度",
-                    description = "显示进度与实时速度", onClick = {},
+                    description = "实时显示进度条与当前传输速率", onClick = {},
                     checked = true, trailing = { Switch(checked = true, onCheckedChange = null) }
                 )
             }
         }
         item {
-            SettingsGroup("外观与文件列表", "主题配色、显示与浏览体验") {
-                SettingsDescriptionsToggle()
+            SettingsGroup("备份、迁移与更新", "大版本升级准备、WebDAV 加密同步与低打扰更新") {
+                SettingsItem(Icons.Outlined.Backup, "升级自检与本地快照 (2.8.15)", "历史核对、目录修复、不含凭证的快照导出与回退", {})
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Palette, "主题与外观", "动态色彩、深色模式、字号与间距", {})
+                SettingsItem(Icons.Outlined.Restore, "网盘认证与 WebDAV 加密备份", "使用口令加密备份与跨设备恢复登录态", {})
                 SettingsDivider()
-                SettingsItem(
-                    icon = Icons.Outlined.Image, title = "列表缩略图",
-                    description = "图片文件在列表中显示小图", onClick = {},
-                    checked = true, trailing = { Switch(checked = true, onCheckedChange = null) }
-                )
+                SettingsItem(Icons.Outlined.SystemUpdate, "检查更新与低打扰提醒", "支持提醒频率、时段、跳过本版与测试版退出指引", {}, valueText = "v2.8.15")
             }
         }
         item {
-            SettingsGroup("认证与备份", "导入或加密备份网盘登录信息") {
-                SettingsItem(Icons.Outlined.Backup, "导出网盘认证", "使用口令加密后导出", {})
+            SettingsGroup("关于云取", "更新内容、赞助与求星标、社区与 AI 协作致谢") {
+                SettingsItem(Icons.Outlined.Campaign, "本版更新内容", "查看 v2.8.15 更新亮点、项目声明与修复清单", {}, valueText = "v2.8.15")
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.Restore, "导入网盘认证", "恢复网盘登录", {})
-            }
-        }
-        item {
-            SettingsGroup("帮助与反馈", "公告、日志与问题排查") {
-                SettingsItem(Icons.Outlined.Campaign, "公告与社区", "维护公告与交流反馈入口", {})
+                SettingsItem(Icons.Outlined.VolunteerActivism, "支持开发与求星标", "微信 / 支付宝扫码赞赏，或前往 GitHub 点亮 Star", {})
                 SettingsDivider()
-                SettingsItem(Icons.AutoMirrored.Outlined.ReceiptLong, "实时日志", "按级别过滤并查看最近记录", {})
-                SettingsDivider()
-                SettingsItem(Icons.AutoMirrored.Outlined.Article, "导出日志", "分享或保存诊断信息", {})
-            }
-        }
-        item {
-            SettingsGroup("关于与更新", "版本信息与项目支持") {
-                SettingsItem(Icons.Outlined.SystemUpdate, "检查更新", "检查 GitHub 新版本", {})
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.Info, "关于云取", "版本、支持平台与技术说明", {})
-                SettingsDivider()
-                SettingsItem(Icons.Outlined.VolunteerActivism, "支持开发", "微信 / 支付宝扫码支持维护", {})
+                SettingsItem(Icons.Outlined.Info, "关于云取与 AI 协作致谢", "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨", {})
             }
         }
     }

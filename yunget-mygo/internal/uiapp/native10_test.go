@@ -134,6 +134,7 @@ func TestSettingsThemeButtonsToggleSwitchesAndScrollPreservation(t *testing.T) {
 
 	a.mu.Lock()
 	a.currentTab = TabSettings
+	a.desktopSettingsFilter = "外观与通知"
 	a.mu.Unlock()
 
 	// 1. 高视口下逐一真实点击「深色 / 浅色 / 跟随系统 / 风格 / 强调色」与「液态玻璃 / 托盘 / 匿名统计」开关

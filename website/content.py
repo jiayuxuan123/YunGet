@@ -596,7 +596,6 @@ SITE = {
                 (
                     "相关",
                     [
-                        ("上游 CYQawa/YunX", UPSTREAM),
                         ("下载引擎 TurboDL", TURBODL_REPO),
                         ("插件源 YunGet-Plugins", PLUGINS_REPO),
                         ("社区", "@community"),
@@ -605,7 +604,7 @@ SITE = {
             ],
             "paragraphs": [
                 f"云取 YunGet {LATEST['tag']} · AGPL-3.0 · 内置 TurboDL {TURBODL_VERSION} · {MIN_SDK}",
-                "本项目是 CYQawa/YunX（云析）的二次开发版本，与上游作者无隐性关联。"
+                "开源免费、本地直连，早期版本源自 CYQawa/YunX（详见署名与致谢）。"
                 "仅供个人学习与技术交流，请勿用于商业用途；下载内容的版权归原作者及相关权利人所有。",
             ],
         }

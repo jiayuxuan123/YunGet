@@ -468,7 +468,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 					c, p, IconCloud,
 					"连接"+kind.DisplayName,
 					"登录后可以浏览文件、上传和下载。",
-					"立即登录 "+kind.DisplayName,
+					"立即登录" + kind.DisplayName,
 					func() { a.openAccountDialogLocked(kind.Key) },
 				)
 				return

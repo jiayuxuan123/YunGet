@@ -416,7 +416,7 @@ class FeijipanApi(
         return cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
     }
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private companion object {
         const val API = "https://api.feijipan.com"

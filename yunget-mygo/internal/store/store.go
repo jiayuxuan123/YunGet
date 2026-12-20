@@ -140,6 +140,13 @@ type Settings struct {
 	ScheduleEnabled           bool               `json:"scheduleEnabled,omitempty"`
 	ScheduleStartHour         int                `json:"scheduleStartHour,omitempty"`
 	ScheduleEndHour           int                `json:"scheduleEndHour,omitempty"`
+	UpdateCheckFrequency      string             `json:"updateCheckFrequency,omitempty"`
+	UpdateRemindWindow        string             `json:"updateRemindWindow,omitempty"`
+	LastUpdateCheckUnix       int64              `json:"lastUpdateCheckUnix,omitempty"`
+	LastSeenWhatsNewVersion   string             `json:"lastSeenWhatsNewVersion,omitempty"`
+	LastMigrationBatchJSON    string             `json:"lastMigrationBatchJson,omitempty"`
+	PendingMigrationID        string             `json:"pendingMigrationId,omitempty"`
+	CompletedMigrationIDs     []string           `json:"completedMigrationIds,omitempty"`
 }
 
 // PresetBookmarkCategories 1:1 复刻 BookmarkEntity.PRESET_CATEGORIES。
@@ -379,6 +386,8 @@ func defaultSettings(dataDir string) Settings {
 		AnonymousAnalyticsEnabled: true,
 		InstallID:                 randomHex16() + randomHex16(),
 		AutoCheckUpdate:           true,
+		UpdateCheckFrequency:      "daily",
+		UpdateRemindWindow:        "anytime",
 		QuickThrottleMB:           2.0,
 		ScheduleStartHour:         0,
 		ScheduleEndHour:           7,
@@ -493,6 +502,10 @@ func (s *Store) Settings() Settings {
 		cp.DriveOrder = make([]string, len(s.state.Settings.DriveOrder))
 		copy(cp.DriveOrder, s.state.Settings.DriveOrder)
 	}
+	if s.state.Settings.CompletedMigrationIDs != nil {
+		cp.CompletedMigrationIDs = make([]string, len(s.state.Settings.CompletedMigrationIDs))
+		copy(cp.CompletedMigrationIDs, s.state.Settings.CompletedMigrationIDs)
+	}
 	return cp
 }
 
@@ -528,6 +541,8 @@ func (s *Store) UpdateSettings(fn func(*Settings)) error {
 	if st.ScheduleEndHour < 0 || st.ScheduleEndHour > 23 {
 		st.ScheduleEndHour = 7
 	}
+	st.UpdateCheckFrequency = normalizeUpdateCheckFrequency(st.UpdateCheckFrequency)
+	st.UpdateRemindWindow = normalizeUpdateRemindWindow(st.UpdateRemindWindow)
 	err := s.saveLocked()
 	s.mu.Unlock()
 	return err
@@ -2278,6 +2293,8 @@ func (s *Store) normalizeLoadedState(loaded *StateFile) {
 	if loaded.Settings.RelayToken == "" {
 		loaded.Settings.RelayToken = randomHex16()
 	}
+	loaded.Settings.UpdateCheckFrequency = normalizeUpdateCheckFrequency(loaded.Settings.UpdateCheckFrequency)
+	loaded.Settings.UpdateRemindWindow = normalizeUpdateRemindWindow(loaded.Settings.UpdateRemindWindow)
 }
 
 func writeFileSync(path string, data []byte, perm os.FileMode) error {
