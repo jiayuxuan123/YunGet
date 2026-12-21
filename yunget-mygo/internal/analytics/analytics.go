@@ -14,8 +14,12 @@ import (
 )
 
 const (
-	DefaultEndpoint = community.BaseURL + "/api/analytics"
-	maxPending      = 120
+	DefaultEndpoint      = community.BaseURL + "/api/analytics"
+	maxPending           = 120
+	flushBatchThreshold  = 20
+	defaultDebounceDelay = 60 * time.Second
+	defaultPeriodicFlush = 5 * time.Minute
+	urgentFlushDelay     = 1500 * time.Millisecond
 )
 
 type Event struct {
@@ -37,9 +41,13 @@ type Client struct {
 	enabled    bool
 	pending    map[string]*Event
 	order      []string
-	httpClient *http.Client
-	wake       chan struct{}
-	stopCh     chan struct{}
+	httpClient    *http.Client
+	debounceDelay time.Duration
+	periodicFlush time.Duration
+	urgentDelay   time.Duration
+	wake          chan struct{}
+	urgentWake    chan struct{}
+	stopCh        chan struct{}
 	doneCh     chan struct{}
 	loopCtx    context.Context
 	loopCancel context.CancelFunc
@@ -54,9 +62,13 @@ func NewClient(installID, appVersion string, enabled bool) *Client {
 		appVersion: appVersion,
 		enabled:    enabled,
 		pending:    map[string]*Event{},
-		httpClient: &http.Client{Timeout: 10 * time.Second},
-		wake:       make(chan struct{}, 1),
-		stopCh:     make(chan struct{}),
+		httpClient:    &http.Client{Timeout: 10 * time.Second},
+		debounceDelay: defaultDebounceDelay,
+		periodicFlush: defaultPeriodicFlush,
+		urgentDelay:   urgentFlushDelay,
+		wake:          make(chan struct{}, 1),
+		urgentWake:    make(chan struct{}, 1),
+		stopCh:        make(chan struct{}),
 		doneCh:     make(chan struct{}),
 		loopCtx:    loopCtx,
 		loopCancel: loopCancel,
@@ -234,10 +246,17 @@ func (c *Client) Track(event string, props map[string]any) {
 		}
 		c.order = append(c.order, bucketKey)
 	}
+	urgent := event == "app_crash" || len(c.order) >= flushBatchThreshold
 	c.mu.Unlock()
 	select {
 	case c.wake <- struct{}{}:
 	default:
+	}
+	if urgent {
+		select {
+		case c.urgentWake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -336,19 +355,53 @@ func (c *Client) Flush(ctx context.Context) bool {
 
 func (c *Client) loop() {
 	defer close(c.doneCh)
-	ticker := time.NewTicker(15 * time.Second)
+	periodic := c.periodicFlush
+	if periodic <= 0 {
+		periodic = defaultPeriodicFlush
+	}
+	debounce := c.debounceDelay
+	if debounce <= 0 {
+		debounce = defaultDebounceDelay
+	}
+	ticker := time.NewTicker(periodic)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-c.stopCh:
 			return
 		case <-c.wake:
-			timer := time.NewTimer(1200 * time.Millisecond)
+			timer := time.NewTimer(debounce)
+			urgent := false
 			select {
 			case <-c.stopCh:
 				timer.Stop()
 				return
+			case <-c.urgentWake:
+				timer.Stop()
+				urgent = true
 			case <-timer.C:
+			}
+			if urgent {
+				uDelay := c.urgentDelay
+				if uDelay <= 0 {
+					uDelay = urgentFlushDelay
+				}
+				shortTimer := time.NewTimer(uDelay)
+				select {
+				case <-c.stopCh:
+					shortTimer.Stop()
+					return
+				case <-shortTimer.C:
+				}
+			}
+			// 清空等待期间积压的额外唤醒信号，避免立即二次刷盘
+			select {
+			case <-c.wake:
+			default:
+			}
+			select {
+			case <-c.urgentWake:
+			default:
 			}
 			ctx, cancel := context.WithTimeout(c.loopCtx, 10*time.Second)
 			_ = c.Flush(ctx)

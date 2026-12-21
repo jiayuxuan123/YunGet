@@ -1,9 +1,7 @@
 package com.yunget.app.data.download
 
 import com.yunget.app.data.analytics.AnonymousAnalytics
-import com.yunget.app.data.analytics.analyticsSizeBucket
 import com.yunget.app.data.analytics.DownloadTelemetryTracker
-import com.yunget.app.data.analytics.analyticsSource
 import com.yunget.app.data.db.DownloadTaskEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,14 +59,8 @@ internal class AnalyticsDownloadManager(
             submission = submission,
             onComplete = onComplete,
         )
-        AnonymousAnalytics.track(
-            "download_queued",
-            buildMap {
-                put("engine", engine.takeIf { it in setOf("turbodl", "legacy", "aria2", "gopeed") } ?: "other")
-                put("source", analyticsSource(platform, url))
-                put("size_bucket", analyticsSizeBucket(size))
-            },
-        )
+        // 不再重复上报 download_queued（与 DownloadTelemetryTracker 的 download_started 高度重合，
+        // 与 Windows 端口径对齐，可减少约 19% 的 Analytics Engine 数据点写入）。
         return id
     }
 

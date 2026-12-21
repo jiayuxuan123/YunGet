@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -25,6 +26,11 @@ import org.json.JSONObject
  */
 object AnonymousAnalytics {
     const val DISCLOSURE_VERSION = 1
+    internal const val FLUSH_DEBOUNCE_MS = 60_000L
+    internal const val URGENT_FLUSH_DELAY_MS = 1_500L
+    internal const val FLUSH_BATCH_THRESHOLD = 20
+    internal const val RETRY_BACKOFF_MS = 120_000L
+    internal const val COALESCE_WINDOW_MS = 300_000L
     private const val PREFS = "anonymous_analytics"
     private const val KEY_INSTALL_ID = "install_id"
     private const val KEY_PENDING = "pending"
@@ -32,6 +38,7 @@ object AnonymousAnalytics {
         // Telemetry failure must never interrupt parsing or downloading.
     })
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val urgentWake = Channel<Unit>(Channel.CONFLATED)
     private var worker: Job? = null
     private var queue: AnalyticsQueue? = null
     private var uploader: AnalyticsUpload? = null
@@ -73,7 +80,14 @@ object AnonymousAnalytics {
         }
         worker = scope.launch {
             for (signal in wake) {
-                delay(500)
+                // 等待 60 秒攒批合并，降低 Worker 请求与 AE 数据点消耗；退后台/崩溃/满阈值时通过 urgentWake 提前唤醒。
+                val urgent = withTimeoutOrNull(FLUSH_DEBOUNCE_MS) {
+                    urgentWake.receive()
+                    true
+                } == true
+                if (urgent) delay(URGENT_FLUSH_DELAY_MS)
+                while (wake.tryReceive().isSuccess) {}
+                while (urgentWake.tryReceive().isSuccess) {}
                 while (isActive) {
                     val batch = queue?.peek() ?: break
                     val sender = synchronized(this@AnonymousAnalytics) {
@@ -87,11 +101,19 @@ object AnonymousAnalytics {
                     val identity = synchronized(this@AnonymousAnalytics) {
                         if (queue?.isCurrent(batch) == true) installId() else null
                     } ?: break
-                    if (!sender.send(batch, identity)) delay(60_000)
+                    if (!sender.send(batch, identity)) delay(RETRY_BACKOFF_MS)
                 }
             }
         }
         wake.trySend(Unit)
+    }
+
+    /** 退后台时触发提前刷盘，避免短会话事件在 60 秒防抖窗口内丢失。 */
+    fun flushNow() {
+        val pending = queue ?: return
+        if (pending.size() <= 0) return
+        wake.trySend(Unit)
+        urgentWake.trySend(Unit)
     }
 
     fun needsDisclosure(context: Context) = SettingsRepository(context).anonymousAnalyticsNoticeVersion < DISCLOSURE_VERSION
@@ -112,14 +134,19 @@ object AnonymousAnalytics {
             val payload = JSONObject().put("event_id", UUID.randomUUID().toString())
                 .put("event", event).put("product", "yunget").put("app_version", appVersion)
                 .put("platform", "android")
-                .put("time_bucket", System.currentTimeMillis() / 60_000L)
+                .put("time_bucket", System.currentTimeMillis() / COALESCE_WINDOW_MS)
                 .put("properties", JSONObject().apply {
                     put("schema_version", 2)
                     put("api", Build.VERSION.SDK_INT)
                     put("abi", Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown")
                     properties.forEach { (key, value) -> if (value is String || value is Number || value is Boolean) put(key, value) }
                 })
-            if (pending.enqueue(ticket, payload)) wake.trySend(Unit)
+            if (pending.enqueue(ticket, payload)) {
+                wake.trySend(Unit)
+                if (event == "app_crash" || pending.size() >= FLUSH_BATCH_THRESHOLD) {
+                    urgentWake.trySend(Unit)
+                }
+            }
         }
     }
 

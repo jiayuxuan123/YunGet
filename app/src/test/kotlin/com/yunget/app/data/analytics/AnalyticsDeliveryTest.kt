@@ -80,4 +80,18 @@ class AnalyticsDeliveryTest {
         assertEquals(2, org.json.JSONArray(payload).getJSONObject(0).getJSONObject("properties").getInt("occurrences"))
         assertTrue(queue.peek()!!.ids.contains("first"))
     }
+
+    @Test fun largerBatchCapacityAndLongerDebounceReduceWorkerRequests() {
+        val queue = AnalyticsQueue(Store()).apply { setEnabled(true) }
+        repeat(25) { idx ->
+            queue.enqueue(queue.ticket()!!, event("ev-$idx").put("properties", JSONObject().put("source", "src-$idx")))
+        }
+        assertEquals(25, queue.size())
+        // 单批容量已扩大至 40，25 条不同事件只需 1 次 POST 即可全部送出
+        val batch = queue.peek()!!
+        assertEquals(25, batch.ids.size)
+        assertTrue(AnalyticsQueue.MAX_BATCH_SIZE >= 40)
+        assertTrue(AnonymousAnalytics.FLUSH_DEBOUNCE_MS >= 60_000L)
+        assertTrue(AnonymousAnalytics.COALESCE_WINDOW_MS >= 300_000L)
+    }
 }

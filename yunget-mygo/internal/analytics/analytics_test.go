@@ -174,3 +174,45 @@ func TestBlackboxEventsAndDownloadErrorClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedDebounceAndUrgentCrashFlush(t *testing.T) {
+	delivered := make(chan int, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Events []Event `json:"events"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		delivered <- len(body.Events)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	cl := NewClient("install-uuid-debounce", "2.8.17", true)
+	defer cl.Close()
+	cl.endpoint = srv.URL
+	cl.urgentDelay = 30 * time.Millisecond
+
+	if cl.debounceDelay < 60*time.Second {
+		t.Fatalf("expected debounceDelay >= 60s, got %v", cl.debounceDelay)
+	}
+	if cl.periodicFlush < 5*time.Minute {
+		t.Fatalf("expected periodicFlush >= 5m, got %v", cl.periodicFlush)
+	}
+	// 普通事件在 60s 防抖窗口内不应立刻发起 HTTP 请求
+	cl.Track("download_completed", map[string]any{"source": "quark", "engine": "turbodl"})
+	select {
+	case n := <-delivered:
+		t.Fatalf("normal event flushed too early (%d events) during 60s debounce", n)
+	case <-time.After(150 * time.Millisecond):
+	}
+	// 崩溃事件应通过 urgentWake 绕过 60s 防抖，连同之前的普通事件一次合批发出
+	cl.Track("app_crash", map[string]any{"source": "unknown", "stage": "startup", "error": "crash_other"})
+	select {
+	case n := <-delivered:
+		if n != 2 {
+			t.Fatalf("expected 2 coalesced events in urgent batch, got %d", n)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected app_crash to trigger urgent flush promptly")
+	}
+}

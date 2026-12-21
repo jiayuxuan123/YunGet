@@ -108,16 +108,16 @@ fun AnnouncementScreen(
     var failed by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
-    suspend fun reload() {
+    suspend fun reload(forceRefresh: Boolean = false) {
         loading = true
         failed = false
-        val r = withContext(Dispatchers.IO) { AnnouncementApi.fetch(context) }
+        val r = withContext(Dispatchers.IO) { AnnouncementApi.fetch(context, forceRefresh = forceRefresh) }
         items = r ?: emptyList()
         failed = r == null
         loading = false
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) { reload(forceRefresh = false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -131,7 +131,7 @@ fun AnnouncementScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { scope.launch { reload() } },
+                        onClick = { scope.launch { reload(forceRefresh = true) } },
                         enabled = !loading,
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "刷新")

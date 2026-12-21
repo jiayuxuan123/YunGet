@@ -62,6 +62,8 @@ object AnnouncementApi {
 
     private const val PREFS = "yunget_prefs"
     private const val CACHE_KEY = "announcements_cache"
+    private const val CACHE_AT_KEY = "announcements_cache_at"
+    private const val FETCH_FRESH_MS = 5 * 60_000L
 
     private const val TAG = "YunGet-Announce"
 
@@ -85,7 +87,15 @@ object AnnouncementApi {
      * @return 成功时返回列表（可能为空）；全部失败时返回 `null`，
      *         调用方据此区分「没有公告」与「拿不到」。
      */
-    suspend fun fetch(context: Context): List<Item>? = withContext(Dispatchers.IO) {
+    suspend fun fetch(context: Context, forceRefresh: Boolean = false): List<Item>? = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            val cachedRaw = cacheGet(context)
+            val ageMs = System.currentTimeMillis() - cacheTimestamp(context)
+            if (cachedRaw != null && ageMs in 0L until FETCH_FRESH_MS) {
+                val parsed = runCatching { parse(cachedRaw) }.getOrNull()
+                if (parsed != null) return@withContext parsed
+            }
+        }
         val mirror = runCatching {
             SettingsRepository(context).githubMirrorPrefix.orEmpty()
         }.getOrDefault("")
@@ -188,9 +198,18 @@ object AnnouncementApi {
     private fun cachePut(context: Context, raw: String) {
         runCatching {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(CACHE_KEY, raw).apply()
+                .edit()
+                .putString(CACHE_KEY, raw)
+                .putLong(CACHE_AT_KEY, System.currentTimeMillis())
+                .apply()
         }
     }
+
+    private fun cacheTimestamp(context: Context): Long =
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(CACHE_AT_KEY, 0L)
+        }.getOrDefault(0L)
 
     private fun cacheGet(context: Context): String? =
         runCatching {

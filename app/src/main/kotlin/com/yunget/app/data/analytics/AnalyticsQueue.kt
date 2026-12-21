@@ -11,6 +11,9 @@ internal interface AnalyticsQueueStore {
 
 /** Events remain durable until the server acknowledges their original IDs. */
 internal class AnalyticsQueue(private val store: AnalyticsQueueStore) {
+    companion object {
+        internal const val MAX_BATCH_SIZE = 40
+    }
     data class Batch(val generation: Long, val events: String, val ids: Set<String>)
     private var enabled = false
     private var generation = 0L
@@ -50,12 +53,14 @@ internal class AnalyticsQueue(private val store: AnalyticsQueueStore) {
         return true
     }
 
+    @Synchronized fun size(): Int = if (!enabled) 0 else read().length()
+
     @Synchronized fun peek(): Batch? {
         if (!enabled) return null
         val queue = read()
         val batch = JSONArray()
         val ids = mutableSetOf<String>()
-        for (i in 0 until minOf(8, queue.length())) {
+        for (i in 0 until minOf(MAX_BATCH_SIZE, queue.length())) {
             val entry = queue.optJSONObject(i) ?: continue
             val id = entry.optString("event_id").takeIf { it.isNotBlank() } ?: continue
             batch.put(entry)

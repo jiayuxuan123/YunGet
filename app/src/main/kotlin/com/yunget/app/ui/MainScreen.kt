@@ -326,6 +326,8 @@ fun MainScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshVersionPolicy(force = false)
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                com.yunget.app.data.analytics.AnonymousAnalytics.flushNow()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
