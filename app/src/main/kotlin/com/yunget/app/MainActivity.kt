@@ -16,7 +16,14 @@ import com.yunget.app.ui.theme.ComposeEmptyActivityTheme
 import com.yunget.app.ui.theme.ThemeController
 import com.yunget.app.ui.theme.AppMotionDurationScale
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import com.yunget.app.ui.components.RemoteImageLoader
+import com.yunget.app.util.CacheHygiene
 import com.yunget.app.util.DeepLinks
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val motionScale = AppMotionDurationScale()
@@ -58,7 +65,15 @@ class MainActivity : ComponentActivity() {
         // 只在**首次创建**时消费 intent：
         // 屏幕旋转 / 深色模式切换 / 进程重建都会重新走 onCreate，
         // 那时 savedInstanceState 非空，再解析一次会让用户莫名其妙被弹回解析页。
-        if (savedInstanceState == null) handleDeepLink(intent)
+        if (savedInstanceState == null) {
+            handleDeepLink(intent)
+            // 延后 5 秒在后台 IO 线程静默回收陈旧更新缓存与导出日志，不阻塞首帧渲染
+            val appCtx = applicationContext
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                delay(5_000L)
+                runCatching { CacheHygiene.pruneCacheDir(appCtx.cacheDir) }
+            }
+        }
         val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(
             coroutineContext = motionScale,
             lifecycle = lifecycle,
@@ -73,6 +88,11 @@ class MainActivity : ComponentActivity() {
                 SafetyNoticeDialog()
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        RemoteImageLoader.trimMemory(level)
     }
 
     override fun onDestroy() {

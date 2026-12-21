@@ -26,10 +26,17 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 		a.checkVersionPolicyLocked(manual)
 	}
 	if a.checkingUpdate {
+		if manual {
+			// 启动自动检查正在进行中时，手动点击不再被静默吞掉：升级为手动可见请求并立即反馈
+			a.manualCheckPending = true
+			a.updateStatus = "正在检查最新版本（优先官网镜像，自动回退 GitHub）…"
+			a.setToastLocked("正在检查更新…")
+		}
 		return
 	}
 	cfg := a.store.Settings()
 	a.checkingUpdate = true
+	a.manualCheckPending = manual
 	if manual {
 		a.updateStatus = "正在检查最新版本（优先官网镜像，自动回退 GitHub）…"
 	}
@@ -46,11 +53,14 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 		res := updater.Check(ctx, opts)
 		a.mu.Lock()
 		a.checkingUpdate = false
+		effectiveManual := manual || a.manualCheckPending
+		a.manualCheckPending = false
 		autoUpgrade := a.policyAutoUpdatePending
 		a.policyAutoUpdatePending = false
 		if res.Error != "" {
-			if manual {
+			if effectiveManual {
 				a.updateStatus = "检查更新失败：" + res.Error
+				a.setToastLocked(a.updateStatus)
 			}
 			a.store.AddLog("WARN", "updater", "检查更新失败："+res.Error)
 			if autoUpgrade && strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
@@ -73,7 +83,7 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 				} else if strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
 					_ = platform.OpenURL(a.versionPolicy.DownloadUrl)
 				}
-			} else if manual {
+			} else if effectiveManual {
 				a.showUpdateDialog = true
 			} else if res.Latest.Version != a.store.Settings().IgnoredUpdateVersion {
 				a.setToastLocked(fmt.Sprintf("发现云取新版本 v%s，可点击顶部横幅或设置页一键更新", res.Latest.Version))
@@ -84,11 +94,11 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 				if strings.TrimSpace(a.versionPolicy.DownloadUrl) != "" {
 					_ = platform.OpenURL(a.versionPolicy.DownloadUrl)
 					a.setToastLocked("已为您打开安全修复更新下载页")
-				} else if manual {
+				} else if effectiveManual {
 					a.updateStatus = fmt.Sprintf("当前 v%s 已是最新版本", version.Current)
 					a.setToastLocked(a.updateStatus)
 				}
-			} else if manual {
+			} else if effectiveManual {
 				a.updateStatus = fmt.Sprintf("当前 v%s 已是最新版本", version.Current)
 				a.setToastLocked(a.updateStatus)
 			}

@@ -36,6 +36,18 @@ func isDownloadableResolvedItem(it parser.ResolvedItem) bool {
 }
 
 func splitBatchResolveLines(text string) []string {
+	// 优先使用上下文感知的混合多链接提取（支持同行多链、跨行提取码配对与自动去重）
+	if detected := parser.DetectAll(text); len(detected) >= 2 {
+		out := make([]string, 0, len(detected))
+		for _, item := range detected {
+			if item.Password != "" {
+				out = append(out, item.RawURL+" 提取码: "+item.Password)
+			} else {
+				out = append(out, item.RawURL)
+			}
+		}
+		return out
+	}
 	rawLines := strings.Split(text, "\n")
 	var linkLines []string
 	for _, raw := range rawLines {
@@ -486,6 +498,26 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 				}
 				if urlArea.Submitted() || urlArea.Shortcut(ui.Ctrl, ui.KeyEnter) {
 					a.startResolveLocked("")
+				}
+				if batchPreview := parser.DetectAll(a.rawInput); len(batchPreview) >= 2 {
+					shareCnt, directCnt, withPwd := 0, 0, 0
+					for _, it := range batchPreview {
+						if it.Kind == parser.KindShare {
+							shareCnt++
+						} else {
+							directCnt++
+						}
+						if it.Password != "" {
+							withPwd++
+						}
+					}
+					summaryTxt := fmt.Sprintf("已识别 %d 条混合链接（已去重 · 网盘分享 %d · 直链/视频/磁力 %d · 已配码 %d）", len(batchPreview), shareCnt, directCnt, withPwd)
+					ui.Row(c.Key("res-batch-bar")).FillWidth().Padding(8, 12).Gap(8).Radius(9).Background(p.PrimaryContainer).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, summaryTxt).FontSize(12).Bold().TextColor(p.OnPrimaryContainer).Grow(1)
+						if OutlinedBtn(c.Key("res-batch-go"), p, fmt.Sprintf("批量解析 (%d)", len(batchPreview))).Padding(4, 10).Disabled(a.resolveBusy).Clicked() {
+							a.startResolveLocked("")
+						}
+					})
 				}
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 					if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动识别）").Width(166).Submitted() {

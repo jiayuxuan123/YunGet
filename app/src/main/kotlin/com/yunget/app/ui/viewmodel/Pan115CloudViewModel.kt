@@ -328,7 +328,8 @@ class Pan115CloudViewModel(
                             url = link.downloadUrl,
                             fileName = relPath,
                             size = link.size,
-                            headers = downloadHeaders(ck, link)
+                            headers = downloadHeaders(ck, link),
+                            platform = "pan115",
                         )
                         okCount++
                     }
@@ -448,7 +449,9 @@ class Pan115CloudViewModel(
 
                     size = pd.size,
 
-                    headers = pd.headers
+                    headers = pd.headers,
+
+                    platform = "pan115",
 
                 )
 
@@ -687,7 +690,8 @@ class Pan115CloudViewModel(
                             url = link.downloadUrl,
                             fileName = if (relPath.contains('/')) relPath else file.fname.ifBlank { link.filename },
                             size = link.size,
-                            headers = downloadHeaders(ck, link)
+                            headers = downloadHeaders(ck, link),
+                            platform = "pan115",
                         )
                         okCount++
                     }

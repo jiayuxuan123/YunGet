@@ -70,7 +70,7 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					key:   "wn-claude",
 					icon:  deskBlock,
 					title: "项目声明：正式拒绝 Claude 参与本项目",
-					desc:  "云取与 TurboDL 双仓均已新增 CLAUDE.md、PR 贡献保证与附加条款，正式拒绝 Claude 参与代码贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
+					desc:  "云取与 TurboDL 双仓均坚持 CLAUDE.md、PR 贡献保证与附加条款，正式拒绝 Claude 参与代码贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
 				},
 				{
 					key:   "wn-support",
@@ -83,57 +83,48 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					},
 				},
 				{
-					key:   "wn-settings",
-					icon:  deskTune,
-					title: "设置页收敛为 5 大清晰分类与全新「关于云取」",
-					desc:  "去除多余套娃边框与超长滚动，收拢为下载与引擎、网络与扩展、外观与通知、备份与迁移、关于云取五大分类；新增完整 AI 协作致谢与双仓求星标。",
+					key:   "wn-yunui",
+					icon:  deskStar,
+					title: "YunUI 0.7.0 纯中性视觉焕新：告别灰蓝雾与套娃边框",
+					desc:  "浅色采用纯中性浅灰底 + 无框纯白卡片，深色升级极净炭黑与清晰抬升层级，全面提升主/次按钮对比度；Android 端同步全量接入统一弹簧转场与预测性返回。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "关于云取"
-					},
-				},
-				{
-					key:   "wn-migrate",
-					icon:  deskGuard,
-					title: "大版本迁移准备中心（20 项升级保障）",
-					desc:  "支持升级自检、历史任务核对、下载目录健康检测与修复、单任务本地文件重关联、严格排除凭证的 v2 本地快照导出/恢复/异常回滚、低空间保护与幂等跳过。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "备份与迁移"
-						rep := a.store.RunUpgradeSelfCheck(version.Current)
-						a.migrationReport = &rep
-					},
-				},
-				{
-					key:   "wn-update-ctrl",
-					icon:  deskNotice,
-					title: "低打扰更新控制与测试版平滑退出指引",
-					desc:  "新增自动检测频率（每次启动 / 每天 / 每周 / 仅手动）、允许提醒时段（全天 / 白天 / 晚间）、跳过指定版本，以及测试版通道自动平滑退回正式版说明。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "备份与迁移"
+						a.desktopSettingsFilter = "外观与通知"
 					},
 				},
 				{
 					key:   "wn-engine",
 					icon:  deskGauge,
-					title: "TurboDL v0.6.3 原生内核加固与 Windows rc=6 根治",
-					desc:  "C++20 引擎新增纯软 SHA-256 兜底、路径规范化防抛错与 td_last_error() 精准诊断；Windows 客户端支持路径自愈重试与无缝兜底引擎自动接管。",
+					title: "TurboDL v0.6.4 引擎升级：修复 60%~70% 尾段掉速、WAL 缩 6.1×",
+					desc:  "修复高并发任务后半程线程衰减掉速问题（32 线程锁稳至 80%+）；新增引擎级共享 4 MiB Slab 缓冲池、跨任务 CURL 句柄复用、写入队列背压与 SQLite WAL 自动截断。",
+				},
+				{
+					key:   "wn-batch",
+					icon:  deskTune,
+					title: "2.9 前瞻：混合多链接智能预检与桌面端写盘/内存瘦身",
+					desc:  "支持粘贴多平台杂糅文本自动提取去重、独立绑定提取码不串码；持久化存储新增 SHA-256 脏检测、300ms 写盘防抖、速度历史切片防泄漏与启动异步清理过期更新缓存。",
+					click: func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabResolve
+					},
+				},
+				{
+					key:   "wn-delta",
+					icon:  deskGuard,
+					title: "YGDP 增量差分升级（缩小 3.11×）与启动查更修复",
+					desc:  "升级 128B 锚点与 OP_DIFF 增量编码，Windows 差分更新包体积直降 67.9%；同步修复启动自动检查更新期间手动点击「检查更新」被静默吞掉的问题。",
+					click: func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "备份与迁移"
+					},
 				},
 				{
 					key:   "wn-fixes",
 					icon:  deskWrench,
-					title: "多网盘与双端高频故障全面修复",
-					desc:  "增强夸克小文件游客降级与临时转存目录自动清理；同步修复坚果云 WebDAV 无 ETag 备份失败、迅雷 503 限流回退不足与 400 过期换链、小飞机低版本崩溃等问题。",
-				},
-				{
-					key:   "wn-yunui",
-					icon:  deskStar,
-					title: "全新 6 页引导、YunUI 设计令牌与官网实拍焕新",
-					desc:  "双端与官网全面接入自研 YunUI 令牌并焕新 2.8.15 实拍界面图；Android 同步升级 6 页图文引导、系统预测性返回、M3E 波浪进度条与 APK 自动安装开关。",
+					title: "夸克临时目录清理、移动云盘 c139 与 Android 真机故障修复",
+					desc:  "PC 端夸克/UC 提取直链失败后立即清理残留临时转存目录；修复中国移动云盘新版链接识别误下网页；Android 同步修复 Snackbar 查更死锁、迁移页状态栏灰条、滑页卡死与 115 403。",
 				},
 			}
 

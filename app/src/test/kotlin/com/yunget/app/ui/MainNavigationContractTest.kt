@@ -27,6 +27,14 @@ class MainNavigationContractTest {
             "快速连点被打断时必须有落位兜底，防止页面卡在两页中间",
             mainScreen.contains("currentPageOffsetFraction") && mainScreen.contains("tabPager.scrollToPage(target)"),
         )
+        assertTrue(
+            "嵌套横向滑动手势被抢断停滞时必须有 watchdog 自动吸附归位",
+            mainScreen.contains("abs(offset) > 0.001f") && mainScreen.contains("tabPager.scrollToPage(snapTarget)"),
+        )
+        assertTrue(
+            "升级迁移页应以全屏沉浸层承载而非 Dialog，防止顶部状态栏灰条",
+            mainScreen.contains("MigrationPrepScreen(") && mainScreen.contains("onMigrationPrepClick ="),
+        )
         assertFalse(
             "不能用 currentPage 回写 Tab，否则跨页会被中间页截断",
             mainScreen.contains("LaunchedEffect(tabPager.currentPage)"),
@@ -60,6 +68,22 @@ class MainNavigationContractTest {
                 "高级参数页显示时应结束设置列表的组合",
                 screen.substring(advancedGuard, listStart).contains("return"),
             )
+        }
+    }
+
+    @Test
+    fun allSubpagesUseUnifiedPredictiveOverlayInMainScreen() {
+        val required = listOf(
+            "YunSubpageOverlay(",
+            "DownloadEngineScreen(",
+            "EngineAdvancedScreen(",
+            "PluginsScreen(",
+            "PluginMarketScreen(",
+            "QuarkLoginScreen(",
+            "NativeCommunityScreen(",
+        )
+        for (token in required) {
+            assertTrue("MainScreen 应通过统一 YunSubpageOverlay 承载 $token", mainScreen.contains(token))
         }
     }
 }

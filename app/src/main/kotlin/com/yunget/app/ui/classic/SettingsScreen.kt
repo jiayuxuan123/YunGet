@@ -181,14 +181,21 @@ fun SettingsScreen(
     /** 版本策略处于 RESTRICT 受限模式时拦截插件市场等在线功能入口。 */
     restrictOnlineFeatures: Boolean = false,
     onRestrictedFeatureClick: (() -> Unit)? = null,
+    onDownloadEngineClick: (() -> Unit)? = null,
+    onEngineAdvancedClick: (() -> Unit)? = null,
+    onPluginsClick: (() -> Unit)? = null,
+    onMarketClick: (() -> Unit)? = null,
+    engineChoiceRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val settingsScrollState = rememberScrollState()
     var showThreadsDialog by remember { mutableStateOf(false) }
     var showProviderConcurrencyDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
-    // 检查更新结果（非空时弹更新对话框）
+    // 检查更新结果（非空时弹更新对话框）与内联即时反馈状态
     var updateRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckInlineStatus by remember { mutableStateOf<String?>(null) }
     // 网盘认证导出弹窗（AES 加密 + 导出范围）
     var showExportAuthDialog by remember { mutableStateOf(false) }
     // 网盘认证导入：加密文件内容（非空时弹解密密码框）
@@ -217,6 +224,7 @@ fun SettingsScreen(
     // 遇到 HTTP/2 塌缩、CDN 反复 503、按连接数封禁都没有自救手段。
     var showEngineAdvanced by remember { mutableStateOf(false) }
     var engineChoice by remember { mutableStateOf(settingsRepo.downloadEngine) }
+    LaunchedEffect(engineChoiceRevision) { engineChoice = settingsRepo.downloadEngine }
     // 插件页（JS 脚本导入/启停/详情）：独立全屏页，入口紧挨着「下载引擎」
     var showPlugins by remember { mutableStateOf(false) }
     // 插件市场页（插件源管理 / 检查更新 / 从源安装）：与插件页并列的独立全屏页
@@ -526,7 +534,7 @@ fun SettingsScreen(
                     .find(settingsRepo.downloadEngineId)?.description
                     ?: "内置分片下载器 · 具体实现与 Gopeed 引擎都在这一页里选"
             },
-            onClick = { showDownloadEngine = true }
+            onClick = { onDownloadEngineClick?.invoke() ?: run { showDownloadEngine = true } }
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -537,7 +545,7 @@ fun SettingsScreen(
             icon = Icons.Outlined.Tune,
             title = "引擎高级参数",
             description = "HTTP/1.1 强制、动态分片、预分块数、吞吐自适应、背压与超时等 12 项",
-            onClick = { showEngineAdvanced = true }
+            onClick = { onEngineAdvancedClick?.invoke() ?: run { showEngineAdvanced = true } }
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -554,7 +562,7 @@ fun SettingsScreen(
                 pluginEnabled == 0 -> "$pluginTotal 个已安装，都已停用"
                 else -> "$pluginTotal 个已安装，$pluginEnabled 个启用"
             },
-            onClick = { showPlugins = true }
+            onClick = { onPluginsClick?.invoke() ?: run { showPlugins = true } }
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -578,7 +586,7 @@ fun SettingsScreen(
                         showRestrictMarketDialog = true
                     }
                 } else {
-                    showMarket = true
+                    onMarketClick?.invoke() ?: run { showMarket = true }
                 }
             }
         )
@@ -794,24 +802,37 @@ fun SettingsScreen(
 
         SettingsItem(
             icon = Icons.Outlined.SystemUpdate,
-            title = "检查更新",
-            description = "优先从官网镜像检查新版本，失败回退 GitHub",
+            title = if (checkingUpdate) "检查更新（检查中…）" else "检查更新",
+            description = updateCheckInlineStatus ?: "优先从官网镜像检查新版本，失败回退 GitHub",
             onClick = {
+                if (checkingUpdate) {
+                    SnackbarController.show("正在检查更新，请稍候…")
+                    return@SettingsItem
+                }
                 scope.launch {
+                    checkingUpdate = true
+                    updateCheckInlineStatus = "正在连接更新源…"
                     SnackbarController.show("正在检查更新…")
-                    val release = runCatching {
-                        UpdateChecker.fetchLatestRelease(
-                            includePrerelease = ThemeController.acceptPrereleaseUpdate,
-                            context = context,
-                        )
-                    }.getOrNull()
-                    val current = UpdateChecker.currentVersion(context)
-                    if (release == null) {
-                        SnackbarController.show("检查更新失败，请检查网络")
-                    } else if (UpdateChecker.compareVersions(release.tagName, current) > 0) {
-                        updateRelease = release
-                    } else {
-                        SnackbarController.show("已是最新版本")
+                    try {
+                        val release = runCatching {
+                            UpdateChecker.fetchLatestRelease(
+                                includePrerelease = ThemeController.acceptPrereleaseUpdate,
+                                context = context,
+                            )
+                        }.getOrNull()
+                        val current = UpdateChecker.currentVersion(context)
+                        if (release == null) {
+                            updateCheckInlineStatus = "检查失败，请检查网络或代理后重试"
+                            SnackbarController.show("检查更新失败，请检查网络")
+                        } else if (UpdateChecker.compareVersions(release.tagName, current) > 0) {
+                            updateCheckInlineStatus = "发现新版本 ${release.tagName}"
+                            updateRelease = release
+                        } else {
+                            updateCheckInlineStatus = "当前 v$current 已是最新版本"
+                            SnackbarController.show("当前 v$current 已是最新版本")
+                        }
+                    } finally {
+                        checkingUpdate = false
                     }
                 }
             }

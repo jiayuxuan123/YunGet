@@ -222,6 +222,14 @@ fun SettingsScreen(
     onRestrictedFeatureClick: (() -> Unit)? = null,
     /** 打开本版 BiliPai 风格「更新内容」底部弹窗。 */
     onWhatsNewClick: () -> Unit = {},
+    /** 打开全屏沉浸式「升级迁移与更新」页（由 MainScreen 承载，避免 Dialog 顶部灰条）。 */
+    onMigrationPrepClick: (() -> Unit)? = null,
+    /** 引擎/插件独立全屏二级页由 MainScreen 顶层 YunSubpageOverlay 承载（获得统一弹簧与预测性返回，且不与主 Scaffold 嵌套）。 */
+    onDownloadEngineClick: (() -> Unit)? = null,
+    onEngineAdvancedClick: (() -> Unit)? = null,
+    onPluginsClick: (() -> Unit)? = null,
+    onMarketClick: (() -> Unit)? = null,
+    engineChoiceRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -245,6 +253,11 @@ fun SettingsScreen(
             onAccountsRestored = onAccountsRestored,
             restrictOnlineFeatures = restrictOnlineFeatures,
             onRestrictedFeatureClick = onRestrictedFeatureClick,
+            onDownloadEngineClick = onDownloadEngineClick,
+            onEngineAdvancedClick = onEngineAdvancedClick,
+            onPluginsClick = onPluginsClick,
+            onMarketClick = onMarketClick,
+            engineChoiceRevision = engineChoiceRevision,
             modifier = modifier,
         )
         return
@@ -255,8 +268,10 @@ fun SettingsScreen(
     var showThreadsDialog by remember { mutableStateOf(false) }
     var showProviderConcurrencyDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
-    // 检查更新结果（非空时弹更新对话框）
+    // 检查更新结果（非空时弹更新对话框）与内联即时反馈状态
     var updateRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckInlineStatus by remember { mutableStateOf<String?>(null) }
     // 网盘认证导出弹窗（AES 加密 + 导出范围）
     var showExportAuthDialog by remember { mutableStateOf(false) }
     // 网盘认证导入：加密文件内容（非空时弹解密密码框）
@@ -406,8 +421,11 @@ fun SettingsScreen(
         }
     }
 
-    // 引擎页是独立全屏页面。这里直接返回，避免设置页列表、弹窗和引擎页同时组合
-    // 在同一个页面容器里；部分机型会把后绘制的 Scaffold 裁掉或停在上一页动画中。
+    LaunchedEffect(engineChoiceRevision) {
+        engineChoice = settingsRepo.downloadEngine
+    }
+
+    // 独立预览兜底：未传顶层托管回调时提前 return，防止双层 Scaffold 裁切；主流程走 MainScreen 顶层 YunSubpageOverlay。
     if (showDownloadEngine) {
         DownloadEngineScreen(
             onBack = {
@@ -421,18 +439,14 @@ fun SettingsScreen(
         )
         return
     }
-
     if (showEngineAdvanced) {
         EngineAdvancedScreen(onBack = { showEngineAdvanced = false }, modifier = modifier)
         return
     }
-
-    // 插件页与插件市场页均为独立全屏页，必须提前 return 避免被下方的全屏列表盖住/裁掉
     if (showPlugins) {
         PluginsScreen(onBack = { showPlugins = false }, modifier = modifier)
         return
     }
-
     if (showMarket) {
         PluginMarketScreen(onBack = { showMarket = false }, modifier = modifier)
         return
@@ -459,12 +473,15 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(ui.space(14.dp))
         ) {
             item(key = "download_overview") {
+                val rawEngineName = if (engineChoice == SettingsRepository.ENGINE_GOPEED) "Gopeed"
+                    else DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.displayName ?: "TurboDL"
+                val overviewEngineName = rawEngineName
+                    .replace("TurboDL 原生引擎（统一内核）", "TurboDL 统一原生引擎")
                 SettingsOverview(
                     threads = shownThreads,
                     concurrent = maxConcurrent,
-                    engineName = if (engineChoice == SettingsRepository.ENGINE_GOPEED) "Gopeed"
-                        else DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.displayName ?: "TurboDL",
-                    onEngine = { showDownloadEngine = true },
+                    engineName = overviewEngineName,
+                    onEngine = { onDownloadEngineClick?.invoke() ?: run { showDownloadEngine = true } },
                 )
             }
             item(key = "settings_quick_actions") {
@@ -563,9 +580,9 @@ fun SettingsScreen(
                             DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.displayName ?: "TurboDL"
                         },
                         description = "切换下载引擎，或调整 HTTP、分片、连接预热、慢启动与超时",
-                        onClick = { showEngineAdvanced = true },
+                        onClick = { onEngineAdvancedClick?.invoke() ?: run { showEngineAdvanced = true } },
                         trailing = {
-                            TextButton(onClick = { showDownloadEngine = true }) {
+                            TextButton(onClick = { onDownloadEngineClick?.invoke() ?: run { showDownloadEngine = true } }) {
                                 Text("切换引擎", style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -652,7 +669,7 @@ fun SettingsScreen(
                         } else {
                             "管理已安装的 JS 解析插件，或从插件市场浏览安装"
                         },
-                        onClick = { showPlugins = true },
+                        onClick = { onPluginsClick?.invoke() ?: run { showPlugins = true } },
                         trailing = {
                             TextButton(onClick = {
                                 if (restrictOnlineFeatures) {
@@ -662,7 +679,7 @@ fun SettingsScreen(
                                         showRestrictMarketDialog = true
                                     }
                                 } else {
-                                    showMarket = true
+                                    onMarketClick?.invoke() ?: run { showMarket = true }
                                 }
                             }) {
                                 Text("市场", style = MaterialTheme.typography.labelMedium)
@@ -807,10 +824,16 @@ fun SettingsScreen(
                 SettingsGroup(title = "备份、迁移与更新", description = "升级自检、无凭证快照、WebDAV 与低打扰更新控制") {
                     SettingsItem(
                         icon = Icons.Outlined.VerifiedUser,
-                        title = "升级自检、快照与更新策略",
+                        title = "升级迁移与更新",
                         valueText = if (settingsRepo.pendingMigrationId.isNotBlank()) "待核对" else "v${MigrationPrepManager.SCHEMA_VERSION}",
                         description = "历史任务核对、目录修复、单任务重新关联、无凭证本地快照、提醒频率与跳过版本",
-                        onClick = { showMigrationPrepDialog = true }
+                        onClick = {
+                            if (onMigrationPrepClick != null) {
+                                onMigrationPrepClick()
+                            } else {
+                                showMigrationPrepDialog = true
+                            }
+                        }
                     )
                     SettingsDivider()
                     SettingsItem(
@@ -823,24 +846,37 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.SystemUpdate,
                         title = "检查更新",
-                        valueText = "v$currentVersionName",
-                        description = "优先从官网边缘源检查新版本，失败回退 GitHub",
+                        valueText = if (checkingUpdate) "检查中…" else "v$currentVersionName",
+                        description = updateCheckInlineStatus ?: "优先从官网边缘源检查新版本，失败回退 GitHub",
                         onClick = {
+                            if (checkingUpdate) {
+                                SnackbarController.show("正在检查更新，请稍候…")
+                                return@SettingsItem
+                            }
                             scope.launch {
+                                checkingUpdate = true
+                                updateCheckInlineStatus = "正在连接更新源…"
                                 SnackbarController.show("正在检查更新…")
-                                val release = runCatching {
-                                    UpdateChecker.fetchLatestRelease(
-                                        includePrerelease = ThemeController.acceptPrereleaseUpdate,
-                                        context = context,
-                                    )
-                                }.getOrNull()
-                                val current = UpdateChecker.currentVersion(context)
-                                if (release == null) {
-                                    SnackbarController.show("检查更新失败，请检查网络")
-                                } else if (UpdateChecker.compareVersions(release.tagName, current) > 0) {
-                                    updateRelease = release
-                                } else {
-                                    SnackbarController.show("已是最新版本")
+                                try {
+                                    val release = runCatching {
+                                        UpdateChecker.fetchLatestRelease(
+                                            includePrerelease = ThemeController.acceptPrereleaseUpdate,
+                                            context = context,
+                                        )
+                                    }.getOrNull()
+                                    val current = UpdateChecker.currentVersion(context)
+                                    if (release == null) {
+                                        updateCheckInlineStatus = "检查失败，请检查网络或代理后重试"
+                                        SnackbarController.show("检查更新失败，请检查网络")
+                                    } else if (UpdateChecker.compareVersions(release.tagName, current) > 0) {
+                                        updateCheckInlineStatus = "发现新版本 ${release.tagName}"
+                                        updateRelease = release
+                                    } else {
+                                        updateCheckInlineStatus = "当前 v$current 已是最新版本"
+                                        SnackbarController.show("当前 v$current 已是最新版本")
+                                    }
+                                } finally {
+                                    checkingUpdate = false
                                 }
                             }
                         }
@@ -2083,29 +2119,42 @@ private fun ImportAuthDialog(
 @Composable
 private fun SettingsOverview(threads: Int, concurrent: Int, engineName: String, onEngine: () -> Unit) {
     val ui = LocalUiMetrics.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = spatialFast(),
+        label = "settingsOverviewScale",
+    )
     Surface(
         onClick = onEngine,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ui.space(13.dp), vertical = ui.space(11.dp)),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ui.space(14.dp), vertical = ui.space(12.dp)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(38.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.primaryContainer,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Outlined.Memory,
                         contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -2114,11 +2163,21 @@ private fun SettingsOverview(threads: Int, concurrent: Int, engineName: String, 
                     engineName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Text("并发 $concurrent 项 · 每项 $threads 连接",
-                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "并发 $concurrent 项 · 每项 $threads 连接",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

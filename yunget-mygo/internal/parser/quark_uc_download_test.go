@@ -243,3 +243,55 @@ func TestCleanupQuarkUCStaleTempDirs(t *testing.T) {
 		}
 	})
 }
+
+func TestQuarkDownloadFailureCleansUpTempTransferImmediately(t *testing.T) {
+	var deleted []string
+	r := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch {
+				case strings.Contains(req.URL.Path, "/file/sort"):
+					if req.URL.Query().Get("pdir_fid") == "temp_dir_01" {
+						return jsonResp(200, `{"status":200,"data":{"list":[]}}`), nil
+					}
+					return jsonResp(200, `{"status":200,"data":{"list":[{"fid":"temp_dir_01","file_name":"YunGet临时转存","dir":true}]}}`), nil
+				case strings.Contains(req.URL.Path, "/file") && req.Method == http.MethodPost && !strings.Contains(req.URL.Path, "/download") && !strings.Contains(req.URL.Path, "/delete"):
+					return jsonResp(200, `{"status":200,"code":0,"data":{"fid":"sub_temp_777"}}`), nil
+				case strings.Contains(req.URL.Path, "/share/sharepage/save"):
+					return jsonResp(200, `{"status":200,"code":0,"data":{"task_id":"task_fail_dl"}}`), nil
+				case strings.Contains(req.URL.Path, "/clouddrive/task"):
+					return jsonResp(200, `{"status":200,"data":{"status":2,"finished_at":1700000000,"save_as":{"save_as_top_fids":["saved_fid_777"]}}}`), nil
+				case strings.Contains(req.URL.Path, "/file/download"):
+					return jsonResp(200, `{"status":200,"code":41008,"message":"rate limited"}`), nil
+				case strings.Contains(req.URL.Path, "/file/delete"):
+					raw, _ := io.ReadAll(req.Body)
+					var body struct {
+						Filelist []string `json:"filelist"`
+					}
+					_ = json.Unmarshal(raw, &body)
+					deleted = append(deleted, body.Filelist...)
+					return jsonResp(200, `{"code":0}`), nil
+				default:
+					return jsonResp(200, `{"code":0}`), nil
+				}
+			}),
+		},
+	}
+
+	_, _, err := r.ResolveDownloadLink(context.Background(), "__pus=aaa; __puus=bbb", ResolvedItem{
+		ID:         "share_fid_1",
+		Name:       "big.zip",
+		Platform:   "quark",
+		Size:       200 * 1024 * 1024,
+		ShareID:    "pwd123",
+		ShareToken: "stoken456",
+		FIDToken:   "ftok789",
+	})
+	if err == nil {
+		t.Fatalf("expected download link error")
+	}
+	joined := strings.Join(deleted, ",")
+	if !strings.Contains(joined, "sub_temp_777") && !strings.Contains(joined, "saved_fid_777") {
+		t.Fatalf("expected immediate cleanup of temp transfer on download failure, got deleted=%v", deleted)
+	}
+}

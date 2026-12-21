@@ -1213,14 +1213,19 @@ private fun EmptyDownloadState(
             style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
         )
         Text(
-            text = if (completedTab) "下载完成后，文件会显示在这里，可直接打开或预览。"
-            else "解析分享链接后选择文件，或手动添加文件直链。",
+            text = if (completedTab) "下载完成后文件会显示在这里，可直接打开或预览"
+            else "解析分享链接，或手动添加文件直链",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         FilledTonalButton(
             onClick = if (hasOtherTasks) onSwitchTab else onAdd,
-            modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
         ) {
             Text(if (hasOtherTasks) {
                 if (completedTab) "查看下载任务" else "查看已完成"

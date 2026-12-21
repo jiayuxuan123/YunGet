@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -20,6 +21,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
@@ -34,13 +36,19 @@ internal fun SharedBottomBar(
     selectionAnimation: FiniteAnimationSpec<Float> = spring(),
 ) {
     Column(Modifier.fillMaxWidth()) {
+        if (!classic) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            )
+        }
         NavigationBar(
             containerColor = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
         ) {
             MainTab.values().forEach { tab ->
                 val iconScale by animateFloatAsState(
-                    targetValue = if (currentTab == tab) 1.06f else 1f,
+                    targetValue = if (currentTab == tab) 1.08f else 1f,
                     animationSpec = selectionAnimation, label = "bottomNavigationSelection",
                 )
                 NavigationBarItem(
@@ -58,7 +66,7 @@ internal fun SharedBottomBar(
                     else NavigationBarItemDefaults.colors(
                         selectedIconColor = MaterialTheme.colorScheme.primary,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        indicatorColor = Color.Transparent,
                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
@@ -85,7 +93,7 @@ internal fun SharedNavigationRail(
         ) {
             MainTab.values().forEach { tab ->
                 val iconScale by animateFloatAsState(
-                    targetValue = if (currentTab == tab) 1.06f else 1f,
+                    targetValue = if (currentTab == tab) 1.08f else 1f,
                     animationSpec = selectionAnimation, label = "railNavigationSelection",
                 )
                 NavigationRailItem(
@@ -104,7 +112,7 @@ internal fun SharedNavigationRail(
                     else NavigationRailItemDefaults.colors(
                         selectedIconColor = MaterialTheme.colorScheme.primary,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        indicatorColor = Color.Transparent,
                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),

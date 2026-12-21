@@ -623,7 +623,7 @@ class SettingsRepository(context: Context) {
         const val ENGINE_GOPEED = "gopeed"
 
         /** 默认主题种子色：Material Blue（与内置默认方案一致） */
-        const val DEFAULT_SEED_COLOR = 0xFF415F91L
+        const val DEFAULT_SEED_COLOR = 0xFF1E63E9L
 
         const val CONFLICT_RENAME = "rename"
         const val CONFLICT_SKIP = "skip"

@@ -51,8 +51,8 @@ data class WhatsNewEntry(
 )
 
 /**
- * 构建 2.8.15 完整更新条目列表（共 9 项，涵盖声明、赞赏直达、新引导与动效、设置收敛、
- * 20 项迁移准备、低打扰更新、TurboDL 0.6.3 引擎加固、多网盘故障修复与 YunUI 升级）。
+ * 构建 2.8.16 完整更新条目列表（覆盖项目声明、赞赏直达、YunUI 0.7.0 视觉重塑与全域动效、
+ * TurboDL 0.6.4 尾段防掉速与存储减重、内存与缓存瘦身、混合多链接预检、3.11× 更小差分包及 9 项真机/网盘修复）。
  */
 internal fun buildV2815WhatsNewItems(
     onDismiss: () -> Unit,
@@ -63,7 +63,7 @@ internal fun buildV2815WhatsNewItems(
     WhatsNewEntry(
         icon = Icons.Outlined.Shield,
         title = "项目声明：正式拒绝 Claude 参与本项目",
-        description = "云取与 TurboDL 双仓均已新增 CLAUDE.md、PR 贡献保证与附加条款，正式拒绝 Claude 参与代码贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
+        description = "云取与 TurboDL 双仓均坚持 CLAUDE.md、PR 贡献保证与附加条款，明确拒绝 Claude 参与开发与贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.FavoriteBorder,
@@ -75,51 +75,42 @@ internal fun buildV2815WhatsNewItems(
         },
     ),
     WhatsNewEntry(
+        icon = Icons.Outlined.Palette,
+        title = "YunUI 0.7.0 双端视觉焕新：告别 MD3 灰蓝雾与底部大胶囊",
+        description = "浅色采用纯中性浅灰底托起无框纯白卡片，深色采用极净炭黑底与清晰抬升层级，全面提升主/次按钮对比度；现代模式底部导航栏去除厚重药丸底，同步补齐设置页缺失图标并消除标题孤字折行。",
+    ),
+    WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "全新 6 页图文引导、预测性返回与流畅动效",
-        description = "大幅扩充首次引导页，用可视化卡片讲清 17+ 网盘、TurboDL 与本地加密；接入系统预测性返回手势与 M3E 波浪下载进度条，并修复狂点底部导航栏偶发卡在两页中间的 Bug。",
+        title = "全应用统一弹簧转场与 Android 14+ 预测性返回",
+        description = "引入统一 YunSubpageOverlay 无过冲弹簧容器，将引擎切换、引擎高级参数、插件管理/市场、社区、外置插件、分享详情与全部 11 个网盘登录页一次性迁入，彻底告别“只有新页面有动效、老页面硬切”。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Memory,
+        title = "TurboDL v0.6.4 全面升级：修复 60%~70% 尾段掉速、WAL 缩小 6.1 倍",
+        description = "修复高并发任务后半程线程衰减导致掉速的问题（实测 32 线程锁稳至 80%+）；新增共享 4 MiB Slab 缓冲池、跨任务 CURL 句柄复用、写入队列背压与 SQLite WAL 自动截断，同时动态同步应用内引擎版本号。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Tune,
-        title = "设置页收敛整合与全新「关于云取」",
-        description = "设置项从 9 组收拢为 5 大清晰分类，查找更省心；新增独立「关于云取」与完整 AI 协作致谢，赞赏页下方新增双仓「求星标」一键入口。",
+        title = "2.9 前瞻：混合多链接智能识别去重与双端内存/磁盘瘦身",
+        description = "粘贴包含夸克、百度、139、GitHub 等多段杂糅文本时自动分类去重并按行绑定提取码不串码；Android 远程图改为 24 MiB 字节上限 LRU 并启动异步清理过期缓存；Windows 新增脏检测防抖写盘。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Build,
+        title = "6 项真机高频问题与 3 项网盘解析故障集中根治",
+        description = "彻底修复 Android 检查更新点击无反应（Snackbar 队列死锁）、升级迁移页顶部灰条与标题折行、左右滑动卡半页、Windows 启动期手动查更被吞、115 我的网盘 403、移动云盘 c139 误下网页及 PC 夸克失败残留临时目录。",
+        onClick = {
+            onDismiss()
+            onOpenMigrationCenter()
+        },
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.SystemUpdate,
+        title = "YGDP 增量差分引擎升级：Windows 差分更新包缩小 3.11 倍",
+        description = "YGDP v1 差分锚点步长升级为 128B 并启用 OP_DIFF 增量编码，实测 Windows 更新包体积再降 67.9%，兼容三端现有客户端无缝校验升级。",
         onClick = {
             onDismiss()
             onOpenAbout()
         },
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Backup,
-        title = "大版本迁移准备中心（20 项升级保障）",
-        description = "支持升级自检、历史任务核对、下载目录健康检测与一键修复、单任务本地文件重关联、严格排除 Cookie/Token 的 v2 本地快照导出与异常回滚、低空间保护及幂等跳过。",
-        onClick = {
-            onDismiss()
-            onOpenMigrationCenter()
-        },
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Notifications,
-        title = "低打扰更新控制与通道管理",
-        description = "新增更新检查频率（每次启动 / 每天 / 每周 / 仅手动）、允许提醒时段（全天 / 白天 / 晚间）、跳过指定版本，以及测试版平滑退回正式版指引。",
-        onClick = {
-            onDismiss()
-            onOpenMigrationCenter()
-        },
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Memory,
-        title = "TurboDL v0.6.3 原生引擎加固与诊断升级",
-        description = "C++20 四架构原生内核新增纯软 SHA-256 兜底、路径规范化防抛错与 td_last_error() 精准错误诊断；同步修复 Windows 提交任务 rc=6 异常并支持兜底引擎自动接管。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Build,
-        title = "多网盘与客户端高频故障全面修复",
-        description = "修复小飞机 Android 10 登录崩溃、坚果云 WebDAV 缺少 ETag 无法备份、迅雷 503 限流回退不足与 HTTP 400 过期直链自动刷新、夸克小文件游客降级及分享页多选底栏被导航栏遮挡。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.SystemUpdate,
-        title = "APK 自动安装开关、YunUI 令牌与官网焕新",
-        description = "新增「APK 下载完成自动唤起安装」可选开关（前台校验通过后触发）；修复自动识别剪贴板图标；双端与官网全面接入自研 YunUI 令牌并更新 2.8.15 实拍界面图。",
     ),
 )
 

@@ -247,7 +247,10 @@ type Store struct {
 	portable     bool
 	state        StateFile
 	logs         []LogEntry
-	webdavClient *http.Client
+	webdavClient  *http.Client
+	lastSavedHash [32]byte
+	hasSavedHash  bool
+	lastDiskBytes []byte
 }
 
 func detectPortableDataDir(exeDir string) (string, bool) {
@@ -421,7 +424,9 @@ func (s *Store) AddLog(level, category, msg string) {
 		Message:  msg,
 	})
 	if len(s.logs) > 300 {
-		s.logs = s.logs[len(s.logs)-300:]
+		copy(s.logs, s.logs[len(s.logs)-300:])
+		clear(s.logs[300:])
+		s.logs = s.logs[:300]
 	}
 }
 
@@ -2365,6 +2370,54 @@ func (s *Store) load() error {
 }
 
 func (s *Store) saveLocked() error {
+	// 按明文逻辑状态做 SHA-256 脏检查：未发生实质变更时直接跳过随机 nonce 重加密与双次 fsync
+	if rawPlain, perr := json.Marshal(s.state); perr == nil {
+		h := sha256.Sum256(rawPlain)
+		if s.hasSavedHash && h == s.lastSavedHash {
+			return nil
+		}
+		defer func(sum [32]byte) {
+			// 仅在真正成功写盘后记录哈希（在返回 nil 前赋值）
+			_ = sum
+		}(h)
+		diskState := s.state
+		diskState.Settings = s.state.Settings
+		if err := s.encryptSettingsSecrets(&diskState.Settings); err != nil {
+			return err
+		}
+		b, err := json.MarshalIndent(diskState, "", "  ")
+		if err != nil {
+			return err
+		}
+		statePath := filepath.Join(s.dir, "state.json")
+		bakPath := filepath.Join(s.dir, "state.json.bak")
+		tmpPath := filepath.Join(s.dir, "state.json.tmp")
+		if err := writeFileSync(tmpPath, b, 0o600); err != nil {
+			return err
+		}
+		// 优先复用内存中的上一份有效磁盘字节刷新 .bak（免去每次 os.ReadFile 回读），保障任意时刻容灾备份都指向最新一版合法状态
+		prev := s.lastDiskBytes
+		if len(prev) == 0 {
+			if diskPrev, rerr := os.ReadFile(statePath); rerr == nil && json.Valid(diskPrev) {
+				prev = diskPrev
+			}
+		}
+		bakPayload := prev
+		if len(bakPayload) == 0 {
+			bakPayload = b
+		}
+		bakTmp := filepath.Join(s.dir, "state.json.bak.tmp")
+		if werr := writeFileSync(bakTmp, bakPayload, 0o600); werr == nil {
+			_ = os.Rename(bakTmp, bakPath)
+		}
+		if err := os.Rename(tmpPath, statePath); err != nil {
+			return err
+		}
+		s.lastSavedHash = h
+		s.hasSavedHash = true
+		s.lastDiskBytes = b
+		return nil
+	}
 	diskState := s.state
 	diskState.Settings = s.state.Settings
 	if err := s.encryptSettingsSecrets(&diskState.Settings); err != nil {
@@ -2375,21 +2428,9 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	statePath := filepath.Join(s.dir, "state.json")
-	bakPath := filepath.Join(s.dir, "state.json.bak")
 	tmpPath := filepath.Join(s.dir, "state.json.tmp")
 	if err := writeFileSync(tmpPath, b, 0o600); err != nil {
 		return err
-	}
-	if prev, perr := os.ReadFile(statePath); perr == nil && json.Valid(prev) {
-		bakTmp := filepath.Join(s.dir, "state.json.bak.tmp")
-		if werr := writeFileSync(bakTmp, prev, 0o600); werr == nil {
-			_ = os.Rename(bakTmp, bakPath)
-		}
-	} else if _, serr := os.Stat(bakPath); errors.Is(serr, os.ErrNotExist) {
-		bakTmp := filepath.Join(s.dir, "state.json.bak.tmp")
-		if werr := writeFileSync(bakTmp, b, 0o600); werr == nil {
-			_ = os.Rename(bakTmp, bakPath)
-		}
 	}
 	return os.Rename(tmpPath, statePath)
 }

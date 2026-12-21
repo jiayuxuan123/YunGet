@@ -806,6 +806,11 @@ fun MainScreen(
     // 首次下载引导：锁屏保持下载默认开启，但新用户未加入「忽略电池优化」白名单 →引导一次
     var showAnnouncement by rememberSaveable { mutableStateOf(false) }
     var showCommunity by rememberSaveable { mutableStateOf(false) }
+    var showDownloadEngineOverlay by rememberSaveable { mutableStateOf(false) }
+    var showEngineAdvancedOverlay by rememberSaveable { mutableStateOf(false) }
+    var showPluginsOverlay by rememberSaveable { mutableStateOf(false) }
+    var showMarketOverlay by rememberSaveable { mutableStateOf(false) }
+    var engineOverlayRev by remember { mutableStateOf(0) }
     var communityFromAnnouncement by rememberSaveable { mutableStateOf(false) }
     var communityUrl by rememberSaveable { mutableStateOf(CommunityApi.BASE_URL) }
     var communityUnreadRefresh by remember { mutableStateOf(0) }
@@ -876,206 +881,7 @@ fun MainScreen(
         return
     }
 
-    // 夸克登录页：全屏覆盖
-    if (showQuarkLogin) {
-        QuarkLoginScreen(
-            viewModel = viewModel,
-            onBack = {
-                loginAddNew = false
-                showQuarkLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showQuarkLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // UC 登录页：全屏覆盖
-    if (showUCLogin) {
-        UCLoginScreen(
-            viewModel = ucViewModel,
-            onBack = {
-                loginAddNew = false
-                showUCLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showUCLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 迅雷登录页：全屏覆盖（账号+密码，可能触发短信验证）
-    if (showXunleiLogin) {
-        XunleiLoginScreen(
-            viewModel = xunleiViewModel,
-            onBack = {
-                loginAddNew = false
-                showXunleiLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showXunleiLogin = false
-            },
-            onVerify = { url, deviceId ->
-                // 应用内验证：登录页让位，切到验证 WebView 全屏承载（不再跳外部浏览器）
-                xunleiVerifyUrl = url
-                xunleiVerifyDeviceId = deviceId
-                showXunleiLogin = false
-                showXunleiVerify = true
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 迅雷验证页（应用内 WebView 承载验证面板）：全屏覆盖（兜底承载，核心验证仍走自有短信流）
-    if (showXunleiVerify) {
-        XunleiVerifyWebViewScreen(
-            verifyUrl = xunleiVerifyUrl,
-            deviceId = xunleiVerifyDeviceId,
-            onResult = { success, _ ->
-                showXunleiVerify = false
-                showXunleiLogin = true // 回到登录页
-                if (success) {
-                    // 设备已验证受信任：自动重试密码登录（应直接成功并自动关闭登录页）
-                    SnackbarController.show("验证完成，正在自动登录…")
-                    xunleiViewModel.retryLoginAfterVerify()
-                } else {
-                    SnackbarController.show("验证未完成，请重试")
-                }
-            },
-            onBack = {
-                showXunleiVerify = false
-                showXunleiLogin = true // 返回登录页短信步骤
-            }
-        )
-        return
-    }
-
-    // 百度登录页：全屏覆盖（WebView 登录提取 Cookie）
-    if (showBaiduLogin) {
-        BaiduLoginScreen(
-            viewModel = baiduViewModel,
-            onBack = {
-                loginAddNew = false
-                showBaiduLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showBaiduLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 139 登录页：全屏覆盖（WebView 登录提取 Cookie）
-    if (showC139Login) {
-        C139LoginScreen(
-            viewModel = c139ViewModel,
-            onBack = {
-                loginAddNew = false
-                showC139Login = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showC139Login = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 123 登录页：全屏覆盖（账号+密码表单登录换 JWT）
-    if (showPan123Login) {
-        Pan123LoginScreen(
-            viewModel = pan123ViewModel,
-            onBack = {
-                loginAddNew = false
-                showPan123Login = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showPan123Login = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 115 登录页：全屏覆盖（WebView 登录提取 Cookie）
-    if (showPan115Login) {
-        Pan115LoginScreen(
-            viewModel = pan115ViewModel,
-            onBack = {
-                loginAddNew = false
-                showPan115Login = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showPan115Login = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 光鸭登录页：全屏覆盖（账号密码 / 短信验证码登录）
-    if (showGuangYaLogin) {
-        GuangYaLoginScreen(
-            viewModel = guangyaViewModel,
-            onBack = {
-                loginAddNew = false
-                showGuangYaLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showGuangYaLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 蓝奏云优享版登录页：全屏覆盖（账号+密码表单登录换 appToken）
-    if (showILanzouLogin) {
-        ILanzouLoginScreen(
-            viewModel = ilanzouViewModel,
-            onBack = {
-                loginAddNew = false
-                showILanzouLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showILanzouLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
-
-    // 蓝奏云登录页：全屏覆盖（账号+密码登录提取 Cookie）
-    if (showLanzouLogin) {
-        LanzouLoginScreen(
-            viewModel = lanzouViewModel,
-            onBack = {
-                loginAddNew = false
-                showLanzouLogin = false
-            },
-            onSaved = {
-                loginAddNew = false
-                showLanzouLogin = false
-            },
-            addNew = loginAddNew,
-        )
-        return
-    }
+    // 11 个网盘登录/验证全屏页已统一迁入下方主 Box 的 YunSubpageOverlay，获得一致弹簧过渡与预测性返回。
 
     // 折叠标题状态提升到本层：跨页面共享，页面切换时折叠/展开状态保持不变
     // 用 exitUntilCollapsed（默认实现，含松手吸附）：滚动时标题先收起再滚内容；
@@ -1183,12 +989,26 @@ fun MainScreen(
         }
     }
     LaunchedEffect(tabPager) {
-        // 仅在用户手势自由滑动并停稳时回写 currentTab，避免程序化快速连点时被中间页抢占或卡滞。
+        // 显式停稳看门狗：
+        // 1. 仅在手势或动画完全停止（!scrolling）时处理状态同步；
+        // 2. 若因与子页 HorizontalPager 嵌套滑动或连续反向拖动导致松手后停在两页中间
+        //    （abs(offset) > 0.001f），立即强制吸附回整数页，彻底杜绝半页卡死；
+        // 3. 仅当偏移归零且非程序化切换时，才将 settledPage 回写给 currentTab。
         snapshotFlow { Triple(tabPager.settledPage, tabPager.isScrollInProgress, tabPager.currentPageOffsetFraction) }
             .collect { (settled, scrolling, offset) ->
-                if (!scrolling && programmaticTargetTab == null && kotlin.math.abs(offset) < 0.001f) {
-                    val pageTab = MainTab.entries[settled]
-                    if (currentTab != pageTab) currentTab = pageTab
+                if (!scrolling) {
+                    if (kotlin.math.abs(offset) > 0.001f) {
+                        val snapTarget = (programmaticTargetTab ?: tabPager.currentPage)
+                            .coerceIn(0, MainTab.entries.lastIndex)
+                        tabPager.scrollToPage(snapTarget)
+                        val pageTab = MainTab.entries[snapTarget]
+                        if (programmaticTargetTab == null && currentTab != pageTab) {
+                            currentTab = pageTab
+                        }
+                    } else if (programmaticTargetTab == null) {
+                        val pageTab = MainTab.entries[settled]
+                        if (currentTab != pageTab) currentTab = pageTab
+                    }
                 }
             }
     }
@@ -1369,6 +1189,12 @@ fun MainScreen(
                         onFaqClick = { showFaq = true },
                         onSupportClick = { showSupport = true },
                         onWhatsNewClick = { showWhatsNew = true },
+                        onMigrationPrepClick = { showMigrationPrep = true },
+                        onDownloadEngineClick = { showDownloadEngineOverlay = true },
+                        onEngineAdvancedClick = { showEngineAdvancedOverlay = true },
+                        onPluginsClick = { showPluginsOverlay = true },
+                        onMarketClick = { showMarketOverlay = true },
+                        engineChoiceRevision = engineOverlayRev,
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
                         onAccountsRestored = { externalAccountRefresh++ },
@@ -1489,91 +1315,78 @@ fun MainScreen(
         }
     }
 
-    // 关于云取：M3 Expressive 弹簧过渡 + Android 预测性返回
-    AnimatedVisibility(
+    // 关于云取：统一 YunSubpageOverlay（弹簧过渡 + Android 14+ 预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showAbout,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showAbout = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showAbout,
+        AboutScreen(
             onBack = { showAbout = false },
-        ) {
-            AboutScreen(
-                onBack = { showAbout = false },
-                onFaqClick = {
-                    showAbout = false
-                    showFaq = true
-                },
-                onWhatsNewClick = {
-                    showWhatsNew = true
-                },
-                onSupportClick = {
-                    showAbout = false
-                    showSupport = true
-                },
-                onPreviewOnboarding = {
-                    // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
-                    showAbout = false
-                    showOnboarding = true
-                }
-            )
-        }
+            onFaqClick = {
+                showAbout = false
+                showFaq = true
+            },
+            onWhatsNewClick = {
+                showWhatsNew = true
+            },
+            onSupportClick = {
+                showAbout = false
+                showSupport = true
+            },
+            onPreviewOnboarding = {
+                // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
+                showAbout = false
+                showOnboarding = true
+            }
+        )
     }
 
-    // 常见问题汇总（离线原生可搜索 + 预测性返回）
-    AnimatedVisibility(
+    // 2.8.15 大版本升级迁移与更新中心（同层边到边全屏覆盖 + 统一弹簧与预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showMigrationPrep,
+        onBack = { showMigrationPrep = false },
+    ) {
+        com.yunget.app.ui.components.MigrationPrepScreen(
+            onBack = { showMigrationPrep = false },
+            onRepairDownloadDir = {
+                showMigrationPrep = false
+                currentTab = MainTab.Settings
+            },
+        )
+    }
+
+    // 常见问题汇总（离线原生可搜索 + 统一弹簧与预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showFaq,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showFaq = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showFaq,
+        com.yunget.app.ui.screens.FaqScreen(
             onBack = { showFaq = false },
-        ) {
-            com.yunget.app.ui.screens.FaqScreen(
-                onBack = { showFaq = false },
-                quizPassed = settings.faqQuizPassed,
-                onStartQuiz = {
-                    showFaq = false
-                    communityFromAnnouncement = false
-                    communityUseWeb = false
-                    communityOpenQuiz = true
-                    communityUrl = CommunityApi.BASE_URL
-                    showCommunity = true
-                },
-            )
-        }
+            quizPassed = settings.faqQuizPassed,
+            onStartQuiz = {
+                showFaq = false
+                communityFromAnnouncement = false
+                communityUseWeb = false
+                communityOpenQuiz = true
+                communityUrl = CommunityApi.BASE_URL
+                showCommunity = true
+            },
+        )
     }
 
-    // 实时日志：叠加覆盖层 + 预测性返回
-    AnimatedVisibility(
+    // 实时日志：统一弹簧与预测性返回
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showLogViewer,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showLogViewer = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showLogViewer,
-            onBack = { showLogViewer = false },
-        ) {
-            LogViewerScreen(onBack = { showLogViewer = false })
-        }
+        LogViewerScreen(onBack = { showLogViewer = false })
     }
 
-    // 账号管理（全平台多账号）：M3 Expressive 弹簧过渡 + 预测性返回
-    AnimatedVisibility(
+    // 账号管理（全平台多账号）：统一弹簧与预测性返回
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showAccountManager,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showAccountManager = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showAccountManager,
-            onBack = { showAccountManager = false },
-        ) {
         // 平台 id 与显示名：顺序按"常用程度"排，与网盘页一致。
         // 每个平台的账号列表映射成统一的 MultiAccountRow —— 各平台实体字段不同，
         // 但这一页只关心"谁是谁、谁是主账号"，所以在这里收敛。
@@ -1798,14 +1611,14 @@ fun MainScreen(
                 }
             },
         )
-        }
     }
 
-    AnimatedVisibility(
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = externalLoginPlatform != null,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
-        modifier = Modifier.fillMaxSize(),
+        onBack = {
+            externalLoginPlatform = null
+            externalLoginAddNew = false
+        },
     ) {
         externalLoginPlatform?.let { platform ->
             com.yunget.app.ui.login.ExternalDriveLoginScreen(
@@ -1831,11 +1644,12 @@ fun MainScreen(
         }
     }
 
-    AnimatedVisibility(
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = externalBrowsePlatform != null,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
-        modifier = Modifier.fillMaxSize(),
+        onBack = {
+            externalBrowsePlatform = null
+            externalBrowseUrl = null
+        },
     ) {
         val browsePlatform = externalBrowsePlatform
         if (browsePlatform != null && externalBrowseUrl == null &&
@@ -1893,46 +1707,48 @@ fun MainScreen(
         }
     }
 
-    // 公告与社区：M3 Expressive 弹簧过渡 + 预测性返回
-    AnimatedVisibility(
+    // 公告与社区：统一弹簧过渡 + 预测性返回
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showAnnouncement,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showAnnouncement = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showAnnouncement,
+        com.yunget.app.ui.screens.AnnouncementScreen(
             onBack = { showAnnouncement = false },
-        ) {
-            com.yunget.app.ui.screens.AnnouncementScreen(
-                onBack = { showAnnouncement = false },
-                onOpenCommunity = {
-                    if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
-                        showRestrictNoticeDialog = true
-                    } else {
-                        communityUrl = CommunityApi.BASE_URL
-                        communityFromAnnouncement = true
-                        showAnnouncement = false
-                        showCommunity = true
-                    }
-                },
-                onOpenDeveloper = {
-                    communityUrl = CommunityApi.developerUrl
+            onOpenCommunity = {
+                if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
+                    showRestrictNoticeDialog = true
+                } else {
+                    communityUrl = CommunityApi.BASE_URL
                     communityFromAnnouncement = true
                     showAnnouncement = false
                     showCommunity = true
-                },
-            )
-        }
+                }
+            },
+            onOpenDeveloper = {
+                communityUrl = CommunityApi.developerUrl
+                communityFromAnnouncement = true
+                showAnnouncement = false
+                showCommunity = true
+            },
+        )
     }
 
     var communityNativeRefreshKey by remember { mutableStateOf(0) }
 
-    AnimatedVisibility(
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showCommunity,
-        enter = fadeIn(effectsDefault()) + scaleIn(motionTween(220), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(motionTween(160), targetScale = 0.96f),
-        modifier = Modifier.fillMaxSize()
+        onBack = {
+            if (communityUseWeb) {
+                communityUseWeb = false
+                communityNativeRefreshKey++
+                communityUnreadRefresh++
+            } else {
+                communityUnreadRefresh++
+                communityOpenQuiz = false
+                showCommunity = false
+                showAnnouncement = communityFromAnnouncement
+            }
+        },
     ) {
         val isDeveloperRoute = communityUrl.startsWith(CommunityApi.developerUrl)
         if (communityUseWeb) {
@@ -1984,60 +1800,225 @@ fun MainScreen(
         }
     }
 
-    AnimatedVisibility(
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showSupport,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showSupport = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showSupport,
-            onBack = { showSupport = false },
-        ) {
-            SupportScreen(
-                onBack = { showSupport = false }
-            )
-        }
+        SupportScreen(
+            onBack = { showSupport = false }
+        )
     }
 
-    // 主题与外观：M3 Expressive 弹簧过渡 + 预测性返回
-    AnimatedVisibility(
+    // 主题与外观：统一弹簧过渡 + 预测性返回
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showTheme,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showTheme = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showTheme,
-            onBack = { showTheme = false },
-        ) {
-            ThemeScreen(
-                onBack = { showTheme = false }
-            )
-        }
+        ThemeScreen(
+            onBack = { showTheme = false }
+        )
     }
 
-    // 网盘链接收藏：叠加覆盖层 + 预测性返回
-    AnimatedVisibility(
+    // 网盘链接收藏：统一弹簧过渡 + 预测性返回
+    com.yunget.app.ui.components.YunSubpageOverlay(
         visible = showBookmarks,
-        enter = fadeIn(effectsDefault()) + scaleIn(spatialFast(), initialScale = 0.96f),
-        exit = fadeOut(effectsFast()) + scaleOut(spatialFast(), targetScale = 0.97f),
-        modifier = Modifier.fillMaxSize()
+        onBack = { showBookmarks = false },
     ) {
-        com.yunget.app.ui.components.PredictiveBackContainer(
-            enabled = showBookmarks,
+        BookmarkScreen(
+            viewModel = bookmarkViewModel,
             onBack = { showBookmarks = false },
-        ) {
-            BookmarkScreen(
-                viewModel = bookmarkViewModel,
-                onBack = { showBookmarks = false },
-                onResolve = { link, pwd ->
-                    showBookmarks = false
-                    currentTab = MainTab.Resolve
-                    resolveViewModel.startResolve(link, pwd)
+            onResolve = { link, pwd ->
+                showBookmarks = false
+                currentTab = MainTab.Resolve
+                resolveViewModel.startResolve(link, pwd)
+            }
+        )
+    }
+
+    // 设置页 4 个独立全屏二级页统一由顶层 YunSubpageOverlay 承载（边到边全屏 + 弹簧 + 预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showDownloadEngineOverlay,
+        onBack = {
+            showDownloadEngineOverlay = false
+            engineOverlayRev++
+        },
+    ) {
+        com.yunget.app.ui.screens.DownloadEngineScreen(
+            onBack = {
+                showDownloadEngineOverlay = false
+                engineOverlayRev++
+            },
+            onOpenAnnouncement = {
+                showDownloadEngineOverlay = false
+                engineOverlayRev++
+                showAnnouncement = true
+            },
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showEngineAdvancedOverlay,
+        onBack = { showEngineAdvancedOverlay = false },
+    ) {
+        com.yunget.app.ui.screens.EngineAdvancedScreen(
+            onBack = { showEngineAdvancedOverlay = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showPluginsOverlay,
+        onBack = { showPluginsOverlay = false },
+    ) {
+        com.yunget.app.ui.screens.PluginsScreen(
+            onBack = { showPluginsOverlay = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showMarketOverlay,
+        onBack = { showMarketOverlay = false },
+    ) {
+        com.yunget.app.ui.screens.PluginMarketScreen(
+            onBack = { showMarketOverlay = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+
+    // 全部 11 个网盘登录/验证页统一走 YunSubpageOverlay（弹簧过渡 + Android 14+ 预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showQuarkLogin,
+        onBack = { loginAddNew = false; showQuarkLogin = false },
+    ) {
+        QuarkLoginScreen(
+            viewModel = viewModel,
+            onBack = { loginAddNew = false; showQuarkLogin = false },
+            onSaved = { loginAddNew = false; showQuarkLogin = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showUCLogin,
+        onBack = { loginAddNew = false; showUCLogin = false },
+    ) {
+        UCLoginScreen(
+            viewModel = ucViewModel,
+            onBack = { loginAddNew = false; showUCLogin = false },
+            onSaved = { loginAddNew = false; showUCLogin = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showXunleiLogin,
+        onBack = { loginAddNew = false; showXunleiLogin = false },
+    ) {
+        XunleiLoginScreen(
+            viewModel = xunleiViewModel,
+            onBack = { loginAddNew = false; showXunleiLogin = false },
+            onSaved = { loginAddNew = false; showXunleiLogin = false },
+            onVerify = { url, deviceId ->
+                xunleiVerifyUrl = url
+                xunleiVerifyDeviceId = deviceId
+                showXunleiLogin = false
+                showXunleiVerify = true
+            },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showXunleiVerify,
+        onBack = { showXunleiVerify = false; showXunleiLogin = true },
+    ) {
+        XunleiVerifyWebViewScreen(
+            verifyUrl = xunleiVerifyUrl,
+            deviceId = xunleiVerifyDeviceId,
+            onResult = { success, _ ->
+                showXunleiVerify = false
+                showXunleiLogin = true
+                if (success) {
+                    SnackbarController.show("验证完成，正在自动登录…")
+                    xunleiViewModel.retryLoginAfterVerify()
+                } else {
+                    SnackbarController.show("验证未完成，请重试")
                 }
-            )
-        }
+            },
+            onBack = { showXunleiVerify = false; showXunleiLogin = true },
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showBaiduLogin,
+        onBack = { loginAddNew = false; showBaiduLogin = false },
+    ) {
+        BaiduLoginScreen(
+            viewModel = baiduViewModel,
+            onBack = { loginAddNew = false; showBaiduLogin = false },
+            onSaved = { loginAddNew = false; showBaiduLogin = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showC139Login,
+        onBack = { loginAddNew = false; showC139Login = false },
+    ) {
+        C139LoginScreen(
+            viewModel = c139ViewModel,
+            onBack = { loginAddNew = false; showC139Login = false },
+            onSaved = { loginAddNew = false; showC139Login = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showPan123Login,
+        onBack = { loginAddNew = false; showPan123Login = false },
+    ) {
+        Pan123LoginScreen(
+            viewModel = pan123ViewModel,
+            onBack = { loginAddNew = false; showPan123Login = false },
+            onSaved = { loginAddNew = false; showPan123Login = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showPan115Login,
+        onBack = { loginAddNew = false; showPan115Login = false },
+    ) {
+        Pan115LoginScreen(
+            viewModel = pan115ViewModel,
+            onBack = { loginAddNew = false; showPan115Login = false },
+            onSaved = { loginAddNew = false; showPan115Login = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showGuangYaLogin,
+        onBack = { loginAddNew = false; showGuangYaLogin = false },
+    ) {
+        GuangYaLoginScreen(
+            viewModel = guangyaViewModel,
+            onBack = { loginAddNew = false; showGuangYaLogin = false },
+            onSaved = { loginAddNew = false; showGuangYaLogin = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showILanzouLogin,
+        onBack = { loginAddNew = false; showILanzouLogin = false },
+    ) {
+        ILanzouLoginScreen(
+            viewModel = ilanzouViewModel,
+            onBack = { loginAddNew = false; showILanzouLogin = false },
+            onSaved = { loginAddNew = false; showILanzouLogin = false },
+            addNew = loginAddNew,
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showLanzouLogin,
+        onBack = { loginAddNew = false; showLanzouLogin = false },
+    ) {
+        LanzouLoginScreen(
+            viewModel = lanzouViewModel,
+            onBack = { loginAddNew = false; showLanzouLogin = false },
+            onSaved = { loginAddNew = false; showLanzouLogin = false },
+            addNew = loginAddNew,
+        )
     }
     }
     }
@@ -2100,16 +2081,6 @@ fun MainScreen(
             onOpenMigrationCenter = {
                 settings.lastSeenWhatsNewVersion = verName
                 showMigrationPrep = true
-            },
-        )
-    }
-
-    if (showMigrationPrep) {
-        com.yunget.app.ui.components.MigrationPrepDialog(
-            onDismiss = { showMigrationPrep = false },
-            onRepairDownloadDir = {
-                showMigrationPrep = false
-                currentTab = MainTab.Settings
             },
         )
     }

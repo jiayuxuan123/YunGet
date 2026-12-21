@@ -326,6 +326,7 @@ type App struct {
 	shutdownScheduled    bool
 	quitting             bool
 	checkingUpdate       bool
+	manualCheckPending   bool
 	updateStatus         string
 	showUpdateDialog     bool
 	updateResult         *updater.CheckResult
@@ -588,6 +589,18 @@ func NewApp() *App {
 
 	go a.taskSaveLoop()
 	go a.pollLoop()
+	if runtime.GOOS == "windows" && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" {
+		go func() {
+			select {
+			case <-a.stopCh:
+				return
+			case <-time.After(6 * time.Second):
+			}
+			if removed, bytes := updater.PruneStaleUpdateCache(3 * 24 * time.Hour); removed > 0 {
+				a.store.AddLog("INFO", "updater", fmt.Sprintf("已清理 %d 项过期更新缓存，释放 %s", removed, FormatBytes(bytes)))
+			}
+		}()
+	}
 	return a
 }
 
@@ -598,19 +611,40 @@ type resolveCrumb struct {
 
 func (a *App) taskSaveLoop() {
 	defer close(a.taskSaveDone)
+	var pending []store.DownloadRecord
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	flush := func() {
+		if pending == nil {
+			return
+		}
+		if err := a.store.SaveTasks(pending); err != nil {
+			a.store.AddLog("WARN", "download", "保存下载任务状态失败："+err.Error())
+		}
+		pending = nil
+	}
 	for {
 		select {
 		case snap := <-a.taskSaveCh:
-			if err := a.store.SaveTasks(snap); err != nil {
-				a.store.AddLog("WARN", "download", "保存下载任务状态失败："+err.Error())
+			pending = snap
+			if timer == nil {
+				timer = time.NewTimer(300 * time.Millisecond)
+				timerC = timer.C
 			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			flush()
 		case <-a.stopCh:
-			// 退出前刷盘最后一次挂起快照，避免丢状态。
+			if timer != nil {
+				timer.Stop()
+			}
 			select {
 			case snap := <-a.taskSaveCh:
-				_ = a.store.SaveTasks(snap)
+				pending = snap
 			default:
 			}
+			flush()
 			return
 		}
 	}
@@ -846,6 +880,7 @@ func (a *App) pollLoop() {
 				}
 				if isTerminalState(snap.State) {
 					delete(lastBytes, tid)
+					delete(a.speedHistory, a.tasks[i].ID)
 					if snap.State == turbodl.StateCompleted {
 						delete(a.autoStallRecovered, a.tasks[i].ID)
 						if prevState != turbodl.StateCompleted {
@@ -905,11 +940,14 @@ func (a *App) pollLoop() {
 						a.reportBlackboxEvent(ev)
 					}
 				}
-				hist := append(a.speedHistory[a.tasks[i].ID], spd)
-				if len(hist) > 60 {
-					hist = hist[len(hist)-60:]
+				if !isTerminalState(snap.State) {
+					hist := append(a.speedHistory[a.tasks[i].ID], spd)
+					if len(hist) > 60 {
+						copy(hist, hist[len(hist)-60:])
+						hist = hist[:60]
+					}
+					a.speedHistory[a.tasks[i].ID] = hist
 				}
-				a.speedHistory[a.tasks[i].ID] = hist
 				changed = true
 			}
 		}

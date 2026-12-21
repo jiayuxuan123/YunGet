@@ -54,6 +54,14 @@ android {
         targetSdk = 34
         versionCode = 125
         versionName = providers.gradleProperty("yungetVersion").get()
+        val turboDlGradleFile = rootProject.file("../TurboDL/build.gradle.kts")
+        val resolvedTurboDlVersion = runCatching {
+            if (turboDlGradleFile.isFile) {
+                Regex("""^\s*version\s*=\s*"([0-9.]+)"""" , RegexOption.MULTILINE)
+                    .find(turboDlGradleFile.readText(Charsets.UTF_8))?.groupValues?.get(1)
+            } else null
+        }.getOrNull() ?: "0.6.4"
+        buildConfigField("String", "TURBO_DL_VERSION", "\"$resolvedTurboDlVersion\"")
         buildConfigField("String", "GA_MEASUREMENT_ID", "\"$gaMeasurementId\"")
         buildConfigField("String", "GA_API_SECRET", "\"$gaApiSecret\"")
 

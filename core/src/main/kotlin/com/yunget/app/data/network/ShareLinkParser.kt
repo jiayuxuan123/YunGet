@@ -43,7 +43,7 @@ object ShareLinkParser {
 
     private val urlRegex = Regex("""https?://[^\s\u4e00-\u9fff<>"]+""")
     private val bareUrlRegex = Regex(
-        """(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|yun\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\u4e00-\u9fff<>"]+""",
+        """(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|(?:yun|caiyun|mcloud)\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\u4e00-\u9fff<>"]+""",
         RegexOption.IGNORE_CASE,
     )
     private val obfuscatedDeleteRegex = Regex("""(?<=[A-Za-z0-9:/._?#&=%-])(?:删|%e5%88%a0)(?=[A-Za-z0-9:/._?#&=%-])""", RegexOption.IGNORE_CASE)
@@ -53,7 +53,7 @@ object ShareLinkParser {
     private val baiduShareIdRegex = Regex("""pan\.baidu\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
     private val baiduSurlQueryRegex = Regex("""pan\.baidu\.com/[^?\s]*[?&]surl=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
     private val c139ShareIdRegex = Regex(
-        """yun\.139\.com/(?:shareweb/.*?/w/i/|m/i\?|w/|shareweb/#/w/i/)([A-Za-z0-9_-]+)|yun\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)""",
+        """(?:yun|caiyun|mcloud)\.139\.com/(?:(?:shareweb|sharewap|link)/(?:.*?/)?[wm]/i(?:/|\?)|[wm]/i(?:/|\?)|w/)([A-Za-z0-9_-]+)|(?:yun|caiyun|mcloud)\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE,
     )
     // 123 云盘分享链接：覆盖全部官方动态数字马甲域名（123pan/123865/123684/123912 等）
@@ -218,6 +218,78 @@ object ShareLinkParser {
             return ParsedShare(shareId = sid, pwd = pwd, platform = SharePlatform.LANZOU)
         }
         return null
+    }
+
+    /**
+     * 从混合长文本（群聊分享、多行/同行混排、带提取码文案）中提取全部去重后的有效链接。
+     * 每条链接只在其“自身上下文切片”（本链接起至下一条链接前）内就近配对提取码，避免跨链接串码。
+     */
+    data class ExtractedLink(
+        val rawUrl: String,
+        val share: ParsedShare?,
+        val isMagnet: Boolean = false,
+    ) {
+        val inferredPwd: String? get() = share?.pwd
+        val platformLabel: String
+            get() = when {
+                isMagnet -> "磁力链接"
+                share == null -> if (rawUrl.contains("github.com/", ignoreCase = true)) "GitHub" else "直链"
+                else -> when (share.platform) {
+                    SharePlatform.QUARK -> "夸克网盘"
+                    SharePlatform.UC -> "UC 网盘"
+                    SharePlatform.XUNLEI -> "迅雷云盘"
+                    SharePlatform.BAIDU -> "百度网盘"
+                    SharePlatform.C139 -> "移动云盘"
+                    SharePlatform.PAN123 -> "123 云盘"
+                    SharePlatform.PAN115 -> "115 网盘"
+                    SharePlatform.GUANGYA -> "光鸭云盘"
+                    SharePlatform.ILANZOU -> "蓝奏优享"
+                    SharePlatform.LANZOU -> "蓝奏云"
+                    SharePlatform.FEIJIPAN -> "小飞机网盘"
+                    SharePlatform.CTFILE -> "城通网盘"
+                    SharePlatform.GITHUB -> "GitHub"
+                }
+            }
+    }
+
+    private val magnetRegex = Regex("""magnet:\?[^\s<>"]+""", RegexOption.IGNORE_CASE)
+
+    fun parseAll(text: String): List<ExtractedLink> {
+        val cleaned = sanitizeInput(text)
+        if (cleaned.isBlank()) return emptyList()
+        data class Hit(val start: Int, val end: Int, val url: String, val isMagnet: Boolean)
+        val hits = mutableListOf<Hit>()
+        magnetRegex.findAll(cleaned).forEach { m ->
+            hits += Hit(m.range.first, m.range.last + 1, m.value.trimEnd('。', '，', ',', '；', ';', ')', ']', '}'), true)
+        }
+        urlRegex.findAll(cleaned).forEach { m ->
+            val u = m.value.substringBefore("](").trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'', '`')
+            if (u.isNotBlank()) hits += Hit(m.range.first, m.range.last + 1, u, false)
+        }
+        bareUrlRegex.findAll(cleaned).forEach { m ->
+            val overlaps = hits.any { m.range.first in it.start until it.end }
+            if (!overlaps) {
+                val u = "https://" + m.value.substringBefore("](").trimEnd('。', '，', ',', '；', ';', ')', ']', '}', '"', '\'', '`')
+                hits += Hit(m.range.first, m.range.last + 1, u, false)
+            }
+        }
+        hits.sortBy { it.start }
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<ExtractedLink>(hits.size)
+        for (i in hits.indices) {
+            val h = hits[i]
+            val dedupeKey = h.url.lowercase()
+            if (!seen.add(dedupeKey)) continue
+            if (h.isMagnet) {
+                result += ExtractedLink(rawUrl = h.url, share = null, isMagnet = true)
+                continue
+            }
+            val segEnd = if (i + 1 < hits.size) hits[i + 1].start else cleaned.length
+            val segment = cleaned.substring(h.start, segEnd.coerceAtMost(cleaned.length))
+            val parsed = parse(segment)
+            result += ExtractedLink(rawUrl = h.url, share = parsed, isMagnet = false)
+        }
+        return result
     }
 
     private val baiduFragmentPathRegex = Regex("""(?:^|[#?&/])path=([^&#]+)""", RegexOption.IGNORE_CASE)

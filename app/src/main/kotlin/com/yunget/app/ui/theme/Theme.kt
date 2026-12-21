@@ -398,10 +398,10 @@ fun ComposeEmptyActivityTheme(
 private fun builtinScheme(dark: Boolean, contrast: Int) = when {
     dark && contrast == 2 -> highContrastDarkColorScheme
     dark && contrast == 1 -> mediumContrastDarkColorScheme
-    dark -> darkScheme
+    dark -> YunUiTokens.DarkColorScheme
     contrast == 2 -> highContrastLightColorScheme
     contrast == 1 -> mediumContrastLightColorScheme
-    else -> lightScheme
+    else -> YunUiTokens.LightColorScheme
 }
 
 /**

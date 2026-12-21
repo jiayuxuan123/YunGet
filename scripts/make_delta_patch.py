@@ -72,14 +72,14 @@ def decode_uvarint(stream: io.BufferedIOBase) -> int:
             raise ValueError("uvarint overflow")
 
 
-def build_chunk_index(old_data: bytes, block_size: int = 2048) -> dict[bytes, list[int]]:
+def build_chunk_index(old_data: bytes, block_size: int = 128) -> dict[bytes, list[int]]:
     """对旧包建立固定步长指纹索引，用于快速定位未改动块（如 APK 中 .so/资源与 EXE 中未变段）。"""
     index: dict[bytes, list[int]] = {}
     n = len(old_data)
-    if n < block_size:
+    if n < 32:
         return index
-    step = block_size
-    for off in range(0, n - block_size + 1, step):
+    step = max(32, block_size)
+    for off in range(0, n - 32 + 1, step):
         key = old_data[off : off + 32]
         bucket = index.get(key)
         if bucket is None:
@@ -89,7 +89,26 @@ def build_chunk_index(old_data: bytes, block_size: int = 2048) -> dict[bytes, li
     return index
 
 
-def generate_patch_bytes(old_data: bytes, new_data: bytes, block_size: int = 2048) -> bytes:
+def _try_build_diff(old_data: bytes, ref_off: int, target: bytearray) -> bytes | None:
+    """若 target 与 old_data[ref_off:ref_off+len] 高度相似（常见于 PE/ELF/DEX 偏移重定位），返回字节差用于 OP_DIFF。"""
+    n = len(target)
+    if n < 24 or ref_off < 0 or ref_off + n > len(old_data):
+        return None
+    old_slice = old_data[ref_off : ref_off + n]
+    # 快速抽样判定零差占比，避免对完全无关的新增段做全量逐字节相减
+    sample_step = max(1, n // 256)
+    sampled = 0
+    zero_hits = 0
+    for i in range(0, n, sample_step):
+        sampled += 1
+        if target[i] == old_slice[i]:
+            zero_hits += 1
+    if sampled == 0 or (zero_hits * 100) < (sampled * 32):
+        return None
+    return bytes((target[i] - old_slice[i]) & 0xFF for i in range(n))
+
+
+def generate_patch_bytes(old_data: bytes, new_data: bytes, block_size: int = 128) -> bytes:
     old_sha = hashlib.sha256(old_data).digest()
     new_sha = hashlib.sha256(new_data).digest()
     header = struct.pack(HEADER_FMT, MAGIC, VERSION, len(old_data), len(new_data), old_sha, new_sha)
@@ -100,13 +119,33 @@ def generate_patch_bytes(old_data: bytes, new_data: bytes, block_size: int = 204
 
     raw_ops = bytearray()
     add_buf = bytearray()
+    last_old_end = 0
 
-    def flush_add() -> None:
-        if add_buf:
-            raw_ops.append(OP_ADD)
-            raw_ops.extend(encode_uvarint(len(add_buf)))
-            raw_ops.extend(add_buf)
-            add_buf.clear()
+    def flush_add(next_old_start: int = -1) -> None:
+        if not add_buf:
+            return
+        n = len(add_buf)
+        # 优先尝试与紧邻锚点对齐的 OP_DIFF（前锚点顺延 / 后锚点回推），大幅压缩重定位偏移变化
+        candidates = []
+        if 0 <= last_old_end <= old_len - n:
+            candidates.append(last_old_end)
+        if next_old_start >= n:
+            back_off = next_old_start - n
+            if back_off != last_old_end and back_off <= old_len - n:
+                candidates.append(back_off)
+        for ref_off in candidates:
+            delta = _try_build_diff(old_data, ref_off, add_buf)
+            if delta is not None:
+                raw_ops.append(OP_DIFF)
+                raw_ops.extend(encode_uvarint(ref_off))
+                raw_ops.extend(encode_uvarint(n))
+                raw_ops.extend(delta)
+                add_buf.clear()
+                return
+        raw_ops.append(OP_ADD)
+        raw_ops.extend(encode_uvarint(n))
+        raw_ops.extend(add_buf)
+        add_buf.clear()
 
     pos = 0
     min_copy = 48
@@ -142,10 +181,11 @@ def generate_patch_bytes(old_data: bytes, new_data: bytes, block_size: int = 204
                 del add_buf[len(add_buf) - back :]
                 matched_off -= back
                 matched_len += back
-            flush_add()
+            flush_add(next_old_start=matched_off)
             raw_ops.append(OP_COPY)
             raw_ops.extend(encode_uvarint(matched_off))
             raw_ops.extend(encode_uvarint(matched_len))
+            last_old_end = matched_off + matched_len
             pos += matched_len - back
         else:
             # 无命中时按 16 字节推进到下一个候选点或写字面量
@@ -222,7 +262,7 @@ def apply_patch_bytes(old_data: bytes, patch_data: bytes) -> bytes:
     return bytes(out)
 
 
-def build_and_verify_patch(old_path: Path, new_path: Path, out_path: Path, block_size: int = 2048, max_ratio: float = 0.0) -> dict:
+def build_and_verify_patch(old_path: Path, new_path: Path, out_path: Path, block_size: int = 128, max_ratio: float = 0.0) -> dict:
     old_data = old_path.read_bytes()
     new_data = new_path.read_bytes()
     patch_data = generate_patch_bytes(old_data, new_data, block_size=block_size)
@@ -352,7 +392,7 @@ def main() -> int:
     parser.add_argument("--out-dir", help="批量模式：补丁输出目录")
     parser.add_argument("--manifest", help="批量模式：输出 delta-manifest.json 路径（默认 <out-dir>/delta-manifest.json）")
     parser.add_argument("--max-ratio", type=float, default=0.80, help="批量模式最大体积占比阈值（默认 0.80，超出则跳过补丁走全量包）")
-    parser.add_argument("--block-size", type=int, default=2048, help="指纹索引块大小（默认 2048 字节）")
+    parser.add_argument("--block-size", type=int, default=128, help="指纹索引块大小（默认 128 字节）")
     parser.add_argument("--skip-windows", action="store_true", help="跳过 Windows 单文件 .exe.ygdp 增量补丁（如原生 DLL 升级需走全量包）")
     args = parser.parse_args()
 

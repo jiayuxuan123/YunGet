@@ -171,6 +171,24 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 	var savedTempFID string
 	var cleanupSubDirFID string
 	var cleanupBaseDirFID string
+	cleanupSucceeded := false
+	cleanCookie := cookie
+	defer func() {
+		// 若已创建临时子目录/已转存文件，但后续提链或轮询失败，必须立即清理，避免反复重试把云盘空间占满
+		if cleanupSucceeded {
+			return
+		}
+		target := cleanupSubDirFID
+		if target == "" {
+			target = savedTempFID
+		}
+		if target == "" {
+			return
+		}
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		r.deleteQuarkUCTempDir(cleanCtx, apiBase, pr, referer, ua, cleanCookie, target, cleanupBaseDirFID)
+	}()
 	if item.ShareID != "" && item.ShareToken != "" {
 		if strings.TrimSpace(cookie) == "" {
 			if isUC {
@@ -179,6 +197,12 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			isGuestShare = true
 		} else {
 			baseDir, subDir, newFID, transferErr := r.transferQuarkUCShareFile(ctx, apiBase, pr, referer, ua, cookie, item, targetFID)
+			if baseDir != "" {
+				cleanupBaseDirFID = baseDir
+			}
+			if subDir != "" {
+				cleanupSubDirFID = subDir
+			}
 			if transferErr != nil {
 				// 已登录夸克转存失败（如空间已满或触发风控）时，≤50MB 文件自动降级为游客免登直链
 				if !isUC && item.Size > 0 && item.Size <= quarkGuestFallbackMaxBytes {
@@ -188,8 +212,6 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 					return "", nil, formatQuarkUCTransferError(label, isUC, transferErr)
 				}
 			} else {
-				cleanupBaseDirFID = baseDir
-				cleanupSubDirFID = subDir
 				savedTempFID = newFID
 				targetFID = newFID
 			}
@@ -227,6 +249,9 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 
 	setCookies := resp.Header.Values("Set-Cookie")
 	mergedCookie := mergeSetCookies(cookie, setCookies)
+	if !isGuestShare && mergedCookie != "" {
+		cleanCookie = mergedCookie
+	}
 	if isGuestShare {
 		mergedCookie = extractPugsCookie(setCookies)
 	}
@@ -262,6 +287,7 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 	}
 
 	// 取链成功后按文件体积安全延迟清理临时转存文件（优先删除唯一子目录，避免误删进行中的大文件）
+	cleanupSucceeded = true
 	cleanTarget := cleanupSubDirFID
 	if cleanTarget == "" {
 		cleanTarget = savedTempFID
@@ -281,57 +307,7 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			}
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			delRaw, _ := json.Marshal(map[string]any{
-				"action_type":  2,
-				"filelist":     []string{fidToClean},
-				"exclude_fids": []string{},
-			})
-			delURL := fmt.Sprintf("%s/1/clouddrive/file/delete?pr=%s&fr=pc&uc_param_str=", apiBase, pr)
-			delReq, err := http.NewRequestWithContext(cleanCtx, http.MethodPost, delURL, bytes.NewReader(delRaw))
-			if err != nil {
-				return
-			}
-			delReq.Header.Set("Content-Type", "application/json")
-			delReq.Header.Set("Cookie", ckCopy)
-			delReq.Header.Set("User-Agent", ua)
-			delReq.Header.Set("Referer", referer)
-			if delResp, err := r.Client.Do(delReq); err == nil {
-				delResp.Body.Close()
-			}
-			// 若外层「YunGet临时转存」目录已空，顺手清理空壳目录，避免网盘堆积空文件夹
-			if cleanupBaseDirFID != "" && cleanupBaseDirFID != fidToClean {
-				checkURL := fmt.Sprintf("%s/1/clouddrive/file/sort?pr=%s&fr=pc&pdir_fid=%s&_page=1&_size=10", apiBase, pr, url.QueryEscape(cleanupBaseDirFID))
-				if chkReq, err := http.NewRequestWithContext(cleanCtx, http.MethodGet, checkURL, nil); err == nil {
-					chkReq.Header.Set("Cookie", ckCopy)
-					chkReq.Header.Set("User-Agent", ua)
-					chkReq.Header.Set("Referer", referer)
-					if chkResp, err := r.Client.Do(chkReq); err == nil {
-						var lr struct {
-							Data struct {
-								List []json.RawMessage `json:"list"`
-							} `json:"data"`
-						}
-						decErr := json.NewDecoder(io.LimitReader(chkResp.Body, 512<<10)).Decode(&lr)
-						chkResp.Body.Close()
-						if decErr == nil && len(lr.Data.List) == 0 {
-							rmBaseRaw, _ := json.Marshal(map[string]any{
-								"action_type":  2,
-								"filelist":     []string{cleanupBaseDirFID},
-								"exclude_fids": []string{},
-							})
-							if rmReq, err := http.NewRequestWithContext(cleanCtx, http.MethodPost, delURL, bytes.NewReader(rmBaseRaw)); err == nil {
-								rmReq.Header.Set("Content-Type", "application/json")
-								rmReq.Header.Set("Cookie", ckCopy)
-								rmReq.Header.Set("User-Agent", ua)
-								rmReq.Header.Set("Referer", referer)
-								if rmResp, err := r.Client.Do(rmReq); err == nil {
-									rmResp.Body.Close()
-								}
-							}
-						}
-					}
-				}
-			}
+			r.deleteQuarkUCTempDir(cleanCtx, apiBase, pr, referer, ua, ckCopy, fidToClean, cleanupBaseDirFID)
 		}()
 	}
 
@@ -343,6 +319,63 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 		hdrs["Cookie"] = mergedCookie
 	}
 	return qr.Data[0].DownloadURL, hdrs, nil
+}
+
+func (r *Resolver) deleteQuarkUCTempDir(ctx context.Context, apiBase, pr, referer, ua, cookie, fidToClean, baseDirFID string) {
+	if fidToClean == "" || cookie == "" {
+		return
+	}
+	delRaw, _ := json.Marshal(map[string]any{
+		"action_type":  2,
+		"filelist":     []string{fidToClean},
+		"exclude_fids": []string{},
+	})
+	delURL := fmt.Sprintf("%s/1/clouddrive/file/delete?pr=%s&fr=pc&uc_param_str=", apiBase, pr)
+	delReq, err := http.NewRequestWithContext(ctx, http.MethodPost, delURL, bytes.NewReader(delRaw))
+	if err != nil {
+		return
+	}
+	delReq.Header.Set("Content-Type", "application/json")
+	delReq.Header.Set("Cookie", cookie)
+	delReq.Header.Set("User-Agent", ua)
+	delReq.Header.Set("Referer", referer)
+	if delResp, err := r.Client.Do(delReq); err == nil {
+		delResp.Body.Close()
+	}
+	// 若外层「YunGet临时转存」目录已空，顺手清理空壳目录，避免网盘堆积空文件夹
+	if baseDirFID != "" && baseDirFID != fidToClean {
+		checkURL := fmt.Sprintf("%s/1/clouddrive/file/sort?pr=%s&fr=pc&pdir_fid=%s&_page=1&_size=10", apiBase, pr, url.QueryEscape(baseDirFID))
+		if chkReq, err := http.NewRequestWithContext(ctx, http.MethodGet, checkURL, nil); err == nil {
+			chkReq.Header.Set("Cookie", cookie)
+			chkReq.Header.Set("User-Agent", ua)
+			chkReq.Header.Set("Referer", referer)
+			if chkResp, err := r.Client.Do(chkReq); err == nil {
+				var lr struct {
+					Data struct {
+						List []json.RawMessage `json:"list"`
+					} `json:"data"`
+				}
+				decErr := json.NewDecoder(io.LimitReader(chkResp.Body, 512<<10)).Decode(&lr)
+				chkResp.Body.Close()
+				if decErr == nil && len(lr.Data.List) == 0 {
+					rmBaseRaw, _ := json.Marshal(map[string]any{
+						"action_type":  2,
+						"filelist":     []string{baseDirFID},
+						"exclude_fids": []string{},
+					})
+					if rmReq, err := http.NewRequestWithContext(ctx, http.MethodPost, delURL, bytes.NewReader(rmBaseRaw)); err == nil {
+						rmReq.Header.Set("Content-Type", "application/json")
+						rmReq.Header.Set("Cookie", cookie)
+						rmReq.Header.Set("User-Agent", ua)
+						rmReq.Header.Set("Referer", referer)
+						if rmResp, err := r.Client.Do(rmReq); err == nil {
+							rmResp.Body.Close()
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func (r *Resolver) transferQuarkUCShareFile(ctx context.Context, apiBase, pr, referer, ua, cookie string, item ResolvedItem, targetFID string) (baseDirFID, subDirFID, savedFID string, err error) {

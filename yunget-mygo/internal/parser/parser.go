@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -59,14 +60,14 @@ type ResolvedItem struct {
 
 var (
 	reURL          = regexp.MustCompile(`https?://[^\s\x{4e00}-\x{9fff}<>"]+`)
-	reBareURL      = regexp.MustCompile(`(?i)(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|yun\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\x{4e00}-\x{9fff}<>"]+`)
+	reBareURL      = regexp.MustCompile(`(?i)(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|pan\.baidu\.com|(?:yun|caiyun|mcloud)\.139\.com|(?:[a-z0-9-]+\.)*123(?:pan|\d+)\.(?:com|cn)|115(?:cdn|rc)?\.com|www\.guangyapan\.com|guangyapan\.com|(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)|(?:[a-z0-9-]+\.)*feiji(?:pan|x)\.com|(?:[a-z0-9-]+\.)*(?:ctfile\.(?:com|net|cc|cn)|545c\.com|400gb\.com|pipipan\.com))/[^\s\x{4e00}-\x{9fff}<>"]+`)
 	reQuark        = regexp.MustCompile(`(?i)pan\.quark\.cn/s/([A-Za-z0-9]+)`)
 	reUC           = regexp.MustCompile(`(?i)drive\.uc\.cn/s/([A-Za-z0-9]+)`)
 	reXunlei       = regexp.MustCompile(`(?i)pan\.xunlei\.com/s/([A-Za-z0-9_-]+)`)
 	reBaidu        = regexp.MustCompile(`(?i)pan\.baidu\.com/s/([A-Za-z0-9_-]+)`)
 	reBaiduSurl    = regexp.MustCompile(`(?i)pan\.baidu\.com/[^?\s]*[?&]surl=([A-Za-z0-9_-]+)`)
-	reC139         = regexp.MustCompile(`(?i)yun\.139\.com/(?:shareweb/.*?/w/i/|m/i\?|w/)([A-Za-z0-9_-]+)`)
-	reC139LinkID   = regexp.MustCompile(`(?i)yun\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)`)
+	reC139         = regexp.MustCompile(`(?i)(?:yun|caiyun|mcloud)\.139\.com/(?:(?:shareweb|sharewap|link)/(?:.*?/)?[wm]/i(?:/|\?)|[wm]/i(?:/|\?)|w/)([A-Za-z0-9_-]+)`)
+	reC139LinkID   = regexp.MustCompile(`(?i)(?:yun|caiyun|mcloud)\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)`)
 	rePan123       = regexp.MustCompile(`(?i)(?:^|[/.])123(?:pan|\d+)\.(?:com|cn)/s/([A-Za-z0-9_-]+)`)
 	rePan123Sub    = regexp.MustCompile(`(?i)123(?:pan|\d+)\.(?:com|cn)/123pan/([A-Za-z0-9_-]+)`)
 	rePan123Srr    = regexp.MustCompile(`(?i)123(?:pan|\d+)\.(?:com|cn)/[^?\s]*[?&]sk=([A-Za-z0-9_-]+)`)
@@ -204,6 +205,78 @@ func Detect(text string) *ParsedLink {
 		return &ParsedLink{Kind: KindGitHub, Platform: "github", RawURL: raw}
 	}
 	return &ParsedLink{Kind: KindDirect, Platform: "direct", RawURL: raw}
+}
+
+var reMagnet = regexp.MustCompile(`(?i)magnet:\?[^\s<>"]+`)
+
+// DetectAll 从混合长文本（多行、单行多链、带各自提取码的群聊消息）中提取全部去重后的有效链接，
+// 并按“本链接起至下一条链接前”的局部上下文就近配对提取码，避免跨链接串码。
+func DetectAll(text string) []ParsedLink {
+	cleaned := sanitizeShareInput(text)
+	if strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
+	type hit struct {
+		start int
+		end   int
+		raw   string
+	}
+	var hits []hit
+	for _, loc := range reMagnet.FindAllStringIndex(cleaned, -1) {
+		u := strings.TrimRight(cleaned[loc[0]:loc[1]], "。，,;；)]}\"'`")
+		if u != "" {
+			hits = append(hits, hit{loc[0], loc[1], u})
+		}
+	}
+	for _, loc := range reURL.FindAllStringIndex(cleaned, -1) {
+		u := cleaned[loc[0]:loc[1]]
+		if idx := strings.Index(u, "]("); idx > 0 {
+			u = u[:idx]
+		}
+		u = strings.TrimRight(u, "。，,;；)]}\"'`")
+		if u != "" {
+			hits = append(hits, hit{loc[0], loc[1], u})
+		}
+	}
+	for _, loc := range reBareURL.FindAllStringIndex(cleaned, -1) {
+		overlaps := false
+		for _, h := range hits {
+			if loc[0] >= h.start && loc[0] < h.end {
+				overlaps = true
+				break
+			}
+		}
+		if overlaps {
+			continue
+		}
+		u := "https://" + strings.TrimRight(cleaned[loc[0]:loc[1]], "。，,;；)]}\"'`")
+		hits = append(hits, hit{loc[0], loc[1], u})
+	}
+	if len(hits) == 0 {
+		if single := Detect(cleaned); single != nil {
+			return []ParsedLink{*single}
+		}
+		return nil
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].start < hits[j].start })
+	seen := make(map[string]struct{}, len(hits))
+	out := make([]ParsedLink, 0, len(hits))
+	for i, h := range hits {
+		key := strings.ToLower(h.raw)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		segEnd := len(cleaned)
+		if i+1 < len(hits) {
+			segEnd = hits[i+1].start
+		}
+		segment := cleaned[h.start:segEnd]
+		if parsed := Detect(segment); parsed != nil {
+			out = append(out, *parsed)
+		}
+	}
+	return out
 }
 
 func BaiduErrnoHint(errno int) string {

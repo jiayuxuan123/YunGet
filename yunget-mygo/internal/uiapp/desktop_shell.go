@@ -28,49 +28,49 @@ func desktopPalette(p Palette, cfg store.Settings) Palette {
 		return p
 	}
 	if p.Dark {
-		p.Background = ui.RGB(22, 26, 34)
-		p.Surface = ui.RGB(30, 36, 46)
-		p.SurfaceContainerLow = ui.RGB(27, 32, 41)
-		p.SurfaceContainer = ui.RGB(36, 43, 56)
-		p.SurfaceContainerHigh = ui.RGB(43, 52, 66)
-		p.SurfaceContainerHighest = ui.RGB(55, 65, 82)
-		p.OnSurface = ui.RGB(236, 240, 248)
-		p.OnSurfaceVariant = ui.RGB(168, 182, 203)
-		p.OutlineVariant = ui.RGB(52, 61, 77)
-		p.Tertiary = ui.RGB(78, 212, 172)
-		p.Error = ui.RGB(240, 132, 138)
-		p.ErrorContainer = ui.RGB(64, 34, 42)
-		p.OnErrorContainer = ui.RGB(245, 168, 174)
+		p.Background = ui.RGB(11, 12, 14)
+		p.Surface = ui.RGB(22, 24, 29)
+		p.SurfaceContainerLow = ui.RGB(22, 24, 29)
+		p.SurfaceContainer = ui.RGB(30, 33, 40)
+		p.SurfaceContainerHigh = ui.RGB(39, 43, 52)
+		p.SurfaceContainerHighest = ui.RGB(50, 55, 66)
+		p.OnSurface = ui.RGB(243, 245, 248)
+		p.OnSurfaceVariant = ui.RGB(164, 171, 184)
+		p.OutlineVariant = ui.RGB(38, 42, 51)
+		p.Tertiary = ui.RGB(76, 195, 138)
+		p.Error = ui.RGB(240, 113, 120)
+		p.ErrorContainer = ui.RGB(46, 23, 25)
+		p.OnErrorContainer = ui.RGB(255, 194, 198)
 		if cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
-			p.Primary = ui.RGB(106, 163, 255)
-			p.OnPrimary = ui.RGB(9, 24, 54)
-			p.PrimaryContainer = ui.RGB(35, 58, 96)
-			p.OnPrimaryContainer = ui.RGB(178, 208, 255)
+			p.Primary = ui.RGB(88, 150, 255)
+			p.OnPrimary = ui.RGB(7, 22, 51)
+			p.PrimaryContainer = ui.RGB(27, 45, 79)
+			p.OnPrimaryContainer = ui.RGB(207, 226, 255)
 		}
 	} else {
-		p.Background = ui.RGB(255, 255, 255)
+		p.Background = ui.RGB(245, 246, 248)
 		p.Surface = ui.RGB(255, 255, 255)
-		p.SurfaceContainerLow = ui.RGB(248, 250, 253)
-		p.SurfaceContainer = ui.RGB(243, 246, 251)
-		p.SurfaceContainerHigh = ui.RGB(234, 240, 248)
-		p.SurfaceContainerHighest = ui.RGB(224, 231, 241)
-		p.OnSurface = ui.RGB(26, 37, 56)
-		p.OnSurfaceVariant = ui.RGB(89, 105, 128)
-		p.OutlineVariant = ui.RGB(225, 231, 240)
-		p.Tertiary = ui.RGB(9, 125, 93)
-		p.Error = ui.RGB(196, 48, 56)
-		p.ErrorContainer = ui.RGB(252, 236, 238)
-		p.OnErrorContainer = ui.RGB(168, 36, 44)
+		p.SurfaceContainerLow = ui.RGB(255, 255, 255)
+		p.SurfaceContainer = ui.RGB(237, 239, 243)
+		p.SurfaceContainerHigh = ui.RGB(227, 230, 236)
+		p.SurfaceContainerHighest = ui.RGB(216, 220, 228)
+		p.OnSurface = ui.RGB(17, 19, 24)
+		p.OnSurfaceVariant = ui.RGB(80, 86, 98)
+		p.OutlineVariant = ui.RGB(228, 231, 236)
+		p.Tertiary = ui.RGB(21, 122, 79)
+		p.Error = ui.RGB(198, 40, 40)
+		p.ErrorContainer = ui.RGB(253, 237, 237)
+		p.OnErrorContainer = ui.RGB(140, 29, 24)
 		if cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
-			p.Primary = ui.RGB(37, 99, 216)
+			p.Primary = ui.RGB(22, 104, 232)
 			p.OnPrimary = ui.RGB(255, 255, 255)
-			p.PrimaryContainer = ui.RGB(224, 235, 255)
-			p.OnPrimaryContainer = ui.RGB(27, 82, 186)
+			p.PrimaryContainer = ui.RGB(229, 240, 255)
+			p.OnPrimaryContainer = ui.RGB(11, 70, 176)
 		}
 	}
 	p.OnBackground = p.OnSurface
-	p.SecondaryContainer = p.PrimaryContainer
-	p.OnSecondaryContainer = p.OnPrimaryContainer
+	p.SecondaryContainer = p.SurfaceContainer
+	p.OnSecondaryContainer = p.OnSurface
 	return p
 }
 

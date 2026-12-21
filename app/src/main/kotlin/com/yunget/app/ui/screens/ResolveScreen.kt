@@ -90,6 +90,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -329,36 +330,48 @@ fun ResolveScreen(
             label = "resolveState"
         ) { s ->
             when (s) {
-                is ResolveUiState.Detail -> ShareDetailScreen(
-                    session = s.session,
-                    files = s.files,
-                    viewModel = viewModel,
-                    quarkCloudViewModel = quarkCloudViewModel,
-                    xunleiCloudViewModel = xunleiCloudViewModel,
-                    baiduCloudViewModel = baiduCloudViewModel,
-                    c139CloudViewModel = c139CloudViewModel,
-                    ucCloudViewModel = ucCloudViewModel,
-                    pan123CloudViewModel = pan123CloudViewModel,
-                    pan115CloudViewModel = pan115CloudViewModel,
-                    guangYaCloudViewModel = guangyaCloudViewModel,
-                    scrollBehavior = scrollBehavior,
-                    // 顶部左上角返回：退出文件页回到输入页（输入框内容保留）
-                    onExit = { viewModel.backToInput() },
-                    // 列表「返回上一级」：子目录回上级，根目录回输入页
-                    onBack = { viewModel.navigateBack() }
-                )
+                is ResolveUiState.Detail -> com.yunget.app.ui.components.PredictiveBackContainer(
+                    enabled = true,
+                    onBack = { viewModel.navigateBack() },
+                ) {
+                    ShareDetailScreen(
+                        session = s.session,
+                        files = s.files,
+                        viewModel = viewModel,
+                        quarkCloudViewModel = quarkCloudViewModel,
+                        xunleiCloudViewModel = xunleiCloudViewModel,
+                        baiduCloudViewModel = baiduCloudViewModel,
+                        c139CloudViewModel = c139CloudViewModel,
+                        ucCloudViewModel = ucCloudViewModel,
+                        pan123CloudViewModel = pan123CloudViewModel,
+                        pan115CloudViewModel = pan115CloudViewModel,
+                        guangYaCloudViewModel = guangyaCloudViewModel,
+                        scrollBehavior = scrollBehavior,
+                        // 顶部左上角返回：退出文件页回到输入页（输入框内容保留）
+                        onExit = { viewModel.backToInput() },
+                        // 列表「返回上一级」：子目录回上级，根目录回输入页
+                        onBack = { viewModel.navigateBack() }
+                    )
+                }
                 is ResolveUiState.Loading -> LoadingContent()
-                is ResolveUiState.Video -> VideoResultSection(
-                    result = s.result,
-                    modifier = Modifier.fillMaxSize(),
-                    onDownloadMedia = { media -> viewModel.downloadVideoMedia(media) },
-                    onDownloadAudio = { viewModel.downloadVideoAudio(it) },
-                    onDownloadSelected = { viewModel.downloadVideoMedias(it) },
+                is ResolveUiState.Video -> com.yunget.app.ui.components.PredictiveBackContainer(
+                    enabled = true,
                     onBack = { viewModel.backToInput() },
-                    onDownloadAll = { viewModel.downloadAllVideoMedia() },
-                )
-                is ResolveUiState.OpenWeb -> {
-                    androidx.activity.compose.BackHandler { viewModel.backToInput() }
+                ) {
+                    VideoResultSection(
+                        result = s.result,
+                        modifier = Modifier.fillMaxSize(),
+                        onDownloadMedia = { media -> viewModel.downloadVideoMedia(media) },
+                        onDownloadAudio = { viewModel.downloadVideoAudio(it) },
+                        onDownloadSelected = { viewModel.downloadVideoMedias(it) },
+                        onBack = { viewModel.backToInput() },
+                        onDownloadAll = { viewModel.downloadAllVideoMedia() },
+                    )
+                }
+                is ResolveUiState.OpenWeb -> com.yunget.app.ui.components.PredictiveBackContainer(
+                    enabled = true,
+                    onBack = { viewModel.backToInput() },
+                ) {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
                         verticalArrangement = Arrangement.Center,
@@ -758,6 +771,89 @@ internal fun ResolveLandingContent(
                             )
                         }
 
+                        val batchLinks = remember(link) {
+                            if (link.length >= 16) ShareLinkParser.parseAll(link) else emptyList()
+                        }
+                        AnimatedVisibility(
+                            visible = batchLinks.size >= 2,
+                            enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
+                            exit = fadeOut(effectsFast()) + shrinkVertically(spatialFast()),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "已识别 ${batchLinks.size} 条混合链接（已去重与自动配码）",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "点击单条即可解析",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                                        )
+                                    }
+                                    batchLinks.take(6).forEachIndexed { idx, item ->
+                                        Surface(
+                                            onClick = {
+                                                onLinkChange(item.rawUrl)
+                                                onPwdChange(item.inferredPwd.orEmpty())
+                                                onResolve()
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}. ${item.platformLabel}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Text(
+                                                    text = item.rawUrl.removePrefix("https://").removePrefix("http://"),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (!item.inferredPwd.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "码:${item.inferredPwd}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.tertiary,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (batchLinks.size > 6) {
+                                        Text(
+                                            text = "其余 ${batchLinks.size - 6} 条链接已识别就绪",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = errorMessage != null,
                             enter = fadeIn(effectsDefault()) + expandVertically(spatialDefault()),
@@ -840,7 +936,7 @@ internal fun ResolveLandingPreviewContent() {
     var previewLink by remember { mutableStateOf("https://pan.quark.cn/s/preview") }
     var previewPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(color = MaterialTheme.colorScheme.background) {
         ResolveLandingContent(
             link = previewLink,
             pwd = previewPassword,
