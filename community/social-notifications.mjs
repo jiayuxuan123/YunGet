@@ -1,4 +1,4 @@
-import {readCachedJson, writeCachedJson} from './cache.mjs';
+import {purgeCachedKeys, readCachedJson, writeCachedJson} from './cache.mjs';
 
 export function createInbox({fail, readJson, secureResponse, stamp}) {
   async function handle(request, env, {owner, path}) {
@@ -7,19 +7,30 @@ export function createInbox({fail, readJson, secureResponse, stamp}) {
     if (request.method === 'GET') {
       if (path === '/api/notifications/unread' && !owner) {
         const cached = await readCachedJson(env, 'announcements-unread-anon');
-        if (cached) return secureResponse(cached);
+        if (cached) return secureResponse(cached, 200, {'Cache-Control': 'public,max-age=60'});
         const row = await env.DB.prepare('SELECT COUNT(*) AS count FROM (SELECT 1 FROM announcements WHERE published=1 LIMIT 20)').first();
         const payload = {unread: 0, announcements: Number(row?.count || 0)};
-        await writeCachedJson(env, 'announcements-unread-anon', payload, 60);
-        return secureResponse(payload);
+        await writeCachedJson(env, 'announcements-unread-anon', payload, 120);
+        return secureResponse(payload, 200, {'Cache-Control': 'public,max-age=60'});
       }
       const account = owner?.id_hash || '';
+      const userUnreadCacheKey = (path === '/api/notifications/unread' && owner)
+        ? `notifications-unread/${account}`
+        : null;
+      if (userUnreadCacheKey) {
+        const cached = await readCachedJson(env, userUnreadCacheKey);
+        if (cached) return secureResponse(cached);
+      }
       const counts = await env.DB.batch([
         env.DB.prepare('SELECT COUNT(*) AS count,COALESCE(MAX(id),0) AS latest FROM community_notifications WHERE account_id=? AND read_at IS NULL').bind(account),
         env.DB.prepare('SELECT a.id,a.title,a.body,a.date,a.updated_at FROM announcements a LEFT JOIN community_announcement_reads r ON r.account_id=? AND r.announcement_id=a.id WHERE a.published=1 AND (r.revision IS NULL OR r.revision<a.updated_at) ORDER BY a.pinned DESC,a.date DESC,a.id DESC LIMIT 20').bind(account),
       ]);
       const unread = counts[0].results[0].count + counts[1].results.length;
-      if (path === '/api/notifications/unread') return secureResponse({unread: owner ? unread : 0, announcements: counts[1].results.length});
+      if (path === '/api/notifications/unread') {
+        const payload = {unread: owner ? unread : 0, announcements: counts[1].results.length};
+        if (userUnreadCacheKey) await writeCachedJson(env, userUnreadCacheKey, payload, 30);
+        return secureResponse(payload);
+      }
       if (path !== '/api/notifications') return null;
       const before = Number(url.searchParams.get('before') || Number.MAX_SAFE_INTEGER);
       if (!Number.isSafeInteger(before) || before <= 0) fail(422, '分页位置无效');
@@ -39,11 +50,24 @@ export function createInbox({fail, readJson, secureResponse, stamp}) {
       if (!Array.isArray(ids) || ids.length > 100 || ids.some(x => !Number.isSafeInteger(x) || x <= 0)) fail(422, '通知记录无效');
       const announcements = body.announcements || [];
       if (!Array.isArray(announcements) || announcements.length > 20 || announcements.some(x => typeof x.id !== 'string' || x.id.length > 100 || !Number.isSafeInteger(x.revision))) fail(422, '公告记录无效');
-      await env.DB.batch([
-        env.DB.prepare('UPDATE community_notifications SET read_at=? WHERE account_id=? AND id<=? AND read_at IS NULL').bind(stamp(), owner.id_hash, through),
-        ...(ids.length ? [env.DB.prepare(`UPDATE community_notifications SET read_at=? WHERE account_id=? AND id IN (${ids.map(() => '?').join(',')}) AND read_at IS NULL`).bind(stamp(), owner.id_hash, ...ids)] : []),
-        ...announcements.map(item => env.DB.prepare('INSERT INTO community_announcement_reads(account_id,announcement_id,revision) SELECT ?,id,updated_at FROM announcements WHERE id=? AND updated_at=? AND published=1 ON CONFLICT(account_id,announcement_id) DO UPDATE SET revision=MAX(revision,excluded.revision)').bind(owner.id_hash, item.id, item.revision)),
-      ]);
+      const statements = [];
+      if (through > 0) {
+        statements.push(env.DB.prepare('UPDATE community_notifications SET read_at=? WHERE account_id=? AND id<=? AND read_at IS NULL').bind(stamp(), owner.id_hash, through));
+      }
+      if (ids.length) {
+        statements.push(env.DB.prepare(`UPDATE community_notifications SET read_at=? WHERE account_id=? AND id IN (${ids.map(() => '?').join(',')}) AND read_at IS NULL`).bind(stamp(), owner.id_hash, ...ids));
+      }
+      for (const item of announcements) {
+        statements.push(
+          env.DB.prepare(
+            'INSERT INTO community_announcement_reads(account_id,announcement_id,revision) SELECT ?,id,updated_at FROM announcements WHERE id=? AND updated_at=? AND published=1 ON CONFLICT(account_id,announcement_id) DO UPDATE SET revision=excluded.revision WHERE excluded.revision>community_announcement_reads.revision',
+          ).bind(owner.id_hash, item.id, item.revision),
+        );
+      }
+      if (statements.length) {
+        await env.DB.batch(statements);
+      }
+      await purgeCachedKeys(env, [`notifications-unread/${owner.id_hash}`]);
       return secureResponse({ok: true});
     }
     return null;

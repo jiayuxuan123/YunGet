@@ -172,13 +172,13 @@ async function loadCachedPolicyState(env) {
   if (mem) return mem;
   const cached = await readCachedJson(env, 'version-policy-enabled');
   if (cached && Array.isArray(cached.rules)) {
-    setMemoryPolicy(env.DB, cached, 15_000);
+    setMemoryPolicy(env.DB, cached, 60_000);
     return cached;
   }
   const state = await loadPolicyState(env.DB, {onlyEnabled: true, createIfMissing: false});
   if (!state.degraded) {
-    setMemoryPolicy(env.DB, state, 15_000);
-    await writeCachedJson(env, 'version-policy-enabled', state, 60);
+    setMemoryPolicy(env.DB, state, 60_000);
+    await writeCachedJson(env, 'version-policy-enabled', state, 300);
   }
   return state;
 }
@@ -267,11 +267,11 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       if (legacyNativeBlock) return legacyNativeBlock;
       if (request.method === 'GET' && ['/', '/admin', '/chat', '/notifications', '/feed', '/profile'].includes(path)) return secureResponse(html, 200, {'Content-Type': 'text/html; charset=utf-8'});
       if (request.method === 'GET' && path === '/admin/analytics') return secureResponse(analyticsHtml, 200, {'Content-Type': 'text/html; charset=utf-8'});
-      if (request.method === 'GET' && path === '/app.css') return secureResponse(style, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
-      if (request.method === 'GET' && path === '/app.js') return secureResponse(script, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
-      if (request.method === 'GET' && path === '/analytics.css') return secureResponse(analyticsStyle, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
-      if (request.method === 'GET' && path === '/analytics.js') return secureResponse(analyticsScript, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=300'});
-      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.52', nativeApi: true});
+      if (request.method === 'GET' && path === '/app.css') return secureResponse(style, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path === '/app.js') return secureResponse(script, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path === '/analytics.css') return secureResponse(analyticsStyle, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path === '/analytics.js') return secureResponse(analyticsScript, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.52', nativeApi: true}, 200, {'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path.startsWith('/verification/')) {
         if (!env.ASSETS) fail(503, '验证资源暂不可用');
         const resource = await env.ASSETS.fetch(request);
@@ -286,11 +286,11 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       }
       if (request.method === 'GET' && path === '/api/announcements') {
         const cached = await readCachedJson(env, 'announcements-public');
-        if (cached) return secureResponse(cached, 200, {'Cache-Control': 'public,max-age=60'});
+        if (cached) return secureResponse(cached, 200, {'Cache-Control': 'public,max-age=300'});
         const {results} = await env.DB.prepare('SELECT id,title,body,date,pinned,important FROM announcements WHERE published=1 ORDER BY pinned DESC,date DESC,updated_at DESC LIMIT 40').all();
         const payload = {items: results.map(row => ({...row, pinned: Boolean(row.pinned), important: Boolean(row.important)}))};
-        await writeCachedJson(env, 'announcements-public', payload, 60);
-        return secureResponse(payload, 200, {'Cache-Control': 'public,max-age=60'});
+        await writeCachedJson(env, 'announcements-public', payload, 300);
+        return secureResponse(payload, 200, {'Cache-Control': 'public,max-age=300'});
       }
       if (request.method === 'GET' && path === '/api/version-policy') {
         const platform = url.searchParams.get('platform') || request.headers.get('X-YunGet-Platform') || 'all';
@@ -310,7 +310,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         const installId = typeof body?.install_id === 'string' ? body.install_id.trim() : '';
         if (!installId || installId.length > 128) fail(422, '安装标识无效');
         const installHash = (await hash(`analytics:${env.COMMUNITY_VERIFICATION_SECRET || env.PUBLIC_ORIGIN}:${installId}`)).slice(0, 24);
-        const accepted = writeAnalyticsBatch(env.ANALYTICS, installHash, body?.events);
+        const accepted = await writeAnalyticsBatch(env.ANALYTICS, installHash, body?.events, {ctx, env});
         const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
         if (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1') {
           try { await recordAnalyticsRollup(env.DB, installHash, body?.events, stamp(), {ctx, env}); } catch {}
@@ -430,7 +430,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           examSize: FAQ_EXAM_SIZE,
           passScore: FAQ_PASS_SCORE,
           bankSize: FAQ_QUESTION_BANK.length,
-        });
+        }, 200, {'Cache-Control': 'public,max-age=3600'});
       }
       if (request.method === 'GET' && path === '/api/faq-quiz/start') {
         const exam = await createExamSession({
@@ -621,7 +621,8 @@ export default {fetch: createHandler(), async scheduled(_controller, env) {
     env.DB.prepare('DELETE FROM used_verifications WHERE expires_at<?').bind(now),
     env.DB.prepare('DELETE FROM messages WHERE created_at<?').bind(now - 30 * 86400),
   ]);
-  if (env.ANALYTICS_D1_ROLLUP === '1') {
+  const hasAeToken = Boolean(env.CF_ACCOUNT_ID && env.CF_AE_TOKEN);
+  if (!hasAeToken && env.ANALYTICS_D1_ROLLUP === '1') {
     try {
       await pruneAnalyticsRollup(env.DB, now);
     } catch {}

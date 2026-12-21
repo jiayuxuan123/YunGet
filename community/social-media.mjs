@@ -148,12 +148,12 @@ export function createMedia({fail, secureResponse, rate, stamp, uniqueKey}) {
     const headers = new Headers(secureResponse({}).headers);
     headers.set('Content-Type', row.mime);
     headers.set('Content-Disposition', 'inline; filename="community-image.' + (row.mime === 'image/png' ? 'png' : 'webp') + '"');
-    headers.set('Cache-Control', isPublic ? 'public,max-age=300' : 'private,no-store');
+    headers.set('Cache-Control', isPublic ? 'public,max-age=86400,immutable' : 'private,no-store');
     headers.set('ETag', '"' + row.digest + '"');
     if (request.headers.get('If-None-Match') === headers.get('ETag')) return new Response(null, {status: 304, headers});
     const bytes = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data);
     const response = new Response(bytes, {headers});
-    if (isPublic && !admin) await writeCachedResponse(env, `media/${imageId}`, response, 300);
+    if (isPublic && !admin) await writeCachedResponse(env, `media/${imageId}`, response, 3600);
     return response;
   }
   return {validate, attach, forComments, handle};

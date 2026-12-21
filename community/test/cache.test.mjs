@@ -132,7 +132,7 @@ test('GET /api/announcements and anonymous /api/notifications/unread cache hits 
 
     const a1 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/announcements'), env);
     assert.equal(a1.status, 200);
-    assert.equal(a1.headers.get('Cache-Control'), 'public,max-age=60');
+    assert.equal(a1.headers.get('Cache-Control'), 'public,max-age=300');
     assert.equal((await a1.json()).items.length, 1);
     assert.equal(metered.counts().reads, 1);
 
@@ -325,6 +325,71 @@ test('POST /api/analytics deduplicates installs and switches to zero-D1 mode aut
     }), aeEnv);
     assert.equal(aeRes.status, 202);
     assert.equal(batchStatements, 0);
+  } finally {
+    fx.close();
+  }
+});
+
+test('authenticated GET /api/notifications/unread caches per user and invalidates on mark read', async () => {
+  const fx = socialFixture();
+  try {
+    const user = await fx.member('通知缓存用户');
+    const cache = createMemoryCache();
+    const metered = instrumentDb(fx.env.DB);
+    const env = {...fx.env, DB: metered.DB, RESPONSE_CACHE: cache};
+    const handle = createHandler({verifyAdmin: async req => req.headers.get('X-Test-Admin') === 'local-fixture' ? {developer: true} : null});
+
+    const annRes = await handle(new Request(env.PUBLIC_ORIGIN + '/admin/api/announcements', {
+      method: 'POST',
+      headers: {Origin: env.PUBLIC_ORIGIN, 'X-Test-Admin': 'local-fixture', 'Content-Type': 'application/json'},
+      body: JSON.stringify({id: 'ann-unread-1', title: '缓存测试公告', body: '正文', published: true}),
+    }), env);
+    assert.equal(annRes.status, 201);
+
+    const listRes = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications', {
+      headers: {Cookie: user.cookie},
+    }), env);
+    const listBody = await listRes.json();
+    assert.equal(listBody.announcements.length, 1);
+    const rev = listBody.announcements[0].revision;
+
+    metered.reset();
+    const u1 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications/unread', {
+      headers: {Cookie: user.cookie},
+    }), env);
+    assert.deepEqual(await u1.json(), {unread: 1, announcements: 1});
+    const firstReads = metered.counts().reads;
+    assert.ok(firstReads > 0);
+
+    // Second unread check hits per-user edge cache (only session lookup reads, zero notification/announcement reads)
+    metered.reset();
+    const u2 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications/unread', {
+      headers: {Cookie: user.cookie},
+    }), env);
+    assert.deepEqual(await u2.json(), {unread: 1, announcements: 1});
+    assert.ok(metered.counts().reads < firstReads);
+
+    // Mark read purges cache and skips no-op updates on repeat mark read
+    const markBody = JSON.stringify({throughId: 0, ids: [], announcements: [{id: 'ann-unread-1', revision: rev}]});
+    const r1 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications/read', {
+      method: 'POST',
+      headers: {Origin: env.PUBLIC_ORIGIN, Cookie: user.cookie, 'Content-Type': 'application/json'},
+      body: markBody,
+    }), env);
+    assert.equal(r1.status, 200);
+
+    const u3 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications/unread', {
+      headers: {Cookie: user.cookie},
+    }), env);
+    assert.deepEqual(await u3.json(), {unread: 0, announcements: 0});
+
+    // Repeat mark read succeeds idempotently
+    const r2 = await handle(new Request(env.PUBLIC_ORIGIN + '/api/notifications/read', {
+      method: 'POST',
+      headers: {Origin: env.PUBLIC_ORIGIN, Cookie: user.cookie, 'Content-Type': 'application/json'},
+      body: markBody,
+    }), env);
+    assert.equal(r2.status, 200);
   } finally {
     fx.close();
   }

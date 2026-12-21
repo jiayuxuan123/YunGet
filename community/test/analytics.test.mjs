@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {createHandler} from '../worker.mjs';
-import {readAnalyticsRollup} from '../analytics-data.mjs';
+import {flushAnalyticsEngine, readAnalyticsRollup, writeAnalyticsBatch} from '../analytics-data.mjs';
 import {database} from './social-fixture.mjs';
 
 function analyticsEngineEnv(extra = {}) {
@@ -160,4 +160,43 @@ test('POST /api/analytics accepts http_407 and new cloud drive sources without d
   assert.equal(setup.points().length, 2);
   assert.equal(setup.points()[0].blobs[3], 'aliyun');
   assert.equal(setup.points()[0].blobs[5], 'http_407');
+});
+
+test('writeAnalyticsBatch coalesces duplicate tuples in-batch and aggregates repeat non-error events across requests', async () => {
+  const points = [];
+  const binding = {writeDataPoint(dp) { points.push(dp); }};
+  const waited = [];
+  const ctx = {waitUntil(p) { waited.push(p); }};
+  const nowSec = Math.floor(Date.parse('2026-12-21T10:00:00Z') / 1000);
+
+  // Batch 1 from user A: 3 identical download_started + 1 error -> first non-error keeps real installHash, error keeps real installHash
+  const accepted1 = await writeAnalyticsBatch(binding, 'install-aaa', [
+    {event: 'download_started', app_version: '2.8.16', platform: 'android', properties: {source: 'quark', engine: 'turbodl'}},
+    {event: 'download_started', app_version: '2.8.16', platform: 'android', properties: {source: 'quark', engine: 'turbodl', occurrences: 2}},
+    {event: 'download_completed', app_version: '2.8.16', platform: 'android', properties: {source: 'quark', engine: 'turbodl'}},
+    {event: 'download_failed', app_version: '2.8.16', platform: 'android', properties: {source: 'quark', engine: 'turbodl', error: 'short_read'}},
+  ], {ctx, env: {CACHE_DISABLED: '1'}, nowSec, flushWindowMs: 5000});
+  assert.equal(accepted1, 4);
+  // Immediately emitted: 1st download_started (summed occurrences=3, real installHash) + download_failed (real installHash)
+  // Buffered into __agg__: download_completed (since install-aaa is already seen today)
+  assert.equal(points.length, 2);
+  assert.equal(points[0].blobs[0], 'download_started');
+  assert.equal(points[0].blobs[8], 'install-aaa');
+  assert.equal(points[0].doubles[0], 3);
+  assert.equal(points[1].blobs[0], 'download_failed');
+  assert.equal(points[1].blobs[8], 'install-aaa');
+
+  // Batch 2 from same user A: another download_completed merges into the same pending aggregate key
+  await writeAnalyticsBatch(binding, 'install-aaa', [
+    {event: 'download_completed', app_version: '2.8.16', platform: 'android', properties: {source: 'quark', engine: 'turbodl', occurrences: 4}},
+  ], {ctx, env: {CACHE_DISABLED: '1'}, nowSec, flushWindowMs: 5000});
+  assert.equal(points.length, 2);
+
+  // Explicit flush emits 1 single __agg__ point with occurrences=5 (1 + 4)
+  const flushed = flushAnalyticsEngine(binding);
+  assert.equal(flushed, 1);
+  assert.equal(points.length, 3);
+  assert.equal(points[2].blobs[0], 'download_completed');
+  assert.equal(points[2].blobs[8], '__agg__');
+  assert.equal(points[2].doubles[0], 5);
 });

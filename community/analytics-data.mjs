@@ -159,27 +159,124 @@ export function parseAnalyticsBatch(rawEvents) {
   return parsed;
 }
 
-export function writeAnalyticsBatch(analyticsBinding, installHash, rawEvents) {
+const AE_AGG_INSTALL_HASH = '__agg__';
+const AE_FLUSH_WINDOW_MS = 12000;
+const AE_MAX_PENDING_KEYS = 80;
+const AE_DEDUPE_MAX_ENTRIES = 12000;
+const aeStates = new WeakMap();
+
+function getAeState(binding, day) {
+  let state = aeStates.get(binding);
+  if (!state) {
+    state = {
+      day,
+      seenInstalls: new Set(),
+      pendingAgg: new Map(),
+      flushPromise: null,
+    };
+    aeStates.set(binding, state);
+  }
+  if (state.day !== day) {
+    state.day = day;
+    state.seenInstalls.clear();
+  }
+  return state;
+}
+
+function emitAePoint(analyticsBinding, hashKey, item) {
+  analyticsBinding.writeDataPoint({
+    indexes: [hashKey],
+    blobs: [
+      item.event,
+      item.appVersion,
+      item.platform,
+      item.source,
+      item.engine,
+      item.error,
+      item.stage,
+      item.abi,
+      hashKey,
+      item.uiStyle,
+    ],
+    doubles: [item.occurrences, item.httpStatus],
+  });
+}
+
+function coalesceAnalyticsItems(items) {
+  if (items.length <= 1) return items;
+  const merged = new Map();
+  for (const item of items) {
+    const key = `${item.event}\0${item.appVersion}\0${item.platform}\0${item.source}\0${item.engine}\0${item.error}\0${item.stage}\0${item.abi}\0${item.uiStyle}\0${item.httpStatus}`;
+    const prev = merged.get(key);
+    if (prev) prev.occurrences += item.occurrences;
+    else merged.set(key, {...item});
+  }
+  return [...merged.values()];
+}
+
+export function flushAnalyticsEngine(analyticsBinding) {
+  const state = aeStates.get(analyticsBinding);
+  if (!state || !analyticsBinding || typeof analyticsBinding.writeDataPoint !== 'function') return 0;
+  const pending = [...state.pendingAgg.values()];
+  state.pendingAgg.clear();
+  for (const item of pending) {
+    emitAePoint(analyticsBinding, AE_AGG_INSTALL_HASH, item);
+  }
+  return pending.length;
+}
+
+export async function writeAnalyticsBatch(
+  analyticsBinding,
+  installHash,
+  rawEvents,
+  {ctx = null, env = null, nowSec = Math.floor(Date.now() / 1000), flushWindowMs = AE_FLUSH_WINDOW_MS} = {},
+) {
   const items = parseAnalyticsBatch(rawEvents);
   if (items.length === 0) return 0;
   if (!analyticsBinding || typeof analyticsBinding.writeDataPoint !== 'function') return 0;
-  for (const item of items) {
-    analyticsBinding.writeDataPoint({
-      indexes: [String(installHash).slice(0, 32)],
-      blobs: [
-        item.event,
-        item.appVersion,
-        item.platform,
-        item.source,
-        item.engine,
-        item.error,
-        item.stage,
-        item.abi,
-        String(installHash).slice(0, 32),
-        item.uiStyle,
-      ],
-      doubles: [item.occurrences, item.httpStatus],
-    });
+  const coalesced = coalesceAnalyticsItems(items);
+  const hashKey = String(installHash).slice(0, 32);
+
+  // 无 ctx（单测或需即时落盘）时按批次内去重直接写入，保留完整每条记录语义
+  if (!ctx || typeof ctx.waitUntil !== 'function' || flushWindowMs <= 0) {
+    for (const item of coalesced) {
+      emitAePoint(analyticsBinding, hashKey, item);
+    }
+    return items.length;
+  }
+
+  const day = shanghaiDay(nowSec);
+  const state = getAeState(analyticsBinding, day);
+  const cache = getEdgeCache(env);
+
+  for (const item of coalesced) {
+    if (BLACKBOX_ERROR_EVENTS.has(item.event)) {
+      emitAePoint(analyticsBinding, hashKey, item);
+      continue;
+    }
+    const instPath = `ae-inst/${day}/${encodeURIComponent(item.appVersion)}/${item.platform}/${hashKey}`;
+    if (!(await isDedupeHit(cache, state.seenInstalls, instPath))) {
+      await markDedupeSeen(cache, state.seenInstalls, instPath);
+      emitAePoint(analyticsBinding, hashKey, item);
+      continue;
+    }
+    const aggKey = `${item.event}\0${item.appVersion}\0${item.platform}\0${item.source}\0${item.engine}\0${item.error}\0${item.stage}\0${item.abi}\0${item.uiStyle}\0${item.httpStatus}`;
+    const prev = state.pendingAgg.get(aggKey);
+    if (prev) prev.occurrences += item.occurrences;
+    else state.pendingAgg.set(aggKey, {...item});
+  }
+
+  if (state.pendingAgg.size >= AE_MAX_PENDING_KEYS) {
+    flushAnalyticsEngine(analyticsBinding);
+  } else if (state.pendingAgg.size > 0 && !state.flushPromise) {
+    const run = new Promise(resolve => setTimeout(resolve, flushWindowMs))
+      .then(() => { flushAnalyticsEngine(analyticsBinding); })
+      .catch(() => {})
+      .finally(() => {
+        if (state.flushPromise === run) state.flushPromise = null;
+      });
+    state.flushPromise = run;
+    ctx.waitUntil(run);
   }
   return items.length;
 }
@@ -738,6 +835,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
   };
   const where = `timestamp >= NOW() - INTERVAL '${days}' DAY` + (version ? ` AND blob2 = ${sqlLiteral(version)}` : '');
   const w = `SUM(_sample_interval * double1)`;
+  const distinctInstalls = `COUNT(DISTINCT blob9) - MAX(IF(blob9 = '${AE_AGG_INSTALL_HASH}', 1, 0))`;
   const riskCond = `(blob6 IN ('auth','http_401','http_403','http_412') OR double2 = 401 OR double2 = 403 OR double2 = 412)`;
   const nonRiskCond = `blob6 != 'auth' AND blob6 != 'http_401' AND blob6 != 'http_403' AND blob6 != 'http_412' AND double2 != 401 AND double2 != 403 AND double2 != 412`;
   const noiseCond = `blob6 IN ('enospc','gone','dns','slow_http','timeout','reset','eof','rate_limited')`;
@@ -745,7 +843,7 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
   const [summaryRows, dayRows, versionRows, platformRows, eventRows, errorRows, engineRows, sourceRows] = await Promise.all([
     runSql(`SELECT
       ${w} AS events,
-      COUNT(DISTINCT blob9) AS installs,
+      ${distinctInstalls} AS installs,
       SUM(IF(blob1 = 'app_open', _sample_interval * double1, 0.0)) AS app_opens,
       SUM(IF(blob1 = 'resolve_start', _sample_interval * double1, 0.0)) AS resolve_starts,
       SUM(IF(blob1 = 'resolve_success', _sample_interval * double1, 0.0)) AS resolve_successes,
@@ -763,22 +861,22 @@ export async function queryAnalyticsEngine(env, fetchRemote, {days = 7, version,
       SUM(IF(blob1 = 'save_failed', _sample_interval * double1, 0.0)) AS save_failures,
       SUM(IF(blob1 = 'processing_failed', _sample_interval * double1, 0.0)) AS processing_failures
       FROM ${dataset} WHERE ${where} FORMAT JSON`),
-    runSql(`SELECT toStartOfInterval(timestamp + INTERVAL '8' HOUR, INTERVAL '1' DAY) AS day, COUNT(DISTINCT blob9) AS installs, ${w} AS count
+    runSql(`SELECT toStartOfInterval(timestamp + INTERVAL '8' HOUR, INTERVAL '1' DAY) AS day, ${distinctInstalls} AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY day ORDER BY day FORMAT JSON`),
-    runSql(`SELECT blob2 AS app_version, COUNT(DISTINCT blob9) AS installs, ${w} AS count
+    runSql(`SELECT blob2 AS app_version, ${distinctInstalls} AS installs, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY app_version ORDER BY installs DESC LIMIT 100 FORMAT JSON`),
-    runSql(`SELECT blob3 AS platform, COUNT(DISTINCT blob9) AS installs
+    runSql(`SELECT blob3 AS platform, ${distinctInstalls} AS installs
       FROM ${dataset} WHERE ${where} GROUP BY platform ORDER BY installs DESC LIMIT 10 FORMAT JSON`),
     runSql(`SELECT blob1 AS event, ${w} AS count
       FROM ${dataset} WHERE ${where} GROUP BY event ORDER BY count DESC FORMAT JSON`),
     runSql(`SELECT blob1 AS event, blob4 AS source, blob5 AS engine, blob6 AS error, MAX(double2) AS http_status, blob7 AS stage,
-      ${w} AS count, COUNT(DISTINCT blob9) AS installs
+      ${w} AS count, ${distinctInstalls} AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('resolve_fail','download_failed','save_failed','processing_failed','app_crash','ui_freeze','task_anomaly','http_anomaly') AND blob6 != 'cancelled'
       GROUP BY event, source, engine, error, stage ORDER BY installs DESC, count DESC LIMIT 120 FORMAT JSON`),
-    runSql(`SELECT blob5 AS engine, ${w} AS count, COUNT(DISTINCT blob9) AS installs
+    runSql(`SELECT blob5 AS engine, ${w} AS count, ${distinctInstalls} AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('download_queued','download_started','download_resumed')
       GROUP BY engine ORDER BY installs DESC LIMIT 12 FORMAT JSON`),
-    runSql(`SELECT blob4 AS source, blob1 AS event, ${w} AS count, COUNT(DISTINCT blob9) AS installs
+    runSql(`SELECT blob4 AS source, blob1 AS event, ${w} AS count, ${distinctInstalls} AS installs
       FROM ${dataset} WHERE ${where} AND blob1 IN ('download_completed','download_failed','resolve_fail','save_failed','processing_failed')
       GROUP BY source, event ORDER BY count DESC LIMIT 60 FORMAT JSON`),
   ]);

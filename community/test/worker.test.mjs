@@ -95,7 +95,8 @@ test('analytics endpoint accepts batches into Analytics Engine without touching 
   }), {...env, DB:database, ANALYTICS:{writeDataPoint(dp){points.push(dp);}}});
   assert.equal(response.status, 202);
   assert.deepEqual(await response.json(), {accepted:21,provider:'cloudflare-analytics-engine'});
-  assert.equal(points.length, 21);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].doubles[0], 21);
 });
 
 test('analytics endpoint never touches D1 or rate-limit cache even under bursts', async () => {

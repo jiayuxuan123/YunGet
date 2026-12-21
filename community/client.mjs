@@ -553,7 +553,7 @@ async function switchView(view) {
   app.innerHTML='<div class="loading" role="status">正在载入…</div>';app.scrollTop=0;
   const revision=state.revision;
   try{await loadView();}catch(error){if(revision===state.revision){app.innerHTML='<div class="empty"><h2>暂时无法载入</h2><p>'+esc(error.message)+'</p><button class="button" type="button" data-action="refresh">重试</button></div>';}}
-  if(view==='chat' && revision===state.revision)state.chatTimer=setInterval(()=>{if(!modal.open)pollChat();},12000);
+  if(view==='chat' && revision===state.revision)state.chatTimer=setInterval(()=>{if(!document.hidden && !modal.open)pollChat();},20000);
 }
 app.addEventListener('click',async event=>{
   const target=event.target.closest('button');if(!target)return;

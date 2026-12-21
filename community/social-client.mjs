@@ -298,7 +298,7 @@ document.addEventListener('click',async event=>{
 });
 document.getElementById('identity').onclick=()=>{location.hash='profile';};
 if(new URLSearchParams(location.search).get('embed')==='app')document.body.classList.add('embedded-community');
-setInterval(()=>{if(!document.hidden)socialRefreshBadge();},60000);
+setInterval(()=>{if(!document.hidden)socialRefreshBadge();},180000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)socialRefreshBadge();});
 socialRefreshBadge();
 window.yungetReceivePickedFiles=files=>{
