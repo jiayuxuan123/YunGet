@@ -8,11 +8,19 @@
   ],
   "items": [
     {
+      "id": "2026-12-21-release-2816",
+      "title": "云取 2.8.16 & TurboDL 0.6.4 正式发布：YunUI 0.7.0 视觉焕新、全应用预测性返回与尾段防掉速",
+      "body": "# 云取 2.8.16 & TurboDL 0.6.4\n\n> **项目声明**：云取与 TurboDL 双仓均坚持 `CLAUDE.md`、PR 贡献保证与附加条款，正式拒绝 Anthropic Claude / Claude Code 参与开发与贡献。项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。\n\nAndroid（versionCode 125）与 Windows x64 桌面端同步升级，内置全新 **TurboDL v0.6.4** 共享原生引擎。\n\n## 一、YunUI 0.7.0 纯中性视觉焕新（双端 + 官网）\n\n- **告别 MD3 灰蓝雾气与底部大胶囊**：浅色采用纯中性灰底 `#F5F6F8` 托起无框纯白卡片 `#FFFFFF`，深色升级极净炭黑底 `#0B0C0E` 与清晰抬升卡片 `#16181D`，大幅提升主/次按钮对比度。\n- **底部栏与细节精雕**：Android 现代模式底部/侧边导航去掉厚重药丸背景；设置页顶卡去掉淡蓝底雾，补齐「显示设置说明」漏图标并修复孤字换行；Windows 桌面端同步去除偏蓝底色与冗余边框。\n\n## 二、全应用统一弹簧转场与 Android 14+ 预测性返回\n\n- 新增统一无过冲弹簧容器 `YunSubpageOverlay`（支持减少动效自动降级），一次性将 **引擎切换、引擎高级参数、插件管理/市场（顶层全屏承载）、全部 11 个网盘登录页、社区/开发者中心、外置插件、分享详情与所有覆盖层** 全部接入统一动效与边缘跟手预测性返回。\n\n## 三、TurboDL v0.6.4 引擎升级\n\n- **修复 60%~70% 尾段线程衰减掉速**：32 线程受控压测下 60%→80% 全程稳锁 `32/32` 满线程。\n- **内存与存储减负**：新增共享 4 MiB Slab 缓冲池、跨任务 `CURL*` 句柄复用、写入队列背压与 SQLite WAL 自动截断（高频检查点 WAL 从 `4.28 MB` 降至 `0.70 MB`，缩小 **6.1×**）。\n\n## 四、真机问题修复、混合多链接预检与 3.11× 差分升级\n\n- **6 项真机高频 Bug 根治**：修复 Android 检查更新点击无反应（Snackbar 死锁）、升级迁移页顶部灰条与标题折行、左右滑动卡半页、应用内引擎版本号动态同步、Windows 启动期手动查更被吞。\n- **3 项网盘解析修复**：修复 Android 115 我的网盘直链 403、中国移动云盘 `c139` 新版链接误下 HTML、PC 端夸克/UC 提取直链失败残留临时目录。\n- **2.9 前瞻 & 性能瘦身**：支持粘贴多平台杂糅链接自动去重并按行绑定提取码；Android 远程图改为 24 MiB 字节上限 LRU 并异步清理缓存；Windows 持久化新增脏检测与 300ms 写盘防抖；YGDP 差分引擎升级 `128B + OP_DIFF`（同内核版 Windows 差分缩小 3.11×）。\n\n[下载云取 v2.8.16](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.16) · [下载 TurboDL v0.6.4（完整 24 项产物）](https://github.com/jiayuxuan123/TurboDL/releases/tag/v0.6.4)",
+      "date": "2026-12-21",
+      "pinned": true,
+      "important": true
+    },
+    {
       "id": "2026-11-30-release-2752",
       "title": "云取 2.7.52：阿里云盘等 6 大网盘原生 API 接入 + 原生 API 社区 + 蓝奏云 407 与多行通知栏修复",
       "body": "# 云取 2.7.52\n\nAndroid（versionCode 102）与 Windows x64 桌面端同步升级，带来三大核心体验跃升与多项社区 Bug 修复。\n\n## 阿里云盘等 6 大网盘告别纯网页壳，全面升级原生 API 接入\n\n- **覆盖 6 大网盘**：阿里云盘、天翼云盘、PikPak、腾讯微云、联通沃盘、城通网盘（及小飞机网盘）全面接入原生 API。\n- **夸克同款体验**：支持原生目录浏览、面包屑导航、搜索、竖向快速滑块、多选批量高速下载直连 TurboDL 原生引擎、Token 自动刷新与手动粘贴凭证，并保留网页版兜底入口。\n- Windows 桌面端同步接入上述 6 大网盘的原生目录浏览与高速直链下载。\n\n## 原生 Material 3 API 社区上线\n\n- **直连 Cloudflare Worker API**：告别日常内置 WebView 网页壳，实现秒开动态广场、分类筛选、图片大图灯箱、点赞与投票、楼层评论回复、问题反馈中心、实时聊天室与身份找回码管理，自动兼容继承旧版登录态。\n\n## 社区 Bug 修复与体验优化\n\n- **修复蓝奏云报 `HTTP_PROXY_AUTH (407)`**：排查确认蓝奏 CDN 对已下线的 `ajaxfile.php` 返回 407，现默认优先 `ajaxm.php` 并在 407/404 时自动切换重试。\n- **下载通知栏多任务多行展开**：同时下载多个文件时自动以多行 `InboxStyle` 逐条展示任务进度与速度，并汇总总速度。\n- **修复腾讯微云登录后白屏**与 **Windows 端 `td_task_submit failed: rc=1`**（全面清洗禁用请求头与 Windows 非法文件名字符）。\n- **匿名统计看板正式恢复可用**：Cloudflare 后端启用轻量按日聚合回退表并新增 Android/Windows 平台分布。\n\n[下载安装包和查看完整更新说明](https://github.com/jiayuxuan123/YunGet/releases/tag/v2.7.52)",
       "date": "2026-11-30",
-      "pinned": true,
+      "pinned": false,
       "important": true
     },
     {
