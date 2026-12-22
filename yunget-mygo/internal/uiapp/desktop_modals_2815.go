@@ -83,48 +83,48 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					},
 				},
 				{
-					key:   "wn-yunui",
+					key:   "wn-engine-speed",
+					icon:  deskGauge,
+					title: "TurboDL v0.7.1 跨代内核大升级：单路提速至 4.5×、收尾提速 32×",
+					desc:  "零分配异步写盘通道、内联乒乓双缓冲回收与唤醒合并，单路实测最高突破 1.16 GiB/s、CPU 降 76%；跳过无摘要要求的冗余全盘复读，95%→完成由 2.89s 缩短至 89ms。",
+				},
+				{
+					key:   "wn-engine-mem",
 					icon:  deskStar,
-					title: "YunUI 0.7.0 纯中性视觉焕新：告别灰蓝雾与套娃边框",
-					desc:  "浅色采用纯中性浅灰底 + 无框纯白卡片，深色升级极净炭黑与清晰抬升层级，全面提升主/次按钮对比度；Android 端同步全量接入统一弹簧转场与预测性返回。",
+					title: "高并发内存直降 9×~30×，多余回源流量归零（100.00%）",
+					desc:  "引入 uint64 XXH64 块摘要、分层缓冲预算与背压感知尾段调度：64~256 并发峰值内存由 146~194 MiB 压降至 8~18 MiB，修复高并发写背压误触发尾段抢占，多余回源降至 0%。",
+				},
+				{
+					key:   "wn-engine-sat",
+					icon:  deskTune,
+					title: "修复 4 连接仅跑 3 连接问题，崩溃强杀重传直降 6.3×",
+					desc:  "网络完成即刻释放连接槽位并按总槽位切分首波分片，4 线程稳跑 4/4 满并发；加密检查点频率，95% 强杀续传重传由 16.50 MiB 降至 2.62 MiB；同步修复 416、坏源恢复与局部 0.50 MiB 精准修复。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "外观与通知"
+						a.desktopSettingsFilter = "下载与引擎"
 					},
 				},
 				{
-					key:   "wn-engine",
-					icon:  deskGauge,
-					title: "TurboDL v0.6.4 引擎升级：修复 60%~70% 尾段掉速、WAL 缩 6.1×",
-					desc:  "修复高并发任务后半程线程衰减掉速问题（32 线程锁稳至 80%+）；新增引擎级共享 4 MiB Slab 缓冲池、跨任务 CURL 句柄复用、写入队列背压与 SQLite WAL 自动截断。",
-				},
-				{
-					key:   "wn-batch",
-					icon:  deskTune,
-					title: "2.9 前瞻：混合多链接智能预检与桌面端写盘/内存瘦身",
-					desc:  "支持粘贴多平台杂糅文本自动提取去重、独立绑定提取码不串码；持久化存储新增 SHA-256 脏检测、300ms 写盘防抖、速度历史切片防泄漏与启动异步清理过期更新缓存。",
+					key:   "wn-runtime",
+					icon:  deskWrench,
+					title: "桌面端 O(1) 任务索引、写入防抖合并与过期换链防护",
+					desc:  "引擎事件匹配改为常数级索引，拦截已删除/替换任务的过期换链回写，合并轮询进度落盘并确保终态立即持久化，海量任务队列更流畅省盘。",
 					click: func() {
 						a.closeWhatsNewLocked()
-						a.currentTab = TabResolve
+						a.currentTab = TabDownload
 					},
 				},
 				{
-					key:   "wn-delta",
+					key:   "wn-telemetry",
 					icon:  deskGuard,
-					title: "YGDP 增量差分升级（缩小 3.11×）与启动查更修复",
-					desc:  "升级 128B 锚点与 OP_DIFF 增量编码，Windows 差分更新包体积直降 67.9%；同步修复启动自动检查更新期间手动点击「检查更新」被静默吞掉的问题。",
+					title: "匿名统计 60s 批量防抖与本地公告缓存",
+					desc:  "双端同步拉长统计上报防抖间隔、扩大批处理并缓存公告响应，减少后台网络请求与社区后端压力。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings
 						a.desktopSettingsFilter = "备份与迁移"
 					},
-				},
-				{
-					key:   "wn-fixes",
-					icon:  deskWrench,
-					title: "夸克临时目录清理、移动云盘 c139 与 Android 真机故障修复",
-					desc:  "PC 端夸克/UC 提取直链失败后立即清理残留临时转存目录；修复中国移动云盘新版链接识别误下网页；Android 同步修复 Snackbar 查更死锁、迁移页状态栏灰条、滑页卡死与 115 403。",
 				},
 			}
 

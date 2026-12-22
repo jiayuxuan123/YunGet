@@ -51,8 +51,8 @@ data class WhatsNewEntry(
 )
 
 /**
- * 构建 2.8.16 完整更新条目列表（覆盖项目声明、赞赏直达、YunUI 0.7.0 视觉重塑与全域动效、
- * TurboDL 0.6.4 尾段防掉速与存储减重、内存与缓存瘦身、混合多链接预检、3.11× 更小差分包及 9 项真机/网盘修复）。
+ * 构建 2.8.17 完整更新条目列表（覆盖项目声明、赞赏直达、TurboDL v0.7.1 跨代内核大升级、
+ * 极速收尾与崩溃低重传、4 连接满槽并发与高并发零多余回源、JVM 桥接零空闲池瘦身及统计/公告缓存优化）。
  */
 internal fun buildV2815WhatsNewItems(
     onDismiss: () -> Unit,
@@ -75,41 +75,36 @@ internal fun buildV2815WhatsNewItems(
         },
     ),
     WhatsNewEntry(
-        icon = Icons.Outlined.Palette,
-        title = "YunUI 0.7.0 双端视觉焕新：告别 MD3 灰蓝雾与底部大胶囊",
-        description = "浅色采用纯中性浅灰底托起无框纯白卡片，深色采用极净炭黑底与清晰抬升层级，全面提升主/次按钮对比度；现代模式底部导航栏去除厚重药丸底，同步补齐设置页缺失图标并消除标题孤字折行。",
-    ),
-    WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "全应用统一弹簧转场与 Android 14+ 预测性返回",
-        description = "引入统一 YunSubpageOverlay 无过冲弹簧容器，将引擎切换、引擎高级参数、插件管理/市场、社区、外置插件、分享详情与全部 11 个网盘登录页一次性迁入，彻底告别“只有新页面有动效、老页面硬切”。",
+        title = "TurboDL v0.7.1 跨代引擎大升级：单路提速至 4.5×、CPU 降 76%",
+        description = "重写零分配异步写盘通道、乒乓双缓冲内联回收与唤醒合并，同步放开内核 TCP 接收窗自适应；实测单连接最高突破 1.16 GiB/s，高并发吞吐最高提升 3.5×，全面反超主流命令行下载器。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Memory,
-        title = "TurboDL v0.6.4 全面升级：修复 60%~70% 尾段掉速、WAL 缩小 6.1 倍",
-        description = "修复高并发任务后半程线程衰减导致掉速的问题（实测 32 线程锁稳至 80%+）；新增共享 4 MiB Slab 缓冲池、跨任务 CURL 句柄复用、写入队列背压与 SQLite WAL 自动截断，同时动态同步应用内引擎版本号。",
+        title = "高并发内存直降 9×~30×，收尾提速 32× 且多余回源归零",
+        description = "引入原生 uint64 XXH64 块摘要、分层缓冲预算与背压感知尾段调度：64~256 并发峰值内存由 146~194 MiB 压降至 8~18 MiB；跳过无校验请求的冗余全盘复读，95%→完成提速 32×，高并发多余回源流量降至 0%。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Tune,
-        title = "2.9 前瞻：混合多链接智能识别去重与双端内存/磁盘瘦身",
-        description = "粘贴包含夸克、百度、139、GitHub 等多段杂糅文本时自动分类去重并按行绑定提取码不串码；Android 远程图改为 24 MiB 字节上限 LRU 并启动异步清理过期缓存；Windows 新增脏检测防抖写盘。",
+        title = "修复 4 连接仅跑 3 连接问题，崩溃续传重传直降 6.3×",
+        description = "连接完成即刻释放并发槽位并按总槽位公平切分首波分片，4 线程稳跑 4/4 满并发；加密检查点频率并新增预分配，95% 强杀续传重传由 16.50 MiB 降至 2.62 MiB；同步修复 416、源端修复后重试与局部 0.50 MiB 精准修复。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Build,
-        title = "6 项真机高频问题与 3 项网盘解析故障集中根治",
-        description = "彻底修复 Android 检查更新点击无反应（Snackbar 队列死锁）、升级迁移页顶部灰条与标题折行、左右滑动卡半页、Windows 启动期手动查更被吞、115 我的网盘 403、移动云盘 c139 误下网页及 PC 夸克失败残留临时目录。",
+        title = "Android JVM 桥接零空闲池与匿名统计/公告请求减负",
+        description = "同步升级至 TurboDL SDK 0.7.1，原生下载路径不再初始化旧版 OkHttp 线程池；双端匿名统计改为 60 秒批量防抖上报并本地缓存公告，大幅降低后台网络唤醒与社区服务负载。",
         onClick = {
             onDismiss()
-            onOpenMigrationCenter()
+            onOpenAbout()
         },
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.SystemUpdate,
-        title = "YGDP 增量差分引擎升级：Windows 差分更新包缩小 3.11 倍",
-        description = "YGDP v1 差分锚点步长升级为 128B 并启用 OP_DIFF 增量编码，实测 Windows 更新包体积再降 67.9%，兼容三端现有客户端无缝校验升级。",
+        title = "桌面端任务队列 O(1) 索引与持久化写入合并",
+        description = "Windows 端任务事件匹配升级为常数级索引、拦截过期换链竞态并合并轮询进度落盘，大批量任务场景更流畅省盘；同步延续低打扰更新与迁移快照能力。",
         onClick = {
             onDismiss()
-            onOpenAbout()
+            onOpenMigrationCenter()
         },
     ),
 )

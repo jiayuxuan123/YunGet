@@ -52,7 +52,7 @@ android {
         // Android 7.0 发布于 2016 年，覆盖率早已 >99%。
         minSdk = 24
         targetSdk = 34
-        versionCode = 125
+        versionCode = 126
         versionName = providers.gradleProperty("yungetVersion").get()
         val turboDlGradleFile = rootProject.file("../TurboDL/build.gradle.kts")
         val resolvedTurboDlVersion = runCatching {
@@ -60,7 +60,7 @@ android {
                 Regex("""^\s*version\s*=\s*"([0-9.]+)"""" , RegexOption.MULTILINE)
                     .find(turboDlGradleFile.readText(Charsets.UTF_8))?.groupValues?.get(1)
             } else null
-        }.getOrNull() ?: "0.6.4"
+        }.getOrNull() ?: "0.7.1"
         buildConfigField("String", "TURBO_DL_VERSION", "\"$resolvedTurboDlVersion\"")
         buildConfigField("String", "GA_MEASUREMENT_ID", "\"$gaMeasurementId\"")
         buildConfigField("String", "GA_API_SECRET", "\"$gaApiSecret\"")
@@ -417,16 +417,16 @@ dependencies {
     // headless WebView 解析（视频平台）：关闭 X-Requested-With 并同步 client hints
     implementation(libs.androidx.webkit)
 
-    // TurboDL SDK（纯 JVM 多线程下载引擎 + 可选插件框架），从 mavenLocal 解析 dev.turbodl:*:0.6.2
-    // 0.2.0.8：读缓冲改为按并发摊薄（修 256 连接 = 256MB = 整堆的 OOM，见 2.7.2 说明）
-    implementation("dev.turbodl:turbodl-core:0.6.2")
-    implementation("dev.turbodl:turbo-plugin-runtime:0.6.2")
-    implementation("dev.turbodl:turbo-plugin-bootstrap:0.6.2")
+    // TurboDL SDK（纯 JVM 多线程下载引擎 + 可选插件框架），从 mavenLocal 解析 dev.turbodl:*:0.7.1
+    // 0.7.0+：原生下载路径不再初始化旧版 OkHttp 线程池；配合原生 libturbodl_engine.so v0.7.1 统一加速
+    implementation("dev.turbodl:turbodl-core:0.7.1")
+    implementation("dev.turbodl:turbo-plugin-runtime:0.7.1")
+    implementation("dev.turbodl:turbo-plugin-bootstrap:0.7.1")
     // HLS/DASH 由 C++20 原生引擎 libturbodl_engine.so 原生承载，移除冗余 JVM turbo-plugin-hls。
     // 视频平台链接解析（微博/小红书/Pixiv）—— 引擎级原生插件。
     // 它自己往 LINK_PARSER 注册解析器、往 PROTOCOL_HANDLER 每平台声明一条；
     // 宿主只负责把它装进 PluginHost（见 TurboBootstrap.extraPlugins）。
-    implementation("dev.turbodl:turbo-plugin-parser:0.6.2")
+    implementation("dev.turbodl:turbo-plugin-parser:0.7.1")
 
     // JavaScript 插件加载器：让用户能自己写/导入脚本插件。
     //
@@ -440,7 +440,7 @@ dependencies {
     //     公开 API（interruptEvaluation / memoryLimit / memoryUsage…）与 jvm 版逐名一致，
     //     且 Android 侧走 System.loadLibrary（不再有 createTempFile 问题）。
     // 所以：排掉 jvm 版，换成 android 版 —— turbo-plugin-js 自身一行代码都不用改。
-    implementation("dev.turbodl:turbo-plugin-js:0.6.2") {
+    implementation("dev.turbodl:turbo-plugin-js:0.7.1") {
         exclude(group = "io.github.dokar3", module = "quickjs-kt-jvm")
     }
     implementation("io.github.dokar3:quickjs-kt-android:1.0.15")
