@@ -655,7 +655,8 @@ func (a *App) saveTasksAsyncLocked() {
 	if a.store == nil {
 		return
 	}
-	snap := append([]store.DownloadRecord(nil), a.tasks...)
+	snap := make([]store.DownloadRecord, len(a.tasks))
+	copy(snap, a.tasks)
 	if a.taskSaveCh == nil {
 		_ = a.store.SaveTasks(snap)
 		return
