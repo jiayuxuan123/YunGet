@@ -7,12 +7,12 @@
 | 端 | 需要的工具 |
 |---|---|
 | Android | JDK 17+（推荐 21）、Android SDK（在 `local.properties` 配置 `sdk.dir` 或设置 `ANDROID_HOME`）、仓库自带 Gradle Wrapper（`gradle-9.0.0`，国内镜像已配置） |
-| Windows | Go 1.24+、CGO/MinGW-w64 工具链（若编译原生 UI）、NSIS 3.x（可选，用于打安装版 `Setup.exe`） |
+| Windows | Go 1.27.3 或满足 `yunget-mygo/go.mod` 的更新工具链。打包需定位 NDK 的 `llvm-windres.exe` 以写入版本资源，生成安装包还需 NSIS 3.x |
 | 社区服务 | Node.js 20+、Wrangler CLI |
 
 ## 第一步：准备 TurboDL 依赖与共享原生库
 
-云取依赖本地 Maven 中的 `dev.turbodl` 坐标以及预编译好的 TurboDL {{引擎版本}} 原生库：
+将匹配的 TurboDL 和 YunGet 源码放在同一父目录，核对 `app/build.gradle.kts` 中的 `dev.turbodl` 版本。Android 原生版会直接引用同级仓库的源码，仍需准备 Maven 依赖和预编译库。
 
 1. 在同级 `TurboDL` 仓库执行 `./gradlew publishToMavenLocal`（或从 TurboDL Release 下载 `mavenLocal.zip` 解压到 `~/.m2/repository`）。
 2. 准备共享原生引擎文件（可从 `TurboDL` 仓库自行编译，或从 `TurboDL-v{{引擎版本}}-polyglot-local.zip` 的 `shared/` 目录提取）：
@@ -21,40 +21,41 @@
 
 ## 构建 Android 客户端
 
-```bash
-git clone https://github.com/jiayuxuan123/YunGet.git
-cd YunGet
-# 配置 local.properties: sdk.dir=/path/to/Android/sdk
-./gradlew :app:assembleRelease :app:verifyApkVersion -PyungetNativePreviewLibraries=/path/to/android-jniLibs
-# 产物位于 app/build/outputs/apk/release/
-```
-
-- 正式签名需要在仓库根目录提供 `keystore.properties`（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`）；缺失时退回调试签名，不可用于正式发布。
-- `:app:verifyApkVersion` 会自动校验四个 APK 的 `versionCode` / `versionName` 以及随包打包的 `libturbodl_engine.so`。
-
-运行 Android 单元测试（纯 JVM，无需模拟器）：
-
-```bash
-./gradlew :app:testReleaseUnitTest :core:test
-```
-
-## 构建 Windows 桌面端与浏览器扩展
-
-在 `yunget-mygo/` 目录下可使用打包脚本生成便携包、NSIS 安装包、浏览器扩展 ZIP 与校验文件：
+在 YunGet 根目录执行以下 PowerShell 命令。将示例路径替换为包含四个 ABI 子目录的绝对路径。省略原生库参数会选用兼容引擎。
 
 ```powershell
-cd yunget-mygo
-pwsh -NoProfile -File .\scripts\build-all.ps1 -Version {{应用版本}} -WinNativeDir C:\path\to\windows-x64-bin
+$env:ORG_GRADLE_PROJECT_yungetNativePreviewLibraries = 'C:/build/android-jniLibs'
+.\gradlew.bat :app:testReleaseUnitTest :core:test :app:verifyApkVersion
 ```
 
-运行 Windows 端单元测试：
+在 Bash 下可用相同的 Gradle 属性。
 
 ```bash
-cd yunget-mygo
-go test ./...
+export ORG_GRADLE_PROJECT_yungetNativePreviewLibraries=/path/to/android-jniLibs
+./gradlew :app:testReleaseUnitTest :core:test :app:verifyApkVersion
 ```
 
+- 先准备根目录的 `keystore.properties`，包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`。不要提交密钥或口令。缺少发布签名时不能发布。
+- `verifyApkVersion` 会先执行 `assembleRelease`，再核对 `app/build/outputs/apk/release/` 里的三个分架构 APK 和通用 APK 的版本与引擎库。当前通用包任务只检查 ARM64、ARMv7 和 x86_64。发版还要核对通用包中的 x86 库、四包签名证书和 16 KiB 对齐。
+
+## 构建 Windows 客户端与浏览器扩展
+
+在 YunGet 根目录启动 PowerShell。先将两个示例路径换成本次候选 DLL 目录和本机 NDK 工具目录。在 PATH 中准备好 Go 和 NSIS。显式传入应用版本和原生库，避免误用脚本内的旧默认值。
+
+```powershell
+$version = (Select-String -Path .\gradle.properties -Pattern '^yungetVersion=(.+)$').Matches[0].Groups[1].Value.Trim()
+$go = (Get-Command go.exe -ErrorAction Stop).Source
+$native = 'C:/build/windows-x64-bin'
+$ndkBin = 'C:/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin'
+Set-Location yunget-mygo
+pwsh -NoProfile -File .\scripts\build-all.ps1 -Version $version -GoExe $go -WinNativeDir $native -NdkBinDir $ndkBin
+```
+
+脚本先跑 Go 测试。只测 Windows 端可在 `yunget-mygo/` 执行 `go test ./...`。打包后在 `build/` 核对便携包、安装程序和浏览器扩展 ZIP，确认 DLL 来自同一批内核。缺少 `makensis.exe` 时脚本会跳过安装包。
+
 ## 社区服务测试
+
+从 YunGet 根目录开始，先确保社区依赖已安装。
 
 ```bash
 cd community
