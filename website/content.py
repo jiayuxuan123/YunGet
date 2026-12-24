@@ -74,9 +74,12 @@ MIN_SDK = f"Android {_ANDROID_BY_API.get(_MIN_SDK_NUM, _MIN_SDK_NUM)}（API {_MI
 MIN_SDK_SHORT = f"{_ANDROID_BY_API.get(_MIN_SDK_NUM, _MIN_SDK_NUM)}+"
 TARGET_SDK = "API " + _read_gradle_fact(r"targetSdk\s*=\s*(\d+)", "34")
 
-#: YunGet 内置的下载引擎版本：优先读取同级 TurboDL 仓库的 build.gradle.kts，
-#: 若独立检出构建则回退到最新本地发布说明或 app/build.gradle.kts 的 dev.turbodl 坐标。
+#: YunGet 内置的下载引擎版本：优先读取 app/build.gradle.kts 实际依赖的 dev.turbodl 坐标，
+#: 确保官网展示与客户端实际打包引擎版本严格一致；若未匹配再回退同级 TurboDL 仓库。
 def _read_turbodl_version() -> str:
+    pinned = _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+)', "")
+    if pinned:
+        return pinned
     sibling = ROOT.parent / "TurboDL" / "build.gradle.kts"
     try:
         m = re.search(r'^\s*version\s*=\s*"([0-9.]+)"', sibling.read_text(encoding="utf-8"), re.M)
@@ -84,14 +87,7 @@ def _read_turbodl_version() -> str:
             return m.group(1)
     except OSError:
         pass
-    release_note = ROOT / "engineering" / "releases" / f"{VERSION}.md"
-    try:
-        m = re.search(r"TurboDL\s+([0-9.]+)", release_note.read_text(encoding="utf-8"))
-        if m:
-            return m.group(1)
-    except OSError:
-        pass
-    return _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+)', "0.5.0.12")
+    return "0.8.0"
 
 
 TURBODL_VERSION = _read_turbodl_version()

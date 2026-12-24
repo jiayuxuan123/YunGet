@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 /**
  * 发帖 / 提交反馈前 5 秒必看常见问题弹窗：
  * - 未通过常见问题答题认证的用户每次点击「发动态」或「提反馈」均先弹出 5 秒速查提醒；
- * - 可直接点「去答题免弹窗」参加 180+ 题库随机 18 题认证，通过后永久免弹窗。
+ * - 可直接点「去答题免弹窗」参加持续更新的 220+ 题库随机 18 题认证，通过后永久免弹窗。
  */
 @Composable
 fun PreComposeFaqGateDialog(
@@ -148,7 +148,7 @@ fun PreComposeFaqGateDialog(
 
 /**
  * 原生「常见问题防重复提问」18 题互动答题认证弹窗：
- * - 调用服务端 `GET /api/faq-quiz/start` 从 180+ 题库随机抽取 18 题（同主题最多 2 题、零重复、选项随机打乱）；
+ * - 调用服务端 `GET /api/faq-quiz/start` 从持续更新的 220+ 题库随机抽取 18 题（同主题最多 2 题、零重复、选项随机打乱）；
  * - 提交至 `POST /api/faq-quiz/submit` 验签判分（15/18 及格），及格后同步写入云端账号与本地配置，永久免 5 秒弹窗。
  */
 @Composable
@@ -223,7 +223,7 @@ fun NativeFaqQuizDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                                Text("正在从 180+ 题库随机抽取 18 题…", style = MaterialTheme.typography.bodySmall)
+                                Text("正在从最新题库随机抽取 18 题…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

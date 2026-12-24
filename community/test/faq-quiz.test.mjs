@@ -12,9 +12,9 @@ import {
 } from '../faq-quiz.mjs';
 import {socialFixture} from './social-fixture.mjs';
 
-test('FAQ question bank has 180 unique well-formed questions with 45+ version-timely items', () => {
-  assert.ok(FAQ_QUESTION_BANK.length >= 160, `Expected >= 160 questions, got ${FAQ_QUESTION_BANK.length}`);
-  assert.equal(FAQ_QUESTION_BANK.length, 180);
+test('FAQ question bank has 220 unique well-formed questions across 30 topics with 75+ timely items', () => {
+  assert.ok(FAQ_QUESTION_BANK.length >= 220, `Expected >= 220 questions, got ${FAQ_QUESTION_BANK.length}`);
+  assert.equal(FAQ_QUESTION_BANK.length, 220);
   const ids = new Set();
   const topics = new Set();
   let timelyCount = 0;
@@ -28,8 +28,8 @@ test('FAQ question bank has 180 unique well-formed questions with 45+ version-ti
     assert.ok(q.explanation.length >= 8, `Short explanation on ${q.id}`);
     if (q.timely) timelyCount++;
   }
-  assert.ok(topics.size >= 20, `Expected >= 20 similarity topics, got ${topics.size}`);
-  assert.ok(timelyCount >= 45, `Expected >= 45 version-timely questions, got ${timelyCount}`);
+  assert.ok(topics.size >= 30, `Expected >= 30 similarity topics, got ${topics.size}`);
+  assert.ok(timelyCount >= 75, `Expected >= 75 version-timely questions, got ${timelyCount}`);
 });
 
 test('drawFaqExam always draws 18 unique questions, <= 2 per similarity topic, >= 6 version-timely', () => {
@@ -58,7 +58,7 @@ test('createExamSession and gradeExamSubmission validate HMAC, expiry, scoring a
   const session = await createExamSession({secret, uid: 'abcdef012345', nowSec: 1000});
   assert.equal(session.questions.length, FAQ_EXAM_SIZE);
   assert.equal(session.passScore, FAQ_PASS_SCORE);
-  assert.equal(session.bankSize, 180);
+  assert.equal(session.bankSize, FAQ_QUESTION_BANK.length);
 
   // Tampered token must be rejected
   const tampered = await gradeExamSubmission({
@@ -124,7 +124,7 @@ test('Worker FAQ quiz endpoints persist faqQuizPassed onto community_accounts an
     const hlRes = await f.request('/api/faq-quiz/highlights');
     assert.equal(hlRes.status, 200);
     const hl = await hlRes.json();
-    assert.equal(hl.bankSize, 180);
+    assert.equal(hl.bankSize, FAQ_QUESTION_BANK.length);
     assert.equal(hl.examSize, FAQ_EXAM_SIZE);
 
     const startRes = await f.request('/api/faq-quiz/start', {cookie: user.cookie});

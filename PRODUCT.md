@@ -20,17 +20,18 @@ The parsing and download path runs through the user's device instead of a centra
 
 ## Operating Context
 
-Users paste a share link or share text, complete a platform login when the source requires it, browse a directory or select files, and start one or more downloads. Current releases are Android-only. The official plugin source and release metadata are maintained in separate GitHub repositories.
+Users paste a share link or share text, complete a platform login when the source requires it, browse a directory or select files, and start one or more downloads. Current releases ship both Android APKs (universal + 3 ABI splits) and Windows x64 desktop builds (installer, portable ZIP, and Manifest V3 browser extension). The official plugin source and release metadata are maintained in separate GitHub repositories.
 
 ## Capabilities and Constraints
 
-- Current release facts come from `website/data/releases.json`; the website must not hardcode a newer version.
-- Android 7.0/API 24 and newer is supported. Windows, macOS, and Linux are planned, not downloadable.
-- The current app declares ten platforms: Quark, UC, Xunlei, Baidu, 123, 139, 115, Guangya, Lanczos, and Lanczos Premium.
-- Full directory browsing and direct-link extraction can require a platform login. The existing website contains conflicting wording about which links work without login; future copy must use one approved behavioral statement rather than inventing a broader claim.
+- Current release facts come from `website/data/releases.json` (auto-refreshed by `website/refresh_releases.py`); the website must not hardcode a stale version.
+- Android 7.0/API 24+ and Windows 10/11 x64 are supported and downloadable. macOS and Linux remain planned, not downloadable.
+- Both Android and Windows share the unified C++20 TurboDL native engine (version read dynamically from `app/build.gradle.kts`).
+- The current app supports 17 mainstream cloud-drive platforms (see `website/content.py` `PLATFORMS` and `README.md`).
+- Full directory browsing and direct-link extraction can require a platform login. The website uses one consistent behavioral statement rather than inventing a broader claim.
 - Official plugin support on Android is JavaScript-only; native plugins are disabled. The fetched official plugin index is authoritative for installed marketplace content.
-- Download artifacts include ABI-specific APKs and a universal compatibility bridge. The universal APK remains available for older updater compatibility.
-- Website build is an existing Python standard-library static generator writing to `docs/`; it must preserve real directory routes, relative links, release-driven downloads, sitemap, robots, and GitHub Pages compatibility.
+- Download artifacts include 4 Android APKs (universal, arm64-v8a, armeabi-v7a, x86_64), Windows x64 NSIS installer, Windows x64 portable ZIP, and the YunGet Link Helper browser extension ZIP.
+- Website build is an existing Python standard-library static generator writing to `docs/`; deployed to `https://yunget.yunl.us.ci/`.
 
 ## Brand Commitments
 
@@ -39,11 +40,11 @@ The product name is “云取 YunGet”. The project is open source under AGPL-3
 ## Evidence on Hand
 
 - Release data: `website/data/releases.json`.
-- Real app screenshots: `website/assets/parsing.webp`, `website/assets/setting.webp`.
+- App UI previews: `website/data/screenshots.json` (auto-managed real rendered previews).
 - Brand marks and social image: `website/assets/logo-mark.svg`, `website/assets/favicon.svg`, `website/assets/og.png`.
 - Official plugin index: sibling `YunGet-Plugins/plugins.json`.
 - Download edge mapping and GitHub fallbacks: `website/content.py`.
-- Legal and privacy source documents: `PRIVACY.md`, `TERMS.md`, `NOTICE.md`, `LICENSE`.
+- Legal and privacy source documents: `docs/PRIVACY.md`, `docs/TERMS.md`, `NOTICE`, `LICENSE`.
 
 No customer testimonials, customer logos, speed claims, or reliability percentages are approved evidence.
 
