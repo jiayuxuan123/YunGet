@@ -92,6 +92,7 @@ import com.yunget.app.data.plugin.JsEngineProbe
 import com.yunget.app.data.plugin.PluginRepository
 import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.resolve.formatSize
 import com.yunget.app.ui.theme.effectsDefault
 import com.yunget.app.ui.theme.effectsFast
@@ -863,6 +864,7 @@ private fun PasteScriptSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -950,6 +952,8 @@ private fun PasteScriptSheet(
             }
 
             report?.let { ValidationReport(it) }
+        }
+
         }
     }
 }
@@ -1056,6 +1060,7 @@ private fun PluginDetailSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1201,6 +1206,8 @@ private fun PluginDetailSheet(
             ) {
                 Text("关闭")
             }
+        }
+
         }
     }
 }

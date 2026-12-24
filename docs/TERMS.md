@@ -39,6 +39,12 @@ YunGet 做的事是把网盘上你能访问的文件下到本地。它不提供�
 Android 端同时可选配 Gopeed 内核（由上游维护的公开构建）。
 这些组件各自的版权与许可归其作者所有，本项目只做集成。
 
+原生内核使用或链接的组件包括 libcurl（curl 许可）、libtorrent-rasterbar（BSD-3-Clause）、
+FFmpeg（LGPL/GPL，取决于编译配置）、LibreSSL、nghttp2/nghttp3/ngtcp2、Boost（BSL-1.0）、
+pugixml（MIT）、SQLite（Public Domain）与 libssh2。Android 端还使用 Kotlin、Jetpack Compose、
+OkHttp、Room、Media3、Coil 与 QuickJS；Windows 端使用 Go 运行时与 MyGo。完整许可与署名以
+[NOTICE](../NOTICE)、各依赖仓库及随发行包提供的许可清单为准。
+
 ## 条款的变更
 
 这份条款随项目一起演进，每次修改都在仓库的提交历史里，可以看到改了什么、什么时候改的。

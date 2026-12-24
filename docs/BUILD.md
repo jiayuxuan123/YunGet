@@ -38,6 +38,12 @@ export ORG_GRADLE_PROJECT_yungetNativePreviewLibraries=/path/to/android-jniLibs
 - 先准备根目录的 `keystore.properties`，包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`。不要提交密钥或口令。缺少发布签名时不能发布。
 - `verifyApkVersion` 会先执行 `assembleRelease`，再核对 `app/build/outputs/apk/release/` 里的三个分架构 APK 和通用 APK 的版本与引擎库。当前通用包任务只检查 ARM64、ARMv7 和 x86_64。发版还要核对通用包中的 x86 库、四包签名证书和 16 KiB 对齐。
 
+## 发版前内容检查
+
+- 核对 Android `YunWhatsNewSheet.kt` 与 Windows `yunget-mygo/internal/uiapp/desktop_modals_2815.go` 的更新弹窗条目、版本号及措辞一致，不能只更新一端。
+- 已更新的 Android 离线 `FaqScreen.kt` 必须随同一版本带出；若本版仅改文档或界面，也要确认离线 FAQ 的版本说明与发行包一致。
+- 若本版升级 TurboDL，核对 Android 依赖与四 ABI 原生库、Windows 打包 DLL 均来自同一个已发布 TurboDL 版本及哈希；版本策略中的目标版本只在对应安装包可下载后启用。
+
 ## 构建 Windows 客户端与浏览器扩展
 
 在 YunGet 根目录启动 PowerShell。先将两个示例路径换成本次候选 DLL 目录和本机 NDK 工具目录。在 PATH 中准备好 Go 和 NSIS。显式传入应用版本和原生库，避免误用脚本内的旧默认值。

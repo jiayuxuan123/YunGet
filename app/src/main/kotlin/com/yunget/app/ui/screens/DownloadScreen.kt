@@ -139,6 +139,7 @@ import com.yunget.app.data.download.FileHashes
 import com.yunget.app.data.download.TaskTransferPolicies
 import com.yunget.app.data.update.UpdateChecker
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.components.FileNameText
 import com.yunget.app.ui.components.SpeedChart
 import com.yunget.app.ui.components.YunGetLoading
@@ -1272,6 +1273,7 @@ internal fun DownloadTaskDetails(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
@@ -1419,6 +1421,8 @@ internal fun DownloadTaskDetails(
                 modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
                 shape = RoundedCornerShape(16.dp),
             ) { Text("关闭") }
+        }
+
         }
     }
     if (showHashDialog) {
@@ -2033,7 +2037,12 @@ private fun openSavedFile(
     }
     runCatching {
         val uri = if (savePath.startsWith("content://")) {
-            Uri.parse(savePath)
+            val savedUri = Uri.parse(savePath)
+            val exists = runCatching {
+                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.use { true } ?: false
+            }.getOrDefault(false)
+            check(exists) { "文件不存在或已被删除" }
+            savedUri
         } else {
             val file = File(savePath)
             check(file.isFile) { "文件不存在或已被删除" }

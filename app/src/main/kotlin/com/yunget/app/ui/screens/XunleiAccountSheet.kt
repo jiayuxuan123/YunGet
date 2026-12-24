@@ -18,6 +18,7 @@
 
 package com.yunget.app.ui.screens
 
+import com.yunget.app.ui.ModalSnackbarBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +58,7 @@ fun XunleiAccountSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surface) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -111,6 +113,8 @@ fun XunleiAccountSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("退出登录")
             }
+        }
+
         }
     }
 

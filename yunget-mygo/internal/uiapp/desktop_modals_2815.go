@@ -10,12 +10,12 @@ import (
 )
 
 var (
-	deskBlock = navIcon(`<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>`)
-	deskHeart = navIcon(`<path d="M12 20.5S4 15.2 4 9.5A4.5 4.5 0 0 1 12 6.8a4.5 4.5 0 0 1 8 2.7c0 5.7-8 11-8 11Z"/>`)
-	deskStar  = navIcon(`<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>`)
-	deskChevR = navIcon(`<path d="M9 6l6 6-6 6"/>`)
-	deskTune  = navIcon(`<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>`)
-	deskGuard = navIcon(`<path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.8C8 19.2 5 15.5 5 11V6Z"/><path d="M9 12l2 2 4-4"/>`)
+	deskBlock  = navIcon(`<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>`)
+	deskHeart  = navIcon(`<path d="M12 20.5S4 15.2 4 9.5A4.5 4.5 0 0 1 12 6.8a4.5 4.5 0 0 1 8 2.7c0 5.7-8 11-8 11Z"/>`)
+	deskStar   = navIcon(`<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>`)
+	deskChevR  = navIcon(`<path d="M9 6l6 6-6 6"/>`)
+	deskTune   = navIcon(`<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>`)
+	deskGuard  = navIcon(`<path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.8C8 19.2 5 15.5 5 11V6Z"/><path d="M9 12l2 2 4-4"/>`)
 	deskWrench = navIcon(`<path d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.5 2.5-2.5-2.5Z"/>`)
 )
 
@@ -67,6 +67,34 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 			}
 			items := []wnItem{
 				{
+					key:   "wn-engine-0823",
+					icon:  deskGauge,
+					title: "TurboDL v0.8.2-beta.3：修复 512 路夸克下载退化",
+					desc:  "真实夸克 34 MiB 文件 512 连接实测定位到旧预算压到 409 路和大并发正常排队连接被误判重连两个回归；新版修正缓冲预算与回收门槛，追平 v0.7.1 的 12 秒级完成速度，140 项原生回归通过。",
+					click: func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "下载与引擎"
+					},
+				},
+				{
+					key:   "wn-about-legal",
+					icon:  deskGuard,
+					title: "关于页补齐贡献者、AGPL-3.0 与第三方组件许可",
+					desc:  "新增维护者、社区贡献者 @zihu12 等与上游 CYQawa/YunX 致谢；提供 AGPL-3.0 全文、NOTICE、CLAUDE.md 入口，并列出 TurboDL、Kotlin/Compose、Go/MyGo、libcurl、libtorrent、FFmpeg、LibreSSL、nghttp2/3、ngtcp2、Boost、pugixml 等许可归属。",
+					click: func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "关于云取"
+					},
+				},
+				{
+					key:   "wn-modal-snackbar",
+					icon:  deskWrench,
+					title: "修复抽屉提示被遮挡与失效文件打开",
+					desc:  "任务详情、迅雷账号、下载引擎、外置网盘与插件/更新抽屉补挂顶层提示宿主；打开 content:// 文件前验证 URI 可读，文件被文件管理器删除后立即提示。",
+				},
+				{
 					key:   "wn-claude",
 					icon:  deskBlock,
 					title: "项目声明：正式拒绝 Claude 参与本项目",
@@ -83,10 +111,10 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					},
 				},
 				{
-					key:   "wn-engine-080",
+					key:   "wn-release-engine-latest",
 					icon:  deskGauge,
-					title: "引擎升级至 TurboDL v0.8.0（正式稳定版）",
-					desc:  "双端统一升级至 TurboDL v0.8.0：引入 TurboCore v2 极速 HTTP/1.1 传输、零屏障 .tdj 断点日志与重构版自适应并发，高并发峰值内存稳定压低至约 12 MiB，本地 920 次校验 100% 通过。",
+					title: "引擎升级至 TurboDL v0.8.2-beta.3",
+					desc:  "修复高并发慢连接长尾、空响应占用、已知大小首轮发现、任务限速令牌和 512 路夸克误重连；140 项原生回归全部通过。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings

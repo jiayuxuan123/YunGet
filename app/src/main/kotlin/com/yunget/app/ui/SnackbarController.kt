@@ -10,6 +10,9 @@
 package com.yunget.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -19,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +122,28 @@ fun GlobalSnackbarHost(modifier: Modifier = Modifier) {
     val hostState = rememberGlobalSnackbarHostState()
     Box(modifier = modifier.fillMaxSize()) {
         SnackbarHost(hostState = hostState, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/**
+ * 模态抽屉专用的提示宿主。
+ *
+ * ModalBottomSheet 位于独立的 DialogWindow，主页面上的 GlobalSnackbarHost
+ * 不在这个窗口里。这里为当前抽屉注册并绘制自己的宿主，SnackbarController
+ * 以最后注册的宿主为最上层，因此提示不会再被抽屉遮住。
+ */
+@Composable
+fun ModalSnackbarBox(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val hostState = rememberGlobalSnackbarHostState()
+    Box(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        SnackbarHost(
+            hostState = hostState,
+            modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
+        )
     }
 }
 

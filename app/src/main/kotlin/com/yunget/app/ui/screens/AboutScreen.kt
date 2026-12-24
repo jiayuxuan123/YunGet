@@ -156,6 +156,72 @@ fun AboutScreen(
                         )
                     }
                 }
+                item(key = "contributors") {
+                    AboutPanel("贡献者与致谢", Icons.Outlined.VolunteerActivism) {
+                        Text(
+                            "维护者：jiayuxuan123。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "社区贡献者：感谢 @zihu12 等通过 GitHub PR、问题反馈与测试帮助改进云取的所有朋友。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "上游起源：云取基于 CYQawa/YunX（云析）二次开发，感谢原作者 CYQawa 及其贡献者。上游项目与云取各自独立维护，捐赠与支持请分别前往对应仓库。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "协作致谢：由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                item(key = "license") {
+                    AboutPanel("开源许可与项目边界", Icons.Outlined.Shield) {
+                        Text(
+                            "云取以 GNU Affero General Public License v3.0（AGPL-3.0）发布。你可以使用、研究、修改和再分发本软件；分发修改版或通过网络向用户提供修改版时，必须按 AGPL-3.0 提供对应源代码并保留原有版权与许可声明。本软件不提供任何担保。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "NOTICE 保留上游 CYQawa/YunX 的署名、版权与主要修改说明。CLAUDE.md 记录项目对 AI 参与和外部贡献的边界约定，不改变 AGPL-3.0 赋予你的权利。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        AboutDivider()
+                        AboutActionRow(
+                            Icons.Outlined.Code, "查看完整 AGPL-3.0 许可文本", "GNU 官方许可全文",
+                            onClick = { openLink("https://www.gnu.org/licenses/agpl-3.0.html") }
+                        )
+                        AboutDivider()
+                        AboutActionRow(
+                            Icons.Outlined.Code, "查看 NOTICE", "上游署名、版权与主要修改声明（GitHub）",
+                            onClick = { openLink(AppLinks.GITHUB_REPO + "/blob/main/NOTICE") }
+                        )
+                        AboutDivider()
+                        AboutActionRow(
+                            Icons.Outlined.Shield, "查看 CLAUDE.md 项目边界", "AI 参与与贡献约定（GitHub）",
+                            onClick = { openLink(AppLinks.GITHUB_REPO + "/blob/main/CLAUDE.md") }
+                        )
+                    }
+                }
+                item(key = "third_party") {
+                    AboutPanel("第三方组件许可", Icons.Outlined.Memory) {
+                        Text(
+                            "TurboDL（MIT）原生下载引擎与 SDK。\n" +
+                                "Android / Kotlin：Kotlin 与 kotlinx.coroutines（Apache-2.0）；Jetpack Compose、Material 3、Navigation、Lifecycle、Room、WorkManager、Media3、Coil、OkHttp（Apache-2.0）；QuickJS（MIT）；AndroidX 组件按其各自 Apache-2.0 / BSD 许可发布。\n" +
+                                "Windows / Go：Go 标准库与运行时（BSD-3-Clause）；MyGo 及对应上游组件按仓库内许可声明发布。\n" +
+                                "原生内核：libcurl（curl 许可）、libtorrent-rasterbar（BSD-3-Clause）、FFmpeg（LGPL/GPL，具体取决于编译配置）、LibreSSL（ISC/OpenSSL 等组合许可）、nghttp2（MIT）、nghttp3（MIT）、ngtcp2（MIT）、Boost（BSL-1.0）、pugixml（MIT）、SQLite（Public Domain）及 libssh2（BSD-3-Clause）。\n" +
+                                "完整版权、版本与许可文本见各依赖仓库及随发行包提供的许可清单；不同组件仍归各自作者所有。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 item(key = "introduction") {
                     AboutPanel("应用简介", Icons.Outlined.Cloud) {
                         Text(

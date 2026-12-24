@@ -68,6 +68,7 @@ import com.yunget.app.data.plugin.PluginIds
 import com.yunget.app.data.plugin.PluginRepository
 import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.components.YunGetLoading
 import com.yunget.app.ui.theme.effectsDefault
 import kotlinx.coroutines.delay
@@ -467,6 +468,7 @@ private fun PublishGuideSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -521,6 +523,8 @@ private fun PublishGuideSheet(
                 Spacer(Modifier.width(8.dp))
                 Text("复制官方源仓库地址")
             }
+        }
+
         }
     }
 }

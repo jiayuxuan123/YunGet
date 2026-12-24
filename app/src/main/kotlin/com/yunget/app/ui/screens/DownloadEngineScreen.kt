@@ -19,6 +19,7 @@
 
 package com.yunget.app.ui.screens
 
+import com.yunget.app.ui.ModalSnackbarBox
 import android.Manifest
 import com.yunget.app.data.db.AppDatabase
 import com.yunget.app.data.download.KernelCleanup
@@ -1065,6 +1066,7 @@ private fun KernelCloudSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1200,6 +1202,8 @@ private fun KernelCloudSheet(
                     Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+
         }
     }
 }

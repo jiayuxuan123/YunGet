@@ -81,6 +81,7 @@ import com.yunget.app.data.network.FeijipanApi
 import com.yunget.app.data.network.NativeExternalDriveRegistry
 import com.yunget.app.data.network.model.ShareFile
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.components.LazyColumnFastScrollbar
 import com.yunget.app.ui.components.YunGetLoading
 import com.yunget.app.ui.login.externalDrives
@@ -653,6 +654,7 @@ fun NativeExternalDriveScreen(
 
     if (supportsMultiAccount && showAccountSheet) {
         ModalBottomSheet(onDismissRequest = { showAccountSheet = false }) {
+            ModalSnackbarBox {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -785,6 +787,8 @@ fun NativeExternalDriveScreen(
                         }
                     }
                 }
+            }
+
             }
         }
     }

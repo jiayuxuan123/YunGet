@@ -1,5 +1,6 @@
 package com.yunget.app.ui.components
 
+import com.yunget.app.ui.ModalSnackbarBox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,21 @@ internal fun buildV2815WhatsNewItems(
     onOpenMigrationCenter: () -> Unit,
 ): List<WhatsNewEntry> = listOf(
     WhatsNewEntry(
+        icon = Icons.Outlined.Bolt,
+        title = "TurboDL v0.8.2-beta.3：修复 512 路夸克下载退化",
+        description = "真实夸克 34 MiB 文件 512 连接实测定位到两个回归：旧预算把实际并发压到 409，且大并发正常排队连接被误判卡死而反复重连。新版修正连接缓冲预算与误重连门槛，追平 v0.7.1 的 12 秒级完成速度，并保留慢尾回收。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Shield,
+        title = "关于页补齐贡献者、AGPL-3.0 与第三方组件许可",
+        description = "双端关于页新增维护者、社区贡献者 @zihu12 等、上游 CYQawa/YunX 致谢，提供 AGPL-3.0 全文、NOTICE 与 CLAUDE.md 入口，并列明 TurboDL、Android/Kotlin、Go/MyGo、libcurl、libtorrent、FFmpeg、LibreSSL、nghttp2/3、ngtcp2、Boost、pugixml 等许可归属。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Tune,
+        title = "修复抽屉与弹窗里的提示被遮挡、content:// 文件失效检查",
+        description = "为任务详情、迅雷账号、下载引擎、外置网盘、插件编辑/市场/列表与更新内容抽屉补挂顶层提示宿主，提示不再弹到主页面被子窗口挡住；打开已保存文件前先检查 content:// URI 是否仍可读取，文件管理器删除后立即提示文件不存在。",
+    ),
+    WhatsNewEntry(
         icon = Icons.Outlined.Shield,
         title = "项目声明：正式拒绝 Claude 参与本项目",
         description = "云取与 TurboDL 双仓均坚持 CLAUDE.md、PR 贡献保证与附加条款，明确拒绝 Claude 参与开发与贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
@@ -77,8 +93,8 @@ internal fun buildV2815WhatsNewItems(
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "引擎升级至 TurboDL v0.8.0（稳定正式版）",
-        description = "双端原生内核与 SDK 同步升级至 TurboDL v0.8.0：引入 TurboCore v2 极速 HTTP/1.1 传输、零屏障 .tdj 断点日志与重构版自适应并发，高并发峰值内存稳定压低至约 12 MiB，本地 920 次校验 100% 通过。",
+        title = "引擎升级至 TurboDL v0.8.2-beta.3",
+        description = "双端原生内核与 SDK 同步升级至 TurboDL v0.8.2-beta.3：修复高并发慢连接长尾、空响应占用、已知大小首轮发现、任务限速令牌与 512 路夸克误重连；完整原生回归 140 项全部通过。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Build,
@@ -139,12 +155,15 @@ fun YunWhatsNewSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
+        ModalSnackbarBox {
         YunWhatsNewSheetBody(
             versionName = versionName,
             versionCode = versionCode,
             items = items,
             onDismiss = onDismiss,
         )
+
+        }
     }
 }
 
