@@ -83,22 +83,10 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					},
 				},
 				{
-					key:   "wn-engine-speed",
+					key:   "wn-engine-080",
 					icon:  deskGauge,
-					title: "TurboDL v0.7.1 跨代内核大升级：单路提速至 4.5×、收尾提速 32×",
-					desc:  "零分配异步写盘通道、内联乒乓双缓冲回收与唤醒合并，单路实测最高突破 1.16 GiB/s、CPU 降 76%；跳过无摘要要求的冗余全盘复读，95%→完成由 2.89s 缩短至 89ms。",
-				},
-				{
-					key:   "wn-engine-mem",
-					icon:  deskStar,
-					title: "高并发内存直降 9×~30×，多余回源流量归零（100.00%）",
-					desc:  "引入 uint64 XXH64 块摘要、分层缓冲预算与背压感知尾段调度：64~256 并发峰值内存由 146~194 MiB 压降至 8~18 MiB，修复高并发写背压误触发尾段抢占，多余回源降至 0%。",
-				},
-				{
-					key:   "wn-engine-sat",
-					icon:  deskTune,
-					title: "修复 4 连接仅跑 3 连接问题，崩溃强杀重传直降 6.3×",
-					desc:  "网络完成即刻释放连接槽位并按总槽位切分首波分片，4 线程稳跑 4/4 满并发；加密检查点频率，95% 强杀续传重传由 16.50 MiB 降至 2.62 MiB；同步修复 416、坏源恢复与局部 0.50 MiB 精准修复。",
+					title: "引擎升级至 TurboDL v0.8.0（正式稳定版）",
+					desc:  "双端统一升级至 TurboDL v0.8.0：引入 TurboCore v2 极速 HTTP/1.1 传输、零屏障 .tdj 断点日志与重构版自适应并发，高并发峰值内存稳定压低至约 12 MiB，本地 920 次校验 100% 通过。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings
@@ -106,20 +94,30 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					},
 				},
 				{
-					key:   "wn-runtime",
+					key:   "wn-pr26",
 					icon:  deskWrench,
-					title: "桌面端 O(1) 任务索引、写入防抖合并与过期换链防护",
-					desc:  "引擎事件匹配改为常数级索引，拦截已删除/替换任务的过期换链回写，合并轮询进度落盘并确保终态立即持久化，海量任务队列更流畅省盘。",
+					title: "合入 PR #26 并修复磁盘错误误归类与目录预检",
+					desc:  "感谢社区贡献者 @zihu12（PR #26）修复删除最后一条任务后重启复活问题；将 Disk operation failed 等本地磁盘/权限故障正确归类为「本地」错误，并在提交任务前主动校验目录权限。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabDownload
 					},
 				},
 				{
-					key:   "wn-telemetry",
-					icon:  deskGuard,
-					title: "匿名统计 60s 批量防抖与本地公告缓存",
-					desc:  "双端同步拉长统计上报防抖间隔、扩大批处理并缓存公告响应，减少后台网络请求与社区后端压力。",
+					key:   "wn-relink",
+					icon:  deskTune,
+					title: "迅雷 HTTP 400/401 与夸克 HTTP 412 双端自动换链",
+					desc:  "针对近 7 天匿名统计高发异常，双端统一将迅雷 HTTP 400 与夸克/UC HTTP 412 纳入过期直链自动换链续传，减少大文件下载中途掉链失败。",
+					click: func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabDownload
+					},
+				},
+				{
+					key:   "wn-webdav-mobile",
+					icon:  deskStar,
+					title: "双端同步体验与社区高发问题集中修复",
+					desc:  "增强 WebDAV 首次上传兼容与移动云盘分享链接识别；Android 端同步落地 .7z.zip 双扩展名根治、Android 16/17 流体云实况通知与百分比开关、外部打开方式修复、电池弹窗不再提示、WebDAV 加密记口令及收藏夹二次编辑。",
 					click: func() {
 						a.closeWhatsNewLocked()
 						a.currentTab = TabSettings
