@@ -62,6 +62,19 @@ class WebDavBackup internal constructor(
             }
         }
         httpClient.newCall(request.build()).execute().use { response ->
+            if (current == null && (response.code == 400 || response.code == 501 || response.code == 412)) {
+                // 部分轻量 WebDAV 服务端不支持创建时的 If-None-Match: * 条件头：
+                // 重新确认远端确无现有备份文件后，降级为无条件 PUT。
+                val latest = read()
+                if (latest != null) {
+                    error("远端已存在备份文件，请重新读取后再上传")
+                }
+                httpClient.newCall(request().put(body).build()).execute().use { retryResponse ->
+                    if (retryResponse.code == 412) error("远端备份已变化，请重新读取后再上传")
+                    check(retryResponse.isSuccessful) { "上传失败（HTTP ${retryResponse.code}）" }
+                }
+                return@use
+            }
             if (response.code == 412 && etag != null && isWeakEtag(etag)) {
                 // RFC 7232 §3.1 规定 If-Match 必须用强比较，部分服务端（如 Nginx/Caddy）会拒绝弱 ETag 返回 412；
                 // 重新读取确认远端 ETag 未变化后再走无条件 PUT，若确实变化仍报错拦截。

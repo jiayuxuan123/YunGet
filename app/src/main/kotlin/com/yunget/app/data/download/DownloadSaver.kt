@@ -1038,22 +1038,63 @@ object DownloadSaver {
         }.getOrDefault(false)
     }
 
-    private fun mimeOf(fileName: String): String {
+    /**
+     * 按扩展名返回与后缀严格匹配的 MIME 类型。
+     *
+     * Android 10+ MediaStore / SAF 在 `MIME_TYPE` 对应的主扩展名与 `DISPLAY_NAME` 不一致时，
+     * 会自动向文件名追加第二个后缀（例如把 `.7z` 映射为 `application/zip` 会落盘为 `.7z.zip`）。
+     * 因此每种扩展名必须映射到自身精准 MIME，不确定时一律用 `application/octet-stream`。
+     */
+    internal fun mimeOf(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext.isBlank() || ext == fileName.lowercase()) return "application/octet-stream"
         return when (ext) {
             "pdf" -> "application/pdf"
-            "zip", "rar", "7z" -> "application/zip"
-            "mp4", "mkv", "mov", "avi", "webm" -> "video/mp4"
-            "mp3", "wav", "flac", "aac" -> "audio/mpeg"
-
-            // 「仅下载音频」的产物（AAC in MP4）与 B站 DASH 音轨：少了这个分支会落成
-
-            // application/octet-stream，相册/音乐播放器按类型筛选时就看不到它们
-
+            "zip" -> "application/zip"
+            "rar" -> "application/vnd.rar"
+            "7z" -> "application/x-7z-compressed"
+            "tar" -> "application/x-tar"
+            "gz", "tgz" -> "application/gzip"
+            "bz2" -> "application/x-bzip2"
+            "xz" -> "application/x-xz"
+            "apk" -> "application/vnd.android.package-archive"
+            "iso" -> "application/x-iso9660-image"
+            "epub" -> "application/epub+zip"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "webm" -> "video/webm"
+            "flv" -> "video/x-flv"
+            "ts", "m2ts" -> "video/mp2t"
+            "wmv" -> "video/x-ms-wmv"
+            "3gp" -> "video/3gpp"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "aac" -> "audio/aac"
+            "ogg", "opus" -> "audio/ogg"
+            // 「仅下载音频」的产物（AAC in MP4）与 B站 DASH 音轨
             "m4a", "m4s" -> "audio/mp4"
-
-            "jpg", "jpeg", "png", "gif", "webp" -> "image/jpeg"
-            "txt", "md", "log" -> "text/plain"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "svg" -> "image/svg+xml"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "txt" -> "text/plain"
+            "md" -> "text/markdown"
+            "json" -> "application/json"
+            "xml" -> "application/xml"
+            "csv" -> "text/csv"
             else -> "application/octet-stream"
         }
     }

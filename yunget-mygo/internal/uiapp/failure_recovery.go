@@ -155,14 +155,16 @@ func ClassifyTaskFailure(rec store.DownloadRecord, now time.Time) TaskFailureInf
 		return makeInfo(FailStorageSpace, "磁盘空间不足", FailureOriginLocal,
 			"目标磁盘剩余空间不足，请清理空间或切换保存位置", "switch_dir")
 	}
-	// 3. 存储权限 / 目录不可写 / 文件被占用
+	// 3. 存储权限 / 目录不可写 / 磁盘操作失败 / 文件被占用
 	if strings.Contains(msg, "permission denied") || strings.Contains(msg, "access is denied") ||
-		strings.Contains(msg, "不可访问") || strings.Contains(msg, "路径受限") ||
-		strings.Contains(msg, "被占用") || strings.Contains(msg, "rc=4") ||
-		strings.Contains(msg, "cannot open") || strings.Contains(msg, "read-only") ||
-		stage == "save" || stage == "save_failed" {
-		return makeInfo(FailStoragePerm, "存储权限或路径受限", FailureOriginLocal,
-			"保存目录不可写或文件被系统占用，请切换保存位置后继续", "switch_dir")
+		strings.Contains(msg, "disk operation failed") || strings.Contains(msg, "prior checkpoint retained") ||
+		strings.Contains(msg, "file lock") || strings.Contains(msg, "failed to create") ||
+		strings.Contains(msg, "failed to open") || strings.Contains(msg, "不可访问") ||
+		strings.Contains(msg, "路径受限") || strings.Contains(msg, "被占用") ||
+		strings.Contains(msg, "rc=4") || strings.Contains(msg, "cannot open") ||
+		strings.Contains(msg, "read-only") || stage == "save" || stage == "save_failed" {
+		return makeInfo(FailStoragePerm, "存储权限或磁盘写入失败", FailureOriginLocal,
+			"保存目录不可写、路径不存在或文件被安全软件/其他程序占用，请检查目录权限或切换保存位置后重试", "switch_dir")
 	}
 	// 4. 限流 / 429 / 503 等待
 	if httpCode == 429 || httpCode == 503 || waitSec > 0 ||

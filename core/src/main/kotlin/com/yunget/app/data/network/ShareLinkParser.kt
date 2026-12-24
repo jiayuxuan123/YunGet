@@ -53,7 +53,7 @@ object ShareLinkParser {
     private val baiduShareIdRegex = Regex("""pan\.baidu\.com/s/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
     private val baiduSurlQueryRegex = Regex("""pan\.baidu\.com/[^?\s]*[?&]surl=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
     private val c139ShareIdRegex = Regex(
-        """(?:yun|caiyun|mcloud)\.139\.com/(?:(?:shareweb|sharewap|link)/(?:.*?/)?[wm]/i(?:/|\?)|[wm]/i(?:/|\?)|w/)([A-Za-z0-9_-]+)|(?:yun|caiyun|mcloud)\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)""",
+        """(?:yun|caiyun|mcloud)\.139\.com/(?:(?:shareweb|sharewap|link)/(?:.*?/)?[wm]/[is](?:/|\?)|[wm]/[is](?:/|\?)|(?:w|s)/)([A-Za-z0-9_-]+)|(?:yun|caiyun|mcloud)\.139\.com/[^?\s]*[?&]linkID=([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE,
     )
     // 123 云盘分享链接：覆盖全部官方动态数字马甲域名（123pan/123865/123684/123912 等）

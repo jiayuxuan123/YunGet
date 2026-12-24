@@ -114,11 +114,25 @@ class SettingsRepository(context: Context) {
             prefs.edit().putBoolean("keep_download_when_locked", value).apply()
         }
 
+    /** 电池优化「保持后台下载」弹窗是否已选择「不再提示」（默认 false） */
+    var batteryGuideDismissedForever: Boolean
+        get() = prefs.getBoolean("battery_guide_dismissed_forever", false)
+        set(value) {
+            prefs.edit().putBoolean("battery_guide_dismissed_forever", value).apply()
+        }
+
     /** 通知栏进度样式：true=完整通知（进度条+下载速度）；false=仅显示通知（隐藏速度） */
     var notificationShowSpeed: Boolean
         get() = prefs.getBoolean("notification_show_speed", true)
         set(value) {
             prefs.edit().putBoolean("notification_show_speed", value).apply()
+        }
+
+    /** 通知栏下载进度是否显示百分比文字（默认开启；同时用于实况通知/流体云胶囊） */
+    var notificationShowPercent: Boolean
+        get() = prefs.getBoolean("notification_show_percent", true)
+        set(value) {
+            prefs.edit().putBoolean("notification_show_percent", value).apply()
         }
 
     /** 桌面图标样式：0=默认(多线程下载图标 icon_dl，主 Activity)，1=经典图标(icon)，2=云X图标(icon2)；切换经 activity-alias 动态生效 */
@@ -553,6 +567,71 @@ class SettingsRepository(context: Context) {
             prefs.edit().putString("webdav_user", value.trim()).apply()
         }
 
+    /** 是否在本机加密记住 WebDAV 应用密码与备份口令（使用 Android Keystore AES-GCM，不落明文）。 */
+    var webdavRememberCredentials: Boolean
+        get() = prefs.getBoolean("webdav_remember_credentials", true)
+        set(value) {
+            prefs.edit().putBoolean("webdav_remember_credentials", value).apply()
+            if (!value) {
+                prefs.edit().remove(WEBDAV_SERVER_PASS_KEY).remove(WEBDAV_BACKUP_PASS_KEY).apply()
+            }
+        }
+
+    var webdavServerPassword: String
+        get() = readEncryptedPref(WEBDAV_SERVER_PASS_KEY, WEBDAV_SERVER_PASS_PURPOSE)
+        set(value) = writeEncryptedPref(WEBDAV_SERVER_PASS_KEY, WEBDAV_SERVER_PASS_PURPOSE, value)
+
+    var webdavBackupPassword: String
+        get() = readEncryptedPref(WEBDAV_BACKUP_PASS_KEY, WEBDAV_BACKUP_PASS_PURPOSE)
+        set(value) = writeEncryptedPref(WEBDAV_BACKUP_PASS_KEY, WEBDAV_BACKUP_PASS_PURPOSE, value)
+
+    var webdavSyncAccounts: Boolean
+        get() = prefs.getBoolean("webdav_sync_accounts", true)
+        set(value) { prefs.edit().putBoolean("webdav_sync_accounts", value).apply() }
+
+    var webdavSyncBookmarks: Boolean
+        get() = prefs.getBoolean("webdav_sync_bookmarks", true)
+        set(value) { prefs.edit().putBoolean("webdav_sync_bookmarks", value).apply() }
+
+    var webdavSyncSettings: Boolean
+        get() = prefs.getBoolean("webdav_sync_settings", true)
+        set(value) { prefs.edit().putBoolean("webdav_sync_settings", value).apply() }
+
+    private fun readEncryptedPref(key: String, purpose: String): String {
+        val raw = prefs.getString(key, "").orEmpty()
+        if (raw.isEmpty()) return ""
+        val cipher = AndroidKeystoreCredentialCipher.shared
+        if (!cipher.isEncrypted(raw)) {
+            runCatching {
+                prefs.edit().putString(key, cipher.encrypt(raw, purpose)).apply()
+            }
+            return raw
+        }
+        return try {
+            cipher.decrypt(raw, purpose)
+        } catch (error: Throwable) {
+            if (CredentialStore.isKeyLost(error)) {
+                prefs.edit().remove(key).apply()
+            }
+            ""
+        }
+    }
+
+    private fun writeEncryptedPref(key: String, purpose: String, value: String) {
+        if (value.isEmpty()) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        try {
+            val encrypted = AndroidKeystoreCredentialCipher.shared.encrypt(value, purpose)
+            prefs.edit().putString(key, encrypted).apply()
+        } catch (error: Throwable) {
+            if (CredentialStore.isKeyLost(error)) {
+                prefs.edit().remove(key).apply()
+            }
+        }
+    }
+
     /** 推送任务到局域网 PC 云取的地址（如 http://192.168.1.10:17890）与配对令牌。 */
     var pcPushEndpoint: String
         get() = prefs.getString("pc_push_endpoint", "").orEmpty()
@@ -631,6 +710,10 @@ class SettingsRepository(context: Context) {
 
         private const val SFTP_PASSWORD_KEY = "sftp_password"
         private const val SFTP_PASSWORD_PURPOSE = "sftp_password"
+        private const val WEBDAV_SERVER_PASS_KEY = "webdav_server_password"
+        private const val WEBDAV_SERVER_PASS_PURPOSE = "webdav_server_password"
+        private const val WEBDAV_BACKUP_PASS_KEY = "webdav_backup_password"
+        private const val WEBDAV_BACKUP_PASS_PURPOSE = "webdav_backup_password"
     }
     var contrastLevel: Int
         get() = prefs.getInt("contrast_level", 0)

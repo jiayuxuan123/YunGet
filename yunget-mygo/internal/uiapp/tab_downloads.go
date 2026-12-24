@@ -223,7 +223,12 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 	if dlDir == "" {
 		dlDir = filepath.Join(a.store.DataDir(), "downloads")
 	}
-	_ = os.MkdirAll(dlDir, 0o755)
+	if mkErr := os.MkdirAll(dlDir, 0o755); mkErr != nil {
+		msg := "无法创建下载目录（请检查目录权限或切换保存位置）：" + mkErr.Error()
+		a.setToastLocked(msg)
+		a.store.AddLog("ERROR", "download", msg)
+		return
+	}
 	fileName := sanitizeDownloadFileName(item.Name)
 	if fileName == "" {
 		fileName = sanitizeDownloadFileName(parser.GuessFileName(item.URL))
@@ -237,7 +242,12 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 	if !isBT && cfg.AutoCategorizeDownloads {
 		if sub := CategorySubdirForFile(fileName); sub != "" {
 			targetDir = filepath.Join(dlDir, sub)
-			_ = os.MkdirAll(targetDir, 0o755)
+			if mkErr := os.MkdirAll(targetDir, 0o755); mkErr != nil {
+				msg := "无法创建分类下载目录（请检查目录权限）：" + mkErr.Error()
+				a.setToastLocked(msg)
+				a.store.AddLog("ERROR", "download", msg)
+				return
+			}
 		}
 	}
 	dst := filepath.Join(targetDir, fileName)

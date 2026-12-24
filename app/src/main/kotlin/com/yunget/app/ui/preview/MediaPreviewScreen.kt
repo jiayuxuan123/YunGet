@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -156,6 +157,29 @@ fun MediaPreviewScreen(
                         }
                     },
                     actions = {
+                        val previewContext = LocalContext.current
+                        val currentMedia = request.media.getOrNull(currentPage)
+                        if (currentMedia != null && currentMedia.url.startsWith("content://")) {
+                            IconButton(onClick = {
+                                val uri = android.net.Uri.parse(currentMedia.url)
+                                val name = currentMedia.title.ifBlank { title }
+                                val inferred = com.yunget.app.data.download.DownloadSaver.mimeOf(name)
+                                val fallbackMime = when (currentMedia.kind) {
+                                    PreviewKind.VIDEO -> "video/*"
+                                    PreviewKind.AUDIO -> "audio/*"
+                                    PreviewKind.IMAGE -> "image/*"
+                                    PreviewKind.TEXT -> "text/plain"
+                                }
+                                val mime = if (inferred != "application/octet-stream") inferred else fallbackMime
+                                runCatching {
+                                    com.yunget.app.ui.screens.openUriWithExternalApp(previewContext, uri, mime, name)
+                                }.onFailure {
+                                    SnackbarController.show("未找到可打开此文件的应用")
+                                }
+                            }) {
+                                Icon(Icons.Outlined.OpenInNew, contentDescription = "用其他应用打开")
+                            }
+                        }
                         if (downloadCurrent != null) {
                             IconButton(onClick = { downloadCurrent(currentPage) }) {
                                 Icon(Icons.Outlined.Download, contentDescription = "下载")

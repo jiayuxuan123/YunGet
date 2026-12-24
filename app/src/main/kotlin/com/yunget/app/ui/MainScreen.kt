@@ -852,6 +852,7 @@ fun MainScreen(
                 batteryGuideShown = true
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 if (settings.keepDownloadWhenLocked &&
+                    !settings.batteryGuideDismissedForever &&
                     pm?.isIgnoringBatteryOptimizations(context.packageName) != true
                 ) {
                     showBatteryGuide = true
@@ -2033,7 +2034,7 @@ fun MainScreen(
             title = { Text("保持后台下载") },
             text = {
                 Text(
-                    text = "「锁屏后保持下载」已开启，但应用尚未加入「忽略电池优化」白名单，息屏后可能被系统中断下载。是否前往系统设置？",
+                    text = "「锁屏后保持下载」已开启，但应用尚未加入「忽略电池优化」白名单，息屏后可能被系统中断下载。是否前往系统设置？若不希望再看到此提醒，可点击「不再提示」。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -2053,7 +2054,15 @@ fun MainScreen(
                 ) { Text("前往设置") }
             },
             dismissButton = {
-                TextButton(onClick = { showBatteryGuide = false }) { Text("暂不") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            settings.batteryGuideDismissedForever = true
+                            showBatteryGuide = false
+                        }
+                    ) { Text("不再提示") }
+                    TextButton(onClick = { showBatteryGuide = false }) { Text("暂不") }
+                }
             }
         )
     }
@@ -2442,9 +2451,58 @@ fun MainScreen(
             },
             initialUrl = settings.webdavUrl,
             initialUser = settings.webdavUser,
+            initialServerPassword = if (settings.webdavRememberCredentials) settings.webdavServerPassword else "",
+            initialBackupPassword = if (settings.webdavRememberCredentials) settings.webdavBackupPassword else "",
+            initialRememberCredentials = settings.webdavRememberCredentials,
+            initialSelection = com.yunget.app.ui.components.WebDavSyncSelection(
+                includeAccounts = settings.webdavSyncAccounts,
+                includeBookmarks = settings.webdavSyncBookmarks,
+                includeSettings = settings.webdavSyncSettings,
+            ),
             onRememberEndpoint = { u, usr ->
                 settings.webdavUrl = u
                 settings.webdavUser = usr
+            },
+            onRememberCredentials = { rememberCred, srvPass, bakPass ->
+                settings.webdavRememberCredentials = rememberCred
+                if (rememberCred) {
+                    settings.webdavServerPassword = srvPass
+                    settings.webdavBackupPassword = bakPass
+                }
+            },
+            onSelectionChange = { sel ->
+                settings.webdavSyncAccounts = sel.includeAccounts
+                settings.webdavSyncBookmarks = sel.includeBookmarks
+                settings.webdavSyncSettings = sel.includeSettings
+            },
+            exportSnapshotWithSelection = { sel ->
+                AndroidWebDavSync.exportSnapshot(
+                    backupManager,
+                    settings,
+                    db.bookmarkDao(),
+                    com.yunget.app.data.backup.WebDavSyncOptions(
+                        includeAccounts = sel.includeAccounts,
+                        includeBookmarks = sel.includeBookmarks,
+                        includeSettings = sel.includeSettings,
+                    ),
+                )
+            },
+            restoreSnapshotWithSelection = { snapshot, sel ->
+                val restored = AndroidWebDavSync.restoreSnapshot(
+                    snapshot,
+                    backupManager,
+                    settings,
+                    db.bookmarkDao(),
+                    com.yunget.app.data.backup.WebDavSyncOptions(
+                        includeAccounts = sel.includeAccounts,
+                        includeBookmarks = sel.includeBookmarks,
+                        includeSettings = sel.includeSettings,
+                    ),
+                )
+                withContext(Dispatchers.Main) {
+                    externalAccountRefresh++
+                }
+                restored
             },
         )
     }

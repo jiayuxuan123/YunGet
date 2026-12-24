@@ -77,6 +77,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1381,6 +1382,15 @@ internal fun DownloadTaskDetails(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (current.status == DownloadTaskEntity.STATUS_COMPLETED && current.savePath.isNotBlank()) {
                 FilledTonalButton(
+                    onClick = { openSavedFile(detailContext, current.savePath, current.fileName, forceExternal = true) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("用其他应用打开")
+                }
+                FilledTonalButton(
                     onClick = { showRenameDialog = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -2011,7 +2021,12 @@ private fun DeleteConfirmDialog(
     )
 }
 
-private fun openSavedFile(context: android.content.Context, savePath: String, fileName: String) {
+private fun openSavedFile(
+    context: android.content.Context,
+    savePath: String,
+    fileName: String,
+    forceExternal: Boolean = false,
+) {
     if (savePath.isBlank()) {
         SnackbarController.show("文件不存在或已被删除")
         return
@@ -2025,27 +2040,57 @@ private fun openSavedFile(context: android.content.Context, savePath: String, fi
             // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
-        val mime = context.contentResolver.getType(uri).orEmpty()
+        val inferredMime = com.yunget.app.data.download.DownloadSaver.mimeOf(fileName)
+        val resolverMime = context.contentResolver.getType(uri).orEmpty()
+        val effectiveMime = when {
+            inferredMime != "application/octet-stream" -> inferredMime
+            resolverMime.isNotBlank() && resolverMime != "application/octet-stream" -> resolverMime
+            else -> "*/*"
+        }
         val kind = com.yunget.app.ui.preview.PreviewTypes.kindOf(fileName) ?: when {
-            mime.startsWith("video/") -> com.yunget.app.ui.preview.PreviewKind.VIDEO
-            mime.startsWith("audio/") -> com.yunget.app.ui.preview.PreviewKind.AUDIO
-            mime.startsWith("image/") -> com.yunget.app.ui.preview.PreviewKind.IMAGE
+            effectiveMime.startsWith("video/") -> com.yunget.app.ui.preview.PreviewKind.VIDEO
+            effectiveMime.startsWith("audio/") -> com.yunget.app.ui.preview.PreviewKind.AUDIO
+            effectiveMime.startsWith("image/") -> com.yunget.app.ui.preview.PreviewKind.IMAGE
             else -> null
         }
-        if (kind != null && kind != com.yunget.app.ui.preview.PreviewKind.TEXT) {
+        if (!forceExternal && kind != null && kind != com.yunget.app.ui.preview.PreviewKind.TEXT) {
             com.yunget.app.ui.preview.PreviewLauncher.openMedia(listOf(
                 com.yunget.app.ui.preview.PreviewMedia(uri.toString(), kind, title = fileName)
             ), title = fileName)
             return
         }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "*/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "打开文件"))
+        openUriWithExternalApp(context, uri, effectiveMime, fileName)
     }.onFailure {
         SnackbarController.show("文件不存在或无法打开")
     }
+}
+
+internal fun openUriWithExternalApp(
+    context: android.content.Context,
+    uri: Uri,
+    primaryMime: String,
+    fileName: String,
+) {
+    val mimeCandidates = buildList {
+        if (primaryMime.isNotBlank()) add(primaryMime)
+        val prefix = primaryMime.substringBefore('/', "")
+        if (prefix in setOf("video", "audio", "image", "text")) add("$prefix/*")
+        add("*/*")
+    }.distinct()
+    val pm = context.packageManager
+    val chosenMime = mimeCandidates.firstOrNull { candidate ->
+        val probe = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, candidate)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        pm.queryIntentActivities(probe, 0).isNotEmpty()
+    } ?: mimeCandidates.first()
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, chosenMime)
+        clipData = ClipData.newRawUri(fileName, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(Intent.createChooser(intent, "选择打开方式"))
 }
 
 private fun openDownloadFolder(context: android.content.Context) {

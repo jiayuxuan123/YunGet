@@ -51,8 +51,9 @@ data class WhatsNewEntry(
 )
 
 /**
- * 构建 2.8.17 完整更新条目列表（覆盖项目声明、赞赏直达、TurboDL v0.7.1 跨代内核大升级、
- * 极速收尾与崩溃低重传、4 连接满槽并发与高并发零多余回源、JVM 桥接零空闲池瘦身及统计/公告缓存优化）。
+ * 构建 2.8.18 完整更新条目列表（覆盖项目声明、赞赏直达、TurboDL v0.8.0 原生内核升级、
+ * PR #26 社区贡献合入、双扩展名与外部打开方式修复、Android 16/17 流体云与百分比进度、
+ * WebDAV 加密记忆与自选同步、收藏夹二次编辑、电池弹窗不再提示及迅雷/夸克自动换链修复）。
  */
 internal fun buildV2815WhatsNewItems(
     onDismiss: () -> Unit,
@@ -76,35 +77,35 @@ internal fun buildV2815WhatsNewItems(
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "TurboDL v0.7.1 跨代引擎大升级：单路提速至 4.5×、CPU 降 76%",
-        description = "重写零分配异步写盘通道、乒乓双缓冲内联回收与唤醒合并，同步放开内核 TCP 接收窗自适应；实测单连接最高突破 1.16 GiB/s，高并发吞吐最高提升 3.5×，全面反超主流命令行下载器。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Memory,
-        title = "高并发内存直降 9×~30×，收尾提速 32× 且多余回源归零",
-        description = "引入原生 uint64 XXH64 块摘要、分层缓冲预算与背压感知尾段调度：64~256 并发峰值内存由 146~194 MiB 压降至 8~18 MiB；跳过无校验请求的冗余全盘复读，95%→完成提速 32×，高并发多余回源流量降至 0%。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Tune,
-        title = "修复 4 连接仅跑 3 连接问题，崩溃续传重传直降 6.3×",
-        description = "连接完成即刻释放并发槽位并按总槽位公平切分首波分片，4 线程稳跑 4/4 满并发；加密检查点频率并新增预分配，95% 强杀续传重传由 16.50 MiB 降至 2.62 MiB；同步修复 416、源端修复后重试与局部 0.50 MiB 精准修复。",
+        title = "引擎升级至 TurboDL v0.8.0（稳定正式版）",
+        description = "双端原生内核与 SDK 同步升级至 TurboDL v0.8.0：引入 TurboCore v2 极速 HTTP/1.1 传输、零屏障 .tdj 断点日志与重构版自适应并发，高并发峰值内存稳定压低至约 12 MiB，本地 920 次校验 100% 通过。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Build,
-        title = "Android JVM 桥接零空闲池与匿名统计/公告请求减负",
-        description = "同步升级至 TurboDL SDK 0.7.1，原生下载路径不再初始化旧版 OkHttp 线程池；双端匿名统计改为 60 秒批量防抖上报并本地缓存公告，大幅降低后台网络唤醒与社区服务负载。",
-        onClick = {
-            onDismiss()
-            onOpenAbout()
-        },
+        title = "修复 .7z.zip 双扩展名、打开方式缺失与移动网盘误下网页",
+        description = "精准按后缀映射 MediaStore MIME 类型，根治夸克等网盘下载 .7z/.rar/.mkv 出现双扩展名的问题；修复 Android 16/17 视频等文件「打开方式缺失」并在详情页与预览页新增「用其他应用打开」；补全移动网盘分享识别并拦截网盘分享页被误当直链下载。",
     ),
     WhatsNewEntry(
-        icon = Icons.Outlined.SystemUpdate,
-        title = "桌面端任务队列 O(1) 索引与持久化写入合并",
-        description = "Windows 端任务事件匹配升级为常数级索引、拦截过期换链竞态并合并轮询进度落盘，大批量任务场景更流畅省盘；同步延续低打扰更新与迁移快照能力。",
+        icon = Icons.Outlined.Notifications,
+        title = "适配 Android 16/17 流体云实时通知、百分比开关与电池弹窗不再提示",
+        description = "升级静音高优先级实况通知渠道并接入系统 Promoted Live Updates（ProgressStyle + 胶囊短文本），修复一加/OPPO 等 Android 17 流体云不生效；新增「通知栏显示百分比进度」开关；「保持后台下载」电池弹窗新增「不再提示」记忆。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Backup,
+        title = "WebDAV 加密记住口令与自选同步、收藏夹二次编辑",
+        description = "WebDAV 同步支持本机硬件加密记住应用密码与备份口令，支持自选同步「网盘账号 / 收藏与主页快捷方式 / 下载设置」并增强服务端兼容；收藏夹支持直接编辑名称、链接、提取码与分类。",
         onClick = {
             onDismiss()
             onOpenMigrationCenter()
+        },
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Tune,
+        title = "合入 PR #26、修复磁盘错误误分类与迅雷/夸克自动换链",
+        description = "合入社区贡献 PR #26（感谢 @zihu12）修复桌面端删空最后一条任务重启复活；修复本地磁盘/目录写入失败被误归类为源端错误的问题；双端统一迅雷 HTTP 400/401 与夸克 HTTP 412 自动换链续传，优化天翼等外置网页登录缩放。",
+        onClick = {
+            onDismiss()
+            onOpenAbout()
         },
     ),
 )

@@ -1350,11 +1350,41 @@ class ResolveViewModel(
 
         val direct = extractDirectUrl(link)
         if (direct != null) {
+            val unrecognizedPan = detectUnrecognizedCloudShareHost(direct)
+            if (unrecognizedPan != null) {
+                uiState = ResolveUiState.Error(
+                    "检测到${unrecognizedPan}分享链接，但当前链接格式暂未识别；请复制完整分享链接与提取码后重试（已拦截直接下载网页）"
+                )
+                return
+            }
             enqueueDirectDownload(direct)
             uiState = ResolveUiState.Idle
             return
         }
         uiState = ResolveUiState.Error("无法识别分享链接")
+    }
+
+    /**
+     * 防止已知网盘分享页域名在格式变化或链接截断时误落入普通直链下载，导致用户只下回几 KB 的 HTML 网页。
+     */
+    private fun detectUnrecognizedCloudShareHost(rawUrl: String): String? {
+        val uri = runCatching { java.net.URI(rawUrl.trim()) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val path = uri.path?.lowercase().orEmpty()
+        // 真正的直链下载地址（带明显文件后缀或 CDN 下载域）允许直下，仅拦截网盘分享主域网页
+        val hasDirectFileExt = Regex("""\.(?:zip|7z|rar|apk|exe|msi|dmg|iso|mp4|mkv|mp3|flac|pdf|tar|gz|xz|bin|img)$""")
+            .containsMatchIn(path)
+        if (hasDirectFileExt) return null
+        return when {
+            host == "yun.139.com" || host == "caiyun.139.com" || host == "mcloud.139.com" -> "移动云盘"
+            host == "pan.quark.cn" -> "夸克网盘"
+            host == "drive.uc.cn" -> "UC 网盘"
+            host == "pan.xunlei.com" -> "迅雷云盘"
+            host == "pan.baidu.com" -> "百度网盘"
+            host == "115.com" || host == "115cdn.com" || host == "anxia.com" -> "115 网盘"
+            Regex("""^(?:www\.)?123(?:pan|\d+)\.(?:com|cn)$""").matches(host) -> "123 云盘"
+            else -> null
+        }
     }
 
     private fun externalWebPlatformForLink(raw: String): Pair<String, String>? {

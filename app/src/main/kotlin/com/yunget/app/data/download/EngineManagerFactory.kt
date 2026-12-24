@@ -54,6 +54,7 @@ internal object EngineManagerFactory {
     private fun SettingsRepository.commonRetry() = downloadRetryCount
     private fun SettingsRepository.commonKeepWhenLocked() = keepDownloadWhenLocked
     private fun SettingsRepository.commonShowSpeed() = notificationShowSpeed
+    private fun SettingsRepository.commonShowPercent() = notificationShowPercent
 
     /** TurboDL 内核（默认引擎）。 */
     fun createTurboDl(context: Context): DownloadManager {
@@ -69,6 +70,7 @@ internal object EngineManagerFactory {
             retryCountProvider = { settings.commonRetry() },
             keepWhenLockedProvider = { settings.commonKeepWhenLocked() },
             showSpeedProvider = { settings.commonShowSpeed() },
+            showPercentProvider = { settings.commonShowPercent() },
             ignoreSslProvider = { settings.ignoreSslCert },
             dohUrlProvider = { settings.dohUrl },
             warmUpProvider = { settings.warmUpConnections },

@@ -362,6 +362,7 @@ fun SettingsScreen(
     // 用户体验与系统适配：锁屏保持下载 / 通知栏速度
     var keepLocked by remember { mutableStateOf(settingsRepo.keepDownloadWhenLocked) }
     var showSpeed by remember { mutableStateOf(settingsRepo.notificationShowSpeed) }
+    var showPercent by remember { mutableStateOf(settingsRepo.notificationShowPercent) }
     var showBatteryDialog by remember { mutableStateOf(false) }
     // 通知权限（Android 13+）：未授权时点击「通知栏下载进度」先申请，授权后生效
     val notifyPermLauncher = rememberLauncherForActivityResult(
@@ -818,6 +819,57 @@ fun SettingsScreen(
                         },
                         trailing = { Switch(checked = showSpeed, onCheckedChange = null) }
                     )
+                    SettingsDivider()
+                    SettingsItem(
+                        checked = showPercent,
+                        icon = Icons.Outlined.Notifications,
+                        title = "通知栏显示百分比进度",
+                        description = "在系统通知与状态栏实时胶囊中直接显示百分比数值（如 68%）",
+                        onClick = {
+                            showPercent = !showPercent
+                            settingsRepo.notificationShowPercent = showPercent
+                        },
+                        trailing = { Switch(checked = showPercent, onCheckedChange = null) }
+                    )
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        SettingsDivider()
+                        val promotedGranted = remember(showSpeed, showPercent) {
+                            runCatching {
+                                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                                nm?.canPostPromotedNotifications() == true
+                            }.getOrDefault(false)
+                        }
+                        SettingsItem(
+                            icon = Icons.Outlined.Notifications,
+                            title = "实时更新 / 流体云通知",
+                            valueText = if (promotedGranted) "已启用" else "去开启",
+                            description = if (promotedGranted) {
+                                "已适配 Android 16/17 实时更新（ColorOS 流体云），下载时将在状态栏实时展示进度"
+                            } else {
+                                "在系统通知设置中允许「实时更新 / 流体云」即可在状态栏悬浮显示下载进度"
+                            },
+                            onClick = {
+                                val opened = runCatching {
+                                    context.startActivity(
+                                        Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    )
+                                    true
+                                }.getOrElse {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                        )
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                if (!opened) SnackbarController.show("无法打开系统通知设置")
+                            }
+                        )
+                    }
                 }
             }
             item(key = "settings_group_3") {
@@ -1510,15 +1562,84 @@ fun SettingsScreen(
                     dohUrl = settingsRepo.dohUrl
                     keepLocked = settingsRepo.keepDownloadWhenLocked
                     showSpeed = settingsRepo.notificationShowSpeed
+                    showPercent = settingsRepo.notificationShowPercent
                     onAccountsRestored()
                 }
                 restored
             },
             initialUrl = settingsRepo.webdavUrl,
             initialUser = settingsRepo.webdavUser,
+            initialServerPassword = if (settingsRepo.webdavRememberCredentials) settingsRepo.webdavServerPassword else "",
+            initialBackupPassword = if (settingsRepo.webdavRememberCredentials) settingsRepo.webdavBackupPassword else "",
+            initialRememberCredentials = settingsRepo.webdavRememberCredentials,
+            initialSelection = com.yunget.app.ui.components.WebDavSyncSelection(
+                includeAccounts = settingsRepo.webdavSyncAccounts,
+                includeBookmarks = settingsRepo.webdavSyncBookmarks,
+                includeSettings = settingsRepo.webdavSyncSettings,
+            ),
             onRememberEndpoint = { u, usr ->
                 settingsRepo.webdavUrl = u
                 settingsRepo.webdavUser = usr
+            },
+            onRememberCredentials = { rememberCred, srvPass, bakPass ->
+                settingsRepo.webdavRememberCredentials = rememberCred
+                if (rememberCred) {
+                    settingsRepo.webdavServerPassword = srvPass
+                    settingsRepo.webdavBackupPassword = bakPass
+                }
+            },
+            onSelectionChange = { sel ->
+                settingsRepo.webdavSyncAccounts = sel.includeAccounts
+                settingsRepo.webdavSyncBookmarks = sel.includeBookmarks
+                settingsRepo.webdavSyncSettings = sel.includeSettings
+            },
+            exportSnapshotWithSelection = { sel ->
+                com.yunget.app.data.backup.AndroidWebDavSync.exportSnapshot(
+                    backupManager,
+                    settingsRepo,
+                    bookmarkDao,
+                    com.yunget.app.data.backup.WebDavSyncOptions(
+                        includeAccounts = sel.includeAccounts,
+                        includeBookmarks = sel.includeBookmarks,
+                        includeSettings = sel.includeSettings,
+                    ),
+                )
+            },
+            restoreSnapshotWithSelection = { snapshot, sel ->
+                val restored = com.yunget.app.data.backup.AndroidWebDavSync.restoreSnapshot(
+                    snapshot,
+                    backupManager,
+                    settingsRepo,
+                    bookmarkDao,
+                    com.yunget.app.data.backup.WebDavSyncOptions(
+                        includeAccounts = sel.includeAccounts,
+                        includeBookmarks = sel.includeBookmarks,
+                        includeSettings = sel.includeSettings,
+                    ),
+                )
+                withContext(Dispatchers.Main) {
+                    threads = settingsRepo.downloadThreads
+                    onThreadsChange(settingsRepo.downloadThreads)
+                    providerSafeCapEnabled = settingsRepo.providerSafeCapEnabled
+                    providerThreadOverrides = settingsRepo.providerThreadOverrides
+                    downloadDirUri = settingsRepo.downloadDirUri
+                    ignoreSsl = settingsRepo.ignoreSslCert
+                    engineChoice = settingsRepo.downloadEngine
+                    mirrorDraft = settingsRepo.githubMirrorPrefix.orEmpty()
+                    com.yunget.app.ui.components.RemoteImageLoader.mirrorPrefix = settingsRepo.githubMirrorPrefix
+                    maxConcurrent = settingsRepo.maxConcurrentDownloads
+                    speedLimitBps = settingsRepo.downloadSpeedLimit
+                    retryCount = settingsRepo.downloadRetryCount
+                    autoCategorize = settingsRepo.autoCategorizeDownloads
+                    conflictPolicy = settingsRepo.fileConflictPolicy
+                    autoResolveOnPaste = settingsRepo.autoResolveOnPaste
+                    dohUrl = settingsRepo.dohUrl
+                    keepLocked = settingsRepo.keepDownloadWhenLocked
+                    showSpeed = settingsRepo.notificationShowSpeed
+                    showPercent = settingsRepo.notificationShowPercent
+                    onAccountsRestored()
+                }
+                restored
             },
         )
     }

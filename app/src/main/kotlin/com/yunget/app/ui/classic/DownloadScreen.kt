@@ -1432,7 +1432,12 @@ private fun formatRemain(millis: Long): String {
     }
 }
 
-private fun openSavedFile(context: android.content.Context, savePath: String, fileName: String) {
+private fun openSavedFile(
+    context: android.content.Context,
+    savePath: String,
+    fileName: String,
+    forceExternal: Boolean = false,
+) {
     if (savePath.isBlank()) {
         SnackbarController.show("文件不存在或已被删除")
         return
@@ -1446,24 +1451,26 @@ private fun openSavedFile(context: android.content.Context, savePath: String, fi
             // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
-        val mime = context.contentResolver.getType(uri).orEmpty()
+        val inferredMime = com.yunget.app.data.download.DownloadSaver.mimeOf(fileName)
+        val resolverMime = context.contentResolver.getType(uri).orEmpty()
+        val effectiveMime = when {
+            inferredMime != "application/octet-stream" -> inferredMime
+            resolverMime.isNotBlank() && resolverMime != "application/octet-stream" -> resolverMime
+            else -> "*/*"
+        }
         val kind = com.yunget.app.ui.preview.PreviewTypes.kindOf(fileName) ?: when {
-            mime.startsWith("video/") -> com.yunget.app.ui.preview.PreviewKind.VIDEO
-            mime.startsWith("audio/") -> com.yunget.app.ui.preview.PreviewKind.AUDIO
-            mime.startsWith("image/") -> com.yunget.app.ui.preview.PreviewKind.IMAGE
+            effectiveMime.startsWith("video/") -> com.yunget.app.ui.preview.PreviewKind.VIDEO
+            effectiveMime.startsWith("audio/") -> com.yunget.app.ui.preview.PreviewKind.AUDIO
+            effectiveMime.startsWith("image/") -> com.yunget.app.ui.preview.PreviewKind.IMAGE
             else -> null
         }
-        if (kind != null && kind != com.yunget.app.ui.preview.PreviewKind.TEXT) {
+        if (!forceExternal && kind != null && kind != com.yunget.app.ui.preview.PreviewKind.TEXT) {
             com.yunget.app.ui.preview.PreviewLauncher.openMedia(listOf(
                 com.yunget.app.ui.preview.PreviewMedia(uri.toString(), kind, title = fileName)
             ), title = fileName)
             return
         }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "*/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "打开文件"))
+        com.yunget.app.ui.screens.openUriWithExternalApp(context, uri, effectiveMime, fileName)
     }.onFailure {
         SnackbarController.show("文件不存在或无法打开")
     }

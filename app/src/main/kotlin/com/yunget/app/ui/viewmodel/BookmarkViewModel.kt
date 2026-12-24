@@ -85,6 +85,35 @@ class BookmarkViewModel(private val dao: BookmarkDao) : ViewModel() {
         }
     }
 
+    fun updateBookmark(
+        id: Long,
+        link: String,
+        title: String,
+        platform: String,
+        pwd: String,
+        category: String,
+        homeLabel: String,
+    ) {
+        val trimmed = link.trim()
+        if (trimmed.isBlank()) {
+            SnackbarController.show("网盘链接不能为空")
+            return
+        }
+        val cat = category.ifBlank { BookmarkEntity.DEFAULT_CATEGORY }
+        viewModelScope.launch {
+            dao.updateDetails(
+                id = id,
+                link = trimmed,
+                title = title.trim(),
+                platform = platform,
+                pwd = pwd.trim(),
+                category = cat,
+                homeLabel = homeLabel.trim(),
+            )
+            SnackbarController.show("收藏已更新")
+        }
+    }
+
     fun delete(id: Long) {
         viewModelScope.launch {
             dao.delete(id)

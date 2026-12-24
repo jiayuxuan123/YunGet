@@ -30,7 +30,7 @@ class DownloadService : Service() {
             runningInstance = this
         }
         // 在 onCreate 即提前满足 startForeground 契约，避免 Android 14–16 下因主线程排队或快速 stopService 触发 ForegroundServiceDidNotStartInTimeException
-        val promoted = runCatching { startAsForeground("准备下载…", -1, "", false, emptyList()); true }
+        val promoted = runCatching { startAsForeground("准备下载…", -1, "", false, true, emptyList()); true }
             .onFailure { android.util.Log.e("YunGet-DL", "onCreate startForeground failed: ${it.message}", it) }
             .getOrDefault(false)
         synchronized(serviceLock) {
@@ -46,8 +46,9 @@ class DownloadService : Service() {
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
         val speed = intent?.getStringExtra(EXTRA_SPEED) ?: ""
         val showSpeed = intent?.getBooleanExtra(EXTRA_SHOW_SPEED, true) ?: true
+        val showPercent = intent?.getBooleanExtra(EXTRA_SHOW_PERCENT, true) ?: true
         val lines = intent?.getStringArrayListExtra(EXTRA_LINES).orEmpty()
-        val promoted = runCatching { startAsForeground(title, progress, speed, showSpeed, lines); true }
+        val promoted = runCatching { startAsForeground(title, progress, speed, showSpeed, showPercent, lines); true }
             .onFailure { android.util.Log.e("YunGet-DL", "startForeground failed: ${it.message}", it) }
             .getOrDefault(false)
 
@@ -89,9 +90,16 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun startAsForeground(title: String, progress: Int, speed: String, showSpeed: Boolean, lines: List<String>) {
+    private fun startAsForeground(
+        title: String,
+        progress: Int,
+        speed: String,
+        showSpeed: Boolean,
+        showPercent: Boolean,
+        lines: List<String>,
+    ) {
         ensureChannel(this)
-        val notification = buildNotification(this, title, progress, speed, showSpeed, lines)
+        val notification = buildNotification(this, title, progress, speed, showSpeed, showPercent, lines)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -100,13 +108,17 @@ class DownloadService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "yunget_download"
+        // Android 16/17 实时更新（ColorOS 流体云 / Live Updates）要求通知渠道重要性 >= IMPORTANCE_DEFAULT；
+        // 使用独立静音渠道（无声无震动），既不打扰用户，又能让系统将其提升到状态栏流体云/胶囊区域。
+        private const val CHANNEL_ID_LEGACY = "yunget_download"
+        private const val CHANNEL_ID_LIVE = "yunget_download_live"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_STOP = "com.yunget.app.action.STOP_DOWNLOAD"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_PROGRESS = "progress"
         private const val EXTRA_SPEED = "speed"
         private const val EXTRA_SHOW_SPEED = "show_speed"
+        private const val EXTRA_SHOW_PERCENT = "show_percent"
         private const val EXTRA_LINES = "lines"
 
         private val serviceLock = Any()
@@ -119,15 +131,60 @@ class DownloadService : Service() {
         @Volatile
         private var pendingStop = false
 
+        private fun activeChannelId(): String =
+            if (Build.VERSION.SDK_INT >= 36) CHANNEL_ID_LIVE else CHANNEL_ID_LEGACY
+
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
-                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                    nm.createNotificationChannel(
-                        NotificationChannel(CHANNEL_ID, "下载任务", NotificationManager.IMPORTANCE_LOW)
-                    )
+                val channelId = activeChannelId()
+                if (nm.getNotificationChannel(channelId) == null) {
+                    val importance = if (Build.VERSION.SDK_INT >= 36) {
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    } else {
+                        NotificationManager.IMPORTANCE_LOW
+                    }
+                    val channel = NotificationChannel(channelId, "下载任务与实时进度", importance).apply {
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        setShowBadge(false)
+                    }
+                    nm.createNotificationChannel(channel)
                 }
             }
+        }
+
+        internal fun formatNotificationSummary(
+            progress: Int,
+            speed: String,
+            showSpeed: Boolean,
+            showPercent: Boolean,
+            lineCount: Int,
+        ): String {
+            val pctPart = if (showPercent && progress in 0..100) "${progress}%" else ""
+            val speedPart = if (showSpeed && speed.isNotBlank()) speed else ""
+            return when {
+                lineCount >= 2 -> {
+                    val parts = buildList {
+                        add("共 ${lineCount} 个任务")
+                        if (pctPart.isNotEmpty()) add("总进度 $pctPart")
+                        if (speedPart.isNotEmpty()) add("总速度 $speedPart")
+                    }
+                    if (parts.size == 1) "共 ${lineCount} 个任务正在后台下载" else parts.joinToString(" · ")
+                }
+                pctPart.isNotEmpty() && speedPart.isNotEmpty() -> "$pctPart · $speedPart"
+                pctPart.isNotEmpty() -> "已下载 $pctPart"
+                speedPart.isNotEmpty() -> "下载速度 $speedPart"
+                else -> "正在后台下载，完成前请勿关闭应用"
+            }
+        }
+
+        internal fun formatPromotedChipText(progress: Int, speed: String, showPercent: Boolean): String {
+            if (showPercent && progress in 0..100) return "${progress}%"
+            val compactSpeed = speed.replace(" ", "").take(7)
+            if (compactSpeed.isNotEmpty()) return compactSpeed
+            return "下载中"
         }
 
         private fun buildNotification(
@@ -136,30 +193,39 @@ class DownloadService : Service() {
             progress: Int,
             speed: String,
             showSpeed: Boolean,
+            showPercent: Boolean,
             lines: List<String>,
         ): Notification {
             val contentIntent = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
             )
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL_ID)
+                Notification.Builder(context, activeChannelId())
             } else {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context)
             }
-            val summaryText = when {
-                lines.size >= 2 && showSpeed && speed.isNotBlank() -> "共 ${lines.size} 个任务 · 总速度 $speed"
-                lines.size >= 2 -> "共 ${lines.size} 个任务正在后台下载"
-                showSpeed && speed.isNotBlank() -> "下载速度 $speed"
-                else -> "正在后台下载，完成前请勿关闭应用"
-            }
+            val summaryText = formatNotificationSummary(progress, speed, showSpeed, showPercent, lines.size)
             builder
                 .setSmallIcon(R.drawable.yunget_mark_monochrome)
                 .setContentTitle(title)
                 .setContentText(summaryText)
                 .setContentIntent(contentIntent)
+                .setCategory(Notification.CATEGORY_PROGRESS)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+            val isLiveUpdateApi = Build.VERSION.SDK_INT >= 36
+            if (isLiveUpdateApi) {
+                runCatching {
+                    // Android 16/17 官方 Live Updates（ColorOS 流体云 / 状态栏实况胶囊对接契约）：
+                    // 框架层对应 Notification.EXTRA_REQUEST_PROMOTED_ONGOING ("android.requestPromotedOngoing")
+                    val liveExtras = android.os.Bundle().apply {
+                        putBoolean("android.requestPromotedOngoing", true)
+                    }
+                    builder.addExtras(liveExtras)
+                    builder.setShortCriticalText(formatPromotedChipText(progress, speed, showPercent))
+                }
+            }
             if (lines.size >= 2) {
                 val inbox = Notification.InboxStyle()
                     .setBigContentTitle(title)
@@ -167,9 +233,21 @@ class DownloadService : Service() {
                 lines.take(6).forEach { inbox.addLine(it) }
                 if (lines.size > 6) inbox.addLine("…以及另外 ${lines.size - 6} 个任务")
                 builder.setStyle(inbox)
-            }
-            // 仅「完整通知」模式显示进度条；简化模式隐藏进度条
-            if (showSpeed && progress in 0..100) {
+                if ((showSpeed || showPercent) && progress in 0..100) {
+                    builder.setProgress(100, progress, false)
+                }
+            } else if (isLiveUpdateApi && (showSpeed || showPercent) && progress in 0..100) {
+                val appliedProgressStyle = runCatching {
+                    val progressStyle = Notification.ProgressStyle()
+                        .setStyledByProgress(true)
+                        .setProgress(progress.coerceIn(0, 100))
+                    builder.setStyle(progressStyle)
+                    true
+                }.getOrDefault(false)
+                if (!appliedProgressStyle) {
+                    builder.setProgress(100, progress, false)
+                }
+            } else if ((showSpeed || showPercent) && progress in 0..100) {
                 builder.setProgress(100, progress, false)
             }
             return builder.build()
@@ -179,7 +257,7 @@ class DownloadService : Service() {
         fun start(context: Context, title: String, progress: Int = 0) {
             synchronized(serviceLock) {
                 pendingStop = false
-                if (startForegroundCompat(context, title, progress, "", true, emptyList())) {
+                if (startForegroundCompat(context, title, progress, "", true, true, emptyList())) {
                     serviceActive = true
                 }
             }
@@ -193,6 +271,7 @@ class DownloadService : Service() {
             speed: String,
             showSpeed: Boolean,
             lines: List<String> = emptyList(),
+            showPercent: Boolean = true,
         ) {
             synchronized(serviceLock) {
                 if (!serviceActive || keepAliveUsers.get() <= 0) return
@@ -200,7 +279,7 @@ class DownloadService : Service() {
                     val appCtx = context.applicationContext
                     ensureChannel(appCtx)
                     val nm = appCtx.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
-                    val notification = buildNotification(appCtx, title, progress, speed, showSpeed, lines)
+                    val notification = buildNotification(appCtx, title, progress, speed, showSpeed, showPercent, lines)
                     nm.notify(NOTIFICATION_ID, notification)
                 }.onFailure { e ->
                     android.util.Log.w("YunGet-DL", "update notification failed: ${e.message}")
@@ -214,6 +293,7 @@ class DownloadService : Service() {
             progress: Int,
             speed: String,
             showSpeed: Boolean,
+            showPercent: Boolean,
             lines: List<String>,
         ): Boolean {
             val appCtx = context.applicationContext
@@ -222,6 +302,7 @@ class DownloadService : Service() {
                 .putExtra(EXTRA_PROGRESS, progress)
                 .putExtra(EXTRA_SPEED, speed)
                 .putExtra(EXTRA_SHOW_SPEED, showSpeed)
+                .putExtra(EXTRA_SHOW_PERCENT, showPercent)
                 .putStringArrayListExtra(EXTRA_LINES, ArrayList(lines))
             return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -274,7 +355,7 @@ class DownloadService : Service() {
                 synchronized(serviceLock) {
                     pendingStop = false
                     if (keepAliveUsers.incrementAndGet() == 1) {
-                        serviceActive = startForegroundCompat(context, title, 0, "", true, emptyList())
+                        serviceActive = startForegroundCompat(context, title, 0, "", true, true, emptyList())
                     }
                 }
             }.onFailure { e ->

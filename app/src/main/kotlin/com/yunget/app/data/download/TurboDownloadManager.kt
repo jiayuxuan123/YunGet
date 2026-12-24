@@ -134,6 +134,8 @@ class TurboDownloadManager(
     private val keepWhenLockedProvider: () -> Boolean = { true },
     /** 通知栏显示下载速度开关 */
     private val showSpeedProvider: () -> Boolean = { true },
+    /** 通知栏显示百分比进度开关 */
+    private val showPercentProvider: () -> Boolean = { true },
     /** 忽略 TLS 证书校验（抓包调试；隐藏菜单）*/
     private val ignoreSslProvider: () -> Boolean = { false },
     /** 自定义 DoH 服务器 URL 提供者（空/null = 系统 DNS） */
@@ -2497,6 +2499,7 @@ class TurboDownloadManager(
         if (now - last >= notifyThrottleMs) {
             lastNotifyTsByTask[id] = now
             val showSpeed = showSpeedProvider()
+            val showPercent = showPercentProvider()
             val snapshot = activeNotifyRows.values.toList()
             if (snapshot.size >= 2) {
                 val totalSpeed = snapshot.sumOf { it.speed.coerceAtLeast(0L) }
@@ -2506,16 +2509,16 @@ class TurboDownloadManager(
                     val shortName = if (row.name.length > 26) row.name.take(23) + "…" else row.name
                     buildString {
                         append(shortName)
-                        if (row.percent in 0..100) append(" · ${row.percent}%")
+                        if (showPercent && row.percent in 0..100) append(" · ${row.percent}%")
                         if (showSpeed && row.speed > 0L) append(" · ${formatSpeed(row.speed)}")
                     }
                 }
                 val header = "正在下载 ${snapshot.size} 个任务"
                 val speedText = if (totalSpeed > 0L) formatSpeed(totalSpeed) else ""
-                DownloadService.update(context, header, avgPercent, speedText, showSpeed, lines)
+                DownloadService.update(context, header, avgPercent, speedText, showSpeed, lines, showPercent = showPercent)
             } else {
                 val speedText = if (speed > 0) formatSpeed(speed) else ""
-                DownloadService.update(context, fileName, percent, speedText, showSpeed)
+                DownloadService.update(context, fileName, percent, speedText, showSpeed, showPercent = showPercent)
             }
         }
     }
@@ -2793,8 +2796,8 @@ class TurboDownloadManager(
                 analyticsSource(task.platform, task.url),
                 status,
             )
-            val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason) ||
-                (status == 400 && ProviderDownloadPolicy.sourceKey(task.platform, task.url) == "xunlei")
+            val sourceKey = ProviderDownloadPolicy.sourceKey(task.platform, task.url)
+            val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason, sourceKey)
             val refreshRef = CloudTaskRefresher.decodeReference(task.refreshReferenceJson)
             val attemptCount = sourceRefreshAttempts[roomId] ?: 0
             val canAttemptRefresh = expired && attemptCount < MAX_AUTO_SOURCE_REFRESHES && (

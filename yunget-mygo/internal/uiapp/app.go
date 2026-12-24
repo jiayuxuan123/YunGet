@@ -893,10 +893,11 @@ func (a *App) pollLoop() {
 						_ = a.engine.Forget(tid)
 					}
 				}
-				// 过期直链（HTTP 401/403/410）自动触发一次换链续传
+				// 过期直链（HTTP 401/403/410，以及迅雷 400 / 夸克 UC 412）自动触发换链续传
+				srcKey := policy.SourceKey(a.tasks[i].Platform, a.tasks[i].URL, a.tasks[i].SourceLabel)
 				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
 					len(a.tasks[i].SourceMeta) > 0 &&
-					policy.IsExpiredSourceFailure(int(snap.HTTPStatus), snap.Message) &&
+					policy.IsExpiredSourceFailureForSource(int(snap.HTTPStatus), snap.Message, srcKey) &&
 					a.autoRefreshed[a.tasks[i].ID] < 2 {
 					a.autoRefreshed[a.tasks[i].ID]++
 					autoRefreshIdx = append(autoRefreshIdx, i)

@@ -145,8 +145,10 @@ object ProviderDownloadPolicy {
     }
 
     /** 判断一次失败是否属于直链签名/授权过期（适合触发自动换链并断点续传）。 */
-    fun isExpiredSourceFailure(httpStatus: Int?, reason: String): Boolean {
+    fun isExpiredSourceFailure(httpStatus: Int?, reason: String, sourceKey: String? = null): Boolean {
         if (httpStatus in setOf(401, 403, 410)) return true
+        if (httpStatus == 400 && sourceKey == "xunlei") return true
+        if (httpStatus == 412 && (sourceKey == "quark" || sourceKey == "uc")) return true
         if (httpStatus != null) return false
         val lower = reason.lowercase(Locale.ROOT)
         return reason.contains("授权/时效") ||
@@ -154,7 +156,9 @@ object ProviderDownloadPolicy {
             lower.contains("http 403") ||
             lower.contains("http 410") ||
             lower.contains("403 forbidden") ||
-            lower.contains("410 gone")
+            lower.contains("410 gone") ||
+            (sourceKey == "xunlei" && lower.contains("http 400")) ||
+            ((sourceKey == "quark" || sourceKey == "uc") && lower.contains("http 412"))
     }
 
     fun sourceKey(platform: String, url: String, sourceLabel: String = ""): String? {

@@ -130,6 +130,7 @@ fun BookmarkScreen(
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var editingFullBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
     var menuBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
     // 自定义主页快捷方式色块文字（仅主页快捷方式用得到）
     // ★ 以下「主页快捷方式」相关部分取自上游 YunX（#120）：主页标记 / 自定义色块文字 /
@@ -190,7 +191,8 @@ fun BookmarkScreen(
                     BookmarkRow(
                         bookmark = bookmark,
                         onClick = { onResolve(bookmark.link, bookmark.pwd) },
-                        onLongClick = { menuBookmark = bookmark }
+                        onLongClick = { menuBookmark = bookmark },
+                        onEditClick = { editingFullBookmark = bookmark },
                     )
                 }
             }
@@ -229,6 +231,28 @@ fun BookmarkScreen(
         )
     }
 
+    // 完整编辑收藏弹窗（标题 / 链接 / 提取码 / 分类 / 主页色块文字）
+    editingFullBookmark?.let { bookmark ->
+        EditBookmarkDialog(
+            bookmark = bookmark,
+            categories = categories,
+            onConfirm = { link, title, pwd, category, homeLabel ->
+                val parsed = ShareLinkParser.parse(link)
+                viewModel.updateBookmark(
+                    id = bookmark.id,
+                    link = link,
+                    title = title,
+                    platform = parsed?.platform?.name ?: bookmark.platform,
+                    pwd = pwd.ifBlank { parsed?.pwd.orEmpty() },
+                    category = category,
+                    homeLabel = homeLabel,
+                )
+                editingFullBookmark = null
+            },
+            onDismiss = { editingFullBookmark = null },
+        )
+    }
+
     // 长按操作菜单
     menuBookmark?.let { bookmark ->
         BookmarkMenuDialog(
@@ -241,6 +265,10 @@ fun BookmarkScreen(
                 menuBookmark = null
                 copyToClipboard(context, bookmark.link)
                 com.yunget.app.ui.SnackbarController.show("链接已复制")
+            },
+            onEdit = {
+                menuBookmark = null
+                editingFullBookmark = bookmark
             },
             onEditCategory = {
                 menuBookmark = null
@@ -311,7 +339,8 @@ private fun CategoryFilterBar(
 private fun BookmarkRow(
     bookmark: BookmarkEntity,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onEditClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -324,7 +353,7 @@ private fun BookmarkRow(
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 if (bookmark.platform.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -374,6 +403,18 @@ private fun BookmarkRow(
                             )
                         }
                     }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = onEditClick,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "编辑收藏",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -639,12 +680,141 @@ private fun EditCategoryDialog(
     )
 }
 
+/** 编辑收藏弹窗：支持修改名称/标题、链接、提取码、分类及主页快捷方式文字 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EditBookmarkDialog(
+    bookmark: BookmarkEntity,
+    categories: List<String>,
+    onConfirm: (link: String, title: String, pwd: String, category: String, homeLabel: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var link by remember(bookmark.id) { mutableStateOf(bookmark.link) }
+    var title by remember(bookmark.id) { mutableStateOf(bookmark.title) }
+    var pwd by remember(bookmark.id) { mutableStateOf(bookmark.pwd) }
+    var homeLabel by remember(bookmark.id) { mutableStateOf(bookmark.homeLabel) }
+    var selectedCategory by remember(bookmark.id) { mutableStateOf(bookmark.category) }
+    var customCategory by remember(bookmark.id) { mutableStateOf("") }
+    val isCustom = selectedCategory == CUSTOM_CATEGORY
+    val scrollState = rememberScrollState()
+    LaunchedEffect(isCustom) {
+        if (isCustom) {
+            kotlinx.coroutines.delay(250)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑收藏") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("名称 / 标题") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                )
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("网盘链接") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = MaterialTheme.shapes.large,
+                )
+                OutlinedTextField(
+                    value = pwd,
+                    onValueChange = { pwd = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("提取码（可选）") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                )
+                if (bookmark.homePinned) {
+                    OutlinedTextField(
+                        value = homeLabel,
+                        onValueChange = { if (it.length <= HOME_LABEL_MAX_LENGTH) homeLabel = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("主页色块文字（最多 $HOME_LABEL_MAX_LENGTH 字）") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                    )
+                }
+                Text(
+                    text = "分类",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = isCustom,
+                        onClick = { selectedCategory = CUSTOM_CATEGORY },
+                        label = { Text("自定义") },
+                    )
+                    categories.filter { it != CUSTOM_CATEGORY }.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = isCustom,
+                    enter = expandVertically(spatialDefault()) + fadeIn(effectsDefault()),
+                    exit = shrinkVertically(spatialFast()) + fadeOut(effectsFast()),
+                ) {
+                    OutlinedTextField(
+                        value = customCategory,
+                        onValueChange = { customCategory = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("自定义分类") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = link.isNotBlank() && !(isCustom && customCategory.isBlank()),
+                onClick = {
+                    onConfirm(
+                        link.trim(),
+                        title.trim(),
+                        pwd.trim(),
+                        if (isCustom) customCategory.trim() else selectedCategory,
+                        homeLabel.trim(),
+                    )
+                },
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
 /** 长按操作菜单 */
 @Composable
 private fun BookmarkMenuDialog(
     bookmark: BookmarkEntity,
     onResolve: () -> Unit,
     onCopy: () -> Unit,
+    onEdit: () -> Unit,
     onEditCategory: () -> Unit,
     onToggleHome: () -> Unit,
     onEditLabel: () -> Unit,
@@ -667,6 +837,11 @@ private fun BookmarkMenuDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("解析")
                 }
+                TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("编辑收藏（名称/提取码/分类）")
+                }
                 TextButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -675,7 +850,7 @@ private fun BookmarkMenuDialog(
                 TextButton(onClick = onEditCategory, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("修改分类")
+                    Text("仅修改分类")
                 }
                 TextButton(onClick = onToggleHome, modifier = Modifier.fillMaxWidth()) {
                     Icon(

@@ -220,9 +220,14 @@ private fun configureDriveWebView(
     }
     settings.useWideViewPort = true
     settings.loadWithOverviewMode = true
+    settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
     settings.setSupportZoom(true)
     settings.builtInZoomControls = true
     settings.displayZoomControls = false
+    if (desktopMode) {
+        // 桌面版网盘登录页（如天翼/阿里）固定宽度较宽，设 initialScale=1 触发整页自适应完整显示
+        webView.setInitialScale(1)
+    }
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 }

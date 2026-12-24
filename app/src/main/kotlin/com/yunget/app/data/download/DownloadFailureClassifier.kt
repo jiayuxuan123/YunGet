@@ -131,12 +131,14 @@ object DownloadFailureClassifier {
             )
         }
         if (msg.contains("存储权限") || msg.contains("permission") || msg.contains("securityexception") ||
+            msg.contains("disk operation failed") || msg.contains("prior checkpoint retained") ||
+            msg.contains("file lock") || msg.contains("read-only") || msg.contains("access is denied") ||
             task.pipelineStage == "SAVE_FAILED" || diag?.refinedError == "permission"
         ) {
             return build(
                 FailureCategory.STORAGE_PERM,
                 FailureOrigin.LOCAL,
-                "保存目录权限失效或不可写，请重新选择保存位置（已保留缓存成品）",
+                "保存目录权限受限、磁盘写入失败或文件被占用，请检查目录权限或切换保存位置（已保留断点）",
                 FailureNextAction.SWITCH_DIR,
             )
         }

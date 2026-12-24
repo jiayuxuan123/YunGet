@@ -43,6 +43,20 @@ interface BookmarkDao {
     @Query("UPDATE bookmark SET category = :category WHERE id = :id")
     suspend fun updateCategory(id: Long, category: String)
 
+    @Query(
+        "UPDATE bookmark SET link = :link, title = :title, platform = :platform, " +
+            "pwd = :pwd, category = :category, homeLabel = :homeLabel WHERE id = :id"
+    )
+    suspend fun updateDetails(
+        id: Long,
+        link: String,
+        title: String,
+        platform: String,
+        pwd: String,
+        category: String,
+        homeLabel: String,
+    )
+
     /** 添加 / 移除主页快捷方式 */
     @Query("UPDATE bookmark SET homePinned = :pinned WHERE id = :id")
     suspend fun updateHomePinned(id: Long, pinned: Boolean)
