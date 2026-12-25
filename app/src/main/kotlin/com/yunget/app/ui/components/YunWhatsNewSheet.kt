@@ -51,11 +51,6 @@ data class WhatsNewEntry(
     val onClick: (() -> Unit)? = null,
 )
 
-/**
- * 构建 2.8.18 完整更新条目列表（覆盖项目声明、赞赏直达、TurboDL v0.8.0 原生内核升级、
- * PR #26 社区贡献合入、双扩展名与外部打开方式修复、Android 16/17 流体云与百分比进度、
- * WebDAV 加密记忆与自选同步、收藏夹二次编辑、电池弹窗不再提示及迅雷/夸克自动换链修复）。
- */
 internal fun buildV2815WhatsNewItems(
     onDismiss: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -63,28 +58,8 @@ internal fun buildV2815WhatsNewItems(
     onOpenMigrationCenter: () -> Unit,
 ): List<WhatsNewEntry> = listOf(
     WhatsNewEntry(
-        icon = Icons.Outlined.Bolt,
-        title = "TurboDL v0.8.2-beta.3：修复 512 路夸克下载退化",
-        description = "真实夸克 34 MiB 文件 512 连接实测定位到两个回归：旧预算把实际并发压到 409，且大并发正常排队连接被误判卡死而反复重连。新版修正连接缓冲预算与误重连门槛，追平 v0.7.1 的 12 秒级完成速度，并保留慢尾回收。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Shield,
-        title = "关于页补齐贡献者、AGPL-3.0 与第三方组件许可",
-        description = "双端关于页新增维护者、社区贡献者 @zihu12 等、上游 CYQawa/YunX 致谢，提供 AGPL-3.0 全文、NOTICE 与 CLAUDE.md 入口，并列明 TurboDL、Android/Kotlin、Go/MyGo、libcurl、libtorrent、FFmpeg、LibreSSL、nghttp2/3、ngtcp2、Boost、pugixml 等许可归属。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Tune,
-        title = "修复抽屉与弹窗里的提示被遮挡、content:// 文件失效检查",
-        description = "为任务详情、迅雷账号、下载引擎、外置网盘、插件编辑/市场/列表与更新内容抽屉补挂顶层提示宿主，提示不再弹到主页面被子窗口挡住；打开已保存文件前先检查 content:// URI 是否仍可读取，文件管理器删除后立即提示文件不存在。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Shield,
-        title = "项目声明：正式拒绝 Claude 参与本项目",
-        description = "云取与 TurboDL 双仓均坚持 CLAUDE.md、PR 贡献保证与附加条款，明确拒绝 Claude 参与开发与贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
-    ),
-    WhatsNewEntry(
         icon = Icons.Outlined.FavoriteBorder,
-        title = "支持作者继续打磨应用",
+        title = "支持作者继续打磨云取",
         description = "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。",
         onClick = {
             onDismiss()
@@ -93,35 +68,35 @@ internal fun buildV2815WhatsNewItems(
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "引擎升级至 TurboDL v0.8.2-beta.3",
-        description = "双端原生内核与 SDK 同步升级至 TurboDL v0.8.2-beta.3：修复高并发慢连接长尾、空响应占用、已知大小首轮发现、任务限速令牌与 512 路夸克误重连；完整原生回归 140 项全部通过。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Build,
-        title = "修复 .7z.zip 双扩展名、打开方式缺失与移动网盘误下网页",
-        description = "精准按后缀映射 MediaStore MIME 类型，根治夸克等网盘下载 .7z/.rar/.mkv 出现双扩展名的问题；修复 Android 16/17 视频等文件「打开方式缺失」并在详情页与预览页新增「用其他应用打开」；补全移动网盘分享识别并拦截网盘分享页被误当直链下载。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Notifications,
-        title = "适配 Android 16/17 流体云实时通知、百分比开关与电池弹窗不再提示",
-        description = "升级静音高优先级实况通知渠道并接入系统 Promoted Live Updates（ProgressStyle + 胶囊短文本），修复一加/OPPO 等 Android 17 流体云不生效；新增「通知栏显示百分比进度」开关；「保持后台下载」电池弹窗新增「不再提示」记忆。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Backup,
-        title = "WebDAV 加密记住口令与自选同步、收藏夹二次编辑",
-        description = "WebDAV 同步支持本机硬件加密记住应用密码与备份口令，支持自选同步「网盘账号 / 收藏与主页快捷方式 / 下载设置」并增强服务端兼容；收藏夹支持直接编辑名称、链接、提取码与分类。",
-        onClick = {
-            onDismiss()
-            onOpenMigrationCenter()
-        },
+        title = "引擎正式升级至 TurboDL v0.8.2：HTTPS 提速最高 4.6×",
+        description = "全新全尺寸 HTTPS TLS 渐进放量与热连接复用，彻底解决高并发下 GitHub / 网盘冷握手卡顿（32 MiB 512 路提速 4.6×、60 MiB 提速 2.0×）；修复 512 路缓冲预算与误重连退化，全套 141 项原生回归零失败。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Tune,
-        title = "合入 PR #26、修复磁盘错误误分类与迅雷/夸克自动换链",
-        description = "合入社区贡献 PR #26（感谢 @zihu12）修复桌面端删空最后一条任务重启复活；修复本地磁盘/目录写入失败被误归类为源端错误的问题；双端统一迅雷 HTTP 400/401 与夸克 HTTP 412 自动换链续传，优化天翼等外置网页登录缩放。",
+        title = "单分片 403/404 容错、静默尾段分批回收与 RFC Keep-Alive 保护",
+        description = "单条分片偶发 403/404 不再直接中断整条健康任务，改为有界重试并保留持久失败报错；多数数据落盘后多路无响应支持分批探测恢复（hang 场景提速 2.85×）；新增过期 Keep-Alive 零字节重试保护，避免误耗重试次数。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Shield,
+        title = "关于页焕新：实时 GitHub 贡献者头像 + 可搜索离线许可浏览器",
+        description = "告别静态写死名单，实时同步 YunGet / TurboDL / Plugins 与上游 CYQawa/YunX 的 GitHub 真实头像与提交统计（支持本地缓存与刷新）；内置 GNU AGPL-3.0、NOTICE、CLAUDE.md 及 25 项第三方/原生组件完整许可原文，支持搜索、SPDX 筛选、展开与一键复制。",
         onClick = {
             onDismiss()
             onOpenAbout()
+        },
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.SystemUpdate,
+        title = "双源并行更新检查、GitHub 源码包直下与任务诊断增强",
+        description = "检查更新同时比对官网镜像与 GitHub Releases，杜绝镜像延迟漏报新版；GitHub 仓库根目录与每个 Release 均新增完整源码 ZIP/tar.gz 一键下载；任务详情页新增累计请求、峰值并发与尾段接管次数统计。",
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Backup,
+        title = "全量修复弹窗提示被遮挡与已删除文件预检",
+        description = "为任务详情、更新迁移中心、网盘账号/转存、插件市场与直链弹窗补全顶层 Snackbar 宿主，提示不再藏在底页；下载页与内置媒体预览点击「用其他应用打开」前均先核验 content:// 文件是否仍在，删除后即时提示。",
+        onClick = {
+            onDismiss()
+            onOpenMigrationCenter()
         },
     ),
 )
@@ -156,13 +131,12 @@ fun YunWhatsNewSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         ModalSnackbarBox {
-        YunWhatsNewSheetBody(
-            versionName = versionName,
-            versionCode = versionCode,
-            items = items,
-            onDismiss = onDismiss,
-        )
-
+            YunWhatsNewSheetBody(
+                versionName = versionName,
+                versionCode = versionCode,
+                items = items,
+                onDismiss = onDismiss,
+            )
         }
     }
 }

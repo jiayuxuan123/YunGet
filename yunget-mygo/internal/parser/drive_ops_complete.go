@@ -977,7 +977,27 @@ func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorP
 					Author:   owner,
 				})
 			}
-			return items, fmt.Sprintf("GitHub Release %s/%s %s（共 %d 个附件）", owner, repo, rel.TagName, len(items)), nil
+			if tag := strings.TrimSpace(rel.TagName); tag != "" {
+				tagZip := applyGitHubMirror(fmt.Sprintf("https://github.com/%s/%s/archive/refs/tags/%s.zip", owner, repo, tag), mirrorPrefix)
+				tagTar := applyGitHubMirror(fmt.Sprintf("https://github.com/%s/%s/archive/refs/tags/%s.tar.gz", owner, repo, tag), mirrorPrefix)
+				items = append(items,
+					ResolvedItem{
+						ID:       tagZip,
+						Name:     fmt.Sprintf("Source code (%s).zip", tag),
+						URL:      tagZip,
+						Platform: "github",
+						Author:   owner,
+					},
+					ResolvedItem{
+						ID:       tagTar,
+						Name:     fmt.Sprintf("Source code (%s).tar.gz", tag),
+						URL:      tagTar,
+						Platform: "github",
+						Author:   owner,
+					},
+				)
+			}
+			return items, fmt.Sprintf("GitHub Release %s/%s %s（共 %d 个下载项）", owner, repo, rel.TagName, len(items)), nil
 		}
 	} else if resp != nil {
 		resp.Body.Close()

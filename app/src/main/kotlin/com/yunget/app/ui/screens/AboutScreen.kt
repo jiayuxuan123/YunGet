@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,21 +17,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Shield
@@ -49,7 +55,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,11 +72,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yunget.app.BuildConfig
 import com.yunget.app.R
+import com.yunget.app.data.about.ContributorInfo
+import com.yunget.app.data.about.OpenSourceRepository
 import com.yunget.app.data.download.EngineBuildInfo
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.util.AppLinks
 
-/** 关于页仅组织现有产品信息与入口，不触发更新检查或其他后台请求。 */
+/** 关于页：组织产品信息、动态贡献者入口与离线内置开源许可/第三方组件浏览器。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
@@ -75,6 +87,8 @@ fun AboutScreen(
     onFaqClick: () -> Unit = {},
     onWhatsNewClick: () -> Unit = {},
     onSupportClick: () -> Unit = {},
+    onContributorsClick: () -> Unit = {},
+    onOpenLicenses: (LicensesTab, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     previewVersionName: String? = null,
     previewVersionCode: Int? = null,
@@ -90,6 +104,22 @@ fun AboutScreen(
     val openLink: (String) -> Unit = { url ->
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             .onFailure { SnackbarController.show("无法打开链接，请检查是否已安装浏览器") }
+    }
+
+    // 仅在预览缓存或静默刷新时获取贡献者头像堆叠，不阻塞页面渲染
+    var previewContributors by remember {
+        mutableStateOf<List<ContributorInfo>>(
+            OpenSourceRepository.readCachedContributors(context)?.projectContributors.orEmpty()
+        )
+    }
+    var thirdPartyCount by remember { mutableStateOf(25) }
+    LaunchedEffect(Unit) {
+        val catalog = OpenSourceRepository.loadThirdPartyCatalog(context)
+        if (catalog.isNotEmpty()) thirdPartyCount = catalog.size
+        if (previewContributors.isEmpty()) {
+            OpenSourceRepository.loadContributors(context, forceRefresh = false)
+                .onSuccess { previewContributors = it.projectContributors }
+        }
     }
 
     Scaffold(
@@ -156,69 +186,101 @@ fun AboutScreen(
                         )
                     }
                 }
-                item(key = "contributors") {
-                    AboutPanel("贡献者与致谢", Icons.Outlined.VolunteerActivism) {
-                        Text(
-                            "维护者：jiayuxuan123。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            "社区贡献者：感谢 @zihu12 等通过 GitHub PR、问题反馈与测试帮助改进云取的所有朋友。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "上游起源：云取基于 CYQawa/YunX（云析）二次开发，感谢原作者 CYQawa 及其贡献者。上游项目与云取各自独立维护，捐赠与支持请分别前往对应仓库。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "协作致谢：由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                item(key = "license") {
-                    AboutPanel("开源许可与项目边界", Icons.Outlined.Shield) {
-                        Text(
-                            "云取以 GNU Affero General Public License v3.0（AGPL-3.0）发布。你可以使用、研究、修改和再分发本软件；分发修改版或通过网络向用户提供修改版时，必须按 AGPL-3.0 提供对应源代码并保留原有版权与许可声明。本软件不提供任何担保。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "NOTICE 保留上游 CYQawa/YunX 的署名、版权与主要修改说明。CLAUDE.md 记录项目对 AI 参与和外部贡献的边界约定，不改变 AGPL-3.0 赋予你的权利。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                item(key = "contributors_and_licenses") {
+                    AboutPanel("开源贡献与许可", Icons.Outlined.Shield) {
+                        // 动态贡献者入口：实时展示 GitHub 头像堆叠，点击进入完整动态贡献者页
+                        Surface(
+                            onClick = onContributorsClick,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("贡献者与致谢", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        if (previewContributors.isNotEmpty()) {
+                                            "实时同步自 GitHub · 已加载 ${previewContributors.size} 位贡献者及上游致谢"
+                                        } else {
+                                            "实时同步 GitHub 贡献者头像、提交统计与上游 CYQawa/YunX 致谢"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (previewContributors.isNotEmpty()) {
+                                    val shown = previewContributors.take(4)
+                                    Box(
+                                        modifier = Modifier.width((28 + (shown.size - 1) * 18).dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        shown.forEachIndexed { idx, c ->
+                                            ContributorAvatar(
+                                                avatarUrl = c.avatarUrl,
+                                                login = c.login,
+                                                sizeDp = 28,
+                                                modifier = Modifier
+                                                    .offset(x = (idx * 18).dp)
+                                                    .border(
+                                                        1.5.dp,
+                                                        MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        CircleShape,
+                                                    ),
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        AboutDivider()
+                        AboutActionRow(
+                            icon = Icons.Outlined.Memory,
+                            title = "第三方开源组件许可（$thirdPartyCount 项）",
+                            description = "可搜索、按协议筛选，展开并阅读 TurboDL、Kotlin/Compose、Go/MyGo、libcurl、FFmpeg 等完整许可正文",
+                            onClick = { onOpenLicenses(LicensesTab.THIRD_PARTY, null) },
+                            external = false,
                         )
                         AboutDivider()
                         AboutActionRow(
-                            Icons.Outlined.Code, "查看完整 AGPL-3.0 许可文本", "GNU 官方许可全文",
-                            onClick = { openLink("https://www.gnu.org/licenses/agpl-3.0.html") }
+                            icon = Icons.Outlined.Description,
+                            title = "GNU AGPL-3.0 开源许可协议",
+                            description = "在应用内直接翻阅、复制完整的 GNU AGPL-3.0 协议全文",
+                            onClick = { onOpenLicenses(LicensesTab.PROJECT, "agpl-3.0") },
+                            external = false,
                         )
                         AboutDivider()
                         AboutActionRow(
-                            Icons.Outlined.Code, "查看 NOTICE", "上游署名、版权与主要修改声明（GitHub）",
-                            onClick = { openLink(AppLinks.GITHUB_REPO + "/blob/main/NOTICE") }
+                            icon = Icons.Outlined.Description,
+                            title = "NOTICE · 上游署名与修改说明",
+                            description = "保留上游 CYQawa/YunX 版权声明与主要架构修改记录",
+                            onClick = { onOpenLicenses(LicensesTab.PROJECT, "notice") },
+                            external = false,
                         )
                         AboutDivider()
                         AboutActionRow(
-                            Icons.Outlined.Shield, "查看 CLAUDE.md 项目边界", "AI 参与与贡献约定（GitHub）",
-                            onClick = { openLink(AppLinks.GITHUB_REPO + "/blob/main/CLAUDE.md") }
-                        )
-                    }
-                }
-                item(key = "third_party") {
-                    AboutPanel("第三方组件许可", Icons.Outlined.Memory) {
-                        Text(
-                            "TurboDL（MIT）原生下载引擎与 SDK。\n" +
-                                "Android / Kotlin：Kotlin 与 kotlinx.coroutines（Apache-2.0）；Jetpack Compose、Material 3、Navigation、Lifecycle、Room、WorkManager、Media3、Coil、OkHttp（Apache-2.0）；QuickJS（MIT）；AndroidX 组件按其各自 Apache-2.0 / BSD 许可发布。\n" +
-                                "Windows / Go：Go 标准库与运行时（BSD-3-Clause）；MyGo 及对应上游组件按仓库内许可声明发布。\n" +
-                                "原生内核：libcurl（curl 许可）、libtorrent-rasterbar（BSD-3-Clause）、FFmpeg（LGPL/GPL，具体取决于编译配置）、LibreSSL（ISC/OpenSSL 等组合许可）、nghttp2（MIT）、nghttp3（MIT）、ngtcp2（MIT）、Boost（BSL-1.0）、pugixml（MIT）、SQLite（Public Domain）及 libssh2（BSD-3-Clause）。\n" +
-                                "完整版权、版本与许可文本见各依赖仓库及随发行包提供的许可清单；不同组件仍归各自作者所有。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            icon = Icons.Outlined.Shield,
+                            title = "CLAUDE.md · AI 协作与贡献边界",
+                            description = "查看官方仓库 AI 工具与外部贡献准入约定",
+                            onClick = { onOpenLicenses(LicensesTab.PROJECT, "claude-policy") },
+                            external = false,
                         )
                     }
                 }
@@ -245,7 +307,7 @@ fun AboutScreen(
                         )
                         Text(
                             "云取 v$versionName · TurboDL ${EngineBuildInfo.TURBO_DL_VERSION}\n" +
-                                "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（拒绝 Claude 参与，详见仓库 CLAUDE.md）",
+                                "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（拒绝 Claude 参与，详见 CLAUDE.md）",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -322,13 +384,18 @@ private fun AboutActionRow(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(Modifier.heightIn(min = 64.dp).padding(vertical = 12.dp, horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.heightIn(min = 64.dp).padding(vertical = 12.dp, horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                if (external) Icon(Icons.Outlined.OpenInNew, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    if (external) Icons.Outlined.OpenInNew else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    null,
+                    Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

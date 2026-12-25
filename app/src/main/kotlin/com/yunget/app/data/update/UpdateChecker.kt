@@ -13,6 +13,7 @@ import com.yunget.app.data.download.DownloadSource
 import com.yunget.app.data.network.GitHubTokenStore
 import com.yunget.app.data.network.HttpClients
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -556,8 +557,8 @@ object UpdateChecker {
 
     /**
      * 获取最新 Release（按版本号取最大者）：
-     * - 检查本应用更新（`repo` 为空）时，优先请求官网 Cloudflare 镜像源
-     *   `https://yunget.yunl.us.ci/assets/releases.json`，失败/超时/无匹配时自动回退 GitHub API；
+     * - 检查本应用更新（`repo` 为空）时，并行比较官网与 GitHub 的版本号，官网镜像源
+     *   `https://yunget.yunl.us.ci/assets/releases.json`，同版本优先使用官网数据；
      * - 请求 GitHub API 时若本地已配置 Token（[GitHubTokenStore]），自动附带 `Authorization: Bearer`。
      *
      * @param includePrerelease 是否包含预发布版（默认 false，对应设置项 `acceptPrereleaseUpdate`）
@@ -569,10 +570,17 @@ object UpdateChecker {
         repo: String? = null,
         context: Context? = null,
     ): Release? = withContext(Dispatchers.IO) {
-        if (repo.isNullOrBlank()) {
-            fetchFromMirror(includePrerelease)?.let { return@withContext it }
-        }
-        fetchFromGitHub(includePrerelease = includePrerelease, repo = repo, context = context)
+        if (!repo.isNullOrBlank()) return@withContext fetchFromGitHub(includePrerelease, repo, context)
+        val mirror = async { fetchFromMirror(includePrerelease) }
+        val github = async { fetchFromGitHub(includePrerelease, null, context) }
+        newestRelease(mirror.await(), github.await())
+    }
+
+    internal fun newestRelease(mirror: Release?, github: Release?): Release? = when {
+        mirror == null -> github
+        github == null -> mirror
+        compareVersions(github.tagName, mirror.tagName) > 0 -> github
+        else -> mirror
     }
 
     private fun fetchFromMirror(includePrerelease: Boolean): Release? = runCatching {
@@ -599,7 +607,9 @@ object UpdateChecker {
         repo: String?,
         context: Context?,
     ): Release? = runCatching {
-        val client = HttpClients.apiClient()
+        val client = if (repo.isNullOrBlank()) {
+            HttpClients.apiClient().newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+        } else HttpClients.apiClient()
         val builder = Request.Builder()
             .url(if (repo.isNullOrBlank()) RELEASES_LIST_URL else releasesListUrl(repo))
             .header("Accept", "application/vnd.github+json")

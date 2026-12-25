@@ -163,6 +163,18 @@ fun MediaPreviewScreen(
                             IconButton(onClick = {
                                 val uri = android.net.Uri.parse(currentMedia.url)
                                 val name = currentMedia.title.ifBlank { title }
+                                try {
+                                    previewContext.contentResolver.openAssetFileDescriptor(uri, "r")?.close()
+                                        ?: throw java.io.FileNotFoundException()
+                                } catch (_: java.io.FileNotFoundException) {
+                                    SnackbarController.show("文件不存在或已被删除")
+                                    return@IconButton
+                                } catch (_: SecurityException) {
+                                    SnackbarController.show("没有读取该文件的权限")
+                                    return@IconButton
+                                } catch (_: Exception) {
+                                    // 其他内容提供者异常继续尝试拉起外部选择器
+                                }
                                 val inferred = com.yunget.app.data.download.DownloadSaver.mimeOf(name)
                                 val fallbackMime = when (currentMedia.kind) {
                                     PreviewKind.VIDEO -> "video/*"

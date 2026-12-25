@@ -21,6 +21,18 @@ import org.junit.Test
  * 与 kotlin.test 相反。
  */
 class UpdateVersionTest {
+    @Test
+    fun staleMirrorCannotHideNewRelease() {
+        val old = UpdateChecker.Release("v2.8.18", "", emptyList(), "")
+        val new = old.copy(tagName = "v2.8.19")
+        assertEquals(new, UpdateChecker.newestRelease(old, new))
+        assertEquals(new, UpdateChecker.newestRelease(new, old))
+        assertEquals(new, UpdateChecker.newestRelease(new, new.copy(body = "GitHub")))
+        assertEquals(new, UpdateChecker.newestRelease(new, null))
+        assertEquals(new, UpdateChecker.newestRelease(null, new))
+        assertNull(UpdateChecker.newestRelease(null, null))
+    }
+
 
     private fun cmp(a: String, b: String) = UpdateChecker.compareVersions(a, b)
 

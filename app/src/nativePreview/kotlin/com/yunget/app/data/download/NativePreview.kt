@@ -314,7 +314,7 @@ internal class NativePreview(
                                 total = snapshot.totalBytes
                                 context.reportTotalSize(total)
                             }
-                            transferDetails[context.taskId] = downloadDetails(native, task, snapshot, started, torrent)
+                            transferDetails[context.taskId] = downloadDetails(native, task, snapshot, started, torrent, nativeHttp)
                             if (snapshot.state != NativeTransferClient.QUEUED &&
                                 (snapshot.state != NativeTransferClient.PROBING || snapshot.downloadedBytes > 0)
                             ) {
@@ -373,7 +373,7 @@ internal class NativePreview(
                             else -> snapshot.message.ifBlank { "原生下载失败" }
                         })
                     }
-                    transferDetails[context.taskId] = downloadDetails(native, task, snapshot, started, torrent)
+                    transferDetails[context.taskId] = downloadDetails(native, task, snapshot, started, torrent, nativeHttp)
                     context.reportTotalSize(snapshot.totalBytes)
                     context.reportProgress(snapshot.downloadedBytes, 0)
                     if (torrent) {
@@ -656,6 +656,7 @@ internal class NativePreview(
         snapshot: NativeTransferClient.Snapshot,
         started: Long,
         torrent: Boolean,
+        nativeHttp: Boolean = false,
     ): DownloadDiagnostics {
         val metrics = if (torrent) null else native.httpMetrics(task)
         val liveStage = when (snapshot.state) {
@@ -673,6 +674,10 @@ internal class NativePreview(
             },
             failureStage = liveStage,
             negotiatedHttpVersions = metrics?.negotiatedVersionBits ?: 0,
+            rangeRequests = metrics?.let { snapshot.requests },
+            peakRequests = metrics?.let { snapshot.peakActiveRequests },
+            activeConnections = metrics?.activeConnections,
+            tailHandoffs = if (nativeHttp && capabilities.optBoolean("transfer_stats")) native.transferStats(task).tailHandoffs else null,
             liveNetworkActive = snapshot.state == NativeTransferClient.TRANSFERRING ||
                 (snapshot.state == NativeTransferClient.PROBING && snapshot.activeRequests > 0),
         )

@@ -1445,10 +1445,16 @@ private fun openSavedFile(
     runCatching {
         val uri = if (savePath.startsWith("content://")) {
             val savedUri = Uri.parse(savePath)
-            val exists = runCatching {
-                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.use { true } ?: false
-            }.getOrDefault(false)
-            check(exists) { "文件不存在或已被删除" }
+            try {
+                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.close()
+                    ?: throw java.io.FileNotFoundException()
+            } catch (_: java.io.FileNotFoundException) {
+                SnackbarController.show("文件不存在或已被删除")
+                return
+            } catch (_: SecurityException) {
+                SnackbarController.show("没有读取该文件的权限")
+                return
+            }
             savedUri
         } else {
             val file = File(savePath)

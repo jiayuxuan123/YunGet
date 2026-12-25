@@ -139,6 +139,11 @@ func TestCheckMultiSourceAndPrereleaseFilter(t *testing.T) {
 		})
 	}))
 	defer ghSrv.Close()
+	stale := checkReleases(context.Background(), CheckOptions{CurrentVersion: "2.8.0"},
+		checkEndpoints{primaryURL: officialSrv.URL, fallbackURL: ghSrv.URL, exeDir: exeDir})
+	if !stale.HasUpdate || stale.Latest == nil || stale.Latest.Version != "2.8.1" {
+		t.Fatalf("stale mirror hid newer stable GitHub release: %+v", stale)
+	}
 
 	if err := os.WriteFile(filepath.Join(exeDir, "uninstall.exe"), []byte("mz"), 0o644); err != nil {
 		t.Fatal(err)

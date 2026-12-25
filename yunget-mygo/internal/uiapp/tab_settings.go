@@ -1065,29 +1065,13 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					HDivider(c, p)
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						ui.Text(c, "AI 协作致谢与开源声明").FontSize(14).Bold().TextColor(p.OnSurface)
 						ui.Text(c, "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨；项目已通过 CLAUDE.md 明确声明拒绝 Claude 参与开发与贡献。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "遵循 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX（详见仓库 NOTICE）。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "贡献者").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Text(c, "维护者：jiayuxuan123。社区贡献者：感谢 @zihu12 等通过 GitHub PR、问题反馈与测试帮助改进云取的所有朋友。上游起源：基于 CYQawa/YunX（云析）二次开发，感谢原作者 CYQawa 及其贡献者；上游与云取独立维护，捐赠与支持请分别前往对应仓库。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "开源许可（GNU AGPL-3.0）").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Text(c, "云取以 GNU Affero General Public License v3.0 发布。你可以使用、研究、修改和再分发本软件；分发修改版或通过网络向用户提供修改版时，必须按 AGPL-3.0 提供对应源代码并保留原有版权与许可声明。本软件不提供任何担保。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "NOTICE 保留上游 CYQawa/YunX 的署名、版权与主要修改说明。CLAUDE.md 记录项目对 AI 参与和外部贡献的边界约定，不改变 AGPL-3.0 赋予你的权利。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-							if OutlinedBtn(c.Key("about-license"), p, "AGPL-3.0 全文").Clicked() {
-								_ = platform.OpenURL("https://www.gnu.org/licenses/agpl-3.0.html")
-							}
-							if OutlinedBtn(c.Key("about-notice"), p, "NOTICE").Clicked() {
-								_ = platform.OpenURL("https://github.com/jiayuxuan123/YunGet/blob/main/NOTICE")
-							}
-							if OutlinedBtn(c.Key("about-claude"), p, "CLAUDE.md").Clicked() {
-								_ = platform.OpenURL("https://github.com/jiayuxuan123/YunGet/blob/main/CLAUDE.md")
-							}
-						})
-						ui.Text(c, "第三方组件许可").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Text(c, "TurboDL（MIT）原生下载引擎与 SDK。\nAndroid / Kotlin：Kotlin 与 kotlinx.coroutines（Apache-2.0）；Jetpack Compose、Material 3、Navigation、Lifecycle、Room、WorkManager、Media3、Coil、OkHttp（Apache-2.0）；QuickJS（MIT）；AndroidX 组件按其各自 Apache-2.0 / BSD 许可发布。\nWindows / Go：Go 标准库与运行时（BSD-3-Clause）；MyGo 及对应上游组件按仓库内许可声明发布。\n原生内核：libcurl（curl 许可）、libtorrent-rasterbar（BSD-3-Clause）、FFmpeg（LGPL/GPL，具体取决于编译配置）、LibreSSL（ISC/OpenSSL 等组合许可）、nghttp2（MIT）、nghttp3（MIT）、ngtcp2（MIT）、Boost（BSL-1.0）、pugixml（MIT）、SQLite（Public Domain）及 libssh2（BSD-3-Clause）。\n完整版权、版本与许可文本见各依赖仓库及随发行包提供的许可清单；不同组件仍归各自作者所有。").FontSize(12).TextColor(p.OnSurfaceVariant)
+						ui.Text(c, "遵循 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX（详见 NOTICE）。").FontSize(12).TextColor(p.OnSurfaceVariant)
 					})
+					HDivider(c, p)
+					a.renderAboutOpenSourceSection(c, p)
 					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 						capItems := []struct {

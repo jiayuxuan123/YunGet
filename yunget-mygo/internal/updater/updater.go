@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -107,14 +108,24 @@ func checkReleases(ctx context.Context, opts CheckOptions, ep checkEndpoints) Ch
 		cl.Transport = opts.TransportWrapper(cl.Transport)
 	}
 
-	var releases []ReleaseInfo
+	var releases, github []ReleaseInfo
 	var primaryErr, fallbackErr error
+	var wg sync.WaitGroup
+	if ep.fallbackURL != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			github, fallbackErr = fetchGitHubReleases(probe, cl, ep.fallbackURL)
+		}()
+	}
 	if ep.primaryURL != "" {
 		releases, primaryErr = fetchPrimaryReleases(ctx, cl, ep.primaryURL)
 	}
-	if len(releases) == 0 && ep.fallbackURL != "" {
-		releases, fallbackErr = fetchGitHubReleases(ctx, cl, ep.fallbackURL)
-	}
+	wg.Wait()
+	// Keep mirror metadata on ties, but never let it mask a newer tag.
+	releases = append(releases, github...)
 	if len(releases) == 0 {
 		switch {
 		case primaryErr != nil && fallbackErr != nil:

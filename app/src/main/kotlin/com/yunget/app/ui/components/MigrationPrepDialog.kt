@@ -179,8 +179,11 @@ fun MigrationPrepScreen(
         }
     }
 
+    val snackbarHostState = com.yunget.app.ui.rememberGlobalSnackbarHostState()
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {

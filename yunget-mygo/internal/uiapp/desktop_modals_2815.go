@@ -36,6 +36,10 @@ func (a *App) renderDesktop2815Modals(c *ui.Context, p Palette, cfg store.Settin
 		a.renderSupportModal(c, p, cfg)
 		return true
 	}
+	if a.openSource != nil && a.openSource.showLicensesModal {
+		a.renderOpenSourceModal(c, p)
+		return true
+	}
 	return false
 }
 
@@ -66,92 +70,26 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 				click func()
 			}
 			items := []wnItem{
-				{
-					key:   "wn-engine-0823",
-					icon:  deskGauge,
-					title: "TurboDL v0.8.2-beta.3：修复 512 路夸克下载退化",
-					desc:  "真实夸克 34 MiB 文件 512 连接实测定位到旧预算压到 409 路和大并发正常排队连接被误判重连两个回归；新版修正缓冲预算与回收门槛，追平 v0.7.1 的 12 秒级完成速度，140 项原生回归通过。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "下载与引擎"
-					},
-				},
-				{
-					key:   "wn-about-legal",
-					icon:  deskGuard,
-					title: "关于页补齐贡献者、AGPL-3.0 与第三方组件许可",
-					desc:  "新增维护者、社区贡献者 @zihu12 等与上游 CYQawa/YunX 致谢；提供 AGPL-3.0 全文、NOTICE、CLAUDE.md 入口，并列出 TurboDL、Kotlin/Compose、Go/MyGo、libcurl、libtorrent、FFmpeg、LibreSSL、nghttp2/3、ngtcp2、Boost、pugixml 等许可归属。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "关于云取"
-					},
-				},
-				{
-					key:   "wn-modal-snackbar",
-					icon:  deskWrench,
-					title: "修复抽屉提示被遮挡与失效文件打开",
-					desc:  "任务详情、迅雷账号、下载引擎、外置网盘与插件/更新抽屉补挂顶层提示宿主；打开 content:// 文件前验证 URI 可读，文件被文件管理器删除后立即提示。",
-				},
-				{
-					key:   "wn-claude",
-					icon:  deskBlock,
-					title: "项目声明：正式拒绝 Claude 参与本项目",
-					desc:  "云取与 TurboDL 双仓均坚持 CLAUDE.md、PR 贡献保证与附加条款，正式拒绝 Claude 参与代码贡献；项目由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨。",
-				},
-				{
-					key:   "wn-support",
-					icon:  deskHeart,
-					title: "支持作者继续打磨应用",
-					desc:  "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.showSupport = true
-					},
-				},
-				{
-					key:   "wn-release-engine-latest",
-					icon:  deskGauge,
-					title: "引擎升级至 TurboDL v0.8.2-beta.3",
-					desc:  "修复高并发慢连接长尾、空响应占用、已知大小首轮发现、任务限速令牌和 512 路夸克误重连；140 项原生回归全部通过。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "下载与引擎"
-					},
-				},
-				{
-					key:   "wn-pr26",
-					icon:  deskWrench,
-					title: "合入 PR #26 并修复磁盘错误误归类与目录预检",
-					desc:  "感谢社区贡献者 @zihu12（PR #26）修复删除最后一条任务后重启复活问题；将 Disk operation failed 等本地磁盘/权限故障正确归类为「本地」错误，并在提交任务前主动校验目录权限。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabDownload
-					},
-				},
-				{
-					key:   "wn-relink",
-					icon:  deskTune,
-					title: "迅雷 HTTP 400/401 与夸克 HTTP 412 双端自动换链",
-					desc:  "针对近 7 天匿名统计高发异常，双端统一将迅雷 HTTP 400 与夸克/UC HTTP 412 纳入过期直链自动换链续传，减少大文件下载中途掉链失败。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabDownload
-					},
-				},
-				{
-					key:   "wn-webdav-mobile",
-					icon:  deskStar,
-					title: "双端同步体验与社区高发问题集中修复",
-					desc:  "增强 WebDAV 首次上传兼容与移动云盘分享链接识别；Android 端同步落地 .7z.zip 双扩展名根治、Android 16/17 流体云实况通知与百分比开关、外部打开方式修复、电池弹窗不再提示、WebDAV 加密记口令及收藏夹二次编辑。",
-					click: func() {
-						a.closeWhatsNewLocked()
-						a.currentTab = TabSettings
-						a.desktopSettingsFilter = "备份与迁移"
-					},
-				},
+				{key: "wn-support", icon: deskHeart, title: "支持作者继续打磨云取", desc: "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。", click: func() {
+					a.closeWhatsNewLocked()
+					a.showSupport = true
+				}},
+				{key: "wn-engine-082", icon: deskGauge, title: "引擎正式升级至 TurboDL v0.8.2：HTTPS 提速最高 4.6×", desc: "全新全尺寸 HTTPS TLS 渐进放量与热连接复用，根治高并发下 GitHub / 网盘冷握手卡顿；修复 512 路缓冲预算与误重连退化，141 项原生回归全通过。", click: func() {
+					a.closeWhatsNewLocked()
+					a.currentTab = TabSettings
+					a.desktopSettingsFilter = "下载与引擎"
+				}},
+				{key: "wn-fault-082", icon: deskTune, title: "局部 403/404 容错、静默尾段回收与 Keep-Alive 保护", desc: "单分片偶发 403/404 有界重试不中断整条任务；多路静默尾段分批探测恢复（hang 提速 2.85×）；新增 RFC 9112 过期 Keep-Alive 零字节保护。"},
+				{key: "wn-about-oss", icon: deskGuard, title: "关于页焕新：实时 GitHub 贡献者头像 + 双栏许可浏览器", desc: "动态同步 YunGet / TurboDL / Plugins 与上游 CYQawa/YunX 贡献者真实头像与提交统计；内置 AGPL-3.0、NOTICE、CLAUDE.md 及 25 项第三方组件全文，支持搜索、筛选与一键复制。", click: func() {
+					a.closeWhatsNewLocked()
+					a.currentTab = TabSettings
+					a.desktopSettingsFilter = "关于云取"
+				}},
+				{key: "wn-gh-updater", icon: deskStar, title: "双源并行更新检查与 GitHub Release 源码包直下", desc: "检查更新同时比对官网镜像与 GitHub Releases 避免漏报新版；GitHub Release 解析新增一键下载 Source code (.zip / .tar.gz) 源码归档。", click: func() {
+					a.closeWhatsNewLocked()
+					a.currentTab = TabSettings
+					a.desktopSettingsFilter = "备份与迁移"
+				}},
 			}
 
 			ui.Scroll(c.Key("wn-scroll")).FillWidth().MaxHeight(460).Children(func() {

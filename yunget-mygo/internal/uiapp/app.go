@@ -354,6 +354,7 @@ type App struct {
 	showAnnouncements  bool
 	showWhatsNew       bool
 	showSupport        bool
+	openSource         *openSourceState
 	migrationReport    *store.SelfCheckReport
 	migrationStatus    string
 	migrationSnapPath  string
@@ -1504,6 +1505,8 @@ func (a *App) view(c *ui.Context) {
 				a.closeWhatsNewLocked()
 			case a.showSupport:
 				a.showSupport = false
+			case a.openSource != nil && a.openSource.showLicensesModal:
+				a.openSource.showLicensesModal = false
 			case a.showAnnouncements:
 				a.showAnnouncements = false
 			case a.showCommunity:

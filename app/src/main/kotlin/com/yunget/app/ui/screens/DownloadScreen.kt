@@ -1800,6 +1800,12 @@ private fun DownloadDiagnosticsRows(
         DownloadDetailField("实际 HTTP 协议", current.httpProtocolDescription)
     }
     current.lastHttpStatus?.let { DownloadDetailField("最近 HTTP 响应", it.toString()) }
+    current.rangeRequests?.let { DownloadDetailField("累计请求", it.toString()) }
+    current.peakRequests?.let { DownloadDetailField("峰值并发请求", it.toString()) }
+    current.activeConnections?.takeIf { current.liveNetworkActive == true }?.let {
+        DownloadDetailField("当前网络连接", it.toString())
+    }
+    current.tailHandoffs?.let { DownloadDetailField("尾段接管次数", it.toString()) }
     DownloadDetailField("开始接收", formatDiagnosticsDuration(current.firstByteMillis))
     DownloadDetailField("传输用时", formatDiagnosticsDuration(current.transferMillis))
 }
@@ -2038,10 +2044,16 @@ private fun openSavedFile(
     runCatching {
         val uri = if (savePath.startsWith("content://")) {
             val savedUri = Uri.parse(savePath)
-            val exists = runCatching {
-                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.use { true } ?: false
-            }.getOrDefault(false)
-            check(exists) { "文件不存在或已被删除" }
+            try {
+                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.close()
+                    ?: throw java.io.FileNotFoundException()
+            } catch (_: java.io.FileNotFoundException) {
+                SnackbarController.show("文件不存在或已被删除")
+                return
+            } catch (_: SecurityException) {
+                SnackbarController.show("没有读取该文件的权限")
+                return
+            }
             savedUri
         } else {
             val file = File(savePath)

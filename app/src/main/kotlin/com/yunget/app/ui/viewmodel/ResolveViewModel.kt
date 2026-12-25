@@ -1815,6 +1815,15 @@ class ResolveViewModel(
                 isdir = true,
                 pdirFid = "",
                 fidToken = ""
+            ),
+            ShareFile(
+                fid = "github:zip",
+                fname = "${repo.name}-${repo.defaultBranch}.zip（完整源码）",
+                fsize = -1,
+                isdir = false,
+                pdirFid = "",
+                fidToken = "",
+                modifyTime = repo.pushedAt.orEmpty()
             )
         )
         uiState = ResolveUiState.Detail(session!!, files)
@@ -1974,6 +1983,7 @@ class ResolveViewModel(
             return
         }
         githubBadges = emptyMap()
+        val repo = currentGitHubRepo
         val files = rel.assets.map { a ->
             ShareFile(
                 fid = "github:asset:${a.downloadUrl}",
@@ -1983,6 +1993,31 @@ class ResolveViewModel(
                 pdirFid = "",
                 fidToken = "",
                 modifyTime = a.updatedAt.orEmpty()
+            )
+        }.toMutableList()
+        if (repo != null) {
+            val encodedTag = java.net.URLEncoder.encode(rel.tagName, "UTF-8").replace("+", "%20")
+            files.add(
+                ShareFile(
+                    fid = "github:asset:https://github.com/${repo.owner}/${repo.name}/archive/refs/tags/$encodedTag.zip",
+                    fname = "Source code (${rel.tagName}).zip",
+                    fsize = -1,
+                    isdir = false,
+                    pdirFid = "",
+                    fidToken = "",
+                    modifyTime = rel.publishedAt.orEmpty()
+                )
+            )
+            files.add(
+                ShareFile(
+                    fid = "github:asset:https://github.com/${repo.owner}/${repo.name}/archive/refs/tags/$encodedTag.tar.gz",
+                    fname = "Source code (${rel.tagName}).tar.gz",
+                    fsize = -1,
+                    isdir = false,
+                    pdirFid = "",
+                    fidToken = "",
+                    modifyTime = rel.publishedAt.orEmpty()
+                )
             )
         }
         uiState = ResolveUiState.Detail(session!!, files)

@@ -1,0 +1,104 @@
+MIT License
+
+Copyright (c) 2026 jiayuxuan123 and TurboDL contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+SUPPLEMENTAL TERMS (追加条款) — 插件生态与贡献政策
+--------------------------------------------------------------------------------
+
+These supplemental terms clarify, and do not restrict, the rights granted by
+the MIT License above. In case of any conflict, the MIT License prevails.
+
+以下追加条款用于澄清（而非限制）上述 MIT 许可授予的权利；如有冲突，以 MIT 许可为准。
+
+1. Plugin Independence / 插件独立性
+   Plugins, extensions, adapters, and shims that merely depend on, link against,
+   or interact with TurboDL through its public APIs and extension points are
+   independent works. They may be licensed under any terms their authors choose
+   and are NOT considered derivative works of TurboDL solely by such use.
+   仅通过 TurboDL 的公开 API 与扩展点依赖、链接或交互的插件、扩展、适配器与垫片，
+   属于独立作品，可由其作者自行选择任意许可，不因此类使用而被视为 TurboDL 的衍生作品。
+
+2. Third-Party Ecosystem Interop / 第三方生态互操作
+   Adapter/shim plugins that translate between TurboDL extension points and
+   third-party download ecosystems are permitted. Such interoperability does not
+   grant any rights to the third-party software; users must independently comply
+   with the licenses of any third-party components they choose to interoperate with.
+   允许编写在 TurboDL 扩展点与第三方下载生态之间做接口翻译的适配器/垫片插件。
+   该互操作不授予对第三方软件的任何权利；用户须自行遵守其所对接第三方组件的许可。
+
+3. Attribution for Design Inspiration / 设计致谢
+   TurboDL's engine design was informed by the ideas of several open-source
+   download managers WITHOUT copying their source code. No endorsement by those
+   projects is implied.
+   TurboDL 的引擎设计参考了多个开源下载器的思想，但未复制其源码；不暗示这些项目的任何背书。
+
+4. No Trademark Rights / 商标
+   These licenses do not grant rights to use the names, logos, or trademarks of
+   TurboDL, its authors, or any referenced third-party project.
+   本许可不授予使用 TurboDL、其作者或任何被引用第三方项目的名称、标识或商标的权利。
+
+5. AI Tooling, Contribution Warranty & Trademark Boundary / AI 工具、贡献保证与商标边界
+   This project welcomes human contributions and contributions assisted by tools
+   approved by the maintainers (including DeepSeek, ChatGPT, and Gemini).
+   (a) Contribution Warranty & Rejection: Any person submitting code, pull
+       requests, patches, or documentation to the official TurboDL repository
+       represents and warrants that the submission was NOT generated, authored,
+       reviewed, refactored, or substantively edited by Anthropic Claude, Claude
+       Code, or any Claude-based agent. Any undisclosed or non-compliant
+       submission is unauthorized for acceptance and may be rejected, reverted,
+       or removed from the official repository without implying maintainer
+       approval or endorsement. This requirement applies exclusively to
+       submissions made to the official TurboDL repository and does not impose
+       obligations on downstream users exercising their rights under the MIT
+       License.
+   (b) Trademark & No Endorsement: Nothing in this License grants permission to
+       use the "TurboDL" name, logo, or other project trademarks in a manner
+       that falsely suggests official affiliation, sponsorship, or endorsement
+       by the maintainers. The maintainers reserve all rights in their project
+       trademarks. Any use of project marks must comply with applicable
+       trademark laws and the project's separate trademark policy.
+   (c) Official Repository Access: Automated agents powered by Anthropic Claude,
+       Claude Code, or any Claude-based model or derivative agent are expressly
+       not authorized to write to, submit pull requests to, or automate
+       modifications against the official repository and its maintainer
+       channels (see CLAUDE.md).
+   (d) MIT Compatibility: This clause governs official repository contribution
+       admission, repository governance, and the use of project trademarks only.
+       It does NOT restrict any downstream rights expressly granted under the
+       MIT License above, including the rights to use, copy, modify, merge,
+       publish, distribute, sublicense, and sell copies of the Software.
+   本项目欢迎人工贡献及经维护者认可的协作工具（包括 DeepSeek、ChatGPT、Gemini）。
+   (a) 贡献保证与拒收权：任何向 TurboDL 官方仓库提交代码、PR、补丁或文档的贡献者，
+       均陈述并保证其提交内容并非由 Anthropic Claude、Claude Code 或任何基于
+       Claude 的代理生成、撰写、审查、重构或实质修改。隐瞒或违反该保证的提交视为
+       未经授权，维护者有权拒绝、回滚或从官方仓库移除相关提交，且不因此构成维护者
+       对该贡献的认可或背书。本要求仅适用于向 TurboDL 官方仓库提交的贡献，不对依据
+       MIT 许可行使权利的下游用户施加任何附加义务。
+   (b) 商标权与禁止虚假背书：本许可不授予任何人以虚假暗示官方关联、赞助或维护者
+       背书的方式使用“TurboDL”名称、标识及其他项目商标的权利。维护者保留对项目
+       商标享有的全部权利；任何项目标识的使用均须遵守适用商标法律及项目独立商标政策。
+   (c) 官方仓库准入边界：明示拒绝由 Anthropic Claude、Claude Code 或任何基于
+       Claude 模型的衍生代理对官方仓库及维护通道执行写入、提交 PR 或自动化修改
+       （详见 CLAUDE.md）。
+   (d) MIT 兼容边界：本条仅约束官方仓库的贡献准入、仓库治理及项目商标使用，
+       不限制上述 MIT 许可明确授予的任何下游权利，包括使用、复制、修改、合并、
+       发布、分发、再许可及销售本软件副本的权利。

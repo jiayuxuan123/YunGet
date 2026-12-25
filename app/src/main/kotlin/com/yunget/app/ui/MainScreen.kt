@@ -253,6 +253,10 @@ fun MainScreen(
     var showLanzouLogin by rememberSaveable { mutableStateOf(false) }
     var loginAddNew by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showContributors by rememberSaveable { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
+    var licensesInitialTabName by rememberSaveable { mutableStateOf(com.yunget.app.ui.screens.LicensesTab.THIRD_PARTY.name) }
+    var licensesInitialDocId by rememberSaveable { mutableStateOf<String?>(null) }
     var showFaq by rememberSaveable { mutableStateOf(false) }
     var communityOpenQuiz by rememberSaveable { mutableStateOf(false) }
     var communityUseWeb by rememberSaveable { mutableStateOf(false) }
@@ -1336,11 +1340,44 @@ fun MainScreen(
                 showAbout = false
                 showSupport = true
             },
+            onContributorsClick = {
+                showContributors = true
+            },
+            onOpenLicenses = { tab, docId ->
+                licensesInitialTabName = tab.name
+                licensesInitialDocId = docId
+                showLicenses = true
+            },
             onPreviewOnboarding = {
                 // 仅在内存切换预览态，不改写持久化 onboarding_shown 标记
                 showAbout = false
                 showOnboarding = true
             }
+        )
+    }
+
+    // 动态贡献者页（从 AboutScreen 进入，独立弹簧覆盖 + Android 14+ 预测性返回）
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showContributors,
+        onBack = { showContributors = false },
+    ) {
+        com.yunget.app.ui.screens.ContributorsScreen(
+            onBack = { showContributors = false },
+        )
+    }
+
+    // 开源许可与第三方组件浏览器（支持离线全文阅读、搜索与协议筛选）
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showLicenses,
+        onBack = { showLicenses = false },
+    ) {
+        val tab = runCatching {
+            com.yunget.app.ui.screens.LicensesTab.valueOf(licensesInitialTabName)
+        }.getOrDefault(com.yunget.app.ui.screens.LicensesTab.THIRD_PARTY)
+        com.yunget.app.ui.screens.LicensesScreen(
+            onBack = { showLicenses = false },
+            initialTab = tab,
+            initialDocId = licensesInitialDocId,
         )
     }
 
