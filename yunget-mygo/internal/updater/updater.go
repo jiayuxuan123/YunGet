@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 const (
 	PrimaryReleasesURL  = "https://yunget.yunl.us.ci/assets/releases.json"
+	GitHubReleasesAtom  = "https://github.com/jiayuxuan123/YunGet/releases.atom"
 	GitHubReleasesURL   = "https://api.github.com/repos/jiayuxuan123/YunGet/releases?per_page=20"
 	OfficialDownloadCDN = "https://dl.yunl.us.ci/yunget/releases/download"
 
@@ -52,6 +54,7 @@ type CheckOptions struct {
 	IncludePrerelease  bool
 	ProxyURL           string
 	GitHubMirrorPrefix string
+	GitHubToken        string
 	TransportWrapper   func(http.RoundTripper) http.RoundTripper
 }
 
@@ -76,15 +79,17 @@ type DownloadProgress struct {
 
 type checkEndpoints struct {
 	primaryURL      string
+	atomURL         string
 	fallbackURL     string
 	downloadBaseURL string
 	exeDir          string
 }
 
-// Check 检查官方镜像源与 GitHub Releases，返回最高可用版本与下载候选链。
+// Check 检查官方镜像源与零配额 GitHub Atom 订阅（仅在镜像滞后或失效时按需调 GitHub REST API），返回最高可用版本与下载候选链。
 func Check(ctx context.Context, opts CheckOptions) CheckResult {
 	return checkReleases(ctx, opts, checkEndpoints{
 		primaryURL:      PrimaryReleasesURL,
+		atomURL:         GitHubReleasesAtom,
 		fallbackURL:     GitHubReleasesURL,
 		downloadBaseURL: OfficialDownloadCDN,
 	})
@@ -108,24 +113,51 @@ func checkReleases(ctx context.Context, opts CheckOptions, ep checkEndpoints) Ch
 		cl.Transport = opts.TransportWrapper(cl.Transport)
 	}
 
-	var releases, github []ReleaseInfo
+	var releases []ReleaseInfo
+	var atomLatestTag string
 	var primaryErr, fallbackErr error
 	var wg sync.WaitGroup
-	if ep.fallbackURL != "" {
+	if ep.atomURL != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			github, fallbackErr = fetchGitHubReleases(probe, cl, ep.fallbackURL)
+			atomLatestTag, _ = fetchGitHubAtomLatestTag(probe, cl, ep.atomURL, opts.IncludePrerelease)
 		}()
 	}
 	if ep.primaryURL != "" {
 		releases, primaryErr = fetchPrimaryReleases(ctx, cl, ep.primaryURL)
 	}
 	wg.Wait()
-	// Keep mirror metadata on ties, but never let it mask a newer tag.
-	releases = append(releases, github...)
+
+	bestPrimaryVer := ""
+	for i := range releases {
+		cand := releases[i]
+		if !opts.IncludePrerelease && cand.Prerelease {
+			continue
+		}
+		v := cand.Version
+		if v == "" {
+			v = normalizeVersionString(cand.Tag)
+		}
+		if v != "" && (bestPrimaryVer == "" || CompareVersion(v, bestPrimaryVer) > 0) {
+			bestPrimaryVer = v
+		}
+	}
+
+	// 仅在两种情况下请求 api.github.com：
+	// 1) 官网 CF 镜像失败或无可用版本；
+	// 2) 零配额 releases.atom 明确发现仓库已有比 CF 镜像更新的版本（秒级对齐仓库，常态零 API 配额消耗）。
+	needGitHubAPI := len(releases) == 0 ||
+		(atomLatestTag != "" && (bestPrimaryVer == "" || CompareVersion(atomLatestTag, bestPrimaryVer) > 0))
+	if needGitHubAPI && ep.fallbackURL != "" {
+		probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+		ghList, ghErr := fetchGitHubReleases(probe, cl, ep.fallbackURL, opts.GitHubToken)
+		cancel()
+		fallbackErr = ghErr
+		releases = append(releases, ghList...)
+	}
 	if len(releases) == 0 {
 		switch {
 		case primaryErr != nil && fallbackErr != nil:
@@ -238,19 +270,143 @@ func fetchPrimaryReleases(ctx context.Context, cl *http.Client, endpoint string)
 	return out, nil
 }
 
-func fetchGitHubReleases(ctx context.Context, cl *http.Client, endpoint string) ([]ReleaseInfo, error) {
+type ghReleasesCacheEntry struct {
+	etag      string
+	releases  []ReleaseInfo
+	fetchedAt time.Time
+}
+
+var (
+	ghCacheMu              sync.Mutex
+	ghReleasesCache        = map[string]ghReleasesCacheEntry{}
+	ghRateLimitedUntil     time.Time
+	ghReleasesCacheTTL     = 15 * time.Minute
+)
+
+var reAtomReleaseTag = regexp.MustCompile(`/releases/tag/([^"'<>\s/?#]+)`)
+
+func isPrereleaseTag(tag string) bool {
+	v := strings.TrimSpace(tag)
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	return strings.Contains(v, "-")
+}
+
+func parseAtomLatestTag(xmlBody string, includePrerelease bool) string {
+	matches := reAtomReleaseTag.FindAllStringSubmatch(xmlBody, -1)
+	best := ""
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		raw := strings.TrimSpace(m[1])
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			raw = strings.TrimSpace(decoded)
+		}
+		if raw == "" {
+			continue
+		}
+		if !includePrerelease && isPrereleaseTag(raw) {
+			continue
+		}
+		if best == "" || CompareVersion(raw, best) > 0 {
+			best = raw
+		}
+	}
+	return best
+}
+
+func fetchGitHubAtomLatestTag(ctx context.Context, cl *http.Client, endpoint string, includePrerelease bool) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "YunGet-Updater")
+	req.Header.Set("Accept", "application/atom+xml, application/xml, text/xml")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	return parseAtomLatestTag(string(body), includePrerelease), nil
+}
+
+func fetchGitHubReleases(ctx context.Context, cl *http.Client, endpoint, token string) ([]ReleaseInfo, error) {
+	now := time.Now()
+	cleanToken := strings.TrimSpace(token)
+	ghCacheMu.Lock()
+	cached, hasCached := ghReleasesCache[endpoint]
+	rateLimited := cleanToken == "" && now.Before(ghRateLimitedUntil)
+	ghCacheMu.Unlock()
+
+	if hasCached && now.Sub(cached.fetchedAt) < ghReleasesCacheTTL {
+		return cached.releases, nil
+	}
+	if rateLimited && (!hasCached || cached.etag == "") {
+		if hasCached {
+			return cached.releases, nil
+		}
+		return nil, errors.New("GitHub API 匿名限额冷却中")
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "YunGet-Updater")
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if hasCached && cached.etag != "" {
+		req.Header.Set("If-None-Match", cached.etag)
+	}
+	if cleanToken != "" {
+		req.Header.Set("Authorization", "Bearer "+cleanToken)
+	}
 	resp, err := cl.Do(req)
 	if err != nil {
+		if hasCached {
+			return cached.releases, nil
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && hasCached {
+		ghCacheMu.Lock()
+		cached.fetchedAt = now
+		ghReleasesCache[endpoint] = cached
+		ghCacheMu.Unlock()
+		return cached.releases, nil
+	}
+	if (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") || resp.StatusCode == http.StatusTooManyRequests {
+		until := now.Add(5 * time.Minute)
+		if resetStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); resetStr != "" {
+			if sec, err := strconv.ParseInt(resetStr, 10, 64); err == nil {
+				t := time.Unix(sec, 0)
+				if t.After(now) {
+					if maxUntil := now.Add(10 * time.Minute); t.After(maxUntil) {
+						t = maxUntil
+					}
+					until = t
+				}
+			}
+		}
+		ghCacheMu.Lock()
+		ghRateLimitedUntil = until
+		ghCacheMu.Unlock()
+		if hasCached {
+			return cached.releases, nil
+		}
+		return nil, fmt.Errorf("HTTP %d (rate limited)", resp.StatusCode)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if hasCached {
+			return cached.releases, nil
+		}
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var ghList []struct {
@@ -301,6 +457,18 @@ func fetchGitHubReleases(ctx context.Context, cl *http.Client, endpoint string) 
 	if len(out) == 0 {
 		return nil, errors.New("GitHub 无可用发布")
 	}
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	if etag == "" && hasCached {
+		etag = cached.etag
+	}
+	ghCacheMu.Lock()
+	ghRateLimitedUntil = time.Time{}
+	ghReleasesCache[endpoint] = ghReleasesCacheEntry{
+		etag:      etag,
+		releases:  out,
+		fetchedAt: now,
+	}
+	ghCacheMu.Unlock()
 	return out, nil
 }
 

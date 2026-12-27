@@ -1,0 +1,96 @@
+{
+  "version": "2.8.21",
+  "versionCode": 130,
+  "engineVersion": "0.8.3-beta.1",
+  "date": "2026-12-27",
+  "headline": "TurboDL 0.8.3 原生并发修复、YunUI 0.7.0 主题与自定义外观、GitHub 配额根治与双端补齐",
+  "items": [
+    {
+      "id": "support",
+      "icon": "heart",
+      "title": "支持作者继续打磨云取",
+      "description": "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "support",
+      "excludeFromReleaseNotes": true
+    },
+    {
+      "id": "engine-083",
+      "icon": "bolt",
+      "title": "TurboDL 0.8.3-beta.1 原生引擎：满并发直跑与尾段恢复",
+      "description": "修复高并发（64~512 路）连接数跑不满与吞吐回退；关闭慢启动和自适应后，HTTPS 下载严格按任务允许的连接数分配首轮分片；改进分片对齐分配与慢连接尾段接管，任务详情新增峰值并发、累计请求与尾段接管统计。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "engine"
+    },
+    {
+      "id": "yunui-070",
+      "icon": "palette",
+      "title": "正式接入 YunUI 0.7.0 与自定义外观能力",
+      "description": "Android 与 Windows 同步升级至 YunUI 0.7.0，提供多套内置视觉皮肤与纯中性高对比色板；开放自定义主题 JSON 导入/导出与首页 RenderIR 卡片布局，并新增《自定义 UI 指南》文档。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "theme"
+    },
+    {
+      "id": "github-quota",
+      "icon": "update",
+      "title": "根治 GitHub 每小时 60 次匿名配额耗尽",
+      "description": "检查更新改为 Cloudflare 镜像与 GitHub releases.atom（零配额）并行比对，仅镜像滞后时才按需访问 GitHub API；全面接入 30 分钟本地缓存与 ETag 304 复核，移除匿名逐文件提交请求风暴，并在双端设置中支持填入个人 GitHub Token；GitHub 仓库与 Release 解析新增一键下载源码包。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "migration"
+    },
+    {
+      "id": "android-video-login",
+      "icon": "account",
+      "title": "补齐 Android 端 7 大视频/社交平台登录与双端同步",
+      "description": "新增抖音、小红书、B 站、Pixiv、快手、微博、AcFun 应用内登录与 Cookie 管理（Keystore AES-GCM 加密存储并同步 WebView），并与 Windows 端通过 WebDAV 实现账号、书签远端编辑与主页偏好双向同步。",
+      "platforms": [
+        "android"
+      ],
+      "action": "accounts"
+    },
+    {
+      "id": "desktop-webdav-sync",
+      "icon": "backup",
+      "title": "Windows 端多平台账号与 WebDAV 同步完善",
+      "description": "补齐抖音、快手、微博、AcFun 平台账号同步与登录域名映射，修复 WebDAV 加密密码保存及诊断日志脱敏边界，跨端同步更可靠。",
+      "platforms": [
+        "windows"
+      ],
+      "action": "accounts"
+    },
+    {
+      "id": "bugfixes-batch",
+      "icon": "tune",
+      "title": "高频反馈集中修复：目录、网盘容错与弹窗层级",
+      "description": "修复 Gopeed 引擎未继承 SAF 下载保存目录的问题；迅雷网盘刷新令牌失败新增冷却避免重复报错；UC 网盘英文令牌错误转为清晰中文提示；补齐任务详情、迁移中心、账号与插件弹窗的顶层提示宿主，打开已完成文件前先核验文件是否仍在。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "migration"
+    },
+    {
+      "id": "about-and-clean-ui",
+      "icon": "shield",
+      "title": "关于页焕新与界面减负",
+      "description": "实时同步 GitHub 贡献者头像与提交统计（支持缓存与 ETag 304），内置可搜索、按 SPDX 筛选的离线开源许可浏览器；精简多余提示文案，双端统一支持「显示设置说明」开关（默认关闭）。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "about"
+    }
+  ]
+}

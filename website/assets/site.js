@@ -8,6 +8,13 @@
   var mainNav = document.getElementById("site-nav");
   var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
   var themeButtons = Array.prototype.slice.call(document.querySelectorAll("[data-theme-toggle]"));
+  var skinSelects = Array.prototype.slice.call(document.querySelectorAll("[data-yun-skin-select]"));
+  var validSkins = ["yunget-3", "yunget-blue", "rune-obsidian", "editorial-ink", "yunget-paper"];
+
+  function currentSkin() {
+    var attr = root.getAttribute("data-yun-theme");
+    return validSkins.indexOf(attr) >= 0 ? attr : "yunget-3";
+  }
 
   function effectiveDark() {
     var chosen = root.getAttribute("data-theme");
@@ -28,13 +35,30 @@
     );
   }
 
+  function syncEmbeddedYunUI(skin, dark) {
+    var appearance = dark ? "dark" : "light";
+    var targets = document.querySelectorAll(".yu-embed-host, [data-yunui-outline-host]");
+    Array.prototype.forEach.call(targets, function (el) {
+      if (window.YunUI && typeof window.YunUI.applyTheme === "function" && typeof window.YunUI.getThemeById === "function") {
+        window.YunUI.applyTheme(el, window.YunUI.getThemeById(skin), appearance);
+      } else {
+        el.setAttribute("data-yun-theme", skin);
+        el.setAttribute("data-yun-appearance", appearance);
+      }
+    });
+  }
+
   function syncTheme() {
     var dark = effectiveDark();
-    root.setAttribute("data-yun-theme", "yunget-3");
+    var skin = currentSkin();
+    root.setAttribute("data-yun-theme", skin);
     root.setAttribute("data-yun-appearance", dark ? "dark" : "light");
     themeButtons.forEach(function (button) {
       button.setAttribute("aria-pressed", dark ? "true" : "false");
       button.setAttribute("aria-label", dark ? "切换到浅色主题" : "切换到深色主题");
+    });
+    skinSelects.forEach(function (sel) {
+      if (sel.value !== skin) sel.value = skin;
     });
     var value = dark ? "#111620" : "#F6F8FC";
     Array.prototype.forEach.call(
@@ -44,6 +68,7 @@
       }
     );
     syncThemeMedia(dark);
+    syncEmbeddedYunUI(skin, dark);
   }
 
   themeButtons.forEach(function (button) {
@@ -62,6 +87,17 @@
     });
   });
 
+  skinSelects.forEach(function (sel) {
+    sel.addEventListener("change", function () {
+      var nextSkin = validSkins.indexOf(sel.value) >= 0 ? sel.value : "yunget-3";
+      root.setAttribute("data-yun-theme", nextSkin);
+      try {
+        localStorage.setItem("yunui_skin", nextSkin);
+      } catch (_) {}
+      syncTheme();
+    });
+  });
+
   if (systemDark.addEventListener) {
     systemDark.addEventListener("change", function () {
       var chosen = root.getAttribute("data-theme");
@@ -69,6 +105,9 @@
     });
   }
   syncTheme();
+  window.addEventListener("DOMContentLoaded", function () {
+    syncEmbeddedYunUI(currentSkin(), effectiveDark());
+  });
 
   if (head) {
     var syncScroll = function () {
@@ -275,6 +314,87 @@
     window.addEventListener("scroll", queueToc, { passive: true });
     window.addEventListener("resize", queueToc);
     updateToc();
+  }
+
+  /* --------------------------------------------------- YunUI Outline Lab */
+
+  var outlinePresets = {
+    download: [
+      "box TurboDL 任务策略",
+      "  field [field=save_dir] 保存目录",
+      "  slider [field=conns] 并发连接: 1..512=64 · 路",
+      "  toggle [field=adaptive] {on} 启用自适应并发",
+      "  toggle [field=sha256] {on} 下载后校验 SHA-256",
+      "  button [action=engine.apply] {primary} 应用引擎参数"
+    ].join("\n"),
+    card: [
+      "box 自定义首页快捷卡片",
+      "  field [field=title] 卡片标题",
+      "  toggle [field=show_speed] {on} 显示实时速度曲线",
+      "  slider [field=radius] 圆角半径: 4..24=14 · px",
+      "  button [action=theme.preview] {primary} 预览卡片布局"
+    ].join("\n"),
+    ai: [
+      "box 任务调度面板",
+      "  field [field=prompt] 目标文件或分享链接",
+      "  toggle [field=auto_extract] {on} 自动解压归档",
+      "  slider [field=priority] 队列优先级: 1..10=8",
+      "  button [action=ai.dispatch] {primary} 生成执行计划"
+    ].join("\n")
+  };
+
+  var playground = document.querySelector("[data-yunui-playground]");
+  if (playground) {
+    var editor = playground.querySelector("[data-outline-input]");
+    var host = playground.querySelector("[data-yunui-outline-host]");
+    var logEl = playground.querySelector("[data-outline-log]");
+    var presetBtns = Array.prototype.slice.call(playground.querySelectorAll("[data-outline-preset]"));
+    var fieldState = {};
+
+    var renderOutlineSource = function () {
+      if (!editor || !host || !window.YunUI || typeof window.YunUI.mountOutline !== "function") return;
+      var skin = currentSkin();
+      var appearance = effectiveDark() ? "dark" : "light";
+      try {
+        window.YunUI.mountOutline(host, editor.value, {
+          theme: skin,
+          appearance: appearance,
+          onFieldChange: function (id, value) {
+            fieldState[id] = value;
+            if (logEl) logEl.textContent = "onFieldChange → " + id + " = " + JSON.stringify(value);
+          },
+          onActionId: function (id) {
+            if (logEl) logEl.textContent = "onActionId → " + id + " · 当前状态 " + JSON.stringify(fieldState);
+          }
+        });
+      } catch (err) {
+        if (logEl) logEl.textContent = "Outline 渲染异常：" + (err && err.message ? err.message : String(err));
+      }
+    };
+
+    if (editor) {
+      editor.value = outlinePresets.download;
+      editor.addEventListener("input", renderOutlineSource);
+    }
+    presetBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-outline-preset");
+        if (!outlinePresets[key] || !editor) return;
+        presetBtns.forEach(function (b) {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        });
+        fieldState = {};
+        editor.value = outlinePresets[key];
+        renderOutlineSource();
+        if (logEl) logEl.textContent = "已切换预设：" + btn.textContent;
+      });
+    });
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", renderOutlineSource, { once: true });
+    } else {
+      renderOutlineSource();
+    }
   }
 
   /* ----------------------------------------------------------- code copy */

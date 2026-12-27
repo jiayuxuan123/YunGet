@@ -434,7 +434,7 @@ fun ContributorsScreen(
                                 )
                             }
                             Text(
-                                "欢迎通过 GitHub 提交 Issue、复现日志或 Pull Request。由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（拒绝 Claude 参与，详见 CLAUDE.md）。",
+                                "欢迎通过 GitHub 提交 Issue、复现日志或 Pull Request（贡献约定详见仓库 CLAUDE.md）。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

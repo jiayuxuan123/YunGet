@@ -885,7 +885,7 @@ suspend fun getDownloadLink(fid: String, cookie: String): DownloadLink? = withCo
             throw QuarkApiException("响应解析失败（HTTP ${response.code}）")
         }
         if (json.optInt("status") != 200) {
-            throw QuarkApiException(json.optString("message").ifBlank { "上传请求失败" })
+            throw QuarkApiException(friendlyUcMessage(json.optString("message"), "上传请求失败"))
         }
         return json.optJSONObject("data") ?: JSONObject()
     }
@@ -919,10 +919,27 @@ suspend fun getDownloadLink(fid: String, cookie: String): DownloadLink? = withCo
             throw QuarkApiException("响应解析失败（HTTP ${response.code}）")
         }
         if (json.optInt("status") != 200) {
-            // 透传服务端 message，如「提取码错误」「分享已失效」等
-            throw QuarkApiException(json.optString("message").ifBlank { "请求失败" })
+            // 透传服务端中文提示，并将英文令牌/登录错误转为清晰中文指引
+            throw QuarkApiException(friendlyUcMessage(json.optString("message"), "请求失败"))
         }
         return parser(json.optJSONObject("data") ?: throw QuarkApiException("响应缺少 data"))
+    }
+
+    private fun friendlyUcMessage(raw: String?, fallback: String): String {
+        val msg = raw?.trim().orEmpty()
+        if (msg.isEmpty()) return fallback
+        val lower = msg.lowercase()
+        return when {
+            lower.contains("no token") || lower.contains("invalid token") ||
+                lower.contains("token expired") || lower.contains("require login") ||
+                lower.contains("not login") || lower.contains("unauthorized") ->
+                "UC 网盘未登录或登录令牌已失效，请先在「网盘」页重新登录 UC 账号后重试"
+            lower.contains("invalid passcode") || lower.contains("passcode error") ->
+                "提取码错误，请核对后重试"
+            lower.contains("share not exist") || lower.contains("share expired") ->
+                "该 UC 分享链接已失效或已被取消"
+            else -> msg
+        }
     }
 
     /** 从响应 Set-Cookie 合并 __puus/__pus 回原 Cookie 并回调 cookieSink（保持会话新鲜，对齐 AList requestWithCookie） */

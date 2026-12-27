@@ -46,11 +46,13 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Style
@@ -185,6 +187,7 @@ fun SettingsScreen(
     onEngineAdvancedClick: (() -> Unit)? = null,
     onPluginsClick: (() -> Unit)? = null,
     onMarketClick: (() -> Unit)? = null,
+    onManageAccountsClick: (() -> Unit)? = null,
     engineChoiceRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -234,6 +237,10 @@ fun SettingsScreen(
     // 存草稿而不是直接读设置，是为了让"编辑中"与"已保存"分离 —— 取消不该已经改掉。
     var mirrorDraft by remember { mutableStateOf(settingsRepo.githubMirrorPrefix.orEmpty()) }
     var showMirrorDialog by remember { mutableStateOf(false) }
+    var showGitHubTokenDialog by remember { mutableStateOf(false) }
+    var hasGitHubToken by remember {
+        mutableStateOf(com.yunget.app.data.network.GitHubTokenStore.hasToken(context))
+    }
     // 插件副标题的计数：直接从插件仓库的 Flow 取，装上/卸掉/启停后这一行会自己更新，
     // 不必等用户进插件页再回来。Flow 记住：listInstalled() 每次返回新 Flow，不记会反复重启收集。
     val installedPluginsFlow = remember(pluginRepo) { pluginRepo.listInstalled() }
@@ -270,6 +277,7 @@ fun SettingsScreen(
     var autoCategorize by remember { mutableStateOf(settingsRepo.autoCategorizeDownloads) }
     var conflictPolicy by remember { mutableStateOf(settingsRepo.fileConflictPolicy) }
     var autoResolveOnPaste by remember { mutableStateOf(settingsRepo.autoResolveOnPaste) }
+    var showHomeResolveHistory by remember { mutableStateOf(settingsRepo.showHomeResolveHistory) }
     var dohUrl by remember { mutableStateOf(settingsRepo.dohUrl) }
     var warmUp by remember { mutableStateOf(settingsRepo.warmUpConnections) }
     var slowStartOn by remember { mutableStateOf(settingsRepo.slowStart) }
@@ -298,8 +306,10 @@ fun SettingsScreen(
             // 持久授权：应用重启后仍可写（API19+；Android 10/11+ 分区存储必需）
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-            settingsRepo.downloadDirUri = uri.toString()
-            downloadDirUri = uri.toString()
+            val uriStr = uri.toString()
+            settingsRepo.downloadDirUri = uriStr
+            settingsRepo.engineDownloadDir = com.yunget.app.util.StorageDirs.safTreeUriToRealPath(uriStr).orEmpty()
+            downloadDirUri = uriStr
             SnackbarController.show("下载保存目录已更新")
         }
     }
@@ -433,6 +443,7 @@ fun SettingsScreen(
                         onClick = {
                             downloadDirUri = null
                             settingsRepo.downloadDirUri = null
+                            settingsRepo.engineDownloadDir = ""
                             SnackbarController.show("已恢复默认下载目录")
                         },
                         modifier = Modifier.padding(start = 8.dp)
@@ -639,6 +650,40 @@ fun SettingsScreen(
                 settingsRepo.autoResolveOnPaste = autoResolveOnPaste
             },
             trailing = { Switch(checked = autoResolveOnPaste, onCheckedChange = null) }
+        )
+        SettingsItem(
+            icon = Icons.Outlined.History,
+            title = "主页显示最近解析记录",
+            description = if (showHomeResolveHistory) "在解析主页显示最近解析过的链接" else "已隐藏主页最近解析记录",
+            onClick = {
+                showHomeResolveHistory = !showHomeResolveHistory
+                settingsRepo.showHomeResolveHistory = showHomeResolveHistory
+            },
+            trailing = { Switch(checked = showHomeResolveHistory, onCheckedChange = null) }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (onManageAccountsClick != null) {
+            SettingsItem(
+                icon = Icons.Outlined.Groups,
+                title = "网盘与视频解析账号",
+                description = "管理网盘多账号及抖音、小红书、哔哩哔哩、Pixiv、快手、微博、AcFun 登录与 Cookie",
+                onClick = onManageAccountsClick
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        SettingsItem(
+            icon = Icons.Outlined.Lock,
+            title = "GitHub Token",
+            valueText = if (hasGitHubToken) "已配置 · 5000 次/小时" else "未配置 · 60 次/小时",
+            description = if (hasGitHubToken) {
+                "已加密保存，GitHub 解析限额已提升至 5000 次/小时"
+            } else {
+                "配置个人访问令牌（ghp_...）可避免 GitHub 匿名每小时 60 次限流"
+            },
+            onClick = { showGitHubTokenDialog = true }
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -1436,6 +1481,7 @@ fun SettingsScreen(
                     autoCategorize = settingsRepo.autoCategorizeDownloads
                     conflictPolicy = settingsRepo.fileConflictPolicy
                     autoResolveOnPaste = settingsRepo.autoResolveOnPaste
+                    showHomeResolveHistory = settingsRepo.showHomeResolveHistory
                     dohUrl = settingsRepo.dohUrl
                     warmUp = settingsRepo.warmUpConnections
                     slowStartOn = settingsRepo.slowStart
@@ -1512,6 +1558,7 @@ fun SettingsScreen(
                     autoCategorize = settingsRepo.autoCategorizeDownloads
                     conflictPolicy = settingsRepo.fileConflictPolicy
                     autoResolveOnPaste = settingsRepo.autoResolveOnPaste
+                    showHomeResolveHistory = settingsRepo.showHomeResolveHistory
                     dohUrl = settingsRepo.dohUrl
                     warmUp = settingsRepo.warmUpConnections
                     slowStartOn = settingsRepo.slowStart
@@ -1918,6 +1965,16 @@ fun SettingsScreen(
 
     // GitHub 镜像前缀编辑。与市场里的"按源配镜像"是两件事：这一项是**全局**的，
     // 作用于插件源、更新检查与远程图片（支持页赞赏码、README 图片）。
+    if (showGitHubTokenDialog) {
+        com.yunget.app.ui.components.GitHubTokenDialog(
+            onDismiss = { showGitHubTokenDialog = false },
+            onChanged = {
+                hasGitHubToken = com.yunget.app.data.network.GitHubTokenStore.hasToken(context)
+                onAccountsRestored()
+            },
+        )
+    }
+
     if (showMirrorDialog) {
         GitHubMirrorDialog(
             initial = mirrorDraft,

@@ -171,9 +171,12 @@ object GopeedEngine {
      * 自定义目录不可写时（SD 卡拔了、权限被撤销）**记日志并退回默认目录**：每个任务都失败比换个目录更糟。
      */
     fun resolveDownloadDir(context: Context): File {
-        val custom = SettingsRepository(context).engineDownloadDir.trim()
+        val repo = SettingsRepository(context)
+        val custom = repo.engineDownloadDir.trim()
+            .ifEmpty { StorageDirs.safTreeUriToRealPath(repo.downloadDirUri).orEmpty().trim() }
         if (custom.isNotEmpty()) {
             val dir = File(custom)
+            if (!dir.exists()) runCatching { dir.mkdirs() }
             if (canWrite(dir)) return dir
             Log.e(
                 TAG,

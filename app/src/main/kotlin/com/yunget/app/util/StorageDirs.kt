@@ -19,7 +19,9 @@
 
 package com.yunget.app.util
 
+import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import java.io.File
 
 /**
@@ -44,4 +46,31 @@ object StorageDirs {
 
     /** 默认下载目录的绝对路径（UI 展示用） */
     fun defaultDownloadPath(): String = defaultDownloadDir().absolutePath
+
+    /**
+     * 将 SAF `OpenDocumentTree` 返回的 `content://.../tree/...` URI 反解为真实文件系统路径。
+     * 例如 `primary:Download/临时` → `/storage/emulated/0/Download/临时`，
+     * 供原生文件系统引擎（如 Gopeed）与主设置页「下载保存目录」保持同一落盘位置。
+     */
+    @Suppress("DEPRECATION")
+    fun safTreeUriToRealPath(treeUriString: String?): String? {
+        if (treeUriString.isNullOrBlank()) return null
+        return runCatching {
+            val uri = Uri.parse(treeUriString)
+            val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: Uri.decode(treeUriString).substringAfter("/tree/", "").substringBefore('?')
+            if (treeId.isBlank()) return@runCatching null
+            val colon = treeId.indexOf(':')
+            if (colon <= 0) return@runCatching null
+            val volume = treeId.substring(0, colon)
+            val rel = treeId.substring(colon + 1).trimStart('/')
+            val base = if (volume.equals("primary", ignoreCase = true)) {
+                Environment.getExternalStorageDirectory().absolutePath
+            } else {
+                "/storage/$volume"
+            }
+            if (rel.isEmpty()) base else "$base/$rel"
+        }.getOrNull()
+    }
 }

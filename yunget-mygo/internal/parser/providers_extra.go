@@ -79,7 +79,7 @@ func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cooki
 		return nil, "", err
 	}
 	if (tr.Status != 200 && tr.Status != 0) || tr.Data.Stoken == "" {
-		return nil, "", fmt.Errorf("UC 分享验证失败：%s (status=%d)", tr.Message, tr.Status)
+		return nil, "", fmt.Errorf("UC 分享验证失败：%s (status=%d)", friendlyUCMessage(tr.Message), tr.Status)
 	}
 
 	detailURL := fmt.Sprintf("https://pc-api.uc.cn/1/clouddrive/transfer_share/detail?pr=UCBrowser&fr=pc&entry=ft&fetch_file_list=1&pwd_id=%s&stoken=%s&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_sort=file_type:asc,file_name:asc",
@@ -114,7 +114,7 @@ func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cooki
 		return nil, "", err
 	}
 	if ur.Status != 200 && ur.Status != 0 {
-		return nil, "", fmt.Errorf("UC 分享解析失败：%s (status=%d)", ur.Message, ur.Status)
+		return nil, "", fmt.Errorf("UC 分享解析失败：%s (status=%d)", friendlyUCMessage(ur.Message), ur.Status)
 	}
 	items := make([]ResolvedItem, 0, len(ur.Data.List))
 	for _, f := range ur.Data.List {
@@ -131,6 +131,26 @@ func (r *Resolver) resolveUCShare(ctx context.Context, parsed *ParsedLink, cooki
 		})
 	}
 	return items, fmt.Sprintf("UC 网盘分享解析成功，共 %d 项", len(items)), nil
+}
+
+func friendlyUCMessage(raw string) string {
+	msg := strings.TrimSpace(raw)
+	if msg == "" {
+		return "请求失败"
+	}
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "no token"), strings.Contains(low, "invalid token"),
+		strings.Contains(low, "token expired"), strings.Contains(low, "require login"),
+		strings.Contains(low, "not login"), strings.Contains(low, "unauthorized"):
+		return "UC 网盘未登录或登录令牌已失效，请先在「网盘」页重新登录 UC 账号后重试"
+	case strings.Contains(low, "invalid passcode"), strings.Contains(low, "passcode error"):
+		return "提取码错误，请核对后重试"
+	case strings.Contains(low, "share not exist"), strings.Contains(low, "share expired"):
+		return "该 UC 分享链接已失效或已被取消"
+	default:
+		return msg
+	}
 }
 
 func (r *Resolver) resolvePan123Share(ctx context.Context, parsed *ParsedLink) ([]ResolvedItem, string, error) {

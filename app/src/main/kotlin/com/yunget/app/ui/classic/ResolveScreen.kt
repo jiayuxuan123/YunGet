@@ -321,22 +321,37 @@ fun ResolveScreen(
                         )
                     },
                     historySection = {
-                        ResolveHistorySection(
-                            history = history,
-                            onSelect = { item ->
-                                link = item.link
-                                pwd = item.pwd
-                                pwdEdited = true
-                            },
-                            onClear = {
-                                ResolveHistoryStore.clear(context)
-                                history = emptyList()
-                            },
-                            onRemove = { item ->
-                                ResolveHistoryStore.remove(context, item.link)
-                                history = ResolveHistoryStore.load(context)
-                            },
-                        )
+                        val historyPref = remember(context) { com.yunget.app.data.prefs.SettingsRepository(context) }
+                        var showHistory by remember { mutableStateOf(historyPref.showHomeResolveHistory) }
+                        DisposableEffect(context) {
+                            val prefs = context.applicationContext.getSharedPreferences("yunget_settings", android.content.Context.MODE_PRIVATE)
+                            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                                if (key == "show_home_resolve_history") {
+                                    showHistory = historyPref.showHomeResolveHistory
+                                }
+                            }
+                            prefs.registerOnSharedPreferenceChangeListener(listener)
+                            showHistory = historyPref.showHomeResolveHistory
+                            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+                        }
+                        if (showHistory) {
+                            ResolveHistorySection(
+                                history = history,
+                                onSelect = { item ->
+                                    link = item.link
+                                    pwd = item.pwd
+                                    pwdEdited = true
+                                },
+                                onClear = {
+                                    ResolveHistoryStore.clear(context)
+                                    history = emptyList()
+                                },
+                                onRemove = { item ->
+                                    ResolveHistoryStore.remove(context, item.link)
+                                    history = ResolveHistoryStore.load(context)
+                                },
+                            )
+                        }
                     },
                 )
             }

@@ -275,6 +275,69 @@ def _bento_features(facts: dict, href) -> str:
     )
 
 
+def _yunui_lab_section(facts: dict, href) -> str:
+    """真实接入 YunUI 0.7.0 嵌入运行时：左侧为响应式 JSX 估算器，右侧为语义大纲生成式实时体验台。"""
+    estimator_script = (
+        '<script type="text/yunui" data-theme="yunget-3">\n'
+        'const [conns, setConns] = useState(64)\n'
+        'const [adaptive, setAdaptive] = useState(true)\n'
+        'const active = adaptive ? Math.min(conns, Math.max(8, Math.round(conns * 0.35))) : conns\n'
+        'const rssMb = Math.round(10.5 + active * 0.09)\n'
+        'const budgetPct = Math.min(100, Math.round((rssMb / 64) * 100))\n'
+        '\n'
+        '<Grid cols={2}>\n'
+        '  <Metric label="目标并发上限" value={conns + " 路"} tone="accent" />\n'
+        '  <Metric label="预计活跃连接" value={active + " 路"} delta={adaptive ? "自适应按吞吐收敛" : "固定满额直跑"} tone="ok" />\n'
+        '</Grid>\n'
+        '<Grid cols={2}>\n'
+        '  <Metric label="原生引擎常驻内存" value={rssMb + " MiB"} delta="Slab 固定池" />\n'
+        '  <Metric label="内置核心版本" value="' + facts["turbodl_version"] + '" />\n'
+        '</Grid>\n'
+        '<Slider label="并发连接数" min={1} max={512} value={conns} unit=" 路" onChange={(v) => setConns(v)} />\n'
+        '<Switch label="开启自适应并发收敛" checked={adaptive} onChange={(v) => setAdaptive(v)} />\n'
+        '<Progress label="内存预算占用（基准 64 MiB）" value={budgetPct} />\n'
+        '</script>'
+    )
+    body = (
+        '<div class="yunui-lab-grid">'
+        '<div class="yunui-card">'
+        '<div class="yunui-card-head">'
+        '<h3>TurboDL 并发与内存估算</h3>'
+        '<span class="mono small muted">YunUI 0.7.0 JSX Embed</span>'
+        '</div>'
+        + estimator_script
+        + '</div>'
+        '<div class="yunui-card" data-yunui-playground>'
+        '<div class="yunui-card-head">'
+        '<h3>YunUI 语义大纲实时渲染</h3>'
+        '<div class="yunui-preset-bar" role="group" aria-label="切换大纲示例">'
+        '<button type="button" class="preset-chip" data-outline-preset="download" aria-pressed="true">下载策略</button>'
+        '<button type="button" class="preset-chip" data-outline-preset="card" aria-pressed="false">自定义卡片</button>'
+        '<button type="button" class="preset-chip" data-outline-preset="ai" aria-pressed="false">任务调度</button>'
+        '</div>'
+        '</div>'
+        '<div class="outline-split">'
+        '<div class="outline-source-col">'
+        '<label class="small muted" for="yunui-outline-input">编辑 YunUI Outline DSL（即时编译渲染）</label>'
+        '<textarea id="yunui-outline-input" class="outline-editor mono" rows="9" spellcheck="false" data-outline-input></textarea>'
+        '</div>'
+        '<div class="outline-preview-col">'
+        '<div class="outline-host" data-yunui-outline-host></div>'
+        '<div class="outline-log mono small" data-outline-log aria-live="polite">拖动滑块或点击生成按钮查看稳定 ID 事件回调</div>'
+        '</div>'
+        '</div>'
+        f'<div class="yunui-card-foot"><a class="text-link" href="{href("doc-custom-ui")}">阅读自定义 UI 与 RenderIR 完整文档 →</a></div>'
+        '</div>'
+        '</div>'
+    )
+    return _section(
+        "YunUI 0.7.0 实时交互与生成式体验",
+        "官网已直接挂载与客户端同源的 YunUI 0.7.0 引擎；切换顶栏皮肤或深浅色，整站与下方实时组件同步响应。",
+        body,
+        "yunui-lab",
+    )
+
+
 def _interface_gallery(facts: dict) -> str:
     gallery = facts["screenshots"]
 
@@ -426,6 +489,7 @@ def home(facts: dict, href) -> str:
             "features",
             alt=True,
         )
+        + _yunui_lab_section(facts, href)
         + _interface_gallery(facts)
         + _section(
             "网盘平台能力总表",
@@ -526,28 +590,77 @@ def download(facts: dict, href) -> str:
         checksum_lines = [f"{sha}  {universal['name']}"]
     checksum = code_block("\n".join(checksum_lines), "SHA-256（全部正式附件）")
 
-    win_card = ""
-    if win_installer:
-        portable_link = (
-            f'<a class="text-link" href="{esc(_edge(facts, win_portable["url"]))}">便携版 ZIP ({_mb(win_portable["size"])})</a>'
-            if win_portable
-            else f'<a class="text-link" href="{esc(win_installer["url"])}" rel="noopener">GitHub 原始附件</a>'
+    arm64_apk = next((a for a in facts["apks"] if "arm64" in a["name"].lower()), None)
+    armv7_apk = next((a for a in facts["apks"] if "armeabi" in a["name"].lower()), None)
+    x86_apk = next((a for a in facts["apks"] if "x86_64" in a["name"].lower()), None)
+
+    android_variants = []
+    if arm64_apk:
+        android_variants.append(
+            f'<a class="variant-pill" href="{esc(_edge(facts, arm64_apk["url"]))}"><strong>ARM64 手机</strong><span>{_mb(arm64_apk["size"])}</span></a>'
         )
+    if armv7_apk:
+        android_variants.append(
+            f'<a class="variant-pill" href="{esc(_edge(facts, armv7_apk["url"]))}"><strong>ARMv7 32位</strong><span>{_mb(armv7_apk["size"])}</span></a>'
+        )
+    if x86_apk:
+        android_variants.append(
+            f'<a class="variant-pill" href="{esc(_edge(facts, x86_apk["url"]))}"><strong>x86_64 平板/模拟器</strong><span>{_mb(x86_apk["size"])}</span></a>'
+        )
+    android_variants.append(
+        f'<a class="variant-pill" href="{esc(universal["url"])}" rel="noopener"><strong>GitHub 原链</strong><span>通用包</span></a>'
+    )
+
+    ext_href = _edge(facts, ext_asset["url"]) if ext_asset else "{ASSET:extensions/yunget-link-relay.zip}"
+    ext_size = _mb(ext_asset["size"]) if ext_asset else "MV3"
+    ext_label = f"下载扩展 ZIP（{_mb(ext_asset['size'])}）" if ext_asset else "下载扩展 ZIP"
+
+    win_card = ""
+    if win_installer or win_portable:
+        primary_win = win_installer or win_portable
+        win_actions = []
+        if win_installer:
+            win_actions.append(
+                _button(
+                    f"安装版 Setup.exe · {_mb(win_installer['size'])}",
+                    _edge(facts, win_installer["url"]),
+                    primary=True,
+                    icon_html=ICON_WINDOWS,
+                )
+            )
+        if win_portable:
+            win_actions.append(
+                _button(
+                    f"便携版 ZIP · {_mb(win_portable['size'])}",
+                    _edge(facts, win_portable["url"]),
+                    primary=not bool(win_installer),
+                )
+            )
+        win_variants = [
+            f'<a class="variant-pill" href="{ext_href}" download><strong>浏览器链接助手扩展</strong><span>{ext_size}</span></a>',
+        ]
+        if win_installer:
+            win_variants.append(
+                f'<a class="variant-pill" href="{esc(win_installer["url"])}" rel="noopener"><strong>GitHub 安装版</strong><span>原链</span></a>'
+            )
+        if win_portable:
+            win_variants.append(
+                f'<a class="variant-pill" href="{esc(win_portable["url"])}" rel="noopener"><strong>GitHub 便携版</strong><span>原链</span></a>'
+            )
         win_card = (
-            '<div class="download-box">'
-            '<div class="download-box-top"><span class="platform-badge">Windows 10/11 x64</span>'
-            f'<span class="mono small muted">{_mb(win_installer["size"])}</span></div>'
+            '<div class="download-box download-box-featured">'
+            '<div class="download-box-top"><span class="platform-badge is-primary">Windows 10/11 x64</span>'
+            f'<span class="mono small muted">{_mb(primary_win["size"])}</span></div>'
             "<h2>Windows 桌面端</h2>"
-            f'<p class="small muted mono">{esc(win_installer["name"])}</p>'
-            "<p>完整桌面端解析与多线程下载体验，内置 TurboDL 原生引擎，可搭配浏览器扩展接管下载。</p>"
+            f'<p class="small muted mono">{esc(primary_win["name"])}</p>'
+            "<p>完整桌面端解析与多线程下载，内置 TurboDL 原生引擎；安装版覆盖升级保留全部数据，便携版解压即用。</p>"
             '<div class="download-box-actions">'
-            + _button("下载 Windows 安装版", _edge(facts, win_installer["url"]), primary=True, icon_html=ICON_WINDOWS)
-            + portable_link
+            + "".join(win_actions)
+            + '</div><div class="download-variants">'
+            + "".join(win_variants)
             + "</div></div>"
         )
 
-    ext_href = _edge(facts, ext_asset["url"]) if ext_asset else "{ASSET:extensions/yunget-link-relay.zip}"
-    ext_label = f"下载扩展 ZIP（{_mb(ext_asset['size'])}）" if ext_asset else "下载扩展 ZIP"
     win_platform_note = (
         f'64 位安装版（{_mb(win_installer["size"])}）'
         + (f'与便携版（{_mb(win_portable["size"])}）。' if win_portable else "。")
@@ -555,11 +668,19 @@ def download(facts: dict, href) -> str:
         else "尚无公开安装包。"
     )
 
+    android_actions = [
+        _button(f"通用版 APK · {_mb(universal['size'])}", _edge(facts, universal["url"]), primary=True, icon_html=ICON_ANDROID)
+    ]
+    if arm64_apk:
+        android_actions.append(
+            _button(f"ARM64 专版 · {_mb(arm64_apk['size'])}", _edge(facts, arm64_apk["url"]), primary=False)
+        )
+
     return (
         _page_intro(
             f"下载云取 {facts['version']}",
             f"当前最新正式版 <strong>{esc(facts['latest']['tag'])}</strong>，发布于 {esc((facts['latest'].get('published') or '')[:10])}。"
-            "下载默认走 Cloudflare 边缘分发，同时提供 GitHub 原始附件与完整 SHA-256 校验值。",
+            "所有安装包默认走 Cloudflare 边缘高速分发，同时提供 GitHub 原始附件与完整 SHA-256 校验值。",
         )
         + '<section class="section"><div class="wrap">'
         '<div class="download-boxes">'
@@ -568,10 +689,11 @@ def download(facts: dict, href) -> str:
         f'<span class="mono small muted">{_mb(universal["size"])}</span></div>'
         "<h2>Android 客户端</h2>"
         f'<p class="small muted mono">{esc(universal["name"])}</p>'
-        "<p>适合绝大多数 Android 手机与平板。同签名版本可直接覆盖升级，完整保留账号与下载任务。</p>"
+        "<p>同签名版本可直接覆盖升级并保留账号与任务。主流 64 位手机可选更轻的 ARM64 专版，不确定架构选通用版。</p>"
         '<div class="download-box-actions">'
-        + _button("下载 Android 通用 APK", _edge(facts, universal["url"]), primary=True, icon_html=ICON_ANDROID)
-        + f'<a class="text-link" href="{esc(universal["url"])}" rel="noopener">GitHub 原始附件</a>'
+        + "".join(android_actions)
+        + '</div><div class="download-variants">'
+        + "".join(android_variants)
         + "</div></div>"
         + win_card
         + "</div></div></section>"
@@ -848,6 +970,25 @@ def developers(facts: dict, href) -> str:
 
 def changelog(facts: dict, href) -> str:
     rows = []
+    whatsnew = facts.get("whatsnew")
+    published_tags = {(r.get("tag") or "").lstrip("v") for r in facts["releases"]}
+    if whatsnew and whatsnew.get("version") and whatsnew["version"].lstrip("v") not in published_tags:
+        items_html = "".join(
+            f"<li><strong>{esc(it['title'])}</strong>：{esc(it['description'])}</li>"
+            for it in whatsnew.get("items", [])
+            if not it.get("excludeFromReleaseNotes")
+        )
+        engine_tag = f" · TurboDL {esc(whatsnew.get('engineVersion', ''))}" if whatsnew.get("engineVersion") else ""
+        rows.append(
+            '<article class="release-item release-item-current">'
+            '<div class="release-head">'
+            f'<h3><span class="mono">v{esc(whatsnew["version"])}</span> <span class="status status-info">当前构建 · 统一日志源</span></h3>'
+            f'<time class="small muted mono">{esc(whatsnew.get("date") or "")}{engine_tag}</time>'
+            "</div>"
+            f'<div class="release-body"><ul class="release-bullets">{items_html}</ul></div>'
+            f'<div class="release-foot"><span class="small muted">与 Android / Windows 客户端共用 changelog/whatsnew.json</span></div>'
+            "</article>"
+        )
     for release in facts["releases"][:16]:
         raw_summary = (release.get("summary") or "").replace("**", "").replace("`", "")
         summary = escape(raw_summary).replace("\n", "<br>")
@@ -864,7 +1005,7 @@ def changelog(facts: dict, href) -> str:
     return (
         _page_intro(
             "更新日志",
-            "版本号、发布日期与更新说明均同步自 GitHub Releases。",
+            "当前版本日志与 Android / Windows 客户端共用同一份源数据，历史版本同步自 GitHub Releases。",
             [("下载最新版", href("download"))],
         )
         + _section("最近发布", "", '<div class="release-list">' + "".join(rows) + "</div>", "releases")

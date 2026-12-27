@@ -31,12 +31,20 @@ func webLoginDomainsFor(platformKey string) []string {
 		return []string{"139.com"}
 	case "lanzou":
 		return []string{"woozooo.com"}
+	case "douyin":
+		return []string{"douyin.com", "iesdouyin.com"}
 	case "bilibili":
 		return []string{"bilibili.com"}
 	case "xhs":
 		return []string{"xiaohongshu.com"}
 	case "pixiv":
 		return []string{"pixiv.net"}
+	case "kuaishou":
+		return []string{"kuaishou.com"}
+	case "weibo":
+		return []string{"weibo.cn", "weibo.com"}
+	case "acfun":
+		return []string{"acfun.cn"}
 	case "xunlei":
 		return []string{"xunlei.com"}
 	case "pan123":
@@ -232,7 +240,12 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 		},
 	})
 	if err != nil {
-		a.accErr = "无法打开应用内嵌网页：" + err.Error()
+		low := strings.ToLower(err.Error())
+		if strings.Contains(low, "webview2") || strings.Contains(low, "not installed") {
+			a.accErr = "当前系统缺少 Microsoft Edge WebView2 运行时，无法打开应用内嵌登录页。请安装微软官方 WebView2 Runtime（go.microsoft.com/fwlink/p/?LinkId=2124703）后重启云取，或先在手机端云取登录并通过 WebDAV 加密同步账号到电脑。"
+		} else {
+			a.accErr = "无法打开应用内嵌网页：" + err.Error()
+		}
 		return
 	}
 	// 拦截 window.open() / target="_blank"（如 QQ/微信 OAuth 弹窗），保持在同一隔离会话内并维持 window.opener

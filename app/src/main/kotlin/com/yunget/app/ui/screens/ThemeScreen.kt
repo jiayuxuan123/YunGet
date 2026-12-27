@@ -88,11 +88,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yunget.app.R
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.theme.ThemeController
+import com.yunget.app.ui.theme.YunUiThemeRegistry
 import com.yunget.app.ui.theme.LocalUiMetrics
 import com.yunget.app.ui.theme.autoUiDensity
 import com.yunget.app.ui.theme.spatialDefault
 import com.yunget.app.ui.components.AppChoiceGroup
+import com.yunget.ui.render.YunAndroidHardwareProbe
+import com.yunget.ui.render.YunGenUISurface
+import com.yunget.ui.render.YunTaskRow
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import java.util.Locale
 
 /** 种子色仅用于选色样本，页面本身使用 Material 语义颜色。 */
@@ -111,6 +121,13 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     BackHandler(onBack = onBack)
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var showColorPicker by rememberSaveable { mutableStateOf(false) }
+    var showCustomThemeJsonDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomRenderIrDialog by rememberSaveable { mutableStateOf(false) }
+    var customThemeDraft by remember { mutableStateOf("") }
+    var customThemeError by remember { mutableStateOf<String?>(null) }
+    var customIrDraft by remember { mutableStateOf("") }
+    var customIrError by remember { mutableStateOf<String?>(null) }
+    val yunUiPolicy = remember(context) { YunAndroidHardwareProbe.resolvePolicy(context) }
     val effectiveColorMode = if (
         ThemeController.colorMode == 0 && Build.VERSION.SDK_INT < Build.VERSION_CODES.S
     ) 1 else ThemeController.colorMode
@@ -166,7 +183,7 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(key = "ui_style") {
-                    ThemePanel("界面风格", "经典版还原 2.7.26 的四个主页面；数据与下载引擎共用") {
+                    ThemePanel("界面风格") {
                         ThemeChoices(
                             listOf("经典界面", "新版界面"),
                             if (ThemeController.uiStyleMode == 0) 0 else 1,
@@ -174,6 +191,128 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             ThemeController.setUiStyleMode(context, it)
                         }
                         SettingsDescriptionsToggle(horizontalPadding = 0.dp)
+                    }
+                }
+                item(key = "yunui_skins") {
+                    ThemePanel(title = "YunUI 皮肤") {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            YunUiThemeRegistry.presets.forEach { preset ->
+                                val selected = effectiveColorMode == 1 && ThemeController.yunUiThemeId == preset.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { ThemeController.setYunUiTheme(context, preset.id) },
+                                    label = { Text(preset.name) },
+                                    leadingIcon = {
+                                        Surface(
+                                            modifier = Modifier.size(14.dp),
+                                            shape = CircleShape,
+                                            color = preset.light.accent,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        ) {}
+                                    },
+                                )
+                            }
+                            if (ThemeController.customYunUiThemeJson.isNotBlank()) {
+                                FilterChip(
+                                    selected = effectiveColorMode == 1 &&
+                                        ThemeController.yunUiThemeId == YunUiThemeRegistry.CUSTOM_THEME_ID,
+                                    onClick = {
+                                        ThemeController.setYunUiTheme(context, YunUiThemeRegistry.CUSTOM_THEME_ID)
+                                    },
+                                    label = { Text("自定义 JSON") },
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "yunui_custom_ui") {
+                    val previewNodes = remember(ThemeController.customHomeSurfaceJson) {
+                        YunUiThemeRegistry.parseRenderIr(ThemeController.customHomeSurfaceJson).getOrDefault(emptyList())
+                    }
+                    ThemePanel(title = "自定义 UI") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                onClick = {
+                                    customThemeDraft = ThemeController.customYunUiThemeJson.ifBlank {
+                                        YunUiThemeRegistry.exportThemeJson(
+                                            ThemeController.yunUiThemeId,
+                                            ThemeController.customYunUiThemeJson,
+                                        )
+                                    }
+                                    customThemeError = null
+                                    showCustomThemeJsonDialog = true
+                                },
+                            ) { Text("主题 JSON") }
+                            OutlinedButton(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                onClick = {
+                                    val exported = YunUiThemeRegistry.exportThemeJson(
+                                        ThemeController.yunUiThemeId,
+                                        ThemeController.customYunUiThemeJson,
+                                    )
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("yunui-theme-json", exported))
+                                    SnackbarController.show("已复制主题 JSON")
+                                },
+                            ) { Text("导出") }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        ThemeSwitchRow(
+                            title = "首页自定义卡片",
+                            description = "",
+                            checked = ThemeController.customHomeSurfaceEnabled,
+                            onCheckedChange = { ThemeController.setCustomHomeSurfaceEnabled(context, it) },
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    ThemeController.setCustomHomeSurfaceJson(context, YunUiThemeRegistry.PRESET_QUICK_HUB_IR)
+                                    SnackbarController.show("已应用极速面板")
+                                },
+                            ) { Text("极速面板") }
+                            OutlinedButton(
+                                onClick = {
+                                    ThemeController.setCustomHomeSurfaceJson(context, YunUiThemeRegistry.PRESET_STATUS_CARD_IR)
+                                    SnackbarController.show("已应用工作台卡片")
+                                },
+                            ) { Text("工作台卡片") }
+                            FilledTonalButton(
+                                onClick = {
+                                    customIrDraft = ThemeController.customHomeSurfaceJson
+                                    customIrError = null
+                                    showCustomRenderIrDialog = true
+                                },
+                            ) { Text("编辑 RenderIR") }
+                        }
+                        if (ThemeController.customHomeSurfaceEnabled && previewNodes.isNotEmpty()) {
+                            YunGenUISurface(
+                                nodes = previewNodes,
+                                policy = yunUiPolicy,
+                                onAction = { actionId, _, _ ->
+                                    when {
+                                        actionId.startsWith("switch_theme:") -> {
+                                            val target = actionId.removePrefix("switch_theme:")
+                                            ThemeController.setYunUiTheme(context, target)
+                                        }
+                                        else -> SnackbarController.show("动作：$actionId")
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
                 item(key = "preview") { ThemePreview() }
@@ -295,14 +434,9 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 item(key = "launcher_icon") {
                     ThemePanel("桌面图标") {
                         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AppIconOption(R.drawable.yunget_mark_approved, "新版图标（默认）", appIconVariant == 0, { switchAppIcon(0) }, Modifier.weight(1f))
+                            AppIconOption(R.drawable.yunget_mark_approved, "新版图标", appIconVariant == 0, { switchAppIcon(0) }, Modifier.weight(1f))
                             AppIconOption(R.drawable.icon2, "旧版图标", appIconVariant == 1, { switchAppIcon(1) }, Modifier.weight(1f))
                         }
-                        Text(
-                            "Android 12+ 立即生效；部分设备需回到桌面或重启启动器后查看。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -318,38 +452,185 @@ fun ThemeScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
         )
     }
+    if (showCustomThemeJsonDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomThemeJsonDialog = false },
+            title = { Text("自定义 YunUI 主题 JSON") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "粘贴标准 YunUI 主题 JSON（兼容 YunUI Studio 导出的单主题对象或 yunui-tokens.json）。\n" +
+                            "必填结构：palettes.light（浅色）与 palettes.dark（深色），支持字段：canvas / surface / surfaceRaised / surfaceSubtle / ink / inkSecondary / border / borderStrong / accent / accentSoft / onAccent / secondary / ok / risk / riskSoft（均为 #RRGGBB）。完整说明见仓库 docs/CUSTOM_UI.md。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = customThemeDraft,
+                        onValueChange = {
+                            customThemeDraft = it
+                            customThemeError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 6,
+                        maxLines = 12,
+                        label = { Text("YunUI Theme JSON") },
+                    )
+                    if (!customThemeError.isNullOrBlank()) {
+                        Text(
+                            text = customThemeError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            if (clip.isNotBlank()) {
+                                customThemeDraft = clip
+                                customThemeError = null
+                            } else {
+                                SnackbarController.show("剪贴板为空")
+                            }
+                        }) { Text("粘贴") }
+                        TextButton(onClick = {
+                            customThemeDraft = YunUiThemeRegistry.exportThemeJson(YunUiThemeRegistry.DEFAULT_THEME_ID, "")
+                            customThemeError = null
+                        }) { Text("填入默认模板") }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val res = ThemeController.importCustomYunUiThemeJson(context, customThemeDraft)
+                    res.onSuccess { preset ->
+                        showCustomThemeJsonDialog = false
+                        SnackbarController.show("已应用自定义 YunUI 主题：${preset.name}")
+                    }.onFailure { err ->
+                        customThemeError = "JSON 校验失败：${err.message ?: "格式不正确"}"
+                    }
+                }) { Text("校验并应用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomThemeJsonDialog = false }) { Text("取消") }
+            },
+        )
+    }
+    if (showCustomRenderIrDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomRenderIrDialog = false },
+            title = { Text("编辑自定义 RenderIR 布局") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "节点格式：[{\"key\":\"唯一键\",\"kind\":\"节点类型\",\"props\":{...},\"children\":[...]}]。\n" +
+                            "支持 kind：card / col / row / grid / title / text / kv / button / switch / field / slider / progress / chart / rule。\n" +
+                            "可用按钮 actionId：paste_resolve、open_downloads、open_accounts、open_drive、open_bookmarks、open_theme、open_settings、toggle_dark、switch_theme:<主题ID>。\n" +
+                            "完整写法与示例见仓库 docs/CUSTOM_UI.md。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = customIrDraft,
+                        onValueChange = {
+                            customIrDraft = it
+                            customIrError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 6,
+                        maxLines = 12,
+                        label = { Text("YunUI RenderIR JSON 数组") },
+                    )
+                    if (!customIrError.isNullOrBlank()) {
+                        Text(
+                            text = customIrError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            if (clip.isNotBlank()) {
+                                customIrDraft = clip
+                                customIrError = null
+                            } else {
+                                SnackbarController.show("剪贴板为空")
+                            }
+                        }) { Text("粘贴") }
+                        TextButton(onClick = {
+                            customIrDraft = YunUiThemeRegistry.PRESET_QUICK_HUB_IR
+                            customIrError = null
+                        }) { Text("恢复默认模板") }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val res = ThemeController.setCustomHomeSurfaceJson(context, customIrDraft)
+                    res.onSuccess { count ->
+                        showCustomRenderIrDialog = false
+                        SnackbarController.show("已保存并渲染 $count 个顶层 YunUI 节点")
+                    }.onFailure { err ->
+                        customIrError = "RenderIR 解析失败：${err.message ?: "请检查 JSON 格式"}"
+                    }
+                }) { Text("保存并启用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomRenderIrDialog = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ThemePreview() {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    var previewPaused by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(16.dp),
         ) {
-            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary) {
-                Icon(Icons.Outlined.CloudDownload, null, Modifier.padding(9.dp).size(22.dp),
-                    tint = MaterialTheme.colorScheme.onPrimary)
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary) {
+                    Icon(Icons.Outlined.CloudDownload, null, Modifier.padding(9.dp).size(22.dp),
+                        tint = MaterialTheme.colorScheme.onPrimary)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "Aa  云取  123",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        "链接、文件，随手可取 · YunUI 0.7.0",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    "Aa  云取  123",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    "链接、文件，随手可取",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-            Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
         }
+        // 直接使用 yunui-compose-release.aar 导出的受控原生组件 YunTaskRow 实时预览当前主题
+        YunTaskRow(
+            name = "YunGet-Release-Preview.apk",
+            details = if (previewPaused) "已暂停 · 68% · YunUI 原生任务行" else "下载中 · 42.6 MB/s · 68%",
+            progress = 0.68f,
+            actionLabel = if (previewPaused) "继续" else "暂停",
+            onAction = { previewPaused = !previewPaused },
+        )
     }
 }
 

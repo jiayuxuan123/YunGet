@@ -1,5 +1,6 @@
 package com.yunget.app.ui.components
 
+import android.content.Context
 import com.yunget.app.ui.ModalSnackbarBox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Build
@@ -37,12 +39,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONObject
 
 data class WhatsNewEntry(
     val icon: ImageVector,
@@ -50,6 +55,93 @@ data class WhatsNewEntry(
     val description: String,
     val onClick: (() -> Unit)? = null,
 )
+
+private fun mapWhatsNewIcon(name: String): ImageVector = when (name) {
+    "heart" -> Icons.Outlined.FavoriteBorder
+    "bolt" -> Icons.Outlined.Bolt
+    "tune" -> Icons.Outlined.Tune
+    "palette" -> Icons.Outlined.Palette
+    "update" -> Icons.Outlined.SystemUpdate
+    "account" -> Icons.Outlined.AccountCircle
+    "backup" -> Icons.Outlined.Backup
+    "shield" -> Icons.Outlined.Shield
+    "memory" -> Icons.Outlined.Memory
+    "notifications" -> Icons.Outlined.Notifications
+    else -> Icons.Outlined.Build
+}
+
+internal fun parseWhatsNewItemsFromJson(
+    rawJson: String,
+    onDismiss: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenMigrationCenter: () -> Unit,
+): List<WhatsNewEntry> {
+    val root = JSONObject(rawJson)
+    val arr = root.optJSONArray("items") ?: return emptyList()
+    val out = ArrayList<WhatsNewEntry>(arr.length())
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val platforms = obj.optJSONArray("platforms")
+        if (platforms != null && platforms.length() > 0) {
+            var matchAndroid = false
+            for (p in 0 until platforms.length()) {
+                if (platforms.optString(p) == "android") {
+                    matchAndroid = true
+                    break
+                }
+            }
+            if (!matchAndroid) continue
+        }
+        val title = obj.optString("title").trim()
+        val desc = obj.optString("description").trim()
+        if (title.isEmpty()) continue
+        val action: (() -> Unit)? = when (obj.optString("action")) {
+            "support" -> ({ onDismiss(); onOpenSupport() })
+            "about" -> ({ onDismiss(); onOpenAbout() })
+            "migration" -> ({ onDismiss(); onOpenMigrationCenter() })
+            else -> null
+        }
+        out.add(
+            WhatsNewEntry(
+                icon = mapWhatsNewIcon(obj.optString("icon")),
+                title = title,
+                description = desc,
+                onClick = action,
+            )
+        )
+    }
+    return out
+}
+
+internal fun loadWhatsNewItemsFromAssets(
+    context: Context?,
+    onDismiss: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenMigrationCenter: () -> Unit,
+): List<WhatsNewEntry> {
+    if (context != null) {
+        val parsed = runCatching {
+            context.assets.open("whatsnew.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.mapCatching { raw ->
+            parseWhatsNewItemsFromJson(
+                rawJson = raw,
+                onDismiss = onDismiss,
+                onOpenSupport = onOpenSupport,
+                onOpenAbout = onOpenAbout,
+                onOpenMigrationCenter = onOpenMigrationCenter,
+            )
+        }.getOrNull()
+        if (!parsed.isNullOrEmpty()) return parsed
+    }
+    return buildV2815WhatsNewItems(
+        onDismiss = onDismiss,
+        onOpenSupport = onOpenSupport,
+        onOpenAbout = onOpenAbout,
+        onOpenMigrationCenter = onOpenMigrationCenter,
+    )
+}
 
 internal fun buildV2815WhatsNewItems(
     onDismiss: () -> Unit,
@@ -68,42 +160,37 @@ internal fun buildV2815WhatsNewItems(
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "引擎正式升级至 TurboDL v0.8.2：HTTPS 提速最高 4.6×",
-        description = "全新全尺寸 HTTPS TLS 渐进放量与热连接复用，彻底解决高并发下 GitHub / 网盘冷握手卡顿（32 MiB 512 路提速 4.6×、60 MiB 提速 2.0×）；修复 512 路缓冲预算与误重连退化，全套 141 项原生回归零失败。",
+        title = "TurboDL 0.8.3-beta.1 原生引擎：满并发直跑与尾段恢复",
+        description = "修复高并发（64~512 路）连接数跑不满与吞吐回退；关闭慢启动和自适应后，HTTPS 下载严格按任务允许的连接数分配首轮分片；改进分片对齐与慢连接尾段接管。",
     ),
     WhatsNewEntry(
-        icon = Icons.Outlined.Tune,
-        title = "单分片 403/404 容错、静默尾段分批回收与 RFC Keep-Alive 保护",
-        description = "单条分片偶发 403/404 不再直接中断整条健康任务，改为有界重试并保留持久失败报错；多数数据落盘后多路无响应支持分批探测恢复（hang 场景提速 2.85×）；新增过期 Keep-Alive 零字节重试保护，避免误耗重试次数。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Shield,
-        title = "关于页焕新：实时 GitHub 贡献者头像 + 可搜索离线许可浏览器",
-        description = "告别静态写死名单，实时同步 YunGet / TurboDL / Plugins 与上游 CYQawa/YunX 的 GitHub 真实头像与提交统计（支持本地缓存与刷新）；内置 GNU AGPL-3.0、NOTICE、CLAUDE.md 及 25 项第三方/原生组件完整许可原文，支持搜索、SPDX 筛选、展开与一键复制。",
-        onClick = {
-            onDismiss()
-            onOpenAbout()
-        },
+        icon = Icons.Outlined.Palette,
+        title = "正式接入 YunUI 0.7.0 与自定义外观能力",
+        description = "多套内置皮肤与纯中性高对比色板；开放自定义主题 JSON 导入/导出与首页 RenderIR 卡片布局。",
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.SystemUpdate,
-        title = "双源并行更新检查、GitHub 源码包直下与任务诊断增强",
-        description = "检查更新同时比对官网镜像与 GitHub Releases，杜绝镜像延迟漏报新版；GitHub 仓库根目录与每个 Release 均新增完整源码 ZIP/tar.gz 一键下载；任务详情页新增累计请求、峰值并发与尾段接管次数统计。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.Backup,
-        title = "全量修复弹窗提示被遮挡与已删除文件预检",
-        description = "为任务详情、更新迁移中心、网盘账号/转存、插件市场与直链弹窗补全顶层 Snackbar 宿主，提示不再藏在底页；下载页与内置媒体预览点击「用其他应用打开」前均先核验 content:// 文件是否仍在，删除后即时提示。",
+        title = "根治 GitHub 每小时 60 次匿名配额耗尽",
+        description = "检查更新改为镜像与 releases.atom 零配额并行比对；全面接入 ETag 304 缓存并支持设置个人 GitHub Token；支持一键下载源码包。",
         onClick = {
             onDismiss()
             onOpenMigrationCenter()
+        },
+    ),
+    WhatsNewEntry(
+        icon = Icons.Outlined.Shield,
+        title = "关于页焕新与界面减负",
+        description = "实时同步 GitHub 贡献者头像与可搜索离线开源许可浏览器；精简多余提示，支持「显示设置说明」开关。",
+        onClick = {
+            onDismiss()
+            onOpenAbout()
         },
     ),
 )
 
 /**
  * 清爽无套娃卡片的底部「更新内容」弹窗（YunUI 统一设计规范）。
- * 顶部固定标题与版本号，中间独立滚动列表，仅可跳转条目带右侧箭头，底部单颗柔和圆角关闭按钮。
+ * 优先直接读取全端共享的 assets/whatsnew.json（源自根目录 changelog/whatsnew.json），避免多端漏改。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,12 +203,16 @@ fun YunWhatsNewSheet(
     onOpenMigrationCenter: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val items = buildV2815WhatsNewItems(
-        onDismiss = onDismiss,
-        onOpenSupport = onOpenSupport,
-        onOpenAbout = onOpenAbout,
-        onOpenMigrationCenter = onOpenMigrationCenter,
-    )
+    val context = LocalContext.current
+    val items = remember(context) {
+        loadWhatsNewItemsFromAssets(
+            context = context,
+            onDismiss = onDismiss,
+            onOpenSupport = onOpenSupport,
+            onOpenAbout = onOpenAbout,
+            onOpenMigrationCenter = onOpenMigrationCenter,
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

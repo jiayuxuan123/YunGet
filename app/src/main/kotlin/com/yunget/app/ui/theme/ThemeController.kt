@@ -63,6 +63,22 @@ object ThemeController {
     var seedColor by mutableStateOf(SettingsRepository.DEFAULT_SEED_COLOR)
         private set
 
+    /** YunUI 0.7.0 活动主题 ID（yunget-3 / yunget-neutral / yunget-newyear / yunget-blue / rune-obsidian / editorial-ink / yunget-paper / custom） */
+    var yunUiThemeId by mutableStateOf(YunUiThemeRegistry.DEFAULT_THEME_ID)
+        private set
+
+    /** 用户导入的自定义 YunUI 主题 JSON（与 YunUI Studio 互通） */
+    var customYunUiThemeJson by mutableStateOf("")
+        private set
+
+    /** 是否在首页展示用户自定义 YunUI RenderIR 面板 */
+    var customHomeSurfaceEnabled by mutableStateOf(false)
+        private set
+
+    /** 用户自定义首页 RenderIR JSON（由 yunui-compose-release.aar 原生渲染） */
+    var customHomeSurfaceJson by mutableStateOf(YunUiThemeRegistry.PRESET_QUICK_HUB_IR)
+        private set
+
     /**
      * 文件名显示方式：false=单行跑马灯滚动（默认），true=多行折行。
      *
@@ -115,6 +131,12 @@ object ThemeController {
         autoUiDensity = prefs.getBoolean("ui_density_auto", true)
         uiFontScale = prefs.getFloat("ui_font_scale", 1f).coerceIn(0.85f, 1.10f)
         uiSpacingScale = prefs.getFloat("ui_spacing_scale", 0.95f).coerceIn(0.85f, 1.15f)
+        yunUiThemeId = prefs.getString("yunui_theme_id", YunUiThemeRegistry.DEFAULT_THEME_ID)
+            ?.takeIf { it.isNotBlank() } ?: YunUiThemeRegistry.DEFAULT_THEME_ID
+        customYunUiThemeJson = prefs.getString("yunui_custom_theme_json", "").orEmpty()
+        customHomeSurfaceEnabled = prefs.getBoolean("yunui_custom_home_enabled", false)
+        customHomeSurfaceJson = prefs.getString("yunui_custom_home_ir_json", YunUiThemeRegistry.PRESET_QUICK_HUB_IR)
+            ?.takeIf { it.isNotBlank() } ?: YunUiThemeRegistry.PRESET_QUICK_HUB_IR
         initialized = true
     }
 
@@ -222,5 +244,56 @@ object ThemeController {
         uiSpacingScale = value.coerceIn(0.85f, 1.15f)
         context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
             .edit().putFloat("ui_spacing_scale", uiSpacingScale).apply()
+    }
+
+    /** 切换 YunUI 皮肤（自动切回预设主题色模式使其立即生效） */
+    fun setYunUiTheme(context: Context, themeId: String) {
+        val clean = themeId.trim().ifBlank { YunUiThemeRegistry.DEFAULT_THEME_ID }
+        yunUiThemeId = clean
+        colorMode = 1
+        SettingsRepository(context).themeColorMode = 1
+        context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+            .edit().putString("yunui_theme_id", clean).apply()
+        com.yunget.app.data.analytics.AnonymousAnalytics.track(
+            "theme_changed",
+            mapOf("yunui_theme" to clean),
+        )
+    }
+
+    /** 校验并应用用户自定义 YunUI 主题 JSON */
+    fun importCustomYunUiThemeJson(context: Context, rawJson: String): Result<YunUiThemePreset> {
+        val parsed = YunUiThemeRegistry.parseCustomThemeJson(rawJson)
+        if (parsed.isSuccess) {
+            customYunUiThemeJson = rawJson.trim()
+            yunUiThemeId = YunUiThemeRegistry.CUSTOM_THEME_ID
+            colorMode = 1
+            SettingsRepository(context).themeColorMode = 1
+            context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("yunui_custom_theme_json", customYunUiThemeJson)
+                .putString("yunui_theme_id", yunUiThemeId)
+                .apply()
+        }
+        return parsed
+    }
+
+    fun setCustomHomeSurfaceEnabled(context: Context, enabled: Boolean) {
+        customHomeSurfaceEnabled = enabled
+        context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("yunui_custom_home_enabled", enabled).apply()
+    }
+
+    fun setCustomHomeSurfaceJson(context: Context, rawJson: String): Result<Int> {
+        val parsed = YunUiThemeRegistry.parseRenderIr(rawJson)
+        return parsed.map { nodes ->
+            customHomeSurfaceJson = rawJson.trim()
+            customHomeSurfaceEnabled = true
+            context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("yunui_custom_home_ir_json", customHomeSurfaceJson)
+                .putBoolean("yunui_custom_home_enabled", true)
+                .apply()
+            nodes.size
+        }
     }
 }

@@ -274,7 +274,14 @@ internal fun listGroupShape(index: Int, count: Int): RoundedCornerShape = listGr
  *   spatialDefault/effectsDefault 等顶层函数也用它，从而保证「组件内部动效」与
  *   「页面自定义动效」用的是同一个 scheme；只有一处可改。
  */
-private val expressiveMotion = MotionScheme.expressive()
+private val yunUiMotion = object : MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.snappy()
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.tactile()
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.smooth()
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.smooth()
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.snappy()
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = com.yunget.ui.theme.YunGetSprings.gentle()
+}
 private val standardMotion = MotionScheme.standard()
 private val instantMotion = object : MotionScheme {
     override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
@@ -288,7 +295,7 @@ internal val AppMotionScheme: MotionScheme
     get() = when (ThemeController.motionLevel) {
         1 -> standardMotion
         2 -> instantMotion
-        else -> expressiveMotion
+        else -> yunUiMotion
     }
 
 @Composable
@@ -297,6 +304,8 @@ fun ComposeEmptyActivityTheme(
     dynamicColor: Boolean = true,
     uiStyleOverride: AppUiStyle? = null,
     showDescriptionsOverride: Boolean? = null,
+    yunUiThemeOverride: String? = null,
+    seasonalSkinOverride: SeasonalSkin? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -315,7 +324,12 @@ fun ComposeEmptyActivityTheme(
     } else {
         AppUiStyle.MODERN
     }
+    val activeSeasonalSkin = remember(seasonalSkinOverride, SeasonalThemeGate.remoteForcedSkin, SeasonalThemeGate.userOptedOutForSession) {
+        SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
+    }
     val colorScheme = when {
+        activeSeasonalSkin == SeasonalSkin.NEW_YEAR ->
+            if (isDark) NewYearFestiveTokens.DarkColorScheme else NewYearFestiveTokens.LightColorScheme
         // 动态色彩：Android 12+ 从系统壁纸取色。
         // 系统只给"标准对比度"这一套，选中中等/高对比时改走种子色路径 ——
         // 用动态色算出的种子重新生成带对比度的方案，观感仍是壁纸色调。
@@ -339,6 +353,11 @@ fun ComposeEmptyActivityTheme(
             seedColorScheme(seed, isDark, ThemeController.contrastLevel)
         }
         // 内置方案：标准 / 中等对比 / 高对比 × 浅色 / 深色（六选一）
+        yunUiThemeOverride != null -> YunUiThemeRegistry.resolveColorScheme(
+            themeId = yunUiThemeOverride,
+            customThemeJson = ThemeController.customYunUiThemeJson,
+            dark = isDark,
+        )
         uiStyle == AppUiStyle.CLASSIC -> com.yunget.app.ui.classic.classicColorScheme(isDark, ThemeController.contrastLevel)
         else -> builtinScheme(isDark, ThemeController.contrastLevel)
     }
@@ -368,6 +387,7 @@ fun ComposeEmptyActivityTheme(
     CompositionLocalProvider(
         LocalUiMetrics provides UiMetrics(fontScale, spacingScale),
         LocalAppUiStyle provides uiStyle,
+        LocalSeasonalSkin provides activeSeasonalSkin,
         LocalShowSettingDescriptions provides (showDescriptionsOverride ?: ThemeController.showSettingDescriptions),
     ) {
         if (uiStyle == AppUiStyle.CLASSIC) {
@@ -398,10 +418,13 @@ fun ComposeEmptyActivityTheme(
 private fun builtinScheme(dark: Boolean, contrast: Int) = when {
     dark && contrast == 2 -> highContrastDarkColorScheme
     dark && contrast == 1 -> mediumContrastDarkColorScheme
-    dark -> YunUiTokens.DarkColorScheme
     contrast == 2 -> highContrastLightColorScheme
     contrast == 1 -> mediumContrastLightColorScheme
-    else -> YunUiTokens.LightColorScheme
+    else -> YunUiThemeRegistry.resolveColorScheme(
+        themeId = ThemeController.yunUiThemeId,
+        customThemeJson = ThemeController.customYunUiThemeJson,
+        dark = dark,
+    )
 }
 
 /**

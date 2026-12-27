@@ -1880,39 +1880,42 @@ class ResolveViewModel(
                 )
             }
         }
-        // 先渲染列表（含大小），再并行补时间
+        // 先渲染列表（含大小），再按需补最后提交时间
         uiState = ResolveUiState.Detail(session!!, files)
-        // 并行请求每个条目最后提交时间（Semaphore 限流保护匿名 60/h）；失败静默留空
-        viewModelScope.launch {
-            val semaphore = Semaphore(8)
-            val timeMap = java.util.concurrent.ConcurrentHashMap<String, String>()
-            val api = githubApi
-            coroutineScope {
-                entries.forEach { e ->
-                    launch {
-                        semaphore.withPermit {
-                            // 走内存缓存：命中不发请求，失败/限流结果缓存 1 分钟，in-flight 去重
-                            if (api != null) {
+        // ★ 匿名模式下 GitHub 限额仅 60 次/小时/IP：逐文件调 commits?path= 会在打开 1~2 个目录后
+        //   立刻耗尽整小时配额，导致后续所有 GitHub 解析和检查更新全部 403！
+        //   因此仅在已配置 GitHub Token（5000 次/小时）时拉取条目最后提交时间，且单目录最多 20 条，遇限流立即止损。
+        val api = githubApi
+        if (api != null && api.hasToken() && !api.isRateLimited()) {
+            viewModelScope.launch {
+                val semaphore = Semaphore(6)
+                val timeMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+                val targetEntries = entries.take(20)
+                coroutineScope {
+                    targetEntries.forEach { e ->
+                        launch {
+                            semaphore.withPermit {
+                                if (api.isRateLimited()) return@withPermit
                                 GitHubCommitDateCache.get(repo.owner, repo.name, e.path, api)
                                     ?.let { iso -> timeMap[e.path] = iso }
                             }
                         }
                     }
                 }
-            }
-            // 目录已切换则丢弃旧结果
-            if (dirToken != githubDirToken) return@launch
-            if (timeMap.isEmpty()) return@launch
-            val updated = files.map { f ->
-                val path = when {
-                    f.fid.startsWith("github:file:") -> f.fid.removePrefix("github:file:")
-                    // tree 条目：fid 是 github:code:{sha}，反查 path 用 entries 中 sha->path
-                    f.fid.startsWith("github:code:") -> entries.firstOrNull { it.sha == f.fid.removePrefix("github:code:") }?.path
-                    else -> null
+                // 目录已切换则丢弃旧结果
+                if (dirToken != githubDirToken) return@launch
+                if (timeMap.isEmpty()) return@launch
+                val updated = files.map { f ->
+                    val path = when {
+                        f.fid.startsWith("github:file:") -> f.fid.removePrefix("github:file:")
+                        // tree 条目：fid 是 github:code:{sha}，反查 path 用 entries 中 sha->path
+                        f.fid.startsWith("github:code:") -> entries.firstOrNull { it.sha == f.fid.removePrefix("github:code:") }?.path
+                        else -> null
+                    }
+                    if (path != null && timeMap[path] != null) f.copy(modifyTime = timeMap[path]!!) else f
                 }
-                if (path != null && timeMap[path] != null) f.copy(modifyTime = timeMap[path]!!) else f
+                uiState = ResolveUiState.Detail(session!!, updated)
             }
-            uiState = ResolveUiState.Detail(session!!, updated)
         }
     }
 
@@ -2860,13 +2863,25 @@ class ResolveViewModel(
         private val lanzouResolveRepository: LanzouResolveRepository,
         private val downloadManager: DownloadManager,
         private val bookmarkDao: BookmarkDao,
-        private val githubApi: GitHubApi? = GitHubApi(),
+        private val githubApi: GitHubApi? = GitHubApi(
+            tokenProvider = {
+                runCatching { com.yunget.app.data.network.GitHubTokenStore.getToken(appContext) }.getOrNull()
+            }
+        ).apply {
+            onUnauthorized = {
+                runCatching { com.yunget.app.data.network.GitHubTokenStore.setToken(appContext, null) }
+            }
+        },
         private val mirrorPrefixProvider: () -> String = { UpdateChecker.MIRROR_PREFIX },
         private val noSaveDownloadProvider: () -> Boolean = { true },
         private val multiAccountDownloadProvider: () -> Boolean = { false },
         private val multiSourceDownloadProvider: () -> Boolean = { false },
         /** 视频解析仓库；null 时视频解析不可用（入口自动回退网盘/GitHub 流程） */
-        private val videoParseRepository: VideoParseRepository? = VideoParseRepository()
+        private val videoParseRepository: VideoParseRepository? = VideoParseRepository(
+            cookieProvider = { platform ->
+                com.yunget.app.data.account.VideoAccountStore.getCookie(appContext, platform)
+            }
+        )
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

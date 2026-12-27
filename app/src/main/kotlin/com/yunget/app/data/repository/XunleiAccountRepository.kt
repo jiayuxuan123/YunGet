@@ -131,6 +131,7 @@ class XunleiAccountRepository(
             )
         )
         if (primary) dao.setPrimary(id)
+        failedRefreshCooldown.remove(tokens.second)
         return true
     }
 
@@ -161,6 +162,7 @@ class XunleiAccountRepository(
             )
         )
         if (primary) dao.setPrimary(id)
+        failedRefreshCooldown.remove(tokens.second)
         return true
     }
 
@@ -179,6 +181,10 @@ class XunleiAccountRepository(
             recentlyRefreshed[token]?.let { return@withLock it }
             val account = dao.observeAll().first().firstOrNull { it.accessToken == token } ?: return@withLock null
             if (account.refreshToken.isBlank()) return@withLock null
+            // 失效 refreshToken 熔断冷却（5 分钟）：避免每次 401 都连续重复打 /v1/auth/token 刷出成批 HTTP 400
+            val nowMs = System.currentTimeMillis()
+            val blockedUntil = failedRefreshCooldown[account.refreshToken] ?: 0L
+            if (blockedUntil > nowMs) return@withLock null
             val deviceId = account.deviceId.ifBlank { requestDeviceId }.ifBlank { XunleiApi.newDeviceId() }
             val primaryAttempt = api.refreshToken(account.refreshToken, deviceId, account.authType)
             // 旧版备份未导出 authType：默认 App 客户端刷新失败时，自动回退尝试网页 OAuth 客户端。
@@ -186,11 +192,16 @@ class XunleiAccountRepository(
                 primaryAttempt to account.authType
             } else if (account.authType.isBlank()) {
                 val webAttempt = api.refreshToken(account.refreshToken, deviceId, XunleiWebCredential.AUTH_TYPE)
-                    ?: return@withLock null
+                if (webAttempt == null) {
+                    failedRefreshCooldown[account.refreshToken] = nowMs + FAILED_REFRESH_COOLDOWN_MS
+                    return@withLock null
+                }
                 webAttempt to XunleiWebCredential.AUTH_TYPE
             } else {
+                failedRefreshCooldown[account.refreshToken] = nowMs + FAILED_REFRESH_COOLDOWN_MS
                 return@withLock null
             }
+            failedRefreshCooldown.remove(account.refreshToken)
             val refresh = refreshed.second.ifBlank { account.refreshToken }
             val now = System.currentTimeMillis()
             val persisted = if (resolvedAuthType != account.authType || deviceId != account.deviceId) {
@@ -223,7 +234,10 @@ class XunleiAccountRepository(
 
     suspend fun logout() {
         dao.clear()
-        refreshLock.withLock { recentlyRefreshed.clear() }
+        refreshLock.withLock {
+            recentlyRefreshed.clear()
+            failedRefreshCooldown.clear()
+        }
         api.resetSessionCache()
     }
 
@@ -234,5 +248,7 @@ class XunleiAccountRepository(
         // 必须在同一进程内严格串行刷新，避免并发消费同一 refreshToken 导致会话冲突失效。
         val refreshLock = Mutex()
         val recentlyRefreshed = LinkedHashMap<String, Pair<String, String>>(8, 0.75f, false)
+        val failedRefreshCooldown = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private const val FAILED_REFRESH_COOLDOWN_MS = 5L * 60L * 1000L
     }
 }

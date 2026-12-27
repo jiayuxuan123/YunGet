@@ -52,11 +52,11 @@ android {
         // Android 7.0 发布于 2016 年，覆盖率早已 >99%。
         minSdk = 24
         targetSdk = 34
-        versionCode = 129
+        versionCode = 130
         versionName = providers.gradleProperty("yungetVersion").get()
         val resolvedTurboDlVersion = providers.gradleProperty("yungetTurboDlVersion")
             .orNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "0.8.2"
+            ?: "0.8.3-beta.1"
         buildConfigField("String", "TURBO_DL_VERSION", "\"$resolvedTurboDlVersion\"")
         buildConfigField("String", "GA_MEASUREMENT_ID", "\"$gaMeasurementId\"")
         buildConfigField("String", "GA_API_SECRET", "\"$gaApiSecret\"")
@@ -161,6 +161,8 @@ android {
     }
     sourceSets {
         getByName("main").java.srcDir(rootProject.file("shared-ui/src/main/kotlin"))
+        // 全端统一更新日志单一数据源（changelog/whatsnew.json 自动打入 assets/whatsnew.json）
+        getByName("main").assets.srcDir(rootProject.file("changelog"))
         getByName("release").apply {
             if (nativePreviewLibraries == null) {
                 java.srcDir("src/compatEngine/kotlin")
@@ -413,15 +415,15 @@ dependencies {
     // headless WebView 解析（视频平台）：关闭 X-Requested-With 并同步 client hints
     implementation(libs.androidx.webkit)
 
-    // TurboDL SDK（纯 JVM 多线程下载引擎 + 可选插件框架）。0.8.2 全面升级 HTTPS 热连接复用、局部 403/404 容错与 512 路稳态调度。
-    implementation("dev.turbodl:turbodl-core:0.8.2")
-    implementation("dev.turbodl:turbo-plugin-runtime:0.8.2")
-    implementation("dev.turbodl:turbo-plugin-bootstrap:0.8.2")
+    // TurboDL SDK（纯 JVM 多线程下载引擎 + 可选插件框架）。0.8.3-beta.1 恢复手动并发调度。
+    implementation("dev.turbodl:turbodl-core:0.8.3-beta.1")
+    implementation("dev.turbodl:turbo-plugin-runtime:0.8.3-beta.1")
+    implementation("dev.turbodl:turbo-plugin-bootstrap:0.8.3-beta.1")
     // HLS/DASH 由 C++20 原生引擎 libturbodl_engine.so 原生承载，移除冗余 JVM turbo-plugin-hls。
     // 视频平台链接解析（微博/小红书/Pixiv）—— 引擎级原生插件。
     // 它自己往 LINK_PARSER 注册解析器、往 PROTOCOL_HANDLER 每平台声明一条；
     // 宿主只负责把它装进 PluginHost（见 TurboBootstrap.extraPlugins）。
-    implementation("dev.turbodl:turbo-plugin-parser:0.8.2")
+    implementation("dev.turbodl:turbo-plugin-parser:0.8.3-beta.1")
 
     // JavaScript 插件加载器：让用户能自己写/导入脚本插件。
     //
@@ -435,7 +437,7 @@ dependencies {
     //     公开 API（interruptEvaluation / memoryLimit / memoryUsage…）与 jvm 版逐名一致，
     //     且 Android 侧走 System.loadLibrary（不再有 createTempFile 问题）。
     // 所以：排掉 jvm 版，换成 android 版 —— turbo-plugin-js 自身一行代码都不用改。
-    implementation("dev.turbodl:turbo-plugin-js:0.8.2") {
+    implementation("dev.turbodl:turbo-plugin-js:0.8.3-beta.1") {
         exclude(group = "io.github.dokar3", module = "quickjs-kt-jvm")
     }
     implementation("io.github.dokar3:quickjs-kt-android:1.0.15")
@@ -452,6 +454,8 @@ dependencies {
     // libgojni.so（约 56 MB）不进仓库、不进 APK，由设置页导入 AAR 后运行时解出并 System.load。
     // 来源：libgopeed-arm64-v8a.aar 内的 classes.jar（原样拷贝，未做任何修改）。
     implementation(files("libs/gopeed-classes.jar"))
+    // YunUI 0.7.0-alpha.5 原生 Android Compose 模块（含 YunGetTheme 令牌、弹簧曲线、硬件渲染策略、YunTaskRow 与 YunGenUISurface RenderIR 渲染器）
+    implementation(files("libs/yunui-compose-release.aar"))
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)          // 提供协程扩展，如 Flow、suspend

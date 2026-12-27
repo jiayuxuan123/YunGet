@@ -88,6 +88,7 @@ type Settings struct {
 	WebDAVURL                 string             `json:"webdavUrl"`
 	WebDAVUser                string             `json:"webdavUser"`
 	WebDAVPasswordEnc         string             `json:"webdavPasswordEnc"`
+	WebDAVBackupPassEnc       string             `json:"webdavBackupPassEnc,omitempty"`
 	ProviderSafeCapEnabled    bool               `json:"providerSafeCapEnabled"`
 	ProviderThreadOverrides   map[string]int     `json:"providerThreadOverrides"`
 	ConcurrencyNoticeSeenVer  int                `json:"concurrencyNoticeSeenVer"`
@@ -147,10 +148,34 @@ type Settings struct {
 	LastMigrationBatchJSON    string             `json:"lastMigrationBatchJson,omitempty"`
 	PendingMigrationID        string             `json:"pendingMigrationId,omitempty"`
 	CompletedMigrationIDs     []string           `json:"completedMigrationIds,omitempty"`
+	YunUIThemeID              string             `json:"yunuiThemeId,omitempty"`
+	CustomYunUIThemeJSON      string             `json:"customYunuiThemeJson,omitempty"`
 }
 
 // PresetBookmarkCategories 1:1 复刻 BookmarkEntity.PRESET_CATEGORIES。
 var PresetBookmarkCategories = []string{"未分类", "视频", "文档", "软件", "音乐", "图片", "压缩包", "其他"}
+
+// CollectBookmarkCategories 合并预置分类与书签中已存在的自定义分类（去重，保留预置顺序在前），
+// 确保从 Android 端 WebDAV 同步过来的自定义分类也能完整显示在筛选栏中。
+func CollectBookmarkCategories(bms []Bookmark) []string {
+	seen := make(map[string]bool, len(PresetBookmarkCategories)+8)
+	out := make([]string, 0, len(PresetBookmarkCategories)+8)
+	for _, c := range PresetBookmarkCategories {
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	for _, b := range bms {
+		cat := strings.TrimSpace(b.Category)
+		if cat == "" || cat == "全部" || seen[cat] {
+			continue
+		}
+		seen[cat] = true
+		out = append(out, cat)
+	}
+	return out
+}
 
 // Bookmark 1:1 复刻 BookmarkEntity（支持分类、主页快捷固定与自定义标签）。
 type Bookmark struct {
@@ -558,6 +583,7 @@ func (s *Store) ExportConfigJSON() (string, error) {
 	cfg.SFTPPassword = ""
 	cfg.SFTPPrivateKey = ""
 	cfg.WebDAVPasswordEnc = ""
+	cfg.WebDAVBackupPassEnc = ""
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	return string(b), err
 }
@@ -1557,7 +1583,8 @@ func nonEmptyStr(a, b string) string {
 
 func isAndroidExternalPlatform(platform string) bool {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
-	case "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak":
+	case "feijipan", "ctfile", "aliyun", "tianyi", "weiyun", "wopan", "pikpak",
+		"douyin", "xhs", "bilibili", "pixiv", "kuaishou", "weibo", "acfun":
 		return true
 	default:
 		return false
@@ -2030,9 +2057,9 @@ func (s *Store) restoreAndroidSnapshot(plain []byte) error {
 	}
 
 	if len(snap.Bookmarks) > 0 {
-		existing := make(map[string]bool, len(s.state.Bookmarks))
-		for _, b := range s.state.Bookmarks {
-			existing[strings.ToLower(strings.TrimSpace(b.Link))] = true
+		existingIdx := make(map[string]int, len(s.state.Bookmarks))
+		for i, b := range s.state.Bookmarks {
+			existingIdx[strings.ToLower(strings.TrimSpace(b.Link))] = i
 		}
 		for _, bm := range snap.Bookmarks {
 			link := strings.TrimSpace(bm.Link)
@@ -2040,19 +2067,37 @@ func (s *Store) restoreAndroidSnapshot(plain []byte) error {
 				continue
 			}
 			key := strings.ToLower(link)
-			if existing[key] {
+			cat := strings.TrimSpace(bm.Category)
+			if cat == "" || cat == "默认" {
+				cat = "未分类"
+			}
+			title := strings.TrimSpace(bm.Title)
+			if idx, exists := existingIdx[key]; exists {
+				// 已存在同链接书签：用远端最新编辑的中文名称、分类、提取码与主页快捷方式更新，不再静默丢弃
+				cur := &s.state.Bookmarks[idx]
+				if title != "" {
+					cur.Title = title
+				}
+				if bm.Category != "" {
+					cur.Category = cat
+				}
+				if p := strings.TrimSpace(bm.Password); p != "" {
+					cur.Password = p
+				}
+				if pl := strings.TrimSpace(bm.Platform); pl != "" {
+					cur.Platform = pl
+				}
+				if hl := strings.TrimSpace(bm.HomeLabel); hl != "" {
+					cur.HomeLabel = hl
+				}
+				cur.HomePinned = bm.HomePinned
 				continue
 			}
-			existing[key] = true
+			existingIdx[key] = len(s.state.Bookmarks)
 			id := strings.TrimSpace(bm.ID)
 			if id == "" {
 				id = fmt.Sprintf("bm-%s", randomHex16()[:8])
 			}
-			cat := strings.TrimSpace(bm.Category)
-			if cat == "" {
-				cat = "未分类"
-			}
-			title := strings.TrimSpace(bm.Title)
 			if title == "" {
 				title = link
 			}

@@ -23,49 +23,56 @@ var (
 	deskOpen     = navIcon(`<path d="M13 4h7v7M10 14L20 4M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/>`)
 )
 
-func desktopPalette(p Palette, cfg store.Settings) Palette {
+func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette {
 	if cfg.UIStyle == "classic" {
 		return p
 	}
-	if p.Dark {
-		p.Background = ui.RGB(11, 12, 14)
-		p.Surface = ui.RGB(22, 24, 29)
-		p.SurfaceContainerLow = ui.RGB(22, 24, 29)
-		p.SurfaceContainer = ui.RGB(30, 33, 40)
-		p.SurfaceContainerHigh = ui.RGB(39, 43, 52)
-		p.SurfaceContainerHighest = ui.RGB(50, 55, 66)
-		p.OnSurface = ui.RGB(243, 245, 248)
-		p.OnSurfaceVariant = ui.RGB(164, 171, 184)
-		p.OutlineVariant = ui.RGB(38, 42, 51)
-		p.Tertiary = ui.RGB(76, 195, 138)
-		p.Error = ui.RGB(240, 113, 120)
-		p.ErrorContainer = ui.RGB(46, 23, 25)
-		p.OnErrorContainer = ui.RGB(255, 194, 198)
-		if cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
-			p.Primary = ui.RGB(88, 150, 255)
-			p.OnPrimary = ui.RGB(7, 22, 51)
-			p.PrimaryContainer = ui.RGB(27, 45, 79)
-			p.OnPrimaryContainer = ui.RGB(207, 226, 255)
+	var tk YunUIPaletteTokens
+	isNewYear := seasonalSkin == SeasonalSkinNewYear
+	themeID := cfg.YunUIThemeID
+	if themeID == "" {
+		themeID = YunUIDefaultThemeID
+	}
+	if isNewYear {
+		if p.Dark {
+			tk = NewYearFestiveDarkTokens
+		} else {
+			tk = NewYearFestiveLightTokens
 		}
 	} else {
-		p.Background = ui.RGB(245, 246, 248)
-		p.Surface = ui.RGB(255, 255, 255)
-		p.SurfaceContainerLow = ui.RGB(255, 255, 255)
-		p.SurfaceContainer = ui.RGB(237, 239, 243)
-		p.SurfaceContainerHigh = ui.RGB(227, 230, 236)
-		p.SurfaceContainerHighest = ui.RGB(216, 220, 228)
-		p.OnSurface = ui.RGB(17, 19, 24)
-		p.OnSurfaceVariant = ui.RGB(80, 86, 98)
-		p.OutlineVariant = ui.RGB(228, 231, 236)
-		p.Tertiary = ui.RGB(21, 122, 79)
-		p.Error = ui.RGB(198, 40, 40)
+		tk = ResolveYunUITokens(themeID, cfg.CustomYunUIThemeJSON, p.Dark)
+	}
+	rgb := func(c YunUIRGB) ui.Color { return ui.RGB(c.R, c.G, c.B) }
+	p.Background = rgb(tk.Canvas)
+	p.Surface = rgb(tk.SurfaceRaised)
+	p.SurfaceContainerLow = rgb(tk.SurfaceRaised)
+	p.SurfaceContainer = rgb(tk.Surface)
+	p.SurfaceContainerHigh = rgb(tk.SurfaceSubtle)
+	p.SurfaceContainerHighest = rgb(tk.BorderStrong)
+	p.OnSurface = rgb(tk.Ink)
+	p.OnSurfaceVariant = rgb(tk.InkSecondary)
+	p.OutlineVariant = rgb(tk.Border)
+	p.Tertiary = rgb(tk.Ok)
+	p.Error = rgb(tk.Risk)
+	if p.Dark {
+		p.ErrorContainer = ui.RGB(46, 23, 25)
+		p.OnErrorContainer = ui.RGB(255, 194, 198)
+	} else {
 		p.ErrorContainer = ui.RGB(253, 237, 237)
 		p.OnErrorContainer = ui.RGB(140, 29, 24)
-		if cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
-			p.Primary = ui.RGB(22, 104, 232)
-			p.OnPrimary = ui.RGB(255, 255, 255)
-			p.PrimaryContainer = ui.RGB(229, 240, 255)
-			p.OnPrimaryContainer = ui.RGB(11, 70, 176)
+	}
+	if isNewYear || themeID != YunUIDefaultThemeID || cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
+		p.Primary = rgb(tk.Accent)
+		p.OnPrimary = rgb(tk.OnAccent)
+		p.PrimaryContainer = rgb(tk.AccentSoft)
+		if isNewYear {
+			if p.Dark {
+				p.OnPrimaryContainer = ui.RGB(252, 228, 196)
+			} else {
+				p.OnPrimaryContainer = ui.RGB(140, 35, 24)
+			}
+		} else {
+			p.OnPrimaryContainer = rgb(tk.Ink)
 		}
 	}
 	p.OnBackground = p.OnSurface
@@ -129,11 +136,21 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 	}
 	rail.Background(bg)
 	rail.Children(func() {
+		isNewYear := a.activeSeasonalSkinLocked(cfg) == SeasonalSkinNewYear
 		ui.Row(c).FillWidth().Padding(0, 6, 20, 6).Gap(10).AlignItems(ui.Center).Children(func() {
 			RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 36)
 			if !narrow {
 				ui.Text(c, "云取").Bold().FontSize(20).TextColor(p.OnSurface)
-				ui.Text(c, "YunGet").FontSize(14).TextColor(p.OnSurfaceVariant)
+				if isNewYear {
+					ui.Box(c).Padding(2, 7).Radius(999).Background(p.PrimaryContainer).Children(func() {
+						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, svgFestiveLantern).Size(12, 12).TextColor(p.Primary)
+							ui.Text(c, "新春").FontSize(11).Bold().TextColor(p.OnPrimaryContainer)
+						})
+					})
+				} else {
+					ui.Text(c, "YunGet").FontSize(14).TextColor(p.OnSurfaceVariant)
+				}
 			}
 		})
 		nav := func(key string, icon *ui.SVG, title, hint string, chosen bool, badge string) bool {

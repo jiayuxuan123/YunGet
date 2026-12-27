@@ -119,8 +119,8 @@ class Site:
 <link rel="icon" href="{rel(page["dir"], "assets/favicon-32.png")}" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="{rel(page["dir"], "assets/apple-touch-icon.png")}">
 <link rel="preload" href="{rel(page["dir"], "assets/fonts/schibsted-grotesk-latin.woff2")}" as="font" type="font/woff2" crossorigin>
-<script>document.documentElement.classList.add("js");document.documentElement.setAttribute("data-yun-theme","yunget-3");try{{var t=localStorage.getItem("theme");if(t==="light"||t==="dark"){{document.documentElement.setAttribute("data-theme",t);document.documentElement.setAttribute("data-yun-appearance",t)}}}}catch(e){{}}</script>
-<link rel="stylesheet" href="{asset(page["dir"], "yunui-tokens.css")}">
+<script>document.documentElement.classList.add("js");try{{var s=localStorage.getItem("yunui_skin");var ok=["yunget-3","yunget-blue","rune-obsidian","editorial-ink","yunget-paper"];var skin=ok.indexOf(s)>=0?s:"yunget-3";document.documentElement.setAttribute("data-yun-theme",skin);var t=localStorage.getItem("theme");var dark=(t==="dark")||(t!=="light"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);if(t==="light"||t==="dark"){{document.documentElement.setAttribute("data-theme",t)}}document.documentElement.setAttribute("data-yun-appearance",dark?"dark":"light")}}catch(e){{document.documentElement.setAttribute("data-yun-theme","yunget-3")}}</script>
+<link rel="stylesheet" href="{asset(page["dir"], "yunui.css")}">
 <link rel="stylesheet" href="{asset(page["dir"], "site.css")}">
 </head>
 <body class="{esc(cfg.get('body_class', ''))}" data-page="{esc(page["key"])}" data-kind="{esc(self.page_kind(page))}">
@@ -155,10 +155,18 @@ class Site:
 <nav class="main-nav" id="site-nav" aria-label="主导航">
 {nav}
 <div class="mobile-nav-actions">
+<label class="mobile-skin-row"><span>YunUI 皮肤</span><select class="skin-select" data-yun-skin-select aria-label="切换 YunUI 皮肤"><option value="yunget-3">云取默认</option><option value="yunget-blue">经典蓝</option><option value="rune-obsidian">曜石黑</option><option value="editorial-ink">墨韵纸</option><option value="yunget-paper">青竹纸</option></select></label>
 <a class="button button-primary" href="{dl_href}">下载客户端</a>
 </div>
 </nav>
 <div class="head-actions">
+<select class="skin-select head-skin-select" data-yun-skin-select aria-label="切换 YunUI 皮肤" title="实时切换 YunUI 皮肤">
+<option value="yunget-3">云取默认</option>
+<option value="yunget-blue">经典蓝</option>
+<option value="rune-obsidian">曜石黑</option>
+<option value="editorial-ink">墨韵纸</option>
+<option value="yunget-paper">青竹纸</option>
+</select>
 <a class="icon-link" href="https://github.com/jiayuxuan123/YunGet" rel="noopener" aria-label="GitHub 仓库">
 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
 </a>
@@ -211,6 +219,7 @@ class Site:
 </div>
 </div>
 </footer>
+<script src="{asset(page["dir"], "yunui-embed.global.js")}" defer></script>
 <script src="{asset(page["dir"], "site.js")}" defer></script>
 </body>
 </html>

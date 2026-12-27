@@ -56,8 +56,28 @@ class GitHubApi(
     var lastFailureHint: String? = null
         private set
 
+    @Volatile
+    private var rateLimitedUntilMs: Long = 0L
+
+    /** 当前是否配置了个人令牌（用于决定是否允许高开销辅助请求，例如逐文件提交时间） */
+    fun hasToken(): Boolean = !tokenProvider().isNullOrBlank()
+
+    /** 当前是否处于 GitHub 403/429 限流冷却窗口内 */
+    fun isRateLimited(): Boolean = System.currentTimeMillis() < rateLimitedUntilMs
+
+    /** 重置限流与 401 状态（用户新配置/更换 Token 后调用） */
+    fun resetAuthState() {
+        unauthorizedNotified = false
+        rateLimitedUntilMs = 0L
+        lastFailureHint = null
+    }
+
     /** 统一检查响应码：401 → 清空缓存并通知上层；403/429 限流 → 记录明确指引，不吞为「无法识别」 */
-    private fun noteResponseCode(code: Int, rateLimitRemaining: String? = null) {
+    private fun noteResponseCode(
+        code: Int,
+        rateLimitRemaining: String? = null,
+        rateLimitResetEpochSec: String? = null,
+    ) {
         when {
             code == 401 -> {
                 lastFailureHint = "GitHub Token 无效或已过期，已自动回退匿名访问，请重试"
@@ -68,7 +88,19 @@ class GitHubApi(
                 }
             }
             (code == 403 && rateLimitRemaining == "0") || code == 429 -> {
-                lastFailureHint = "GitHub 匿名 API 限额已用尽（每小时 60 次）。请在「设置 → GitHub Token」配置个人令牌，或直接粘贴 Release 下载直链"
+                val now = System.currentTimeMillis()
+                val resetMs = rateLimitResetEpochSec?.trim()?.toLongOrNull()?.times(1000L)
+                // 最长按 10 分钟冷却，避免 reset 头异常导致永久锁死；用户配 Token 后会立刻解除
+                rateLimitedUntilMs = if (resetMs != null && resetMs > now) {
+                    minOf(resetMs, now + 10 * 60 * 1000L)
+                } else {
+                    now + 5 * 60 * 1000L
+                }
+                lastFailureHint = if (hasToken()) {
+                    "GitHub API 限额已用尽，请稍后重试"
+                } else {
+                    "GitHub 匿名 API 限额已用尽（每小时 60 次）。请在「设置 → GitHub Token」配置个人令牌提升至 5000 次/小时，或直接粘贴 Release 下载直链"
+                }
             }
             code == 403 -> {
                 lastFailureHint = "GitHub 访问受限（HTTP 403），可能触发匿名限流或仓库无权访问，可配置 GitHub Token 后重试"
@@ -76,7 +108,8 @@ class GitHubApi(
             code == 404 -> {
                 lastFailureHint = "未找到该 GitHub 仓库或资源（私有仓库需先配置 GitHub Token）"
             }
-            code in 200..299 -> {
+            code in 200..299 || code == 304 -> {
+                rateLimitedUntilMs = 0L
                 lastFailureHint = null
             }
         }
@@ -229,9 +262,9 @@ class GitHubApi(
 
     /**
      * 获取仓库 README 原文（Markdown）。
-     * - 优先 GET /repos/{owner}/{repo}/readme，Accept: application/vnd.github.raw（返回纯文本，自动识别 README.md/readme.rst 等）；
-     * - 404 视为无 README，返回 null；
-     * - API 网络失败时兜底请求 raw.githubusercontent.com/{owner}/{repo}/{defaultBranch}/README.md；
+     * - 优先直接请求零配额的 `raw.githubusercontent.com/{owner}/{repo}/{defaultBranch}/README.md`
+     *   （不消耗 GitHub API 60 次/小时配额！）；
+     * - 仅当 `README.md` 不存在（如小写 `readme.md` / `.rst` / 私有仓库）时再回退 `GET /repos/{owner}/{repo}/readme`；
      * - 全部失败返回 null，不抛异常。
      */
     suspend fun getReadme(owner: String, repo: String, defaultBranch: String): String? =
@@ -239,7 +272,20 @@ class GitHubApi(
             // README 原文缓存；>128KB 不写缓存（防超大 README 占内存，实际极少超）
             GitHubResponseCache.getOrFetch("readme:$owner/$repo/$defaultBranch", maxBytes = 128 * 1024) {
                 runCatching {
-                    // 1) API readme 接口（原始 Markdown）
+                    // 1) 零配额直连 raw README.md（公开仓库绝大部分命中的是 README.md，零 API 消耗）
+                    val rawRequest = Request.Builder()
+                        .url("https://raw.githubusercontent.com/$owner/$repo/$defaultBranch/README.md")
+                        .header("User-Agent", "YunGet")
+                        .get()
+                        .build()
+                    client.newCall(rawRequest).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string()
+                            if (!body.isNullOrBlank()) return@getOrFetch body
+                        }
+                    }
+                    if (!hasToken() && isRateLimited()) return@getOrFetch null
+                    // 2) 兜底：API readme 接口（兼容 readme.rst / 私有仓库等）
                     val apiRequest = Request.Builder()
                         .url("https://api.github.com/repos/$owner/$repo/readme")
                         .header("User-Agent", "YunGet")
@@ -250,18 +296,11 @@ class GitHubApi(
                         }
                         .build()
                     client.newCall(apiRequest).execute().use { resp ->
-                        noteResponseCode(resp.code)
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string()
-                            if (!body.isNullOrBlank()) return@getOrFetch body
-                        }
-                        // 404 或空：继续兜底
-                    }
-                    // 2) 兜底：raw README.md
-                    val rawRequest = buildRequest(
-                        "https://raw.githubusercontent.com/$owner/$repo/$defaultBranch/README.md"
-                    )
-                    client.newCall(rawRequest).execute().use { resp ->
+                        noteResponseCode(
+                            resp.code,
+                            resp.header("X-RateLimit-Remaining"),
+                            resp.header("X-RateLimit-Reset"),
+                        )
                         if (!resp.isSuccessful) return@use null
                         resp.body?.string()?.takeIf { it.isNotBlank() }
                     }
@@ -340,35 +379,60 @@ class GitHubApi(
         tokenProvider()?.takeIf { it.isNotBlank() }?.hashCode()?.toString() ?: "anon"
 
     /**
-     * 走统一缓存取 JSON 原始响应文本。非 2xx / 空 body 返回 null（失败也会被缓存短 TTL）。
-     * 调用方再自行用 JSONObject/JSONArray 解析。
+     * 走统一缓存取 JSON 原始响应文本（支持 `If-None-Match` ETag 条件请求，`304` 不扣减配额）。
+     * 非 2xx / 空 body 返回 null（失败也会被缓存短 TTL）。
      */
     private suspend fun cachedBody(key: String, url: String): String? =
-        GitHubResponseCache.getOrFetch(key) {
-            client.newCall(buildRequest(url)).execute().use { resp ->
-                noteResponseCode(resp.code, resp.header("X-RateLimit-Remaining"))
-                if (!resp.isSuccessful) return@use null
-                resp.body?.string()
+        GitHubResponseCache.getOrFetchConditional(key) { prevEtag ->
+            if (!hasToken() && isRateLimited() && prevEtag.isNullOrBlank()) {
+                return@getOrFetchConditional GitHubResponseCache.ConditionalResult.Failure
+            }
+            client.newCall(buildRequest(url, prevEtag)).execute().use { resp ->
+                noteResponseCode(
+                    resp.code,
+                    resp.header("X-RateLimit-Remaining"),
+                    resp.header("X-RateLimit-Reset"),
+                )
+                when {
+                    resp.code == 304 -> GitHubResponseCache.ConditionalResult.NotModified
+                    resp.isSuccessful -> {
+                        val body = resp.body?.string()
+                        if (body != null) {
+                            GitHubResponseCache.ConditionalResult.Fresh(body, resp.header("ETag"))
+                        } else {
+                            GitHubResponseCache.ConditionalResult.Failure
+                        }
+                    }
+                    else -> GitHubResponseCache.ConditionalResult.Failure
+                }
             }
         }
 
     /** 构建带鉴权头的 Request 并执行，返回 JSONArray；非 2xx / 空响应 / 解析失败返回 null */
     private fun requestJsonArray(url: String): JSONArray? {
+        if (!hasToken() && isRateLimited()) return null
         val request = buildRequest(url)
         client.newCall(request).execute().use { response ->
-            noteResponseCode(response.code, response.header("X-RateLimit-Remaining"))
+            noteResponseCode(
+                response.code,
+                response.header("X-RateLimit-Remaining"),
+                response.header("X-RateLimit-Reset"),
+            )
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null
             return runCatching { JSONArray(body) }.getOrNull()
         }
     }
 
-    private fun buildRequest(url: String): Request {
+    private fun buildRequest(url: String, etag: String? = null): Request {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", "YunGet")
             .header("Accept", "application/vnd.github+json")
             .get()
+        if (!etag.isNullOrBlank()) {
+            builder.header("If-None-Match", etag)
+        }
         // Token 非空时携带 Authorization: Bearer（仅提升限额，不打印）
         val token = tokenProvider()
         if (!token.isNullOrBlank()) {

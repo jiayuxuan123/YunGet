@@ -1,13 +1,43 @@
 package uiapp
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
+	"sync"
 
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
+
+//go:embed whatsnew_data.json
+var embeddedWhatsNewJSON []byte
+
+type unifiedWhatsNewDoc struct {
+	Version string `json:"version"`
+	Items   []struct {
+		ID          string   `json:"id"`
+		Icon        string   `json:"icon"`
+		Title       string   `json:"title"`
+		Description string   `json:"description"`
+		Platforms   []string `json:"platforms"`
+		Action      string   `json:"action"`
+	} `json:"items"`
+}
+
+var (
+	whatsNewOnce sync.Once
+	whatsNewDoc  unifiedWhatsNewDoc
+)
+
+func loadUnifiedWhatsNewDoc() unifiedWhatsNewDoc {
+	whatsNewOnce.Do(func() {
+		_ = json.Unmarshal(embeddedWhatsNewJSON, &whatsNewDoc)
+	})
+	return whatsNewDoc
+}
 
 var (
 	deskBlock  = navIcon(`<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>`)
@@ -69,27 +99,84 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 				desc  string
 				click func()
 			}
-			items := []wnItem{
-				{key: "wn-support", icon: deskHeart, title: "支持作者继续打磨云取", desc: "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。", click: func() {
-					a.closeWhatsNewLocked()
-					a.showSupport = true
-				}},
-				{key: "wn-engine-082", icon: deskGauge, title: "引擎正式升级至 TurboDL v0.8.2：HTTPS 提速最高 4.6×", desc: "全新全尺寸 HTTPS TLS 渐进放量与热连接复用，根治高并发下 GitHub / 网盘冷握手卡顿；修复 512 路缓冲预算与误重连退化，141 项原生回归全通过。", click: func() {
-					a.closeWhatsNewLocked()
-					a.currentTab = TabSettings
-					a.desktopSettingsFilter = "下载与引擎"
-				}},
-				{key: "wn-fault-082", icon: deskTune, title: "局部 403/404 容错、静默尾段回收与 Keep-Alive 保护", desc: "单分片偶发 403/404 有界重试不中断整条任务；多路静默尾段分批探测恢复（hang 提速 2.85×）；新增 RFC 9112 过期 Keep-Alive 零字节保护。"},
-				{key: "wn-about-oss", icon: deskGuard, title: "关于页焕新：实时 GitHub 贡献者头像 + 双栏许可浏览器", desc: "动态同步 YunGet / TurboDL / Plugins 与上游 CYQawa/YunX 贡献者真实头像与提交统计；内置 AGPL-3.0、NOTICE、CLAUDE.md 及 25 项第三方组件全文，支持搜索、筛选与一键复制。", click: func() {
-					a.closeWhatsNewLocked()
-					a.currentTab = TabSettings
-					a.desktopSettingsFilter = "关于云取"
-				}},
-				{key: "wn-gh-updater", icon: deskStar, title: "双源并行更新检查与 GitHub Release 源码包直下", desc: "检查更新同时比对官网镜像与 GitHub Releases 避免漏报新版；GitHub Release 解析新增一键下载 Source code (.zip / .tar.gz) 源码归档。", click: func() {
-					a.closeWhatsNewLocked()
-					a.currentTab = TabSettings
-					a.desktopSettingsFilter = "备份与迁移"
-				}},
+			iconFor := func(name string) *ui.SVG {
+				switch name {
+				case "heart":
+					return deskHeart
+				case "bolt":
+					return deskGauge
+				case "tune":
+					return deskTune
+				case "shield":
+					return deskGuard
+				case "update", "palette":
+					return deskStar
+				default:
+					return deskWrench
+				}
+			}
+			actionFor := func(act string) func() {
+				switch act {
+				case "support":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.showSupport = true
+					}
+				case "engine":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "下载与引擎"
+					}
+				case "theme":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "外观与通知"
+					}
+				case "accounts":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabDrive
+					}
+				case "about":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "关于云取"
+					}
+				case "migration":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabSettings
+						a.desktopSettingsFilter = "备份与迁移"
+					}
+				default:
+					return nil
+				}
+			}
+			doc := loadUnifiedWhatsNewDoc()
+			items := make([]wnItem, 0, len(doc.Items))
+			for _, raw := range doc.Items {
+				if len(raw.Platforms) > 0 {
+					matched := false
+					for _, pf := range raw.Platforms {
+						if pf == "windows" {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						continue
+					}
+				}
+				items = append(items, wnItem{
+					key:   "wn-" + raw.ID,
+					icon:  iconFor(raw.Icon),
+					title: raw.Title,
+					desc:  raw.Description,
+					click: actionFor(raw.Action),
+				})
 			}
 
 			ui.Scroll(c.Key("wn-scroll")).FillWidth().MaxHeight(460).Children(func() {

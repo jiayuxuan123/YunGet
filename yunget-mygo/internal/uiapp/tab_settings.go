@@ -140,6 +140,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 			HDivider(c, p)
 		})
 		selected := a.desktopSettingsFilter
+		desktopShowSettingHints = cfg.ShowSettingHints
 		section := func(group, title, description string, body func()) {
 			if selected == group {
 				SettingsSection(c, p, title, description, body)
@@ -549,7 +550,9 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "主题模式").FontSize(14).Bold().TextColor(p.OnSurface)
-							ui.Text(c, "支持跟随系统或手动切换浅色 / 深色主题").FontSize(12).TextColor(p.OnSurfaceVariant)
+							if cfg.ShowSettingHints {
+								ui.Text(c, "支持跟随系统或手动切换浅色 / 深色主题").FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
 						})
 						SegmentedControl(c, p, []SegmentOption{
 							{Key: "tm-sys", Label: "跟随系统", Selected: cfg.ThemeMode == store.ThemeSystem, OnSelect: func() {
@@ -569,8 +572,10 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, "界面风格（现代 / 经典）").FontSize(14).Bold().TextColor(p.OnSurface)
-							ui.Text(c, "现代风格采用 Astryx 蓝灰色板，经典风格采用原版高亮蓝 + 深色纯黑 OLED 色板").FontSize(12).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "界面风格").FontSize(14).Bold().TextColor(p.OnSurface)
+							if cfg.ShowSettingHints {
+								ui.Text(c, "现代风格采用 YunUI 0.7.0 多皮肤与自定义主题体系，经典风格采用原版高亮蓝 + 深色纯黑 OLED 色板").FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
 						})
 						SegmentedControl(c, p, []SegmentOption{
 							{Key: "st-mod", Label: "现代风格", Selected: cfg.UIStyle != "classic", OnSelect: func() {
@@ -585,7 +590,9 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "主题强调色").FontSize(14).Bold().TextColor(p.OnSurface)
-							ui.Text(c, "与移动端共用主题配色种子，切换后即时刷新界面").FontSize(12).TextColor(p.OnSurfaceVariant)
+							if cfg.ShowSettingHints {
+								ui.Text(c, "与移动端共用主题配色种子，切换后即时刷新界面").FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
 						})
 						curColor := cfg.ThemeColor
 						if curColor == "" {
@@ -614,6 +621,84 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 						SegmentedControl(c, p, colorSegs)
 					})
+					HDivider(c, p)
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, "YunUI 皮肤").FontSize(14).Bold().TextColor(p.OnSurface)
+						})
+						curSkin := cfg.YunUIThemeID
+						if curSkin == "" {
+							curSkin = YunUIDefaultThemeID
+						}
+						skinSegs := make([]SegmentOption, 0, len(YunUIThemePresets)+1)
+						for _, preset := range YunUIThemePresets {
+							pr := preset
+							skinSegs = append(skinSegs, SegmentOption{
+								Key:      "yunui-skin-" + pr.ID,
+								Label:    pr.Name,
+								Selected: curSkin == pr.ID,
+								OnSelect: func() {
+									_ = a.store.UpdateSettings(func(s *store.Settings) {
+										s.UIStyle = "modern"
+										s.YunUIThemeID = pr.ID
+									})
+									a.setToastLocked("已切换 YunUI 皮肤：" + pr.Name)
+								},
+							})
+						}
+						if strings.TrimSpace(cfg.CustomYunUIThemeJSON) != "" {
+							skinSegs = append(skinSegs, SegmentOption{
+								Key:      "yunui-skin-custom",
+								Label:    "自定义 JSON",
+								Selected: curSkin == YunUICustomThemeID,
+								OnSelect: func() {
+									_ = a.store.UpdateSettings(func(s *store.Settings) {
+										s.UIStyle = "modern"
+										s.YunUIThemeID = YunUICustomThemeID
+									})
+									a.setToastLocked("已启用自定义 YunUI 主题 JSON")
+								},
+							})
+						}
+						SegmentedControl(c, p, skinSegs)
+					})
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.TextInput(c.Key("set-yunui-json"), &a.customYunUIJSONInput).
+							Placeholder("粘贴 YunUI Studio 或移动端导出的主题 JSON（支持 palettes.light / dark）").
+							Grow(1)
+						if OutlinedBtn(c.Key("btn-yunui-paste"), p, "粘贴").Clicked() {
+							txt := strings.TrimSpace(mygo.Clipboard.ReadText())
+							if txt != "" {
+								a.customYunUIJSONInput = txt
+							} else {
+								a.setToastLocked("剪贴板为空")
+							}
+						}
+						if TonalButton(c.Key("btn-yunui-apply"), p, "校验并应用 JSON").Clicked() {
+							preset, err := ParseCustomYunUIThemeJSON(a.customYunUIJSONInput)
+							if err != nil {
+								a.setToastLocked("YunUI 主题 JSON 无效：" + err.Error())
+							} else {
+								raw := strings.TrimSpace(a.customYunUIJSONInput)
+								_ = a.store.UpdateSettings(func(s *store.Settings) {
+									s.UIStyle = "modern"
+									s.YunUIThemeID = YunUICustomThemeID
+									s.CustomYunUIThemeJSON = raw
+								})
+								a.setToastLocked("已应用自定义 YunUI 主题：" + preset.Name)
+							}
+						}
+						if OutlinedBtn(c.Key("btn-yunui-export"), p, "导出当前 JSON").Clicked() {
+							exported := ExportYunUIThemeJSON(cfg.YunUIThemeID, cfg.CustomYunUIThemeJSON)
+							mygo.Clipboard.WriteText(exported)
+							a.setToastLocked("已复制当前 YunUI 主题 JSON（可导入 Android 端或 YunUI Studio）")
+						}
+					})
+					HDivider(c, p)
+					showHints := cfg.ShowSettingHints
+					if ToggleRow(c, p, "set-show-hints", "显示设置说明", "在设置项下方显示详细说明小字（默认关闭）", &showHints) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.ShowSettingHints = showHints })
+					}
 					HDivider(c, p)
 					glassOn := cfg.LiquidGlassEnabled
 					if ToggleRow(c, p, "set-glass", "液态玻璃质感（Windows 11 原生 Acrylic + 悬浮透镜玻璃）", "仅作用于窗口亚克力底板与侧边栏半透明层，不覆盖正文与提示浮条（即时生效）", &glassOn) {
@@ -1065,11 +1150,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					HDivider(c, p)
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, "AI 协作致谢与开源声明").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Text(c, "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨；项目已通过 CLAUDE.md 明确声明拒绝 Claude 参与开发与贡献。").FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "遵循 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX（详见 NOTICE）。").FontSize(12).TextColor(p.OnSurfaceVariant)
-					})
+					ui.Text(c, "遵循 GNU AGPL-3.0 开源 · 早期版本源自 CYQawa/YunX（详见 NOTICE，协作约定见 CLAUDE.md）。").FontSize(12).TextColor(p.OnSurfaceVariant)
 					HDivider(c, p)
 					a.renderAboutOpenSourceSection(c, p)
 					HDivider(c, p)

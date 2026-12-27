@@ -144,7 +144,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 				if FilterChip(c.Key("bmcat-all"), p, "全部", a.bmCategoryFilter == "" || a.bmCategoryFilter == "全部").Clicked() {
 					a.bmCategoryFilter = "全部"
 				}
-				for _, cat := range store.PresetBookmarkCategories {
+				for _, cat := range store.CollectBookmarkCategories(bms) {
 					cc := cat
 					if FilterChip(c.Key("bmcat-"+cc), p, cc, a.bmCategoryFilter == cc).Clicked() {
 						a.bmCategoryFilter = cc

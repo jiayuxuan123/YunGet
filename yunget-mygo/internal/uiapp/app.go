@@ -78,9 +78,13 @@ var AllDriveKinds = []DriveKind{
 	{Key: "weiyun", DisplayName: "腾讯微云", CredentialLabel: "Cookie", CredentialHint: "从 weiyun.com 复制含 wyctoken / skey / 微信态 Cookie", SupportsPersonalDrive: true, WebLoginURL: "https://www.weiyun.com/disk"},
 	{Key: "wopan", DisplayName: "联通沃盘", CredentialLabel: "AccessToken", CredentialHint: "从沃盘登录页获取含 accessToken / refreshToken 凭据", SupportsPersonalDrive: true, WebLoginURL: "https://panservice.mail.wo.cn/h5/wocloud_ai/login"},
 	{Key: "ctfile", DisplayName: "城通网盘", CredentialLabel: "Cookie / Session", CredentialHint: "从 my.ctfile.com 复制登录后 Cookie（含 ctfile_session 或 pubcookie）", SupportsPersonalDrive: true, WebLoginURL: "https://my.ctfile.com/login"},
+	{Key: "douyin", DisplayName: "抖音", CredentialLabel: "Cookie", CredentialHint: "可选：从 douyin.com 复制含 ttwid / sessionid 的 Cookie，减少风控与解锁登录可见作品", IsVideoPlatform: true, WebLoginURL: "https://www.douyin.com"},
 	{Key: "bilibili", DisplayName: "哔哩哔哩", CredentialLabel: "Cookie", CredentialHint: "从 bilibili.com 复制含 SESSDATA 的 Cookie 解锁高清视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.bilibili.com"},
 	{Key: "xhs", DisplayName: "小红书", CredentialLabel: "Cookie", CredentialHint: "从 xiaohongshu.com 复制含 web_session 的 Cookie 用于图文/视频解析", IsVideoPlatform: true, WebLoginURL: "https://www.xiaohongshu.com"},
 	{Key: "pixiv", DisplayName: "Pixiv", CredentialLabel: "Cookie", CredentialHint: "从 pixiv.net 复制含 PHPSESSID 的 Cookie 解析全量作品", IsVideoPlatform: true, WebLoginURL: "https://www.pixiv.net"},
+	{Key: "kuaishou", DisplayName: "快手", CredentialLabel: "Cookie", CredentialHint: "可选：从 kuaishou.com 复制登录后 Cookie，提高受限作品解析成功率", IsVideoPlatform: true, WebLoginURL: "https://www.kuaishou.com"},
+	{Key: "weibo", DisplayName: "微博", CredentialLabel: "Cookie", CredentialHint: "可选：从 m.weibo.cn / weibo.com 复制含 SUB 的 Cookie，应对风控与登录可见微博", IsVideoPlatform: true, WebLoginURL: "https://m.weibo.cn"},
+	{Key: "acfun", DisplayName: "AcFun", CredentialLabel: "Cookie", CredentialHint: "可选：从 acfun.cn 复制登录后 Cookie，解锁受限稿件", IsVideoPlatform: true, WebLoginURL: "https://www.acfun.cn"},
 	{Key: "github", DisplayName: "GitHub", CredentialLabel: "Personal Access Token", CredentialHint: "可选：填写 ghp_... / github_pat_... 提升 API 限额到 5000 次/小时", WebLoginURL: "https://github.com/settings/tokens"},
 }
 
@@ -257,9 +261,12 @@ type App struct {
 	sftpPubInput       string
 	sftpPrivInput      string
 	relayPortInput     string
-	dlDirInput         string
-	customUAInput      string
-	showEngineAdvanced bool
+	dlDirInput           string
+	customUAInput        string
+	customYunUIJSONInput    string
+	seasonalPreviewOverride string
+	seasonalOptOut          bool
+	showEngineAdvanced      bool
 
 	// moejs plugin editor
 	pluginIDInput     string
@@ -548,6 +555,16 @@ func NewApp() *App {
 		},
 	}
 
+	if cfg.WebDAVPasswordEnc != "" {
+		if dec, derr := st.Decrypt(cfg.WebDAVPasswordEnc, "webdav:password"); derr == nil {
+			a.webdavPassIn = dec
+		}
+	}
+	if cfg.WebDAVBackupPassEnc != "" {
+		if dec, derr := st.Decrypt(cfg.WebDAVBackupPassEnc, "webdav:backup_pass"); derr == nil {
+			a.webdavExtra().encPass = dec
+		}
+	}
 	if a.resolver != nil && a.resolver.Client != nil {
 		a.resolver.Client.Transport = a.wrapHTTPTransport(a.resolver.Client.Transport)
 	}
@@ -1404,9 +1421,10 @@ func (a *App) view(c *ui.Context) {
 	cfg := a.store.Settings()
 	sysDark := a.resolveSystemDarkLocked(c, cfg.ThemeMode)
 	p := a.paletteFor(cfg, sysDark)
+	seasonalSkin := a.activeSeasonalSkinLocked(cfg)
 	vw, _ := c.Size()
 	if runtime.GOOS != "android" && vw >= 680 {
-		p = desktopPalette(p, cfg)
+		p = desktopPalette(p, cfg, seasonalSkin)
 	}
 	p.ApplyTo(c)
 	vibrant := c.Vibrancy() && cfg.LiquidGlassEnabled
@@ -1556,6 +1574,9 @@ func (a *App) view(c *ui.Context) {
 					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: paneAlpha})
 				}
 				pane.Children(func() {
+					if seasonalSkin == SeasonalSkinNewYear {
+						a.renderFestiveHeaderRibbon(c, p)
+					}
 					a.renderVersionPolicyBanner(c, p, cfg, false)
 					a.renderUpdateBanner(c, p, cfg)
 					if !blockedByPolicy {
@@ -1568,6 +1589,9 @@ func (a *App) view(c *ui.Context) {
 			})
 		} else {
 			ui.Column(c).Fill().Children(func() {
+				if seasonalSkin == SeasonalSkinNewYear {
+					a.renderFestiveHeaderRibbon(c, p)
+				}
 				a.renderVersionPolicyBanner(c, p, cfg, false)
 				a.renderUpdateBanner(c, p, cfg)
 				if !blockedByPolicy {
@@ -1981,6 +2005,10 @@ func Run() {
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						app.mu.Lock()
 						app.quitting = true
+						if app.tray != nil {
+							app.tray.Destroy()
+							app.tray = nil
+						}
 						app.mu.Unlock()
 						mygo.App.Quit()
 					},
@@ -2019,6 +2047,10 @@ func Run() {
 			_ = app.engine.Close()
 		}
 		app.mu.Lock()
+		if app.tray != nil {
+			app.tray.Destroy()
+			app.tray = nil
+		}
 		app.persistPolledTasksLocked(time.Now(), false, true)
 		app.closeInAppWebLoginLocked()
 		if app.communityWebView != nil {

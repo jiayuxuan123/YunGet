@@ -439,13 +439,21 @@ func SettingsSection(c *ui.Context, p Palette, title, description string, body f
 	})
 }
 
+// desktopShowSettingHints 由 renderSettingsTab 按 cfg.ShowSettingHints 同步；默认 false，不堆砌冗余副标题。
+var desktopShowSettingHints bool
+
 // ToggleRow 1:1 复刻 DesktopSettingsTab.kt ToggleRow。
 func ToggleRow(c *ui.Context, p Palette, key, title, subtitle string, val *bool) bool {
 	changed := false
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
-			ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
+			t := ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
+			if subtitle != "" && !desktopShowSettingHints {
+				t.Tooltip(subtitle)
+			}
+			if subtitle != "" && desktopShowSettingHints {
+				ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
+			}
 		})
 		if ui.Switch(c.Key(key), val).Label(title).Changed() {
 			changed = true
@@ -464,8 +472,13 @@ func StepperRow(c *ui.Context, p Palette, key, title, subtitle string, value, mi
 	}
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
-			ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
+			t := ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
+			if subtitle != "" && !desktopShowSettingHints {
+				t.Tooltip(subtitle)
+			}
+			if subtitle != "" && desktopShowSettingHints {
+				ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
+			}
 		})
 		ui.Row(c).Padding(3).Gap(3).Radius(9).Background(trackBg).AlignItems(ui.Center).Children(func() {
 			if ui.ButtonBase(c.Key(key+"-dec")).Size(28, 28).Radius(6.5).Center().Background(ui.Transparent).HoverBackground(p.SurfaceContainer).Disabled(value <= minVal).Children(func() {

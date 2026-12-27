@@ -38,13 +38,27 @@ func (a *App) startWebDAVTransferLocked(upload bool) {
 		return
 	}
 	urlStr, usr, pwd := a.webdavURLIn, a.webdavUserIn, a.webdavPassIn
-	backupPass := a.webdavExtra().encPass
+	rawEncPass := a.webdavExtra().encPass
+	backupPass := rawEncPass
 	if backupPass == "" {
 		backupPass = pwd
+	}
+	var passEnc, backupEnc string
+	if pwd != "" {
+		if enc, eerr := a.store.Encrypt(pwd, "webdav:password"); eerr == nil {
+			passEnc = enc
+		}
+	}
+	if rawEncPass != "" {
+		if enc, eerr := a.store.Encrypt(rawEncPass, "webdav:backup_pass"); eerr == nil {
+			backupEnc = enc
+		}
 	}
 	_ = a.store.UpdateSettings(func(s *store.Settings) {
 		s.WebDAVURL = urlStr
 		s.WebDAVUser = usr
+		s.WebDAVPasswordEnc = passEnc
+		s.WebDAVBackupPassEnc = backupEnc
 	})
 	a.webdavBusy = true
 	if upload {
@@ -798,11 +812,22 @@ func (a *App) renderWebDAVModal(c *ui.Context, p Palette) bool {
 			ui.TextInput(c.Key("wd-pwd"), &a.webdavPassIn).Password().Placeholder("WebDAV 应用密码").Grow(1)
 		})
 		ui.TextInput(c.Key("wd-enc"), &wdExtra.encPass).Password().Placeholder("独立备份加密口令（留空默认同 WebDAV 密码）").FillWidth()
-		ui.Text(c, "端到端 AES-256-GCM 加密，与 Android 云取 YUNX_AUTH_V2 完全互通。").FontSize(11).TextColor(p.OnSurfaceVariant)
+		ui.Text(c, "端到端 AES-256-GCM 加密，与 Android 云取 YUNX_AUTH_V2 完全互通；应用密码与备份口令仅在本机加密记忆。").FontSize(11).TextColor(p.OnSurfaceVariant)
 		if a.webdavStatus != "" {
 			ui.Text(c, a.webdavStatus).FontSize(12).TextColor(p.Primary)
 		}
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			if a.webdavPassIn != "" || wdExtra.encPass != "" {
+				if OutlinedBtn(c.Key("wd-clear-pwd"), p, "清除已记密码").Disabled(a.webdavBusy).Clicked() {
+					a.webdavPassIn = ""
+					wdExtra.encPass = ""
+					_ = a.store.UpdateSettings(func(s *store.Settings) {
+						s.WebDAVPasswordEnc = ""
+						s.WebDAVBackupPassEnc = ""
+					})
+					a.webdavStatus = "已清除本机记忆的 WebDAV 密码与口令"
+				}
+			}
 			if OutlinedBtn(c.Key("wd-pull"), p, "从云端恢复").Disabled(a.webdavBusy).Clicked() {
 				a.startWebDAVTransferLocked(false)
 			}

@@ -74,7 +74,7 @@ data class ProjectLegalDoc(
  */
 object OpenSourceRepository {
     private const val CACHE_FILE = "about_contributors_cache_v1.json"
-    private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 小时
+    private const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L // 24 小时（配合 ETag 304 零配额复核）
 
     private val projectRepos = listOf(
         "YunGet" to "jiayuxuan123/YunGet",
@@ -143,6 +143,9 @@ object OpenSourceRepository {
             .build()
 
         val errors = mutableListOf<String>()
+        val existingEtags = readCachedEtags(context)
+        val updatedEtags = java.util.concurrent.ConcurrentHashMap<String, String>(existingEtags)
+        val rateLimited = java.util.concurrent.atomic.AtomicBoolean(false)
 
         data class RawContributor(
             val login: String,
@@ -151,25 +154,59 @@ object OpenSourceRepository {
             val contributions: Int,
         )
 
+        fun cachedRawForRepo(repoFullName: String): List<RawContributor>? {
+            val bundle = cached ?: return null
+            val source = if (repoFullName.equals(UPSTREAM_REPO, ignoreCase = true)) {
+                bundle.upstreamContributors
+            } else {
+                bundle.projectContributors
+            }
+            val matched = source.mapNotNull { c ->
+                val rc = c.repos.firstOrNull { it.repoFullName.equals(repoFullName, ignoreCase = true) }
+                    ?: return@mapNotNull null
+                RawContributor(
+                    login = c.login,
+                    avatarUrl = c.avatarUrl,
+                    htmlUrl = c.profileUrl,
+                    contributions = rc.commits.coerceAtLeast(1),
+                )
+            }
+            return matched.takeIf { it.isNotEmpty() }
+        }
+
         fun fetchRepoContributors(repoFullName: String): List<RawContributor>? {
+            val prevEtag = existingEtags[repoFullName]
+            if (rateLimited.get() && prevEtag.isNullOrBlank()) {
+                return cachedRawForRepo(repoFullName)
+            }
             val url = "https://api.github.com/repos/$repoFullName/contributors?per_page=50"
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "YunGet-Android")
                 .apply {
+                    if (!prevEtag.isNullOrBlank()) header("If-None-Match", prevEtag)
                     if (token != null) header("Authorization", "Bearer $token")
                 }
                 .build()
             return try {
                 client.newCall(req).execute().use { resp ->
+                    if (resp.code == 304) {
+                        return cachedRawForRepo(repoFullName) ?: emptyList()
+                    }
                     if (!resp.isSuccessful) {
+                        if (resp.code == 403 || resp.code == 429) {
+                            rateLimited.set(true)
+                        }
                         val hint = when (resp.code) {
                             403, 429 -> "GitHub API 速率受限 (${resp.code})"
                             else -> "HTTP ${resp.code}"
                         }
                         synchronized(errors) { errors += "$repoFullName: $hint" }
-                        return null
+                        return cachedRawForRepo(repoFullName)
+                    }
+                    resp.header("ETag")?.takeIf { it.isNotBlank() }?.let { et ->
+                        updatedEtags[repoFullName] = et
                     }
                     val body = resp.body?.string().orEmpty()
                     if (body.isBlank()) return emptyList()
@@ -195,7 +232,7 @@ object OpenSourceRepository {
                 }
             } catch (e: Exception) {
                 synchronized(errors) { errors += "$repoFullName: ${e.message ?: "网络异常"}" }
-                null
+                cachedRawForRepo(repoFullName)
             }
         }
 
@@ -280,7 +317,7 @@ object OpenSourceRepository {
             fromCache = false,
             partialError = errors.firstOrNull()?.takeIf { projectResults.any { r -> r.third == null } },
         )
-        saveCache(context, bundle)
+        saveCache(context, bundle, updatedEtags)
         Result.success(bundle)
     }
 
@@ -322,12 +359,29 @@ object OpenSourceRepository {
         text
     }
 
-    private fun saveCache(context: Context, bundle: ContributorsBundle) {
+    private fun readCachedEtags(context: Context): Map<String, String> {
+        val file = File(context.filesDir, CACHE_FILE)
+        if (!file.isFile) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(file.readText(Charsets.UTF_8)).optJSONObject("etags") ?: return@runCatching emptyMap()
+            buildMap {
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotBlank()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveCache(context: Context, bundle: ContributorsBundle, etags: Map<String, String> = emptyMap()) {
         runCatching {
             val root = JSONObject().apply {
                 put("fetchedAtMs", bundle.fetchedAtMs)
                 put("projectContributors", encodeList(bundle.projectContributors))
                 put("upstreamContributors", encodeList(bundle.upstreamContributors))
+                if (etags.isNotEmpty()) {
+                    put("etags", JSONObject().apply { etags.forEach { (k, v) -> put(k, v) } })
+                }
             }
             val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
             val dst = File(context.filesDir, CACHE_FILE)

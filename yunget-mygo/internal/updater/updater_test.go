@@ -122,7 +122,9 @@ func TestCheckMultiSourceAndPrereleaseFilter(t *testing.T) {
 	}))
 	defer brokenPrimary.Close()
 
+	ghHits := 0
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ghHits++
 		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{
 				"tag_name":     "v2.8.1",
@@ -139,10 +141,33 @@ func TestCheckMultiSourceAndPrereleaseFilter(t *testing.T) {
 		})
 	}))
 	defer ghSrv.Close()
+	atomSynced := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<feed><entry><link href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.0"/></entry></feed>`))
+	}))
+	defer atomSynced.Close()
+	atomNewer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<feed><entry><link href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.1"/></entry><entry><link href="https://github.com/jiayuxuan123/YunGet/releases/tag/v2.8.0"/></entry></feed>`))
+	}))
+	defer atomNewer.Close()
+
+	// 场景 1：官网 CF 镜像与零配额 Atom 版本已对齐 → 0 次 api.github.com 请求（绝不消耗 60/h 限额）
+	primaryOnly := checkReleases(context.Background(), CheckOptions{CurrentVersion: "2.8.0"},
+		checkEndpoints{primaryURL: officialSrv.URL, atomURL: atomSynced.URL, fallbackURL: ghSrv.URL, exeDir: exeDir})
+	if primaryOnly.Error != "" || primaryOnly.Latest == nil || primaryOnly.Latest.Source != "official" {
+		t.Fatalf("expected official mirror result, got %+v", primaryOnly)
+	}
+	if ghHits != 0 {
+		t.Fatalf("official mirror matched atom latest, but GitHub API was hit %d times", ghHits)
+	}
+
+	// 场景 2：仓库刚发 v2.8.1 而 CF 镜像仍停留在 v2.8.0 → Atom 秒级感知后按需拉一次 GitHub API 对齐仓库
 	stale := checkReleases(context.Background(), CheckOptions{CurrentVersion: "2.8.0"},
-		checkEndpoints{primaryURL: officialSrv.URL, fallbackURL: ghSrv.URL, exeDir: exeDir})
+		checkEndpoints{primaryURL: officialSrv.URL, atomURL: atomNewer.URL, fallbackURL: ghSrv.URL, exeDir: exeDir})
 	if !stale.HasUpdate || stale.Latest == nil || stale.Latest.Version != "2.8.1" {
 		t.Fatalf("stale mirror hid newer stable GitHub release: %+v", stale)
+	}
+	if ghHits != 1 {
+		t.Fatalf("expected exactly 1 GitHub API fetch when atom reports newer release, got %d", ghHits)
 	}
 
 	if err := os.WriteFile(filepath.Join(exeDir, "uninstall.exe"), []byte("mz"), 0o644); err != nil {

@@ -962,7 +962,7 @@ func (a *App) renderMobileBookmarksPage(c *ui.Context, p Palette, dark bool) {
 					if FilterChip(c.Key("mbm-all"), p, "全部", a.bmCategoryFilter == "" || a.bmCategoryFilter == "全部").Clicked() {
 						a.bmCategoryFilter = "全部"
 					}
-					for _, cat := range store.PresetBookmarkCategories {
+					for _, cat := range store.CollectBookmarkCategories(bms) {
 						cc := cat
 						if FilterChip(c.Key("mbm-cat-"+cc), p, cc, a.bmCategoryFilter == cc).Clicked() {
 							a.bmCategoryFilter = cc

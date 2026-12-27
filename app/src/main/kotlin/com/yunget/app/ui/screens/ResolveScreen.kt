@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -151,6 +152,8 @@ fun ResolveScreen(
     /** 点快捷方式网格的「管理」：切到收藏页 */
     onOpenBookmarks: () -> Unit,
     onOpenExternalWeb: (platform: String, url: String) -> Unit = { _, _ -> },
+    /** 用户自定义 YunUI RenderIR 卡片动作路由（打开下载/账号/主题/设置等） */
+    onCustomUiAction: (actionId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -413,7 +416,8 @@ fun ResolveScreen(
                     onClearPwd = { pwd = "" },
                     clipboardContent = clipboardContent,
                     bookmarkViewModel = bookmarkViewModel,
-                    onOpenBookmarks = onOpenBookmarks
+                    onOpenBookmarks = onOpenBookmarks,
+                    onCustomUiAction = onCustomUiAction
                 )
             }
         }
@@ -473,7 +477,8 @@ private fun ResolveInputContent(
     /** 收藏 ViewModel：主页快捷方式网格的数据源与「管理」入口 */
     bookmarkViewModel: BookmarkViewModel,
     /** 点「管理」：切到收藏页 */
-    onOpenBookmarks: () -> Unit
+    onOpenBookmarks: () -> Unit,
+    onCustomUiAction: (actionId: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showPassword by rememberSaveable { mutableStateOf(pwd.isNotBlank()) }
@@ -557,6 +562,47 @@ private fun ResolveInputContent(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         clipboardContent = clipboardContent,
         shortcutsContent = {
+            if (com.yunget.app.ui.theme.ThemeController.customHomeSurfaceEnabled) {
+                val customNodes = remember(com.yunget.app.ui.theme.ThemeController.customHomeSurfaceJson) {
+                    com.yunget.app.ui.theme.YunUiThemeRegistry
+                        .parseRenderIr(com.yunget.app.ui.theme.ThemeController.customHomeSurfaceJson)
+                        .getOrDefault(emptyList())
+                }
+                val policy = remember(context) {
+                    com.yunget.ui.render.YunAndroidHardwareProbe.resolvePolicy(context)
+                }
+                if (customNodes.isNotEmpty()) {
+                    com.yunget.ui.render.YunGenUISurface(
+                        nodes = customNodes,
+                        policy = policy,
+                        onAction = { actionId, _, _ ->
+                            when {
+                                actionId == "paste_resolve" -> {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                                    if (clip.isNotBlank()) {
+                                        onLinkChange(clip)
+                                        runResolve(clip, pwd)
+                                    } else {
+                                        SnackbarController.show("剪贴板为空")
+                                    }
+                                }
+                                actionId == "toggle_dark" -> {
+                                    val next = if (com.yunget.app.ui.theme.ThemeController.darkMode == 2) 1 else 2
+                                    com.yunget.app.ui.theme.ThemeController.setDarkMode(context, next)
+                                }
+                                actionId.startsWith("switch_theme:") -> {
+                                    val target = actionId.removePrefix("switch_theme:")
+                                    com.yunget.app.ui.theme.ThemeController.setYunUiTheme(context, target)
+                                    SnackbarController.show("已切换 YunUI 主题：$target")
+                                }
+                                else -> onCustomUiAction(actionId)
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
             HomeShortcutGrid(
                 viewModel = bookmarkViewModel,
                 onManage = onOpenBookmarks,
@@ -568,23 +614,37 @@ private fun ResolveInputContent(
             )
         },
         historyContent = {
-            ResolveHistorySection(
-                history = history,
-                onSelect = { item ->
-                    multiLineCandidates = emptyList()
-                    onLinkChange(item.link)
-                    onPwdChange(item.pwd)
-                    runResolve(item.link, item.pwd)
-                },
-                onClear = {
-                    ResolveHistoryStore.clear(context)
-                    history = emptyList()
-                },
-                onRemove = { item ->
-                    ResolveHistoryStore.remove(context, item.link)
-                    history = ResolveHistoryStore.load(context)
-                },
-            )
+            var showHistory by remember { mutableStateOf(autoResolvePref.showHomeResolveHistory) }
+            DisposableEffect(context) {
+                val prefs = context.applicationContext.getSharedPreferences("yunget_settings", android.content.Context.MODE_PRIVATE)
+                val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == "show_home_resolve_history") {
+                        showHistory = autoResolvePref.showHomeResolveHistory
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                showHistory = autoResolvePref.showHomeResolveHistory
+                onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            }
+            if (showHistory) {
+                ResolveHistorySection(
+                    history = history,
+                    onSelect = { item ->
+                        multiLineCandidates = emptyList()
+                        onLinkChange(item.link)
+                        onPwdChange(item.pwd)
+                        runResolve(item.link, item.pwd)
+                    },
+                    onClear = {
+                        ResolveHistoryStore.clear(context)
+                        history = emptyList()
+                    },
+                    onRemove = { item ->
+                        ResolveHistoryStore.remove(context, item.link)
+                        history = ResolveHistoryStore.load(context)
+                    },
+                )
+            }
         }
     )
 }

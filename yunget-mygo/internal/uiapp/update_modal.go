@@ -40,11 +40,13 @@ func (a *App) checkUpdateInternalLocked(manual bool) {
 	if manual {
 		a.updateStatus = "正在检查最新版本（优先官网镜像，自动回退 GitHub）…"
 	}
+	_, ghToken, _ := a.store.AccountSecret("github")
 	opts := updater.CheckOptions{
 		CurrentVersion:     version.Current,
 		IncludePrerelease:  cfg.AcceptPrereleaseUpdate,
 		ProxyURL:           cfg.ProxyURL,
 		GitHubMirrorPrefix: cfg.GitHubMirrorPrefix,
+		GitHubToken:        strings.TrimSpace(ghToken),
 		TransportWrapper:   a.wrapHTTPTransport,
 	}
 	go func() {

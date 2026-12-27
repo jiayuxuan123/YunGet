@@ -87,6 +87,11 @@ fun AccountManagerScreen(
      */
     onAddAccount: (platformId: String) -> Unit = {},
     onOpenAccount: (platformId: String, accountId: String) -> Unit = { _, _ -> },
+    /** 视频与社区解析平台（抖音 / 小红书 / 哔哩哔哩 / Pixiv / 快手 / 微博 / AcFun） */
+    videoPlatforms: List<PlatformAccounts> = emptyList(),
+    /** 是否已配置 GitHub Personal Access Token */
+    hasGitHubToken: Boolean = false,
+    onConfigureGitHubToken: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -145,7 +150,7 @@ fun AccountManagerScreen(
             if (notLoggedIn.isNotEmpty()) {
                 item {
                     Text(
-                        text = "其他平台",
+                        text = "其他网盘平台",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 8.dp),
@@ -160,14 +165,87 @@ fun AccountManagerScreen(
                 }
             }
 
+            if (videoPlatforms.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "视频与社区平台",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                items(count = videoPlatforms.size) { index ->
+                    val vp = videoPlatforms[index]
+                    if (vp.accounts.isNotEmpty()) {
+                        PlatformCard(
+                            platform = vp,
+                            onSelectPrimary = { id -> onSelectPrimary(vp.platformId, id) },
+                            onDelete = { id -> onDeleteAccount(vp.platformId, id) },
+                            onAdd = { onAddAccount(vp.platformId) },
+                            onOpen = {},
+                        )
+                    } else {
+                        EmptyPlatformRow(
+                            platform = vp,
+                            onAdd = { onAddAccount(vp.platformId) },
+                            actionLabel = "登录 / 填 Cookie",
+                        )
+                    }
+                }
+            }
+
+            if (onConfigureGitHubToken != null) {
+                item {
+                    Text(
+                        text = "GitHub 解析与 API 令牌",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            val logo = platformLogoRes("github")
+                            if (logo != null) {
+                                androidx.compose.foundation.Image(
+                                    painter = painterResource(logo),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(Modifier.size(8.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "GitHub Token",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (hasGitHubToken) "5000 次/小时" else "匿名 60 次/小时",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = onConfigureGitHubToken) {
+                                Text(if (hasGitHubToken) "管理" else "配置")
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "「主账号」是列目录、转存、上传时使用的身份。" +
-                        "同一平台有多个账号时，点某一行即可切换主账号。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -243,6 +321,7 @@ private fun PlatformCard(
 private fun EmptyPlatformRow(
     platform: PlatformAccounts,
     onAdd: () -> Unit,
+    actionLabel: String = "添加账号",
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -270,7 +349,7 @@ private fun EmptyPlatformRow(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onAdd) { Text("添加账号") }
+            TextButton(onClick = onAdd) { Text(actionLabel) }
         }
     }
 }

@@ -274,14 +274,6 @@ fun AboutScreen(
                             onClick = { onOpenLicenses(LicensesTab.PROJECT, "notice") },
                             external = false,
                         )
-                        AboutDivider()
-                        AboutActionRow(
-                            icon = Icons.Outlined.Shield,
-                            title = "CLAUDE.md · AI 协作与贡献边界",
-                            description = "查看官方仓库 AI 工具与外部贡献准入约定",
-                            onClick = { onOpenLicenses(LicensesTab.PROJECT, "claude-policy") },
-                            external = false,
-                        )
                     }
                 }
                 item(key = "introduction") {
@@ -299,16 +291,15 @@ fun AboutScreen(
                 item(key = "technology") { TechCard() }
                 item(key = "legal") { DisclaimerCard() }
                 item(key = "credits") {
-                    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "本项目基于 GNU AGPL-3.0 协议开源 · 早期版本源自 CYQawa/YunX",
+                            "云取 v$versionName · TurboDL ${EngineBuildInfo.TURBO_DL_VERSION} · GNU AGPL-3.0",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "云取 v$versionName · TurboDL ${EngineBuildInfo.TURBO_DL_VERSION}\n" +
-                                "由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨（拒绝 Claude 参与，详见 CLAUDE.md）",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "早期版本源自 CYQawa/YunX（详见 NOTICE，协作约定见 CLAUDE.md）",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

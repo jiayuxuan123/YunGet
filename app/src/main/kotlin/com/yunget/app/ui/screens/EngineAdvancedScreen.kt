@@ -163,39 +163,12 @@ fun EngineAdvancedScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // ---------- 顶部说明 ----------
-            Card(
+            // 顶部快捷恢复默认（不再堆砌大段免责说明卡片）
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
+                horizontalArrangement = Arrangement.End,
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "默认值 = 推荐值",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "这些开关的默认值与内置下载器的既有行为完全一致。" +
-                            "改错方向通常会让下载变慢，而不是变快 —— " +
-                            "每项下面都写了「什么时候该动它」。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = {
+                OutlinedButton(onClick = {
                         dynamicSegmentation = true
                         segmentsPerConnection = 4
                         tailAssist = true
@@ -240,7 +213,6 @@ fun EngineAdvancedScreen(
                     }) {
                         Text("全部恢复默认")
                     }
-                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))

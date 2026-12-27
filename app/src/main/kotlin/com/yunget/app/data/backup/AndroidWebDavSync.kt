@@ -67,6 +67,7 @@ internal object AndroidWebDavSync {
                     .put("autoCategorizeDownloads", settingsRepo.autoCategorizeDownloads)
                     .put("fileConflictPolicy", settingsRepo.fileConflictPolicy)
                     .put("autoResolveOnPaste", settingsRepo.autoResolveOnPaste)
+                    .put("showHomeResolveHistory", settingsRepo.showHomeResolveHistory)
                     .put("notificationShowPercent", settingsRepo.notificationShowPercent)
             )
         }
@@ -117,6 +118,12 @@ internal object AndroidWebDavSync {
                         settingsRepo.autoResolveOnPaste
                     )
                 }
+                if (settings.has("showHomeResolveHistory")) {
+                    settingsRepo.showHomeResolveHistory = settings.optBoolean(
+                        "showHomeResolveHistory",
+                        settingsRepo.showHomeResolveHistory
+                    )
+                }
                 if (settings.has("notificationShowPercent")) {
                     settingsRepo.notificationShowPercent = settings.optBoolean(
                         "notificationShowPercent",
@@ -136,14 +143,31 @@ internal object AndroidWebDavSync {
                     if (link.isEmpty()) continue
                     val existing = existingByLink[link]
                     if (existing != null) {
-                        // 已有相同链接时，仅补全主页快捷方式状态与色块文字，不重复插入
+                        // 已有相同链接时，同步远端编辑后的标题、分类、提取码与主页快捷方式状态，不重复插入
+                        val newTitle = obj.optString("title").trim().ifBlank { existing.title }
+                        val newPlatform = obj.optString("platform").trim().ifBlank { existing.platform }
+                        val newPwd = obj.optString("pwd").trim().ifBlank { existing.pwd }
+                        val newCategory = obj.optString("category").trim().ifBlank { existing.category }
+                        val newHomeLabel = obj.optString("homeLabel").trim().ifBlank { existing.homeLabel }
+                        if (newTitle != existing.title ||
+                            newPlatform != existing.platform ||
+                            newPwd != existing.pwd ||
+                            newCategory != existing.category ||
+                            newHomeLabel != existing.homeLabel
+                        ) {
+                            bookmarkDao.updateDetails(
+                                id = existing.id,
+                                link = existing.link,
+                                title = newTitle,
+                                platform = newPlatform,
+                                pwd = newPwd,
+                                category = newCategory,
+                                homeLabel = newHomeLabel,
+                            )
+                        }
                         val pinned = obj.optBoolean("homePinned", existing.homePinned)
-                        val homeLabel = obj.optString("homeLabel", existing.homeLabel)
                         if (pinned != existing.homePinned) {
                             bookmarkDao.updateHomePinned(existing.id, pinned)
-                        }
-                        if (homeLabel.isNotBlank() && existing.homeLabel.isBlank()) {
-                            bookmarkDao.updateHomeLabel(existing.id, homeLabel)
                         }
                         continue
                     }

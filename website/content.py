@@ -77,17 +77,31 @@ TARGET_SDK = "API " + _read_gradle_fact(r"targetSdk\s*=\s*(\d+)", "34")
 #: YunGet 内置的下载引擎版本：优先读取 app/build.gradle.kts 实际依赖的 dev.turbodl 坐标，
 #: 确保官网展示与客户端实际打包引擎版本严格一致；若未匹配再回退同级 TurboDL 仓库。
 def _read_turbodl_version() -> str:
-    pinned = _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+)', "")
+    pinned = _read_gradle_fact(r'\?:\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)"', "")
+    if pinned:
+        return pinned
+    pinned = _read_gradle_fact(r'dev\.turbodl:turbodl-core:([0-9.]+(?:-[A-Za-z0-9.]+)?)', "")
     if pinned:
         return pinned
     sibling = ROOT.parent / "TurboDL" / "build.gradle.kts"
     try:
-        m = re.search(r'^\s*version\s*=\s*"([0-9.]+)"', sibling.read_text(encoding="utf-8"), re.M)
+        m = re.search(r'^\s*version\s*=\s*"([0-9.]+(?:-[A-Za-z0-9.]+)?)"', sibling.read_text(encoding="utf-8"), re.M)
         if m:
             return m.group(1)
     except OSError:
         pass
-    return "0.8.0"
+    return "0.8.3-beta.1"
+
+
+def _load_whatsnew() -> dict | None:
+    path = ROOT / "changelog" / "whatsnew.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+WHATSNEW = _load_whatsnew()
 
 
 TURBODL_VERSION = _read_turbodl_version()
@@ -219,6 +233,13 @@ DOC_PAGES = [
         "title": "下载引擎",
         "blurb": "内置 TurboDL C++20 统一原生引擎负责什么，以及什么时候会用到可选的 Gopeed 内核。",
         "src": "docs/ENGINES.md",
+    },
+    {
+        "key": "doc-custom-ui",
+        "slug": "custom-ui",
+        "title": "自定义 UI 与主题",
+        "blurb": "YunUI 0.7.0 主题 JSON 规范、首页 RenderIR 卡片组件白名单、交互动作与完整示例。",
+        "src": "docs/CUSTOM_UI.md",
     },
     # ---- 插件四篇（`/developers` 上那张卡片墙就是这四个入口）----
     {
@@ -392,6 +413,7 @@ FACTS = {
     "version": VERSION,
     "latest": LATEST,
     "releases": RELEASES,
+    "whatsnew": WHATSNEW,
     "apks": APKS,
     "apk": APK,
     "win_installers": WIN_INSTALLERS,
@@ -565,6 +587,7 @@ SITE = {
                         ("使用说明", "@doc-guide"),
                         ("常见问题", "@doc-faq"),
                         ("下载引擎", "@doc-engines"),
+                        ("自定义 UI 与主题", "@doc-custom-ui"),
                         ("从源码构建", "@doc-build"),
                     ],
                 ),

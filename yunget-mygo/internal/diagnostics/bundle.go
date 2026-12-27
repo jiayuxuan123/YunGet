@@ -80,6 +80,7 @@ func collectSecrets(st *store.Store, cfg store.Settings) []string {
 	add(cfg.SFTPPrivateKey)
 	add(cfg.SFTPPublicKey)
 	add(cfg.WebDAVPasswordEnc)
+	add(cfg.WebDAVBackupPassEnc)
 	add(cfg.RelayToken)
 	add(cfg.PCPushToken)
 	add(cfg.CustomSeedHex)
@@ -143,6 +144,7 @@ func sanitizeSettings(cfg store.Settings, secrets []string) store.Settings {
 	out.SFTPPublicKey = ""
 	out.SFTPKnownHosts = ""
 	out.WebDAVPasswordEnc = ""
+	out.WebDAVBackupPassEnc = ""
 	out.RelayToken = ""
 	out.PCPushToken = ""
 	out.CustomSeedHex = ""

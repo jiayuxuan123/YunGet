@@ -1944,10 +1944,12 @@ func (s *Service) CheckUpdate() (*UpdateInfoDTO, error) {
 	cfg := s.store.Settings()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	_, ghToken, _ := s.store.AccountSecret("github")
 	res := updater.Check(ctx, updater.CheckOptions{
 		CurrentVersion:     AppVersion,
 		ProxyURL:           cfg.ProxyURL,
 		GitHubMirrorPrefix: cfg.GitHubMirrorPrefix,
+		GitHubToken:        strings.TrimSpace(ghToken),
 	})
 	if res.Error != "" {
 		return nil, errors.New(res.Error)

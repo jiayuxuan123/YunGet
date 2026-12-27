@@ -881,6 +881,13 @@ class SettingsRepository(context: Context) {
         get() = prefs.getStringSet("completed_migration_ids", emptySet())?.toSet() ?: emptySet()
         set(value) { prefs.edit().putStringSet("completed_migration_ids", value.toSet()).apply() }
 
+    /** 是否在解析主页展示「最近解析」记录卡片（默认开启，用户可自主隐藏） */
+    var showHomeResolveHistory: Boolean
+        get() = prefs.getBoolean("show_home_resolve_history", true)
+        set(value) {
+            prefs.edit().putBoolean("show_home_resolve_history", value).apply()
+        }
+
     /** 白名单导出非敏感设置（严格排除所有账号凭证、SFTP 密码与令牌，YG-2.8.15-020）。 */
     fun exportSafeSettingsMap(): Map<String, Any?> = linkedMapOf(
         "download_threads" to downloadThreads,
@@ -890,6 +897,7 @@ class SettingsRepository(context: Context) {
         "auto_categorize_downloads" to autoCategorizeDownloads,
         "file_conflict_policy" to fileConflictPolicy,
         "auto_resolve_on_paste" to autoResolveOnPaste,
+        "show_home_resolve_history" to showHomeResolveHistory,
         "auto_install_apk" to autoInstallApk,
         "warm_up_connections" to warmUpConnections,
         "slow_start" to slowStart,
@@ -915,6 +923,7 @@ class SettingsRepository(context: Context) {
         (map["auto_categorize_downloads"] as? Boolean)?.let { autoCategorizeDownloads = it; count++ }
         (map["file_conflict_policy"] as? String)?.let { fileConflictPolicy = it; count++ }
         (map["auto_resolve_on_paste"] as? Boolean)?.let { autoResolveOnPaste = it; count++ }
+        (map["show_home_resolve_history"] as? Boolean)?.let { showHomeResolveHistory = it; count++ }
         (map["auto_install_apk"] as? Boolean)?.let { autoInstallApk = it; count++ }
         (map["warm_up_connections"] as? Boolean)?.let { warmUpConnections = it; count++ }
         (map["slow_start"] as? Boolean)?.let { slowStart = it; count++ }
@@ -940,6 +949,7 @@ class SettingsRepository(context: Context) {
         autoCategorizeDownloads = false
         fileConflictPolicy = CONFLICT_RENAME
         autoResolveOnPaste = false
+        showHomeResolveHistory = true
         autoInstallApk = false
         warmUpConnections = true
         slowStart = false

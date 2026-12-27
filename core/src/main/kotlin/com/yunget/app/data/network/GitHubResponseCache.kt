@@ -41,11 +41,19 @@ object GitHubResponseCache {
         /** 响应原文；失败时为 null（作为失败哨兵） */
         val value: String?,
         val fetchedAt: Long,
-        val success: Boolean
+        val success: Boolean,
+        val etag: String? = null,
     )
 
-    private const val SUCCESS_TTL_MS = 10 * 60 * 1000L   // 成功 10 分钟
-    private const val FAIL_TTL_MS = 1 * 60 * 1000L       // 失败 1 分钟
+    /** 供条件请求（If-None-Match）返回结果使用 */
+    sealed class ConditionalResult {
+        data class Fresh(val body: String, val etag: String? = null) : ConditionalResult()
+        object NotModified : ConditionalResult()
+        object Failure : ConditionalResult()
+    }
+
+    private const val SUCCESS_TTL_MS = 30 * 60 * 1000L   // 成功 30 分钟
+    private const val FAIL_TTL_MS = 2 * 60 * 1000L       // 失败 2 分钟
     private const val MAX_ENTRIES = 256
 
     private val cache = ConcurrentHashMap<String, Entry>()
@@ -57,35 +65,64 @@ object GitHubResponseCache {
      * 同 key 并发只发一次请求，其余等待同一 Deferred。
      * @param maxBytes 成功结果超过此大小则不写缓存（防大 README 占内存）；<=0 不限制。
      */
-    suspend fun getOrFetch(key: String, maxBytes: Int = 0, fetch: suspend () -> String?): String? {
-        // 1) 命中（含失败哨兵在短 TTL 内）直接返回
-        cache[key]?.let { entry ->
-            val ttl = if (entry.success) SUCCESS_TTL_MS else FAIL_TTL_MS
-            if (System.currentTimeMillis() - entry.fetchedAt <= ttl) {
-                return entry.value
-            }
-            // 过期淘汰
-            cache.remove(key)
+    suspend fun getOrFetch(key: String, maxBytes: Int = 0, fetch: suspend () -> String?): String? =
+        getOrFetchConditional(key, maxBytes) { _ ->
+            val body = fetch()
+            if (body != null) ConditionalResult.Fresh(body) else ConditionalResult.Failure
         }
-        // 2) in-flight 去重：已有同 key 请求在飞，等待其结果
+
+    /**
+     * 带 `If-None-Match` ETag 复用的缓存查询：
+     * - 未过期命中：直接返回（0 网络请求）；
+     * - 已过期但存在旧 ETag：把 ETag 传给 [fetch] 发条件请求；
+     *   若服务端返回 `304 Not Modified`（GitHub 不计入 60 次/小时限额），直接刷新 TTL 并返回旧正文。
+     */
+    suspend fun getOrFetchConditional(
+        key: String,
+        maxBytes: Int = 0,
+        fetch: suspend (previousEtag: String?) -> ConditionalResult,
+    ): String? {
+        val existing = cache[key]
+        if (existing != null) {
+            val ttl = if (existing.success) SUCCESS_TTL_MS else FAIL_TTL_MS
+            if (System.currentTimeMillis() - existing.fetchedAt <= ttl) {
+                return existing.value
+            }
+        }
         inFlight[key]?.let { return it.await() }
-        // 3) 自己发起请求
         val deferred = CompletableDeferred<String?>()
         inFlight[key] = deferred
-        val result = try {
-            fetch()
+        val prevEtag = existing?.takeIf { it.success && it.value != null }?.etag
+        val prevBody = existing?.takeIf { it.success }?.value
+        val result: String? = try {
+            when (val res = fetch(prevEtag)) {
+                is ConditionalResult.NotModified -> {
+                    if (prevBody != null) {
+                        put(key, prevBody, true, prevEtag)
+                        prevBody
+                    } else {
+                        put(key, null, false, null)
+                        null
+                    }
+                }
+                is ConditionalResult.Fresh -> {
+                    if (maxBytes <= 0 || res.body.length <= maxBytes) {
+                        put(key, res.body, true, res.etag ?: prevEtag)
+                    }
+                    res.body
+                }
+                ConditionalResult.Failure -> {
+                    put(key, null, false, prevEtag)
+                    null
+                }
+            }
         } catch (ce: CancellationException) {
             inFlight.remove(key, deferred)
             deferred.complete(null)
             throw ce
         } catch (_: Exception) {
+            put(key, null, false, prevEtag)
             null
-        }
-        // 超过大小上限的成功结果不写缓存（如超大 README），直接返回
-        if (result != null && maxBytes > 0 && result.length > maxBytes) {
-            // 不写缓存
-        } else {
-            put(key, result, result != null)
         }
         deferred.complete(result)
         inFlight.remove(key, deferred)
@@ -93,8 +130,8 @@ object GitHubResponseCache {
     }
 
     /** 写入条目（成功/失败）；超容量淘汰最旧 */
-    suspend fun put(key: String, value: String?, success: Boolean) {
-        cache[key] = Entry(value = value, fetchedAt = System.currentTimeMillis(), success = success)
+    suspend fun put(key: String, value: String?, success: Boolean, etag: String? = null) {
+        cache[key] = Entry(value = value, fetchedAt = System.currentTimeMillis(), success = success, etag = etag)
         evictIfNeeded()
     }
 

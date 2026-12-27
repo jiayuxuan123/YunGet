@@ -63,6 +63,7 @@ type contributorsCacheBundle struct {
 	ProjectContributors  []contributorItem `json:"projectContributors"`
 	UpstreamContributors []contributorItem `json:"upstreamContributors"`
 	FetchedAtUnix        int64             `json:"fetchedAtUnix"`
+	ETags                map[string]string `json:"etags,omitempty"`
 }
 
 var (
@@ -225,7 +226,7 @@ func (a *App) ensureContributorsInitialized() {
 			st.bundle = &cached
 			st.mu.Unlock()
 			a.prefetchAvatarsAsync(&cached)
-			if time.Since(time.Unix(cached.FetchedAtUnix, 0)) < 6*time.Hour {
+			if time.Since(time.Unix(cached.FetchedAtUnix, 0)) < 24*time.Hour {
 				return
 			}
 		}
@@ -254,6 +255,26 @@ func (a *App) refreshContributorsAsync(manual bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		client := &http.Client{Timeout: 10 * time.Second}
+		_, ghToken, _ := a.store.AccountSecret("github")
+		ghToken = strings.TrimSpace(ghToken)
+
+		st.mu.RLock()
+		prevBundle := st.bundle
+		prevEtags := map[string]string{}
+		if prevBundle != nil {
+			for k, v := range prevBundle.ETags {
+				prevEtags[k] = v
+			}
+		}
+		st.mu.RUnlock()
+
+		var etagMu sync.Mutex
+		nextEtags := map[string]string{}
+		for k, v := range prevEtags {
+			nextEtags[k] = v
+		}
+		var rateLimitedMu sync.Mutex
+		rateLimited := false
 
 		type ghRaw struct {
 			Login         string `json:"login"`
@@ -262,7 +283,41 @@ func (a *App) refreshContributorsAsync(manual bool) {
 			Contributions int    `json:"contributions"`
 			Type          string `json:"type"`
 		}
+		cachedRawForRepo := func(repo string) ([]ghRaw, bool) {
+			if prevBundle == nil {
+				return nil, false
+			}
+			src := prevBundle.ProjectContributors
+			if strings.EqualFold(repo, "CYQawa/YunX") {
+				src = prevBundle.UpstreamContributors
+			}
+			var out []ghRaw
+			for _, c := range src {
+				for _, rc := range c.Repos {
+					if strings.EqualFold(rc.RepoFullName, repo) {
+						out = append(out, ghRaw{
+							Login:         c.Login,
+							AvatarURL:     c.AvatarURL,
+							HTMLURL:       c.ProfileURL,
+							Contributions: rc.Commits,
+						})
+						break
+					}
+				}
+			}
+			return out, len(out) > 0
+		}
 		fetchRepo := func(repo string) ([]ghRaw, error) {
+			prevEtag := prevEtags[repo]
+			rateLimitedMu.Lock()
+			isRL := rateLimited
+			rateLimitedMu.Unlock()
+			if isRL && prevEtag == "" {
+				if cached, ok := cachedRawForRepo(repo); ok {
+					return cached, nil
+				}
+				return nil, fmt.Errorf("HTTP 403 (rate limited)")
+			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 				"https://api.github.com/repos/"+repo+"/contributors?per_page=50", nil)
 			if err != nil {
@@ -270,13 +325,45 @@ func (a *App) refreshContributorsAsync(manual bool) {
 			}
 			req.Header.Set("Accept", "application/vnd.github+json")
 			req.Header.Set("User-Agent", "YunGet-Desktop")
+			if prevEtag != "" {
+				req.Header.Set("If-None-Match", prevEtag)
+			}
+			if ghToken != "" {
+				req.Header.Set("Authorization", "Bearer "+ghToken)
+			}
 			resp, err := client.Do(req)
 			if err != nil {
+				if cached, ok := cachedRawForRepo(repo); ok {
+					return cached, nil
+				}
 				return nil, err
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			if resp.StatusCode == http.StatusNotModified {
+				if cached, ok := cachedRawForRepo(repo); ok {
+					return cached, nil
+				}
+				return nil, nil
+			}
+			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+				rateLimitedMu.Lock()
+				rateLimited = true
+				rateLimitedMu.Unlock()
+				if cached, ok := cachedRawForRepo(repo); ok {
+					return cached, nil
+				}
 				return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				if cached, ok := cachedRawForRepo(repo); ok {
+					return cached, nil
+				}
+				return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+			}
+			if et := strings.TrimSpace(resp.Header.Get("ETag")); et != "" {
+				etagMu.Lock()
+				nextEtags[repo] = et
+				etagMu.Unlock()
 			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 			if err != nil {
@@ -428,6 +515,7 @@ func (a *App) refreshContributorsAsync(manual bool) {
 			ProjectContributors:  projectList,
 			UpstreamContributors: upstream,
 			FetchedAtUnix:        time.Now().Unix(),
+			ETags:                nextEtags,
 		}
 		st.bundle = bundle
 		st.errMsg = ""

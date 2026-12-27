@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.yunget.app.data.account.ExternalAccountStore
+import com.yunget.app.data.account.VideoAccountStore
 import com.yunget.app.data.db.BaiduAccountDao
 import com.yunget.app.data.db.BaiduAccountEntity
 import com.yunget.app.data.db.C139AccountDao
@@ -63,7 +64,9 @@ class AuthBackupManager(
     private companion object {
         const val APP_TAG = "yunget_auth_backup"
         const val VERSION = 1
-        val EXTERNAL_PLATFORMS = listOf("feijipan") + OfficialWebDrive.entries.map { it.id }
+        val EXTERNAL_PLATFORMS = listOf("feijipan") +
+            OfficialWebDrive.entries.map { it.id } +
+            VideoAccountStore.ALL_STORAGE_KEYS.toList()
     }
 
     private fun resolveContext(): Context? = appContext?.applicationContext ?: HttpClients.appContext
@@ -515,6 +518,26 @@ class AuthBackupManager(
                         ); count++
                     }
                 }
+                else -> {
+                    // 兼容桌面端将视频平台（bilibili/xhs/pixiv/douyin/kuaishou/weibo/acfun）导出在 accounts 数组里的格式
+                    val videoPlatform = VideoAccountStore.fromStorageKey(platform)
+                    val cookie = obj.optString("cookie").ifBlank { obj.optString("payload") }
+                    val ctxForVideo = resolveContext()
+                    if (videoPlatform != null && cookie.isNotBlank() && ctxForVideo != null) {
+                        runCatching {
+                            VideoAccountStore.saveCookie(
+                                context = ctxForVideo,
+                                platform = videoPlatform,
+                                cookie = cookie,
+                                nickname = obj.optString("nickname").ifBlank { "${videoPlatform.displayName}账号" },
+                                remark = remark,
+                                addNew = false,
+                                accountId = restoredId,
+                                makePrimary = true,
+                            )
+                        }.onSuccess { count++ }
+                    }
+                }
             }
         }
         // 先恢复外置平台主账号，再恢复 extraAccounts 中的副账号，避免空库导入时副账号被误判为主账号覆盖
@@ -541,6 +564,9 @@ class AuthBackupManager(
                                 accountId = restoredId,
                                 makePrimary = true,
                             )
+                            VideoAccountStore.fromStorageKey(platform)?.let { vp ->
+                                VideoAccountStore.syncCookieToWebView(vp, payload)
+                            }
                         }.onSuccess { count++ }
                     }
                 }

@@ -87,4 +87,6 @@ fun VideoPlatform.logoRes(): Int = when (this) {
 fun drivePlatformLogoRes(platformId: String): Int? =
     SharePlatform.entries.firstOrNull { it.name.equals(platformId, ignoreCase = true) }?.logoRes()
 
-fun platformLogoRes(platformId: String): Int? = drivePlatformLogoRes(platformId)
+fun platformLogoRes(platformId: String): Int? =
+    drivePlatformLogoRes(platformId)
+        ?: VideoPlatform.entries.firstOrNull { it.name.equals(platformId, ignoreCase = true) }?.logoRes()

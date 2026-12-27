@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipWindows,
     [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
@@ -7,14 +7,24 @@ param(
     [string]$GoExe = "D:\env\go1.27.4\bin\go.exe",
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
     [string]$JavaHome = "D:\env\jdk-21.0.12+8",
-    [string]$WinNativeDir = "D:\CodexResearch\turbodl-rebuild-20261116\05011-release-inputs\shared\windows-x86_64",
-    [string]$AndroidNativeRoot = "D:\CodexResearch\turbodl-rebuild-20261116\05011-android-jniLibs",
+    [string]$WinNativeDir = "C:\tdl-070-work\install-full\bin",
+    [string]$AndroidNativeRoot = "C:\tdl-070-work\android\jniLibs",
     [string]$WindowsOutputRoot
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+
+# 同步单一数据源更新日志（changelog/whatsnew.json -> Windows embed + RELEASE_NOTES.md）
+$syncChangelog = Join-Path (Split-Path -Parent $Root) "scripts\sync_changelog.py"
+if (Test-Path $syncChangelog) {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        & $py.Source $syncChangelog
+        if ($LASTEXITCODE -ne 0) { throw "sync_changelog.py failed" }
+    }
+}
 
 if ($IncludeFrontend) {
     Write-Host "==> [0/5] Building optional Astryx React frontend (frontend/dist)..."

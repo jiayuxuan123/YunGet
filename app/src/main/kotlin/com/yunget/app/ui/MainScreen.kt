@@ -789,6 +789,10 @@ fun MainScreen(
     var externalLoginAddNew by rememberSaveable { mutableStateOf(false) }
     var externalBrowsePlatform by rememberSaveable { mutableStateOf<String?>(null) }
     var externalBrowseUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var videoLoginPlatformKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var videoLoginAddNew by rememberSaveable { mutableStateOf(false) }
+    var showGitHubTokenDialog by rememberSaveable { mutableStateOf(false) }
+    var githubTokenRev by remember { mutableStateOf(0) }
     var externalAccountRefresh by remember { mutableStateOf(0) }
     val externalAccountStore = remember(context) {
         com.yunget.app.data.account.ExternalAccountStore(context)
@@ -798,6 +802,14 @@ fun MainScreen(
     }
     val externalAccountsByPlatform = remember(externalAccountRefresh, externalAccountStore) {
         externalPlatformIds.associateWith { externalAccountStore.loadAll(it) }
+    }
+    val videoAccountsByPlatform = remember(externalAccountRefresh, context) {
+        com.yunget.app.data.account.VideoAccountStore.ALL_PLATFORMS.associateWith {
+            com.yunget.app.data.account.VideoAccountStore.loadAll(context, it)
+        }
+    }
+    val hasGitHubToken = remember(githubTokenRev, externalAccountRefresh, context) {
+        com.yunget.app.data.network.GitHubTokenStore.hasToken(context)
     }
     val ucAccount by ucViewModel.ucAccount.collectAsState()
     val xunleiAccount by xunleiViewModel.xunleiAccount.collectAsState()
@@ -1047,6 +1059,16 @@ fun MainScreen(
                             externalBrowseUrl = url
                             externalBrowsePlatform = platform
                         },
+                        onCustomUiAction = { actionId ->
+                            when (actionId) {
+                                "open_downloads" -> currentTab = MainTab.Download
+                                "open_accounts" -> showAccountManager = true
+                                "open_theme" -> showTheme = true
+                                "open_settings" -> currentTab = MainTab.Settings
+                                "open_bookmarks" -> showBookmarks = true
+                                "open_drive" -> currentTab = MainTab.Drive
+                            }
+                        },
                     )
                     MainTab.Drive -> DriveScreen(
                         scrollBehavior = scrollBehavior,
@@ -1204,7 +1226,11 @@ fun MainScreen(
                         engineChoiceRevision = engineOverlayRev,
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
-                        onAccountsRestored = { externalAccountRefresh++ },
+                        onAccountsRestored = {
+                            externalAccountRefresh++
+                            githubTokenRev++
+                        },
+                        onManageAccountsClick = { showAccountManager = true },
                         restrictOnlineFeatures = policyVerdict.status == VersionPolicyStatus.RESTRICT,
                         onRestrictedFeatureClick = { showRestrictNoticeDialog = true },
                         backupManager = backupManager,
@@ -1582,6 +1608,13 @@ fun MainScreen(
                             externalAccountRefresh++
                         }
                     }
+                    else -> {
+                        com.yunget.app.data.account.VideoAccountStore.fromStorageKey(platform)?.let { vp ->
+                            if (com.yunget.app.data.account.VideoAccountStore.setPrimary(context, vp, id)) {
+                                externalAccountRefresh++
+                            }
+                        }
+                    }
                 }
             },
             onDeleteAccount = { platform, id ->
@@ -1605,6 +1638,13 @@ fun MainScreen(
                                         SnackbarController.show("已移除云取中的账号记录。请在官网退出网页会话，或更新系统 WebView。")
                                     }
                                 }
+                            }
+                        }
+                    }
+                    else -> {
+                        com.yunget.app.data.account.VideoAccountStore.fromStorageKey(platform)?.let { vp ->
+                            if (com.yunget.app.data.account.VideoAccountStore.deleteAccount(context, vp, id)) {
+                                externalAccountRefresh++
                             }
                         }
                     }
@@ -1638,6 +1678,13 @@ fun MainScreen(
                         externalLoginAddNew = true
                         externalLoginPlatform = platform
                     }
+                    else -> {
+                        loginAddNew = false
+                        com.yunget.app.data.account.VideoAccountStore.fromStorageKey(platform)?.let { vp ->
+                            videoLoginAddNew = true
+                            videoLoginPlatformKey = com.yunget.app.data.account.VideoAccountStore.storageKey(vp)
+                        }
+                    }
                 }
             },
             onOpenAccount = { platform, _ ->
@@ -1650,7 +1697,58 @@ fun MainScreen(
                     externalBrowsePlatform = platform
                 }
             },
+            videoPlatforms = com.yunget.app.data.account.VideoAccountStore.ALL_PLATFORMS.map { vp ->
+                val key = com.yunget.app.data.account.VideoAccountStore.storageKey(vp)
+                com.yunget.app.ui.screens.PlatformAccounts(
+                    platformId = key,
+                    displayName = vp.displayName,
+                    accounts = videoAccountsByPlatform[vp].orEmpty().map { acc ->
+                        com.yunget.app.ui.items.MultiAccountRow(
+                            id = acc.id,
+                            remark = acc.remark,
+                            nickname = acc.nickname,
+                            isPrimary = acc.isPrimary,
+                        )
+                    },
+                )
+            },
+            hasGitHubToken = hasGitHubToken,
+            onConfigureGitHubToken = { showGitHubTokenDialog = true },
         )
+    }
+
+    if (showGitHubTokenDialog) {
+        com.yunget.app.ui.components.GitHubTokenDialog(
+            onDismiss = { showGitHubTokenDialog = false },
+            onChanged = { githubTokenRev++ },
+        )
+    }
+
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = videoLoginPlatformKey != null,
+        onBack = {
+            videoLoginPlatformKey = null
+            videoLoginAddNew = false
+        },
+    ) {
+        videoLoginPlatformKey?.let { key ->
+            com.yunget.app.data.account.VideoAccountStore.fromStorageKey(key)?.let { vp ->
+                com.yunget.app.ui.login.VideoLoginScreen(
+                    platform = vp,
+                    initialAddNew = videoLoginAddNew,
+                    onBack = {
+                        videoLoginPlatformKey = null
+                        videoLoginAddNew = false
+                    },
+                    onSaved = {
+                        videoLoginPlatformKey = null
+                        videoLoginAddNew = false
+                        externalAccountRefresh++
+                        showAccountManager = true
+                    },
+                )
+            }
+        }
     }
 
     com.yunget.app.ui.components.YunSubpageOverlay(
@@ -2873,7 +2971,16 @@ internal fun MainAppBar(
         }
         Spacer(Modifier.size(12.dp))
     }
-    if (LocalAppUiStyle.current == AppUiStyle.CLASSIC) {
+    val isFestiveNewYear = com.yunget.app.ui.theme.LocalSeasonalSkin.current == com.yunget.app.ui.theme.SeasonalSkin.NEW_YEAR
+    val isDarkSurface = MaterialTheme.colorScheme.background.red < 0.25f
+    if (isFestiveNewYear && LocalAppUiStyle.current != AppUiStyle.CLASSIC) {
+        com.yunget.app.ui.theme.FestiveNewYearAppBar(
+            title = title,
+            showGreetingBadge = tab == MainTab.Resolve,
+            isDark = isDarkSurface,
+            actions = actions,
+        )
+    } else if (LocalAppUiStyle.current == AppUiStyle.CLASSIC) {
         LargeTopAppBar(
             title = {
                 Text(
