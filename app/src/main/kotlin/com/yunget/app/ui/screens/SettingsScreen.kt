@@ -2402,8 +2402,10 @@ private fun SettingsQuickAction(
                 scaleX = scale
                 scaleY = scale
             },
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = com.yunget.app.ui.theme.yunUiCardShape(),
+        color = com.yunget.app.ui.theme.yunUiCardContainerColor(),
+        border = com.yunget.app.ui.theme.yunUiCardBorder(),
+        shadowElevation = com.yunget.app.ui.theme.yunUiCardShadowElevation(),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),

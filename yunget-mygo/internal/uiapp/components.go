@@ -309,13 +309,10 @@ func StatusDot(c *ui.Context, p Palette, active bool) {
 	ui.Box(c).Width(8).Height(8).Radius(4).Background(col)
 }
 
-// Cards group form controls and dialogs via clean surface contrast without nested borders.
+// Cards group form controls and dialogs via active YunUI cardStyle, cardRadius & borderWidth.
 func CardSurface(c *ui.Context, p Palette, padding float32, body func()) ui.Element {
-	bg := p.SurfaceContainerLow
-	if p.Dark {
-		bg = p.Surface
-	}
-	return ui.Column(c).FillWidth().Padding(padding).Gap(12).Radius(12).Background(bg).Children(body)
+	el := ui.Column(c).FillWidth().Padding(p.ScaledSpace(padding)).Gap(p.ScaledSpace(12))
+	return p.ApplyCardChrome(el).Children(body)
 }
 
 func DesktopEmptyCard(c *ui.Context, p Palette, title, subtitle, actionLabel string, onAction func()) {
@@ -341,12 +338,17 @@ func emptyPanel(c *ui.Context, p Palette, icon *ui.SVG, title, subtitle, action 
 }
 
 func FilterChip(c *ui.Context, p Palette, label string, selected bool) ui.Element {
+	st := p.EffStyle()
 	bg, fg := p.SurfaceContainer, p.OnSurfaceVariant
 	if selected {
 		bg, fg = p.PrimaryContainer, p.OnPrimaryContainer
 	}
-	return ui.ButtonBase(c).Padding(7, 12).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
-		labelEl := ui.Text(c, label).FontSize(13).TextColor(fg)
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(12)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHigh)
+	if !selected && st.BorderWidth > 0 && st.CardStyle == CardStyleOutlined {
+		el.Border(st.BorderWidth, p.OutlineVariant)
+	}
+	return el.Children(func() {
+		labelEl := ui.Text(c, label).FontSize(p.ScaledFont(13)).TextColor(fg)
 		if selected {
 			labelEl.Bold()
 		}
@@ -361,19 +363,29 @@ type SegmentOption struct {
 	OnSelect func()
 }
 
-// SegmentedControl 渲染无框嵌套的色阶凹槽分段控件（仅靠底色与滑块明暗分层，零多余细边框）。
+// SegmentedControl 渲染无框嵌套的色阶凹槽分段控件，并响应当前 YunUI 按钮圆角与密度。
 func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
+	st := p.EffStyle()
 	trackBg := p.SurfaceContainerHigh
 	activeBg := p.Surface
 	if p.Dark {
 		trackBg = p.SurfaceContainerLow
 		activeBg = p.SurfaceContainerHighest
 	}
+	outerR := st.ButtonRadius
+	innerR := outerR - 2
+	if innerR < 0 {
+		innerR = 0
+	}
 	ui.Row(c).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Padding(3).Gap(2).Radius(9).Background(trackBg).Wrap().AlignItems(ui.Center).Children(func() {
+		track := ui.Row(c).Padding(3).Gap(2).Radius(outerR).Background(trackBg).Wrap().AlignItems(ui.Center)
+		if st.CardStyle == CardStyleOutlined && st.BorderWidth > 0 {
+			track.Border(st.BorderWidth, p.OutlineVariant)
+		}
+		track.Children(func() {
 			for _, opt := range opts {
 				o := opt
-				btn := ui.ButtonBase(c.Key(o.Key)).Padding(6, 13).Radius(6.5)
+				btn := ui.ButtonBase(c.Key(o.Key)).Padding(p.ScaledSpace(6), p.ScaledSpace(13)).Radius(innerR)
 				if o.Selected {
 					btn.Background(activeBg)
 				} else {
@@ -384,7 +396,7 @@ func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
 					if o.Selected {
 						fg = p.OnSurface
 					}
-					t := ui.Text(c, o.Label).FontSize(13).TextColor(fg)
+					t := ui.Text(c, o.Label).FontSize(p.ScaledFont(13)).TextColor(fg)
 					if o.Selected {
 						t.Bold()
 					}
@@ -397,31 +409,115 @@ func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
 }
 
 func TonalButton(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(9, 14).Radius(8).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest).Children(func() {
-		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnPrimaryContainer)
+	st := p.EffStyle()
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest).Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnPrimaryContainer)
 	})
 }
 
 func DangerBtn(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(9, 14).Radius(8).Background(p.ErrorContainer).Children(func() {
-		ui.Text(c, label).FontSize(13).Bold().TextColor(p.OnErrorContainer)
+	st := p.EffStyle()
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.ErrorContainer).Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnErrorContainer)
 	})
 }
 
 func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
+	st := p.EffStyle()
 	bg := p.SurfaceContainer
 	if p.Dark {
 		bg = p.SurfaceContainerHigh
 	}
-	return ui.ButtonBase(c).Padding(8, 13).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHighest).Children(func() {
-		ui.Text(c, label).FontSize(13).TextColor(p.OnSurface)
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(8), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHighest)
+	if st.BorderWidth > 0 {
+		el.Border(st.BorderWidth, p.OutlineVariant)
+	}
+	return el.Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).TextColor(p.OnSurface)
 	})
 }
 
 func PrimaryBtn(c *ui.Context, p Palette, label string) ui.Element {
-	return ui.ButtonBase(c).Padding(9, 16).Radius(8).Background(p.Primary).Children(func() {
-		ui.Text(c, label).FontSize(14).Bold().TextColor(p.OnPrimary)
+	st := p.EffStyle()
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(16)).Radius(st.ButtonRadius).Background(p.Primary).Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(14)).Bold().TextColor(p.OnPrimary)
 	})
+}
+
+// YunUIProgressBar renders a real progress bar matching the active progressStyle (wave / linear / segmented).
+func YunUIProgressBar(c *ui.Context, p Palette, fraction float64, color ui.Color, height float32) {
+	if fraction < 0 {
+		fraction = 0
+	}
+	if fraction > 1 {
+		fraction = 1
+	}
+	if height <= 0 {
+		height = 6
+	}
+	style := p.EffStyle().ProgressStyle
+	switch style {
+	case ProgressStyleLinear:
+		ui.Box(c).Height(height).FillWidth().Radius(1).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if fraction > 0 {
+				fillW := r.W * float32(fraction)
+				if fillW < 2 {
+					fillW = 2
+				}
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, 1)
+			}
+		})
+	case ProgressStyleSegmented:
+		segH := height + 1
+		ui.Box(c).Height(segH).FillWidth().Draw(func(pt *ui.Painter, r ui.Rect) {
+			const segments = 10
+			gap := float32(3)
+			segW := (r.W - gap*float32(segments-1)) / float32(segments)
+			if segW < 2 {
+				segW = 2
+			}
+			filledExact := fraction * float64(segments)
+			segR := segH * 0.35
+			if segR > 3 {
+				segR = 3
+			}
+			for i := 0; i < segments; i++ {
+				x := r.X + float32(i)*(segW+gap)
+				segRect := ui.Rect{X: x, Y: r.Y, W: segW, H: r.H}
+				pt.Fill(segRect, p.SurfaceContainerHighest, segR)
+				part := filledExact - float64(i)
+				if part >= 1 {
+					pt.Fill(segRect, color, segR)
+				} else if part > 0.04 {
+					pt.Fill(ui.Rect{X: x, Y: r.Y, W: segW * float32(part), H: r.H}, color, segR)
+				}
+			}
+		})
+	default: // ProgressStyleWave
+		rad := height / 2
+		ui.Box(c).Height(height).FillWidth().Radius(rad).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if fraction <= 0 {
+				return
+			}
+			fillW := r.W * float32(fraction)
+			if fillW < height {
+				fillW = height
+			}
+			if fillW > r.W {
+				fillW = r.W
+			}
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, rad)
+			// Subtle luminous flow sheen along upper half & leading edge
+			sheen := ui.RGBA(255, 255, 255, 0.28)
+			if fillW > height*1.6 {
+				pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 1, W: fillW - 4, H: r.H * 0.38}, sheen, rad)
+			}
+			glowW := min(float32(18), fillW*0.35)
+			if glowW >= 4 {
+				pt.Fill(ui.Rect{X: r.X + fillW - glowW, Y: r.Y, W: glowW, H: r.H}, ui.RGBA(255, 255, 255, 0.22), rad)
+			}
+		})
+	}
 }
 
 func HDivider(c *ui.Context, p Palette) {
@@ -429,13 +525,10 @@ func HDivider(c *ui.Context, p Palette) {
 }
 
 func SettingsSection(c *ui.Context, p Palette, title, description string, body func()) {
-	bg := p.SurfaceContainerLow
-	if p.Dark {
-		bg = p.Surface
-	}
-	ui.Column(c).FillWidth().Gap(9).Children(func() {
-		ui.Text(c, title).FontSize(16).Bold().TextColor(p.OnSurface).Tooltip(description)
-		ui.Column(c).FillWidth().Padding(18).Gap(14).Radius(12).Background(bg).Children(body)
+	ui.Column(c).FillWidth().Gap(p.ScaledSpace(9)).Children(func() {
+		ui.Text(c, title).FontSize(p.ScaledFont(16)).Bold().TextColor(p.OnSurface).Tooltip(description)
+		sec := ui.Column(c).FillWidth().Padding(p.ScaledSpace(18)).Gap(p.ScaledSpace(14))
+		p.ApplyCardChrome(sec).Children(body)
 	})
 }
 

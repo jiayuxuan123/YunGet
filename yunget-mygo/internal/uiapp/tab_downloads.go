@@ -888,9 +888,18 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		color = p.Error
 	}
 	expanded := a.desktopTaskTools == row.ID
-	card := ui.Column(c.Key("tcard-"+row.ID)).FillWidth().Padding(15, 12, 16, 12).Gap(10).Radius(8).HoverBackground(p.SurfaceContainerLow)
+	st := p.EffStyle()
+	cardR := st.CardRadius
+	if cardR > 14 {
+		cardR = 14
+	}
+	card := ui.Column(c.Key("tcard-"+row.ID)).FillWidth().Padding(p.ScaledSpace(15), p.ScaledSpace(12), p.ScaledSpace(16), p.ScaledSpace(12)).Gap(p.ScaledSpace(10)).Radius(cardR).HoverBackground(p.SurfaceContainerLow)
 	if expanded {
-		card.Background(p.SurfaceContainerLow)
+		p.ApplyCardChrome(card)
+	} else if st.CardStyle == CardStyleOutlined && st.BorderWidth > 0 {
+		card.Background(p.Surface).Border(st.BorderWidth, p.OutlineVariant)
+	} else if st.CardStyle == CardStyleTonal {
+		card.Background(p.SurfaceContainer)
 	}
 	cardEl := card.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
@@ -1196,14 +1205,9 @@ func taskProgress(c *ui.Context, p Palette, row store.DownloadRecord, color ui.C
 		}
 		fraction := min(float64(1), float64(row.Downloaded)/float64(row.TotalBytes))
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, size+" / "+FormatBytes(row.TotalBytes)).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1).MaxLines(1).TooltipTruncated()
-			ui.Textf(c, "%d%%", int(fraction*100)).FontSize(12).Bold().TextColor(p.OnSurface)
+			ui.Text(c, size+" / "+FormatBytes(row.TotalBytes)).FontSize(p.ScaledFont(12)).TextColor(p.OnSurfaceVariant).Grow(1).MaxLines(1).TooltipTruncated()
+			ui.Textf(c, "%d%%", int(fraction*100)).FontSize(p.ScaledFont(12)).Bold().TextColor(p.OnSurface)
 		})
-		ui.Box(c).Height(5).FillWidth().Radius(3).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
-			if fraction > 0 {
-				r.W *= float32(fraction)
-				pt.Fill(r, color, 3)
-			}
-		})
+		YunUIProgressBar(c, p, fraction, color, 6)
 	})
 }

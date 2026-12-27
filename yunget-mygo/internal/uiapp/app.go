@@ -264,6 +264,8 @@ type App struct {
 	dlDirInput           string
 	customUAInput        string
 	customYunUIJSONInput    string
+	showThemeStudio         bool
+	themeStudio             *themeStudioState
 	seasonalPreviewOverride string
 	seasonalOptOut          bool
 	showEngineAdvanced      bool
@@ -1485,6 +1487,8 @@ func (a *App) view(c *ui.Context) {
 				// 被分网盘安全并发提示弹窗遮挡时，优先忽略 Esc 避免误关下层弹窗
 			case a.showCommandPalette:
 				a.showCommandPalette = false
+			case a.showThemeStudio:
+				a.showThemeStudio = false
 			case a.hashVerifyTaskID != "":
 				a.hashVerifyTaskID = ""
 			case a.dlRenameTaskID != "" || a.dlRenameResolveItem != nil:
@@ -1624,6 +1628,12 @@ func (a *App) view(c *ui.Context) {
 					a.renderWebDAVModal(c, p)
 				}
 			}
+			return
+		}
+
+		// YunUI 专业工作室优先于常规弹窗，支持从设置页或命令面板直达
+		if a.showThemeStudio {
+			a.renderThemeStudioModal(c, p, cfg)
 			return
 		}
 

@@ -123,12 +123,12 @@ internal fun DownloadTaskItem(
         return
     }
     val name = if (inFolder) item.fileName.substringAfter('/') else item.fileName
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = if (dark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.55f else 0.45f)),
+        shape = com.yunget.app.ui.theme.yunUiCardShape(),
+        color = com.yunget.app.ui.theme.yunUiCardContainerColor(),
+        border = com.yunget.app.ui.theme.yunUiCardBorder(),
+        shadowElevation = com.yunget.app.ui.theme.yunUiCardShadowElevation(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f
@@ -194,7 +194,7 @@ internal fun DownloadTaskItem(
                         FilledTonalButton(
                             onClick = { if (item.isActive) onPause(item.id) else onResume(item.id) },
                             modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
-                            shape = MaterialTheme.shapes.medium,
+                            shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -236,12 +236,12 @@ private fun CompletedFileRow(
         else -> "打开"
     }
     val metadata = listOfNotNull(ext?.uppercase(), size?.let { formatDownloadSize(it) }).joinToString("  ·  ")
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = if (dark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.55f else 0.45f)),
+        shape = com.yunget.app.ui.theme.yunUiCardShape(),
+        color = com.yunget.app.ui.theme.yunUiCardContainerColor(),
+        border = com.yunget.app.ui.theme.yunUiCardBorder(),
+        shadowElevation = com.yunget.app.ui.theme.yunUiCardShadowElevation(),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
             val stacked = maxWidth < 266.dp || LocalDensity.current.fontScale > 1.25f
@@ -249,7 +249,7 @@ private fun CompletedFileRow(
                 TextButton(
                     onClick = { if (install) onInstall(item.id) else onOpen(item.id) },
                     modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$action $name" },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 ) { Text(action, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) }
             }
@@ -502,24 +502,13 @@ private fun DownloadTaskProgress(
                 DownloadTaskEntity.STATUS_PAUSED -> MaterialTheme.colorScheme.outline
                 else -> MaterialTheme.colorScheme.primary
             }
-            if (status == DownloadTaskEntity.STATUS_DOWNLOADING) {
-                com.yunget.app.ui.components.YunGetWavyProgress(
-                    progress = { animatedProgress.value.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = barColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    waving = true,
-                )
-            } else {
-                LinearProgressIndicator(
-                    progress = { animatedProgress.value.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = barColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-            }
+            com.yunget.app.ui.theme.YunUiProgressBar(
+                progress = { animatedProgress.value.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = barColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                waving = status == DownloadTaskEntity.STATUS_DOWNLOADING,
+            )
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),

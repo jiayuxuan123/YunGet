@@ -112,10 +112,11 @@ fun HomeShortcutGrid(
             // 空态：引导到收藏页添加，避免这里只剩一片空白
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = CardDefaults.shape,
+                shape = com.yunget.app.ui.theme.yunUiCardShape(),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
+                    containerColor = com.yunget.app.ui.theme.yunUiCardContainerColor()
+                ),
+                border = com.yunget.app.ui.theme.yunUiCardBorder(),
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),

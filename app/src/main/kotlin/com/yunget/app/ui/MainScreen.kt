@@ -262,6 +262,7 @@ fun MainScreen(
     var communityUseWeb by rememberSaveable { mutableStateOf(false) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
+    var showYunUiStudio by rememberSaveable { mutableStateOf(false) }
     var showWhatsNew by rememberSaveable { mutableStateOf(false) }
     var showMigrationPrep by rememberSaveable { mutableStateOf(false) }
     /** 网盘链接收藏（解析页标题栏入口，独立覆盖层）。 */
@@ -1953,7 +1954,18 @@ fun MainScreen(
         onBack = { showTheme = false },
     ) {
         ThemeScreen(
-            onBack = { showTheme = false }
+            onBack = { showTheme = false },
+            onOpenStudio = { showYunUiStudio = true },
+        )
+    }
+
+    // YunUI 专业工作室：全屏实时联动编辑器
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showYunUiStudio,
+        onBack = { showYunUiStudio = false },
+    ) {
+        com.yunget.app.ui.screens.YunUiStudioScreen(
+            onBack = { showYunUiStudio = false },
         )
     }
 
@@ -3011,10 +3023,18 @@ internal fun MainAppBar(
 
 @Composable
 internal fun MainBottomBar(currentTab: MainTab, onTabSelected: (MainTab) -> Unit) {
-    SharedBottomBar(currentTab, onTabSelected, LocalAppUiStyle.current == AppUiStyle.CLASSIC, spatialFast())
+    if (LocalAppUiStyle.current == AppUiStyle.CLASSIC) {
+        SharedBottomBar(currentTab, onTabSelected, true, spatialFast())
+    } else {
+        com.yunget.app.ui.theme.YunUiBottomBar(currentTab, onTabSelected, spatialFast())
+    }
 }
 
 @Composable
 internal fun MainNavigationRail(currentTab: MainTab, onTabSelected: (MainTab) -> Unit) {
-    SharedNavigationRail(currentTab, onTabSelected, LocalAppUiStyle.current == AppUiStyle.CLASSIC, spatialFast())
+    if (LocalAppUiStyle.current == AppUiStyle.CLASSIC) {
+        SharedNavigationRail(currentTab, onTabSelected, true, spatialFast())
+    } else {
+        com.yunget.app.ui.theme.YunUiNavigationRail(currentTab, onTabSelected, spatialFast())
+    }
 }

@@ -52,11 +52,11 @@ android {
         // Android 7.0 发布于 2016 年，覆盖率早已 >99%。
         minSdk = 24
         targetSdk = 34
-        versionCode = 130
+        versionCode = 131
         versionName = providers.gradleProperty("yungetVersion").get()
         val resolvedTurboDlVersion = providers.gradleProperty("yungetTurboDlVersion")
             .orNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "0.8.3-beta.1"
+            ?: "0.8.3-beta.2"
         buildConfigField("String", "TURBO_DL_VERSION", "\"$resolvedTurboDlVersion\"")
         buildConfigField("String", "GA_MEASUREMENT_ID", "\"$gaMeasurementId\"")
         buildConfigField("String", "GA_API_SECRET", "\"$gaApiSecret\"")

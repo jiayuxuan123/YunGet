@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"strings"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
@@ -23,9 +24,97 @@ var (
 	deskOpen     = navIcon(`<path d="M13 4h7v7M10 14L20 4M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/>`)
 )
 
-func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette {
-	if cfg.UIStyle == "classic" {
+// paletteFromYunUI builds a complete desktop Palette from YunUI palette + style tokens.
+// Shared identically between the live desktop shell and the Studio real-time preview stage.
+func paletteFromYunUI(tk YunUIPaletteTokens, style YunUIStyleTokens, dark bool) Palette {
+	base := LightPalette
+	if dark {
+		base = DarkPalette
+	}
+	rgb := func(c YunUIRGB) ui.Color { return ui.RGB(c.R, c.G, c.B) }
+	base.Dark = dark
+	base.Background = rgb(tk.Canvas)
+	base.Surface = rgb(tk.SurfaceRaised)
+	base.SurfaceContainerLow = rgb(tk.SurfaceRaised)
+	base.SurfaceContainer = rgb(tk.Surface)
+	base.SurfaceContainerHigh = rgb(tk.SurfaceSubtle)
+	base.SurfaceContainerHighest = rgb(tk.BorderStrong)
+	base.OnSurface = rgb(tk.Ink)
+	base.OnBackground = rgb(tk.Ink)
+	base.OnSurfaceVariant = rgb(tk.InkSecondary)
+	base.Outline = rgb(tk.BorderStrong)
+	base.OutlineVariant = rgb(tk.Border)
+	base.Primary = rgb(tk.Accent)
+	base.OnPrimary = rgb(tk.OnAccent)
+	base.PrimaryContainer = rgb(tk.AccentSoft)
+	base.OnPrimaryContainer = rgb(tk.Ink)
+	base.Secondary = rgb(tk.EffectiveSecondary())
+	base.SecondaryContainer = rgb(tk.Surface)
+	base.OnSecondaryContainer = rgb(tk.Ink)
+	base.Tertiary = rgb(tk.Ok)
+	if dark {
+		base.TertiaryContainer = rgb(mixYunUIRGB(tk.Canvas, tk.Ok, 0.24))
+		base.OnTertiaryContainer = rgb(mixYunUIRGB(tk.Ok, YunUIRGB{255, 255, 255}, 0.55))
+	} else {
+		base.TertiaryContainer = rgb(mixYunUIRGB(YunUIRGB{255, 255, 255}, tk.Ok, 0.14))
+		base.OnTertiaryContainer = rgb(tk.Ok)
+	}
+	base.Warn = rgb(tk.Warn)
+	base.Error = rgb(tk.Risk)
+	base.ErrorContainer = rgb(tk.EffectiveRiskSoft(dark))
+	if dark {
+		base.OnErrorContainer = ui.RGB(255, 194, 198)
+	} else {
+		base.OnErrorContainer = ui.RGB(140, 29, 24)
+	}
+	base.Style = NormalizeYunUIStyleTokens(style)
+	return base
+}
+
+// applyDesktopThemeColor overlays an explicit ThemeColor (or custom seed hex) onto Primary roles.
+// When colorKey == "", the active YunUI skin's native accent is preserved untouched.
+func applyDesktopThemeColor(p Palette, colorKey, customSeedHex string, dark bool) Palette {
+	key := strings.TrimSpace(colorKey)
+	if key == "" {
 		return p
+	}
+	if key == "custom" {
+		if seed, ok := parseHexColor(customSeedHex); ok {
+			s := applySeedAccent(M3Scheme{}, seed, dark)
+			p.Primary = s.Primary
+			p.OnPrimary = s.OnPrimary
+			p.PrimaryContainer = s.PrimaryContainer
+			p.OnPrimaryContainer = s.OnPrimaryContainer
+			return p
+		}
+		return p
+	}
+	for _, pr := range PresetThemeSeeds {
+		if pr.Key == key {
+			if dark {
+				onP := bestOnColor(YunUIRGB{pr.DarkPri.R, pr.DarkPri.G, pr.DarkPri.B})
+				p.Primary = pr.DarkPri
+				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
+				p.PrimaryContainer = pr.DarkCont
+				p.OnPrimaryContainer = pr.DarkOnC
+			} else {
+				onP := bestOnColor(YunUIRGB{pr.LightPri.R, pr.LightPri.G, pr.LightPri.B})
+				p.Primary = pr.LightPri
+				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
+				p.PrimaryContainer = pr.LightCont
+				p.OnPrimaryContainer = pr.LightOnC
+			}
+			return p
+		}
+	}
+	return p
+}
+
+func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette {
+	st := ResolveYunUIStyleTokens(cfg)
+	if cfg.UIStyle == "classic" {
+		p.Style = st
+		return applyDesktopThemeColor(p, cfg.ThemeColor, cfg.CustomSeedHex, p.Dark)
 	}
 	var tk YunUIPaletteTokens
 	isNewYear := seasonalSkin == SeasonalSkinNewYear
@@ -42,42 +131,19 @@ func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette 
 	} else {
 		tk = ResolveYunUITokens(themeID, cfg.CustomYunUIThemeJSON, p.Dark)
 	}
-	rgb := func(c YunUIRGB) ui.Color { return ui.RGB(c.R, c.G, c.B) }
-	p.Background = rgb(tk.Canvas)
-	p.Surface = rgb(tk.SurfaceRaised)
-	p.SurfaceContainerLow = rgb(tk.SurfaceRaised)
-	p.SurfaceContainer = rgb(tk.Surface)
-	p.SurfaceContainerHigh = rgb(tk.SurfaceSubtle)
-	p.SurfaceContainerHighest = rgb(tk.BorderStrong)
-	p.OnSurface = rgb(tk.Ink)
-	p.OnSurfaceVariant = rgb(tk.InkSecondary)
-	p.OutlineVariant = rgb(tk.Border)
-	p.Tertiary = rgb(tk.Ok)
-	p.Error = rgb(tk.Risk)
-	if p.Dark {
-		p.ErrorContainer = ui.RGB(46, 23, 25)
-		p.OnErrorContainer = ui.RGB(255, 194, 198)
-	} else {
-		p.ErrorContainer = ui.RGB(253, 237, 237)
-		p.OnErrorContainer = ui.RGB(140, 29, 24)
-	}
-	if isNewYear || themeID != YunUIDefaultThemeID || cfg.ThemeColor == "blue" || cfg.ThemeColor == "" {
-		p.Primary = rgb(tk.Accent)
-		p.OnPrimary = rgb(tk.OnAccent)
-		p.PrimaryContainer = rgb(tk.AccentSoft)
-		if isNewYear {
-			if p.Dark {
-				p.OnPrimaryContainer = ui.RGB(252, 228, 196)
-			} else {
-				p.OnPrimaryContainer = ui.RGB(140, 35, 24)
-			}
+	p = paletteFromYunUI(tk, st, p.Dark)
+	if isNewYear {
+		if p.Dark {
+			p.OnPrimaryContainer = ui.RGB(252, 228, 196)
 		} else {
-			p.OnPrimaryContainer = rgb(tk.Ink)
+			p.OnPrimaryContainer = ui.RGB(140, 35, 24)
 		}
 	}
-	p.OnBackground = p.OnSurface
-	p.SecondaryContainer = p.SurfaceContainer
-	p.OnSecondaryContainer = p.OnSurface
+	// 显式选择的主题强调色优先级最高：无论处于何种 YunUI 皮肤（或经典风格），立即覆盖 Primary 色组。
+	// 切换皮肤、导入 JSON 或从工作室保存时会自动清空 ThemeColor 以跟随皮肤原色。
+	if strings.TrimSpace(cfg.ThemeColor) != "" {
+		p = applyDesktopThemeColor(p, cfg.ThemeColor, cfg.CustomSeedHex, p.Dark)
+	}
 	return p
 }
 
@@ -93,20 +159,31 @@ func desktopWidth(c *ui.Context) float32 {
 }
 
 func desktopButton(c *ui.Context, p Palette, icon *ui.SVG, label string, primary bool) ui.Element {
+	st := p.EffStyle()
+	h := p.ScaledSpace(38)
+	if h < 32 {
+		h = 32
+	}
+	if h > 44 {
+		h = 44
+	}
 	fg, bg := p.OnSurface, p.SurfaceContainer
 	if p.Dark && !primary {
 		bg = p.SurfaceContainerHigh
 	}
-	button := ui.ButtonBase(c).Height(38).Padding(0, 14).Radius(9).Label(label)
+	button := ui.ButtonBase(c).Height(h).Padding(0, p.ScaledSpace(14)).Radius(st.ButtonRadius).Label(label)
 	if primary {
 		fg, bg = p.OnPrimary, p.Primary
 	} else {
 		button.HoverBackground(p.SurfaceContainerHighest)
+		if st.BorderWidth > 0 && st.CardStyle == CardStyleOutlined {
+			button.Border(st.BorderWidth, p.OutlineVariant)
+		}
 	}
 	return button.Background(bg).Children(func() {
-		ui.Row(c).Height(38).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(h).Gap(p.ScaledSpace(7)).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icon).Size(17, 17).TextColor(fg)
-			t := ui.Text(c, label).FontSize(14).TextColor(fg)
+			t := ui.Text(c, label).FontSize(p.ScaledFont(14)).TextColor(fg)
 			if primary {
 				t.Bold()
 			}
@@ -115,11 +192,16 @@ func desktopButton(c *ui.Context, p Palette, icon *ui.SVG, label string, primary
 }
 
 func deskAction(c *ui.Context, p Palette, icon *ui.SVG, label string, active bool) ui.Element {
+	st := p.EffStyle()
+	r := st.ButtonRadius
+	if r > 10 {
+		r = 10
+	}
 	fg, bg := p.OnSurfaceVariant, ui.Transparent
 	if active {
 		fg, bg = p.OnPrimaryContainer, p.PrimaryContainer
 	}
-	return ui.ButtonBase(c).Size(34, 34).Radius(8).Center().Label(label).Tooltip(label).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+	return ui.ButtonBase(c).Size(34, 34).Radius(r).Center().Label(label).Tooltip(label).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
 		ui.Icon(c, icon).Size(18, 18).TextColor(fg)
 	})
 }
@@ -153,19 +235,45 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 				}
 			}
 		})
+		st := p.EffStyle()
 		nav := func(key string, icon *ui.SVG, title, hint string, chosen bool, badge string) bool {
 			fg, bg := navRailMutedForeground(p, vibrant), ui.Transparent
+			navR := st.ButtonRadius
+			showIndicatorBar := false
 			if chosen {
-				fg, bg = p.OnPrimaryContainer, p.PrimaryContainer
+				switch st.NavStyle {
+				case NavStyleIndicator:
+					fg = p.Primary
+					bg = ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.11)
+					showIndicatorBar = true
+				case NavStyleMinimal:
+					fg = p.Primary
+					bg = ui.Transparent
+				default: // NavStylePill
+					fg, bg = p.OnPrimaryContainer, p.PrimaryContainer
+					if navR < 10 {
+						navR = 10
+					}
+				}
 			}
-			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(43).Radius(9).Background(bg).HoverBackground(p.SurfaceContainerHighest).Tooltip(hint).Label(title)
+			itemH := p.ScaledSpace(43)
+			if itemH < 36 {
+				itemH = 36
+			}
+			if itemH > 48 {
+				itemH = 48
+			}
+			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(itemH).Radius(navR).Background(bg).HoverBackground(p.SurfaceContainerHighest).Tooltip(hint).Label(title)
 			if narrow {
 				button.Center()
 			} else {
-				button.Padding(0, 13)
+				button.Padding(0, p.ScaledSpace(13))
 			}
 			return button.Children(func() {
-				r := ui.Row(c).Height(43).Gap(12).AlignItems(ui.Center)
+				if showIndicatorBar {
+					ui.Box(c).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).Background(p.Primary)
+				}
+				r := ui.Row(c).Height(itemH).Gap(p.ScaledSpace(12)).AlignItems(ui.Center)
 				if !narrow {
 					r.FillWidth()
 				}
@@ -174,7 +282,7 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 					if narrow {
 						return
 					}
-					t := ui.Text(c, title).FontSize(15).TextColor(fg)
+					t := ui.Text(c, title).FontSize(p.ScaledFont(15)).TextColor(fg)
 					if chosen {
 						t.Bold()
 					}
@@ -240,16 +348,13 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 		}
 		ui.Box(c).Grow(1)
 		if !narrow && h >= 640 {
-			speedBg := p.Surface
-			if p.Dark {
-				speedBg = p.SurfaceContainerLow
-			}
-			ui.Column(c).FillWidth().Padding(14).Gap(7).Radius(12).Background(speedBg).Children(func() {
+			speedCard := ui.Column(c).FillWidth().Padding(p.ScaledSpace(14)).Gap(p.ScaledSpace(7))
+			p.ApplyCardChrome(speedCard).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, IconDownload).Size(15, 15).TextColor(p.Primary)
-					ui.Text(c, "下载速度").FontSize(13).TextColor(p.OnSurfaceVariant)
+					ui.Text(c, "下载速度").FontSize(p.ScaledFont(13)).TextColor(p.OnSurfaceVariant)
 				})
-				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(20).Bold().TextColor(p.OnSurface)
+				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(p.ScaledFont(20)).Bold().TextColor(p.OnSurface)
 				a.drawThroughput(c, p)
 			})
 		}

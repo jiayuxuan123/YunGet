@@ -251,8 +251,9 @@ internal val ListGroupGap = 3.dp
  * 中间项的小圆角会各自露出来，看着像一堆没对齐的卡片而不是一个列表组。
  */
 internal fun listGroupShape(pos: ListGroupPos): RoundedCornerShape {
-    val top = if (pos == ListGroupPos.FIRST || pos == ListGroupPos.SINGLE) CornerLarge else ListGroupInnerCorner
-    val bottom = if (pos == ListGroupPos.LAST || pos == ListGroupPos.SINGLE) CornerLarge else ListGroupInnerCorner
+    val outer = ThemeController.yunUiStyle.cardRadiusDp.coerceIn(0f, 28f).dp
+    val top = if (pos == ListGroupPos.FIRST || pos == ListGroupPos.SINGLE) outer else ListGroupInnerCorner
+    val bottom = if (pos == ListGroupPos.LAST || pos == ListGroupPos.SINGLE) outer else ListGroupInnerCorner
     return RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom)
 }
 
@@ -327,46 +328,92 @@ fun ComposeEmptyActivityTheme(
     val activeSeasonalSkin = remember(seasonalSkinOverride, SeasonalThemeGate.remoteForcedSkin, SeasonalThemeGate.userOptedOutForSession) {
         SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
     }
-    val colorScheme = when {
-        activeSeasonalSkin == SeasonalSkin.NEW_YEAR ->
-            if (isDark) NewYearFestiveTokens.DarkColorScheme else NewYearFestiveTokens.LightColorScheme
-        // 动态色彩：Android 12+ 从系统壁纸取色。
-        // 系统只给"标准对比度"这一套，选中中等/高对比时改走种子色路径 ——
-        // 用动态色算出的种子重新生成带对比度的方案，观感仍是壁纸色调。
-        dynamicColor && !inspecting && ThemeController.colorMode == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            ThemeController.contrastLevel == 0 -> {
-            remember(context, isDark) {
-                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
+    // 实时采样系统动态取色种子，确保系统壁纸 / Monet 主题切换时立即刷新缓存而不停留在旧色或云取蓝
+    val dynamicAccentKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !inspecting) {
+        runCatching { context.getColor(android.R.color.system_accent1_500) }.getOrDefault(0)
+    } else 0
+    val dynamicActive = dynamicColor && !inspecting &&
+        ThemeController.colorMode == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val resolvedDynamicScheme = if (dynamicActive && ThemeController.contrastLevel == 0) {
+        remember(context, configuration, dynamicAccentKey, isDark) {
+            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        // 自定义种子色（预选色 / 颜色卡自选）：基于种子色生成完整 Material3 方案
-        ThemeController.colorMode == 2 ||
-            (ThemeController.colorMode == 0 && ThemeController.contrastLevel != 0 &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) -> {
-            val seed = if (ThemeController.colorMode == 2) {
-                ThemeController.seedColor
+    } else null
+    val resolvedSeedScheme = when {
+        ThemeController.colorMode == 2 -> seedColorScheme(
+            seedArgb = ThemeController.seedColor,
+            dark = isDark,
+            contrast = ThemeController.contrastLevel,
+        )
+        dynamicActive && ThemeController.contrastLevel != 0 -> {
+            val seed = if (dynamicAccentKey != 0) {
+                dynamicAccentKey.toLong() and 0xFFFFFFFFL
             } else {
-                // 动态模式下选了对比度：从系统方案的主色反推一个种子，保持壁纸色调
                 val dyn = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
                 dyn.primary.toArgb().toLong() and 0xFFFFFFFFL
             }
             seedColorScheme(seed, isDark, ThemeController.contrastLevel)
         }
-        // 内置方案：标准 / 中等对比 / 高对比 × 浅色 / 深色（六选一）
-        yunUiThemeOverride != null -> YunUiThemeRegistry.resolveColorScheme(
-            themeId = yunUiThemeOverride,
-            customThemeJson = ThemeController.customYunUiThemeJson,
-            dark = isDark,
-        )
-        uiStyle == AppUiStyle.CLASSIC -> com.yunget.app.ui.classic.classicColorScheme(isDark, ThemeController.contrastLevel)
-        else -> builtinScheme(isDark, ThemeController.contrastLevel)
+        else -> null
     }
+    val colorScheme = resolveAppColorScheme(
+        colorMode = ThemeController.colorMode,
+        dynamicColorEnabled = dynamicColor && !inspecting,
+        sdkInt = Build.VERSION.SDK_INT,
+        contrastLevel = ThemeController.contrastLevel,
+        isDark = isDark,
+        uiStyle = uiStyle,
+        yunUiThemeId = ThemeController.yunUiThemeId,
+        customThemeJson = ThemeController.customYunUiThemeJson,
+        yunUiThemeOverride = yunUiThemeOverride,
+        seasonalSkin = activeSeasonalSkin,
+        seedColor = ThemeController.seedColor,
+        dynamicSchemeProvider = { dark ->
+            resolvedDynamicScheme ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        },
+        dynamicSeedProvider = { dark ->
+            if (dynamicAccentKey != 0) {
+                dynamicAccentKey.toLong() and 0xFFFFFFFFL
+            } else {
+                val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                dyn.primary.toArgb().toLong() and 0xFFFFFFFFL
+            }
+        },
+        seedSchemeBuilder = { seed, dark, contrast ->
+            resolvedSeedScheme ?: buildSeedColorScheme(seed, dark, contrast)
+        },
+    )
 
 
     // Material 3 Expressive 主题入口：一次性注入 colorScheme / motionScheme / shapes / typography，
     // 并置 LocalUsingExpressiveTheme=true —— 所有 M3 组件据此切换到 Expressive 形态
     // （尺寸、圆角、形变、弹簧动效），无需逐个组件改造。
-    // 颜色部分完全沿用原有逻辑（动态取色 / 种子色 / 深浅色 / 对比度方案），Expressive 不改变颜色角色。
+    // 颜色部分完全遵循动态取色 / 种子色 / YunUI 皮肤 / 对比度方案，绝不回落云取蓝。
+    val activeYunUiStyle = ThemeController.yunUiStyle.normalized()
+    val activePalette = remember(
+        colorScheme,
+        dynamicActive,
+        ThemeController.colorMode,
+        yunUiThemeOverride,
+        ThemeController.yunUiThemeId,
+        ThemeController.customYunUiThemeJson,
+        activeSeasonalSkin,
+        isDark,
+    ) {
+        if (activeSeasonalSkin == SeasonalSkin.NEW_YEAR || dynamicActive || ThemeController.colorMode == 2) {
+            YunUiThemeRegistry.paletteFromColorScheme(colorScheme, isDark)
+        } else {
+            val base = YunUiThemeRegistry.resolvePalette(
+                themeId = yunUiThemeOverride ?: ThemeController.yunUiThemeId,
+                customThemeJson = ThemeController.customYunUiThemeJson,
+                dark = isDark,
+            )
+            YunUiThemeRegistry.applyContrastLevel(base, isDark, ThemeController.contrastLevel)
+        }
+    }
+    val dynamicShapes = remember(activeYunUiStyle.cardRadiusDp, activeYunUiStyle.buttonRadiusDp) {
+        buildYunUiShapes(activeYunUiStyle)
+    }
     val autoDensity = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
         autoUiDensity(configuration.screenWidthDp, configuration.screenHeightDp)
     }
@@ -389,6 +436,8 @@ fun ComposeEmptyActivityTheme(
         LocalAppUiStyle provides uiStyle,
         LocalSeasonalSkin provides activeSeasonalSkin,
         LocalShowSettingDescriptions provides (showDescriptionsOverride ?: ThemeController.showSettingDescriptions),
+        LocalYunUiStyle provides activeYunUiStyle,
+        LocalYunUiPalette provides activePalette,
     ) {
         if (uiStyle == AppUiStyle.CLASSIC) {
             MaterialTheme(
@@ -401,7 +450,7 @@ fun ComposeEmptyActivityTheme(
             MaterialExpressiveTheme(
                 colorScheme = colorScheme,
                 motionScheme = AppMotionScheme,
-                shapes = ExpressiveShapes,
+                shapes = dynamicShapes,
                 typography = appTypography,
                 content = content
             )
@@ -410,61 +459,65 @@ fun ComposeEmptyActivityTheme(
 }
 
 /**
- * 内置配色方案：浅色/深色 × 标准/中等对比/高对比。
- *
- * 四套对比度方案（[mediumContrastLightColorScheme] 等）此前在本文件里定义了却没有任何入口
- * 能选中 —— 死代码。现在由「主题与外观 → 颜色对比度」驱动，成为真正的可选档位。
+ * 全局 ColorScheme 统一路由（纯函数，可直接 JVM 单测验证）：
+ * 1. 节日限定皮肤优先；
+ * 2. 动态色彩（`colorMode == 0` 且 Android 12+）真实读取系统壁纸色板，绝不回落硬编码云取蓝；
+ * 3. 自定义种子色（`colorMode == 2`）按种子色 + 对比度生成；
+ * 4. 静态 YunUI 皮肤 / 自定义主题（含中等/高对比度）在保留当前皮肤色相的前提下提升对比度。
  */
-private fun builtinScheme(dark: Boolean, contrast: Int) = when {
-    dark && contrast == 2 -> highContrastDarkColorScheme
-    dark && contrast == 1 -> mediumContrastDarkColorScheme
-    contrast == 2 -> highContrastLightColorScheme
-    contrast == 1 -> mediumContrastLightColorScheme
-    else -> YunUiThemeRegistry.resolveColorScheme(
-        themeId = ThemeController.yunUiThemeId,
-        customThemeJson = ThemeController.customYunUiThemeJson,
-        dark = dark,
-    )
+internal fun resolveAppColorScheme(
+    colorMode: Int,
+    dynamicColorEnabled: Boolean,
+    sdkInt: Int,
+    contrastLevel: Int,
+    isDark: Boolean,
+    uiStyle: AppUiStyle,
+    yunUiThemeId: String,
+    customThemeJson: String,
+    yunUiThemeOverride: String?,
+    seasonalSkin: SeasonalSkin,
+    seedColor: Long,
+    dynamicSchemeProvider: (Boolean) -> androidx.compose.material3.ColorScheme,
+    dynamicSeedProvider: (Boolean) -> Long,
+    seedSchemeBuilder: (Long, Boolean, Int) -> androidx.compose.material3.ColorScheme = ::buildSeedColorScheme,
+): androidx.compose.material3.ColorScheme {
+    if (seasonalSkin == SeasonalSkin.NEW_YEAR) {
+        return if (isDark) NewYearFestiveTokens.DarkColorScheme else NewYearFestiveTokens.LightColorScheme
+    }
+    if (yunUiThemeOverride != null) {
+        val preset = YunUiThemeRegistry.resolveActivePreset(yunUiThemeOverride, customThemeJson)
+        val light = YunUiThemeRegistry.applyContrastLevel(preset.light, dark = false, contrastLevel = contrastLevel)
+        val dark = YunUiThemeRegistry.applyContrastLevel(preset.dark, dark = true, contrastLevel = contrastLevel)
+        return YunUiThemeRegistry.paletteToColorScheme(light, dark, isDark = isDark)
+    }
+    if (dynamicColorEnabled && colorMode == 0 && sdkInt >= Build.VERSION_CODES.S) {
+        return if (contrastLevel == 0) {
+            dynamicSchemeProvider(isDark)
+        } else {
+            seedSchemeBuilder(dynamicSeedProvider(isDark), isDark, contrastLevel)
+        }
+    }
+    if (colorMode == 2) {
+        return seedSchemeBuilder(seedColor, isDark, contrastLevel)
+    }
+    if (uiStyle == AppUiStyle.CLASSIC && yunUiThemeId == YunUiThemeRegistry.DEFAULT_THEME_ID) {
+        return com.yunget.app.ui.classic.classicColorScheme(isDark, contrastLevel)
+    }
+    val preset = YunUiThemeRegistry.resolveActivePreset(yunUiThemeId, customThemeJson)
+    val light = YunUiThemeRegistry.applyContrastLevel(preset.light, dark = false, contrastLevel = contrastLevel)
+    val dark = YunUiThemeRegistry.applyContrastLevel(preset.dark, dark = true, contrastLevel = contrastLevel)
+    return YunUiThemeRegistry.paletteToColorScheme(light, dark, isDark = isDark)
 }
 
-/**
- * 基于种子色生成完整 Material3 颜色方案（浅色/深色）。
- *
- * ## 为什么不直接用 SchemeTonalSpot 的原始输出（本次修正）
- *
- * `SchemeTonalSpot` 会把种子色的**色相渗进中性角色**（background / surface /
- * surfaceContainer* 等）—— 这是 Material You 的早期行为。后果是：
- * 不开动态取色时，默认种子是蓝紫，页面底色会泛出**一点点桃粉**；
- * 换成绿/红种子，就泛绿/泛红。与标准 Google MD（严格中性灰白）明显不同，
- * 用户的原话是"不是真正的白色，是桃色的"。
- *
- * 修法分两步：
- *  1. **中性角色换成 [SchemeNeutral]**：它是同一个算法族里专为"无色表面"设计的，
- *     中性调色板几乎是纯灰；强调角色（primary/secondary/tertiary）仍取
- *     `SchemeTonalSpot` 的结果，所以用户选的种子色照常生效；
- *  2. 再对中性角色做一次**彩度钳制**（[neutralize]），把残留的微量色相抹掉 ——
- *     `SchemeNeutral` 的 chroma 不是严格 0，个别明度下仍能看出偏色。
- *
- * 结果：强调色跟着种子走，表面是真正的中性灰白 —— 与 Google 原生 MD 一致。
- *
- * [contrast] 直接透传给方案对象 —— 它内部按该值调整前景/背景的对比度，
- * 0.0 为标准、约 0.5 为中等、1.0 为最高。
- */
-@Composable
-private fun seedColorScheme(seedArgb: Long, dark: Boolean, contrast: Int = 0): androidx.compose.material3.ColorScheme {
+internal fun buildSeedColorScheme(seedArgb: Long, dark: Boolean, contrast: Int = 0): androidx.compose.material3.ColorScheme {
     val contrastValue = when (contrast) {
         1 -> 0.5
         2 -> 1.0
         else -> 0.0
     }
-    val scheme = remember(seedArgb, dark, contrast) {
-        SchemeTonalSpot(Hct.fromInt(seedArgb.toInt()), dark, contrastValue)
-    }
-    // 中性表面的来源：与强调色同一算法族，但取它的**中性**调色板。
-    val neutral = remember(seedArgb, dark, contrast) {
-        SchemeNeutral(Hct.fromInt(seedArgb.toInt()), dark, contrastValue)
-    }
-    return remember(scheme, neutral, dark) { if (dark) darkColorScheme(
+    val scheme = SchemeTonalSpot(Hct.fromInt(seedArgb.toInt()), dark, contrastValue)
+    val neutral = SchemeNeutral(Hct.fromInt(seedArgb.toInt()), dark, contrastValue)
+    return if (dark) darkColorScheme(
         primary = Color(scheme.primary),
         onPrimary = Color(scheme.onPrimary),
         primaryContainer = Color(scheme.primaryContainer),
@@ -536,5 +589,9 @@ private fun seedColorScheme(seedArgb: Long, dark: Boolean, contrast: Int = 0): a
         surfaceContainer = Color(neutral.surfaceContainer),
         surfaceContainerHigh = Color(neutral.surfaceContainerHigh),
         surfaceContainerHighest = Color(neutral.surfaceContainerHighest),
-    ) }
+    )
 }
+
+@Composable
+private fun seedColorScheme(seedArgb: Long, dark: Boolean, contrast: Int = 0): androidx.compose.material3.ColorScheme =
+    remember(seedArgb, dark, contrast) { buildSeedColorScheme(seedArgb, dark, contrast) }

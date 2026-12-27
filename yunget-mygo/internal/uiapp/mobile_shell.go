@@ -40,13 +40,17 @@ func applyMobileThemeColor(p Palette, colorKey string, dark bool) Palette {
 	for _, pr := range PresetThemeSeeds {
 		if pr.Key == colorKey {
 			if dark {
+				onP := bestOnColor(YunUIRGB{pr.DarkPri.R, pr.DarkPri.G, pr.DarkPri.B})
 				p.Primary = pr.DarkPri
+				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
 				p.PrimaryContainer = pr.DarkCont
 				p.OnPrimaryContainer = pr.DarkOnC
 				p.SecondaryContainer = pr.DarkCont
 				p.OnSecondaryContainer = pr.DarkOnC
 			} else {
+				onP := bestOnColor(YunUIRGB{pr.LightPri.R, pr.LightPri.G, pr.LightPri.B})
 				p.Primary = pr.LightPri
+				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
 				p.PrimaryContainer = pr.LightCont
 				p.OnPrimaryContainer = pr.LightOnC
 				p.SecondaryContainer = pr.LightCont

@@ -79,6 +79,10 @@ object ThemeController {
     var customHomeSurfaceJson by mutableStateOf(YunUiThemeRegistry.PRESET_QUICK_HUB_IR)
         private set
 
+    /** YunUI v2 全局形体与控件风格（圆角、描边、卡片质感、进度条、导航栏、缩放密度） */
+    var yunUiStyle by mutableStateOf(YunUiStyleSpec())
+        private set
+
     /**
      * 文件名显示方式：false=单行跑马灯滚动（默认），true=多行折行。
      *
@@ -129,14 +133,17 @@ object ThemeController {
             .getInt("ui_motion_level", 0).coerceIn(0, 2)
         val prefs = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
         autoUiDensity = prefs.getBoolean("ui_density_auto", true)
-        uiFontScale = prefs.getFloat("ui_font_scale", 1f).coerceIn(0.85f, 1.10f)
-        uiSpacingScale = prefs.getFloat("ui_spacing_scale", 0.95f).coerceIn(0.85f, 1.15f)
+        uiFontScale = prefs.getFloat("ui_font_scale", 1f).coerceIn(0.85f, 1.15f)
+        uiSpacingScale = prefs.getFloat("ui_spacing_scale", 0.95f).coerceIn(0.80f, 1.20f)
         yunUiThemeId = prefs.getString("yunui_theme_id", YunUiThemeRegistry.DEFAULT_THEME_ID)
             ?.takeIf { it.isNotBlank() } ?: YunUiThemeRegistry.DEFAULT_THEME_ID
         customYunUiThemeJson = prefs.getString("yunui_custom_theme_json", "").orEmpty()
         customHomeSurfaceEnabled = prefs.getBoolean("yunui_custom_home_enabled", false)
         customHomeSurfaceJson = prefs.getString("yunui_custom_home_ir_json", YunUiThemeRegistry.PRESET_QUICK_HUB_IR)
             ?.takeIf { it.isNotBlank() } ?: YunUiThemeRegistry.PRESET_QUICK_HUB_IR
+        yunUiStyle = YunUiThemeRegistry.parseStyleJsonString(prefs.getString("yunui_style_json", null))
+            .copy(fontScale = uiFontScale, spacingScale = uiSpacingScale)
+            .normalized()
         initialized = true
     }
 
@@ -235,15 +242,56 @@ object ThemeController {
     }
 
     fun setUiFontScale(context: Context, value: Float) {
-        uiFontScale = value.coerceIn(0.85f, 1.10f)
+        uiFontScale = value.coerceIn(0.85f, 1.15f)
+        yunUiStyle = yunUiStyle.copy(fontScale = uiFontScale).normalized()
         context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
-            .edit().putFloat("ui_font_scale", uiFontScale).apply()
+            .edit()
+            .putFloat("ui_font_scale", uiFontScale)
+            .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(yunUiStyle).toString())
+            .apply()
     }
 
     fun setUiSpacingScale(context: Context, value: Float) {
-        uiSpacingScale = value.coerceIn(0.85f, 1.15f)
+        uiSpacingScale = value.coerceIn(0.80f, 1.20f)
+        yunUiStyle = yunUiStyle.copy(spacingScale = uiSpacingScale).normalized()
         context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
-            .edit().putFloat("ui_spacing_scale", uiSpacingScale).apply()
+            .edit()
+            .putFloat("ui_spacing_scale", uiSpacingScale)
+            .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(yunUiStyle).toString())
+            .apply()
+    }
+
+    /** 实时更新并持久化 YunUI v2 全局形体与控件风格 */
+    fun setYunUiStyle(context: Context, style: YunUiStyleSpec, disableAutoDensity: Boolean = false) {
+        val clean = style.normalized()
+        yunUiStyle = clean
+        uiFontScale = clean.fontScale
+        uiSpacingScale = clean.spacingScale
+        val editor = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(clean).toString())
+            .putFloat("ui_font_scale", uiFontScale)
+            .putFloat("ui_spacing_scale", uiSpacingScale)
+        if (disableAutoDensity) {
+            autoUiDensity = false
+            editor.putBoolean("ui_density_auto", false)
+        }
+        editor.apply()
+    }
+
+    fun resetYunUiStyle(context: Context) {
+        val defaults = YunUiStyleSpec()
+        yunUiStyle = defaults
+        uiFontScale = defaults.fontScale
+        uiSpacingScale = defaults.spacingScale
+        autoUiDensity = true
+        context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(defaults).toString())
+            .putFloat("ui_font_scale", uiFontScale)
+            .putFloat("ui_spacing_scale", uiSpacingScale)
+            .putBoolean("ui_density_auto", true)
+            .apply()
     }
 
     /** 切换 YunUI 皮肤（自动切回预设主题色模式使其立即生效） */
@@ -260,21 +308,103 @@ object ThemeController {
         )
     }
 
-    /** 校验并应用用户自定义 YunUI 主题 JSON */
+    /** 校验并应用用户自定义 YunUI 主题 JSON（v2 自动同步 style 与可选 homeLayout） */
     fun importCustomYunUiThemeJson(context: Context, rawJson: String): Result<YunUiThemePreset> {
         val parsed = YunUiThemeRegistry.parseCustomThemeJson(rawJson)
-        if (parsed.isSuccess) {
-            customYunUiThemeJson = rawJson.trim()
+        parsed.onSuccess { preset ->
+            val trimmed = rawJson.trim()
+            val hasStyle = runCatching {
+                val root = org.json.JSONObject(trimmed)
+                val themeObj = root.optJSONArray("themes")?.optJSONObject(0) ?: root
+                themeObj.has("style") || root.has("style")
+            }.getOrDefault(false)
+
+            customYunUiThemeJson = trimmed
             yunUiThemeId = YunUiThemeRegistry.CUSTOM_THEME_ID
             colorMode = 1
             SettingsRepository(context).themeColorMode = 1
-            context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+
+            val editor = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
                 .edit()
                 .putString("yunui_custom_theme_json", customYunUiThemeJson)
                 .putString("yunui_theme_id", yunUiThemeId)
-                .apply()
+
+            if (hasStyle) {
+                val nextStyle = preset.style.normalized()
+                yunUiStyle = nextStyle
+                uiFontScale = nextStyle.fontScale
+                uiSpacingScale = nextStyle.spacingScale
+                autoUiDensity = false
+                editor
+                    .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(nextStyle).toString())
+                    .putFloat("ui_font_scale", uiFontScale)
+                    .putFloat("ui_spacing_scale", uiSpacingScale)
+                    .putBoolean("ui_density_auto", false)
+            }
+
+            val importedLayout = preset.homeLayoutJson
+            if (!importedLayout.isNullOrBlank() && YunUiThemeRegistry.parseRenderIr(importedLayout).isSuccess) {
+                customHomeSurfaceJson = importedLayout
+                customHomeSurfaceEnabled = true
+                editor
+                    .putString("yunui_custom_home_ir_json", customHomeSurfaceJson)
+                    .putBoolean("yunui_custom_home_enabled", true)
+            }
+
+            editor.apply()
         }
         return parsed
+    }
+
+    /**
+     * 工作室一键提交：原子化持久化色板、v2 风格参数与首页 RenderIR 布局。
+     * 当 [preserveDynamicColor] 为 true（用户在动态色彩模式下仅调整形体或布局）时，
+     * 保留 `colorMode = 0` 系统动态取色，绝不偷偷覆写为静态色板或云取蓝。
+     */
+    fun applyStudioConfig(
+        context: Context,
+        preset: YunUiThemePreset,
+        style: YunUiStyleSpec,
+        homeEnabled: Boolean,
+        homeLayoutJson: String,
+        preserveDynamicColor: Boolean = false,
+    ) {
+        val cleanStyle = style.normalized()
+        val validLayout = homeLayoutJson.trim().takeIf {
+            it.isNotEmpty() && YunUiThemeRegistry.parseRenderIr(it).isSuccess
+        } ?: customHomeSurfaceJson
+
+        yunUiStyle = cleanStyle
+        uiFontScale = cleanStyle.fontScale
+        uiSpacingScale = cleanStyle.spacingScale
+        autoUiDensity = false
+        customHomeSurfaceEnabled = homeEnabled
+        customHomeSurfaceJson = validLayout
+
+        val editor = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("yunui_style_json", YunUiThemeRegistry.encodeStyleJson(cleanStyle).toString())
+            .putFloat("ui_font_scale", uiFontScale)
+            .putFloat("ui_spacing_scale", uiSpacingScale)
+            .putBoolean("ui_density_auto", false)
+            .putBoolean("yunui_custom_home_enabled", homeEnabled)
+            .putString("yunui_custom_home_ir_json", validLayout)
+
+        if (!preserveDynamicColor) {
+            val exportedV2 = YunUiThemeRegistry.exportThemeJson(
+                preset = preset.copy(id = YunUiThemeRegistry.CUSTOM_THEME_ID),
+                style = cleanStyle,
+                homeLayoutJson = if (homeEnabled) validLayout else null,
+            )
+            customYunUiThemeJson = exportedV2
+            yunUiThemeId = YunUiThemeRegistry.CUSTOM_THEME_ID
+            colorMode = 1
+            SettingsRepository(context).themeColorMode = 1
+            editor
+                .putString("yunui_custom_theme_json", customYunUiThemeJson)
+                .putString("yunui_theme_id", yunUiThemeId)
+        }
+        editor.apply()
     }
 
     fun setCustomHomeSurfaceEnabled(context: Context, enabled: Boolean) {

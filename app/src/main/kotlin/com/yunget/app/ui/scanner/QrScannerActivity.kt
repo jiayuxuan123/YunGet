@@ -81,7 +81,7 @@ class QrScannerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            ComposeEmptyActivityTheme(dynamicColor = false) {
+            ComposeEmptyActivityTheme {
                 QrScannerScreen(
                     onClose = { finish() },
                     onResult = ::deliverResult,

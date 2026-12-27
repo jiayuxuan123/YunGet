@@ -500,7 +500,7 @@ private fun DownloadPageContent(
                             onAdd()
                         },
                         modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "添加下载任务")
                     }
@@ -1129,9 +1129,10 @@ private fun DownloadFolderHeader(
     Surface(
         onClick = onToggle,
         modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { stateDescription = description },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)),
+        shape = com.yunget.app.ui.theme.yunUiCardShape(),
+        color = com.yunget.app.ui.theme.yunUiCardContainerColor(),
+        border = com.yunget.app.ui.theme.yunUiCardBorder(),
+        shadowElevation = com.yunget.app.ui.theme.yunUiCardShadowElevation(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1175,9 +1176,11 @@ private fun DownloadFolderProgress(
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!progress.hasUnknownSize && progress.total > 0) {
-            LinearProgressIndicator(
-                progress = { animatedProgress.value.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
+            com.yunget.app.ui.theme.YunUiProgressBar(
+                progress = { animatedProgress.value.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                waving = children.any { it.isActive },
             )
         }
         Text(
@@ -1223,7 +1226,7 @@ private fun EmptyDownloadState(
         FilledTonalButton(
             onClick = if (hasOtherTasks) onSwitchTab else onAdd,
             modifier = Modifier.heightIn(min = 48.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = com.yunget.app.ui.theme.yunUiButtonShape(),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,

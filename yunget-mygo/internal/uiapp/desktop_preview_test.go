@@ -46,30 +46,35 @@ func TestDesktopPreviews(t *testing.T) {
 		a.tasks[i].SavePath = filepath.Join(`D:\Downloads`, a.tasks[i].FileName)
 	}
 	for _, shot := range []struct {
-		name         string
-		tab, w, h    int
-		dark         bool
-		setFilter    string
-		showWhatsNew bool
-		showSupport  bool
+		name            string
+		tab, w, h       int
+		dark            bool
+		setFilter       string
+		showWhatsNew    bool
+		showSupport     bool
+		showThemeStudio bool
 	}{
-		{"downloads", TabDownload, 1200, 800, false, "下载与引擎", false, false},
-		{"dark", TabDownload, 1260, 800, true, "下载与引擎", false, false},
-		{"resolve", TabResolve, 1200, 800, false, "下载与引擎", false, false},
-		{"drive", TabDrive, 1200, 800, false, "下载与引擎", false, false},
-		{"settings-engine", TabSettings, 1200, 800, false, "下载与引擎", false, false},
-		{"settings-backup", TabSettings, 1200, 800, false, "备份与迁移", false, false},
-		{"settings-about", TabSettings, 1200, 800, false, "关于云取", false, false},
-		{"settings-dark", TabSettings, 1200, 800, true, "关于云取", false, false},
-		{"settings-engine-dark", TabSettings, 1200, 800, true, "下载与引擎", false, false},
-		{"whats-new", TabDownload, 1200, 800, false, "下载与引擎", true, false},
-		{"whats-new-dark", TabDownload, 1200, 800, true, "下载与引擎", true, false},
-		{"support", TabSettings, 1200, 800, false, "关于云取", false, true},
+		{"downloads", TabDownload, 1200, 800, false, "下载与引擎", false, false, false},
+		{"dark", TabDownload, 1260, 800, true, "下载与引擎", false, false, false},
+		{"resolve", TabResolve, 1200, 800, false, "下载与引擎", false, false, false},
+		{"drive", TabDrive, 1200, 800, false, "下载与引擎", false, false, false},
+		{"settings-engine", TabSettings, 1200, 800, false, "下载与引擎", false, false, false},
+		{"settings-backup", TabSettings, 1200, 800, false, "备份与迁移", false, false, false},
+		{"settings-about", TabSettings, 1200, 800, false, "关于云取", false, false, false},
+		{"settings-dark", TabSettings, 1200, 800, true, "关于云取", false, false, false},
+		{"settings-engine-dark", TabSettings, 1200, 800, true, "下载与引擎", false, false, false},
+		{"whats-new", TabDownload, 1200, 800, false, "下载与引擎", true, false, false},
+		{"whats-new-dark", TabDownload, 1200, 800, true, "下载与引擎", true, false, false},
+		{"support", TabSettings, 1200, 800, false, "关于云取", false, true, false},
+		{"pc-theme-studio-light", TabSettings, 1240, 820, false, "外观与通知", false, false, true},
+		{"pc-theme-studio-dark", TabSettings, 1240, 820, true, "外观与通知", false, false, true},
 	} {
 		a.currentTab = shot.tab
 		a.desktopSettingsFilter = shot.setFilter
 		a.showWhatsNew = shot.showWhatsNew
 		a.showSupport = shot.showSupport
+		a.showThemeStudio = false
+		a.themeStudio = nil
 		if err := a.store.UpdateSettings(func(s *store.Settings) {
 			s.ThemeMode = store.ThemeLight
 			if shot.dark {
@@ -77,8 +82,19 @@ func TestDesktopPreviews(t *testing.T) {
 			}
 			s.UIStyle = "modern"
 			s.DownloadDir = `D:\Downloads`
+			s.CustomHomeLayoutEnabled = shot.showThemeStudio
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if shot.showThemeStudio {
+			a.mu.Lock()
+			a.openThemeStudioLocked()
+			a.themeStudio.editingDark = shot.dark
+			a.themeStudio.draftLayoutEnabled = true
+			a.themeStudio.draftLayout = WorkbenchTemplate("quick_hub")
+			a.themeStudio.syncRoleHexFromSelection()
+			a.themeStudio.syncJSONDraft()
+			a.mu.Unlock()
 		}
 		img := ui.Render(a.view, shot.w, shot.h, 1)
 		f, err := os.Create(filepath.Join(dir, shot.name+".png"))

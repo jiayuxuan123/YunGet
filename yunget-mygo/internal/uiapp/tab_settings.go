@@ -547,6 +547,30 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 
 				// 4. 外观与主题
 				section("外观与通知", "外观与主题", "支持浅色/深色主题、现代/经典风格与 Windows 11 液态玻璃质感。", func() {
+					activeStyle := ResolveYunUIStyleTokens(cfg)
+					skinName := FindYunUIThemePreset(cfg.YunUIThemeID).Name
+					if cfg.YunUIThemeID == YunUICustomThemeID {
+						skinName = "自定义主题"
+					}
+					studioBanner := ui.Row(c).FillWidth().Padding(12, 14).Gap(12).Radius(p.EffStyle().ButtonRadius).Background(p.PrimaryContainer).AlignItems(ui.Center).Wrap()
+					studioBanner.Children(func() {
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, "YunUI 专业工作室").FontSize(p.ScaledFont(15)).Bold().TextColor(p.OnPrimaryContainer)
+								DesktopPillColors(c, "Spec v2", p.Primary, p.OnPrimary)
+							})
+							ui.Textf(c, "当前：%s · 圆角 %.0f/%.0f · %s卡片 · %s导航 · %s进度",
+								skinName, activeStyle.CardRadius, activeStyle.ButtonRadius,
+								yunuiCardStyleLabel(activeStyle.CardStyle),
+								yunuiNavStyleLabel(activeStyle.NavStyle),
+								yunuiProgressStyleLabel(activeStyle.ProgressStyle),
+							).FontSize(12).TextColor(p.OnPrimaryContainer)
+						})
+						if PrimaryBtn(c.Key("btn-open-theme-studio"), p, "打开 YunUI 专业工作室").Clicked() {
+							a.openThemeStudioLocked()
+						}
+					})
+					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "主题模式").FontSize(14).Bold().TextColor(p.OnSurface)
@@ -595,10 +619,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 						})
 						curColor := cfg.ThemeColor
-						if curColor == "" {
-							curColor = "blue"
-						}
 						colorOpts := []struct{ key, label string }{
+							{"", "跟随皮肤"},
 							{"blue", "蓝"},
 							{"teal", "青"},
 							{"green", "绿"},
@@ -609,8 +631,12 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						colorSegs := make([]SegmentOption, 0, len(colorOpts))
 						for _, opt := range colorOpts {
 							cOpt := opt
+							segKey := "tc-" + cOpt.key
+							if cOpt.key == "" {
+								segKey = "tc-skin"
+							}
 							colorSegs = append(colorSegs, SegmentOption{
-								Key:      "tc-" + cOpt.key,
+								Key:      segKey,
 								Label:    cOpt.label,
 								Selected: curColor == cOpt.key,
 								OnSelect: func() {
@@ -641,6 +667,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 									_ = a.store.UpdateSettings(func(s *store.Settings) {
 										s.UIStyle = "modern"
 										s.YunUIThemeID = pr.ID
+										s.ThemeColor = ""
 									})
 									a.setToastLocked("已切换 YunUI 皮肤：" + pr.Name)
 								},
@@ -655,6 +682,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 									_ = a.store.UpdateSettings(func(s *store.Settings) {
 										s.UIStyle = "modern"
 										s.YunUIThemeID = YunUICustomThemeID
+										s.ThemeColor = ""
 									})
 									a.setToastLocked("已启用自定义 YunUI 主题 JSON")
 								},
@@ -679,19 +707,14 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							if err != nil {
 								a.setToastLocked("YunUI 主题 JSON 无效：" + err.Error())
 							} else {
-								raw := strings.TrimSpace(a.customYunUIJSONInput)
-								_ = a.store.UpdateSettings(func(s *store.Settings) {
-									s.UIStyle = "modern"
-									s.YunUIThemeID = YunUICustomThemeID
-									s.CustomYunUIThemeJSON = raw
-								})
+								a.applyParsedYunUIThemeLocked(preset, strings.TrimSpace(a.customYunUIJSONInput))
 								a.setToastLocked("已应用自定义 YunUI 主题：" + preset.Name)
 							}
 						}
-						if OutlinedBtn(c.Key("btn-yunui-export"), p, "导出当前 JSON").Clicked() {
-							exported := ExportYunUIThemeJSON(cfg.YunUIThemeID, cfg.CustomYunUIThemeJSON)
+						if OutlinedBtn(c.Key("btn-yunui-export"), p, "导出 v2 JSON").Clicked() {
+							exported := ExportYunUIThemeV2FromSettings(cfg)
 							mygo.Clipboard.WriteText(exported)
-							a.setToastLocked("已复制当前 YunUI 主题 JSON（可导入 Android 端或 YunUI Studio）")
+							a.setToastLocked("已复制 YunUI Spec v2 主题 JSON（与 Android 端 100% 互通）")
 						}
 					})
 					HDivider(c, p)

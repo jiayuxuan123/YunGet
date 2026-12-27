@@ -695,8 +695,10 @@ internal fun ResolveLandingContent(
             item(key = "resolve_workspace", contentType = "workspace") {
                 Surface(
                     modifier = Modifier.fillMaxWidth().animateContentSize(spatialDefault()),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface
+                    shape = com.yunget.app.ui.theme.yunUiCardShape(),
+                    color = com.yunget.app.ui.theme.yunUiCardContainerColor(),
+                    border = com.yunget.app.ui.theme.yunUiCardBorder(),
+                    shadowElevation = com.yunget.app.ui.theme.yunUiCardShadowElevation(),
                 ) {
                     Column(
                         modifier = Modifier.padding(ui.space(14.dp)),
@@ -754,7 +756,7 @@ internal fun ResolveLandingContent(
                             FilledTonalButton(
                                 onClick = { onPasteLink() },
                                 modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                             ) {
                                 Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -764,7 +766,7 @@ internal fun ResolveLandingContent(
                             FilledTonalButton(
                                 onClick = { onScanQr() },
                                 modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                             ) {
                                 Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -775,7 +777,7 @@ internal fun ResolveLandingContent(
                             FilledTonalButton(
                                 onClick = onTogglePassword,
                                 modifier = Modifier.heightIn(min = 44.dp).widthIn(max = 112.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 colors = if (hasPwd) {
                                     ButtonDefaults.filledTonalButtonColors(
@@ -947,7 +949,7 @@ internal fun ResolveLandingContent(
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(min = maxOf(48f, ui.space(52.dp).value).dp),
                             enabled = link.isNotBlank(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = com.yunget.app.ui.theme.yunUiButtonShape(),
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
                         ) {
                             AnimatedContent(

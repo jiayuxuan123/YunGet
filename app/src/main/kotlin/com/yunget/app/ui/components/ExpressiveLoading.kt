@@ -75,12 +75,12 @@ fun YunGetWavyProgress(
     trackColor: Color,
     waving: Boolean = true
 ) {
-    LinearWavyProgressIndicator(
+    com.yunget.app.ui.theme.YunUiProgressBar(
         progress = progress,
         modifier = modifier,
         color = color,
         trackColor = trackColor,
-        amplitude = { if (waving && ThemeController.motionLevel == 0) 1f else 0f }
+        waving = waving,
     )
 }
 

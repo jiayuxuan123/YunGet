@@ -478,11 +478,11 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 			}
-			resolveCardBg := p.SurfaceContainerLow
-			if p.Dark {
-				resolveCardBg = p.Surface
+			if cfg.CustomHomeLayoutEnabled {
+				a.renderWorkbenchLayout(c, p, ResolveYunUIHomeLayout(cfg), false)
 			}
-			ui.Column(c).FillWidth().Padding(20).Gap(14).Radius(14).Background(resolveCardBg).Children(func() {
+			resolveCard := ui.Column(c).FillWidth().Padding(p.ScaledSpace(20)).Gap(p.ScaledSpace(14))
+			p.ApplyCardChrome(resolveCard).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, IconLink).Size(19, 19).TextColor(p.Primary)
 					ui.Text(c, "分享链接或口令").FontSize(15).Bold().TextColor(p.OnSurface)

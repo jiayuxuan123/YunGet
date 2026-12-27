@@ -1,26 +1,30 @@
-# YunGet 自定义 UI 指南（基于 YunUI 0.7.0）
+# YunGet 自定义 UI 指南（基于 YunUI 0.7.0 · Spec v2）
 
-YunGet（Android 与 Windows 桌面端）已内置 **YunUI 0.7.0** 主题令牌与原生 RenderIR 渲染引擎：
-- **无需重新编译**，即可通过导入 JSON 实时更换整套双色主题皮肤（Android 与 Windows 桌面端 JSON 格式完全互通，也直接兼容 YunUI Studio 导出的 `yunui-tokens.json`）；
-- Android 端还支持导入 **YunUI RenderIR JSON**，由原生 Jetpack Compose（`yunui-compose-release.aar` 零 WebView）在解析主页渲染自定义卡片、状态组件与快捷动作按钮。
+YunGet（Android 与 Windows 桌面端）内置 **YunUI 专业工作室** 与跨端 **Spec v2** 主题/布局引擎：
+- **双端可视化专业工作室**：16 语义色彩角色精调、按主色 4 风格一键派生浅/深色板、实时 WCAG 对比度检测与一键校正、Undo/Redo、实时联动预览舞台；
+- **真实全局可控性**：支持实时调节全局卡片圆角、按钮圆角、描边粗细、卡片质感（柔和/描边/扁平/色调）、进度条形态（波浪/直线/分段）、导航栏风格（胶囊/指示条/极简）、字号与间距密度；
+- **可视化首页/工作台搭建器**：无需手写 JSON 即可增删排序自定义卡片、快捷按钮组、指标键值、进度条与分割线，且 Android 与 Windows 导出/导入同一份 v2 JSON（同时 100% 向后兼容 v1 JSON 与 `yunui-tokens.json`）。
 
 ---
 
-## 一、自定义主题皮肤（YunUI Theme JSON）
+## 一、打开 YunUI 专业工作室
 
-### 1. 入口位置
-- **Android**：`设置 → 主题与外观 → 开放自定义 UI（YunUI 0.7.0）→ 导入/编辑主题 JSON`
-- **Windows**：`设置 → 外观与通知 → YunUI 0.7.0 主题皮肤与自定义 UI → 粘贴并点击「校验并应用 JSON」`
-- 任意一端点击 **「导出 JSON」** 即可复制当前生效主题作为起点修改。
+- **Android**：`设置 → 主题与外观 → 打开 YunUI 专业工作室`
+- **Windows**：`设置 → 外观与通知 → 打开 YunUI 专业工作室`（或快捷键 `Ctrl+K` 搜索「工作室」）
+- 任意一端在工作室「代码」页点击 **「导出 JSON」**，即可直接粘贴到另一端完整复刻色彩、形体质感与首页工作台布局。
 
-### 2. JSON 结构与字段说明
+---
 
-支持以下两种输入格式：
-1. **单主题对象**（推荐，直接写 `id` / `name` / `palettes`）；
-2. **完整 `yunui-tokens.json`**（包含 `themes` 数组，客户端自动读取 `themes[0]`）。
+## 二、YunUI Theme Spec v2 结构
+
+支持三种输入格式：
+1. **Spec v2 完整对象**（推荐，含 `version: 2`、`palettes`、`style`、`homeLayout`）；
+2. **Spec v1 单主题对象**（仅 `id` / `name` / `palettes`）；
+3. **完整 `yunui-tokens.json`**（包含 `themes` 数组，客户端自动读取 `themes[0]`）。
 
 ```json
 {
+  "version": 2,
   "id": "my-custom-theme",
   "name": "我的自定义主题",
   "description": "一句话说明风格特点",
@@ -65,9 +69,33 @@ YunGet（Android 与 Windows 桌面端）已内置 **YunUI 0.7.0** 主题令牌�
       "risk": "#e0726b",
       "riskSoft": "#2a1a19"
     }
-  }
+  },
+  "style": {
+    "cardRadius": 16,
+    "buttonRadius": 12,
+    "borderWidth": 0.75,
+    "cardStyle": "elevated",
+    "progressStyle": "wave",
+    "navStyle": "pill",
+    "fontScale": 1.0,
+    "spacingScale": 0.95
+  },
+  "homeLayout": []
 }
 ```
+
+#### `style` 形体与质感字段速查
+
+| 字段 | 取值范围 | 作用 |
+| --- | --- | --- |
+| `cardRadius` | `0` – `28` | 全局卡片与容器圆角（dp / px） |
+| `buttonRadius` | `0` – `24` | 全局按钮、输入框与芯片圆角 |
+| `borderWidth` | `0` – `2.0` | 卡片与控件描边线宽 |
+| `cardStyle` | `elevated` / `outlined` / `flat` / `tonal` | 卡片质感（柔和抬升 / 锐利描边 / 极简扁平 / 色调分层） |
+| `progressStyle` | `wave` / `linear` / `segmented` | 下载任务进度条形态（波浪流光 / 经典直线 / 分段刻度） |
+| `navStyle` | `pill` / `indicator` / `minimal` | 导航高亮形态（胶囊 / 指示条 / 极简纯色） |
+| `fontScale` | `0.85` – `1.15` | 全局字号缩放比例 |
+| `spacingScale` | `0.80` – `1.20` | 全局间距与密度缩放比例 |
 
 #### 字段速查表（均使用 `#RRGGBB` 十六进制色值，省略项自动回退默认皮肤）
 

@@ -31,6 +31,8 @@ type Palette struct {
 	SurfaceContainer        ui.Color
 	SurfaceContainerHigh    ui.Color
 	SurfaceContainerHighest ui.Color
+	Warn                    ui.Color
+	Style                   YunUIStyleTokens
 }
 
 var LightPalette = Palette{
@@ -59,6 +61,7 @@ var LightPalette = Palette{
 	SurfaceContainer:        ui.RGB(0xF7, 0xF7, 0xFA),
 	SurfaceContainerHigh:    ui.RGB(0xEC, 0xEC, 0xF1),
 	SurfaceContainerHighest: ui.RGB(0xE2, 0xE2, 0xE8),
+	Warn:                    ui.RGB(0x8F, 0x60, 0x00),
 }
 
 var DarkPalette = Palette{
@@ -87,6 +90,7 @@ var DarkPalette = Palette{
 	SurfaceContainer:        ui.RGB(0x1C, 0x1C, 0x1E),
 	SurfaceContainerHigh:    ui.RGB(0x24, 0x24, 0x26),
 	SurfaceContainerHighest: ui.RGB(0x31, 0x31, 0x34),
+	Warn:                    ui.RGB(0xD3, 0xA2, 0x4C),
 }
 
 // ClassicLightPalette 与 2.7.26 classic/ClassicColors.kt 1:1 逐色值对齐（经典浅色）。
@@ -116,6 +120,7 @@ var ClassicLightPalette = Palette{
 	SurfaceContainer:        ui.RGB(0xED, 0xED, 0xF4),
 	SurfaceContainerHigh:    ui.RGB(0xE7, 0xE8, 0xEE),
 	SurfaceContainerHighest: ui.RGB(0xE2, 0xE2, 0xE9),
+	Warn:                    ui.RGB(0x8F, 0x60, 0x00),
 }
 
 // ClassicDarkPalette 与 app/ui/theme/Color.kt 1:1 逐色值对齐（经典风格 OLED 纯黑深色）。
@@ -145,6 +150,82 @@ var ClassicDarkPalette = Palette{
 	SurfaceContainer:        ui.RGB(0x1C, 0x1C, 0x1E),
 	SurfaceContainerHigh:    ui.RGB(0x2C, 0x2C, 0x2E),
 	SurfaceContainerHighest: ui.RGB(0x3A, 0x3A, 0x3C),
+	Warn:                    ui.RGB(0xD3, 0xA2, 0x4C),
+}
+
+// EffStyle returns the normalized active YunUIStyleTokens for this palette.
+func (p Palette) EffStyle() YunUIStyleTokens {
+	if p.Style.CardStyle == "" && p.Style.ProgressStyle == "" && p.Style.NavStyle == "" && p.Style.FontScale == 0 && p.Style.SpacingScale == 0 {
+		return DefaultYunUIStyleTokens()
+	}
+	return NormalizeYunUIStyleTokens(p.Style)
+}
+
+// ScaledFont scales a base font size by the active YunUI fontScale.
+func (p Palette) ScaledFont(base float32) float32 {
+	v := base * p.EffStyle().FontScale
+	if v < 9 {
+		return 9
+	}
+	return v
+}
+
+// ScaledSpace scales a base spacing/padding value by the active YunUI spacingScale.
+func (p Palette) ScaledSpace(base float32) float32 {
+	return base * p.EffStyle().SpacingScale
+}
+
+// WarnColor returns the semantic warning color with a safe fallback.
+func (p Palette) WarnColor() ui.Color {
+	if p.Warn.A > 0 {
+		return p.Warn
+	}
+	if p.Dark {
+		return ui.RGB(211, 162, 76)
+	}
+	return ui.RGB(143, 96, 0)
+}
+
+// CardBackground resolves surface color based on the active cardStyle.
+func (p Palette) CardBackground() ui.Color {
+	switch p.EffStyle().CardStyle {
+	case CardStyleTonal:
+		return p.SurfaceContainer
+	case CardStyleOutlined:
+		return p.Surface
+	case CardStyleFlat:
+		return p.SurfaceContainerLow
+	default: // CardStyleElevated
+		if p.Dark {
+			return p.Surface
+		}
+		return p.SurfaceContainerLow
+	}
+}
+
+// ApplyCardChrome applies cardRadius, borderWidth, and cardStyle to any card container element.
+func (p Palette) ApplyCardChrome(el ui.Element) ui.Element {
+	st := p.EffStyle()
+	el.Radius(st.CardRadius).Background(p.CardBackground())
+	switch st.CardStyle {
+	case CardStyleOutlined:
+		bw := st.BorderWidth
+		if bw < 1.0 {
+			bw = 1.0
+		}
+		el.Border(bw, p.Outline)
+	case CardStyleElevated:
+		if st.BorderWidth > 0 {
+			el.Border(st.BorderWidth, p.OutlineVariant)
+		}
+	case CardStyleTonal:
+		if st.BorderWidth >= 1.5 {
+			el.Border(st.BorderWidth*0.6, p.OutlineVariant)
+		}
+	case CardStyleFlat:
+		// Minimal flat surface: intentionally no border
+	}
+	return el
 }
 
 func (p Palette) ApplyTo(c *ui.Context) {
@@ -164,7 +245,8 @@ func (p Palette) ApplyTo(c *ui.Context) {
 	t.Accent = p.Primary
 	t.AccentText = p.OnPrimary
 	t.Danger = p.Error
+	t.Warning = p.WarnColor()
 	t.Success = p.Tertiary
-	t.Radius = 8
+	t.Radius = p.EffStyle().ButtonRadius
 	c.SetTheme(t)
 }

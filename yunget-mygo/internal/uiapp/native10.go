@@ -257,6 +257,7 @@ func (a *App) buildNativeCommandItems() []command.Item {
 		{ID: "th-sys", Title: "切换外观主题：跟随系统", Detail: "跟随 Windows 深浅色与 DWM 材质", Keywords: "theme system 跟随 系统 主题"},
 		{ID: "th-lt", Title: "切换外观主题：浅色", Detail: "Astryx 浅色主题 + 浅色标题栏", Keywords: "theme light 浅色 亮色 主题"},
 		{ID: "th-dk", Title: "切换外观主题：深色", Detail: "Astryx 深色主题 + 深色标题栏", Keywords: "theme dark 深色 暗色 夜间 主题"},
+		{ID: "open-theme-studio", Title: "打开 YunUI 专业工作室", Detail: "定制 16 色语义令牌、圆角质感、工作台布局与跨端 v2 JSON", Keywords: "studio theme editor yunui color 工作室 主题编辑器 配色 皮肤"},
 		{ID: "zoom-in", Title: "界面放大 +10%", Detail: "高清无损缩放原生界面", Keywords: "zoom in scale 放大 缩放", Shortcut: command.Shortcut{Mods: realui.Ctrl, Key: realui.KeyEqual}},
 		{ID: "zoom-out", Title: "界面缩小 -10%", Detail: "高清无损缩放原生界面", Keywords: "zoom out scale 缩小 缩放", Shortcut: command.Shortcut{Mods: realui.Ctrl, Key: realui.KeyMinus}},
 		{ID: "zoom-reset", Title: "重置界面缩放（100%）", Detail: "恢复默认 DPI 比例", Keywords: "zoom reset 100 重置 缩放", Shortcut: command.Shortcut{Mods: realui.Ctrl, Key: realui.Key0}},
@@ -349,6 +350,8 @@ func (a *App) runNativeCommand(id string, adjustZoom func(delta float32, reset b
 	case "th-dk":
 		_ = a.store.UpdateSettings(func(st *store.Settings) { st.ThemeMode = store.ThemeDark })
 		a.syncNativeThemeSourceLocked(store.ThemeDark, false)
+	case "open-theme-studio":
+		a.openThemeStudioLocked()
 	}
 	a.mu.Unlock()
 	a.invalidate()

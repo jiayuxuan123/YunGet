@@ -150,6 +150,9 @@ type Settings struct {
 	CompletedMigrationIDs     []string           `json:"completedMigrationIds,omitempty"`
 	YunUIThemeID              string             `json:"yunuiThemeId,omitempty"`
 	CustomYunUIThemeJSON      string             `json:"customYunuiThemeJson,omitempty"`
+	YunUIStyleJSON            string             `json:"yunuiStyleJson,omitempty"`
+	CustomHomeLayoutEnabled   bool               `json:"customHomeLayoutEnabled,omitempty"`
+	CustomHomeLayoutJSON      string             `json:"customHomeLayoutJson,omitempty"`
 }
 
 // PresetBookmarkCategories 1:1 复刻 BookmarkEntity.PRESET_CATEGORIES。
@@ -391,7 +394,7 @@ func defaultSettings(dataDir string) Settings {
 		ProviderThreadOverrides:   map[string]int{},
 		LiquidGlassEnabled:        true,
 		UIStyle:                   "modern",
-		ThemeColor:                "blue",
+		ThemeColor:                "",
 		ShowSettingHints:          false,
 		FileNameMultiLine:         false,
 		CloudThumbnails:           true,
