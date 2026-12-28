@@ -144,6 +144,65 @@ func extractPugsCookie(setCookies []string) string {
 	return ""
 }
 
+// tryQuarkDirectShareDownload 夸克登录态免保存直接换直链（不创建临时目录、不转存云盘）。
+// 仅在服务端成功返回 download_url 时生效；若服务端返回非 0 码则返回该 code 供上层决定快速报错（31001）或回退转存。
+func (r *Resolver) tryQuarkDirectShareDownload(
+	ctx context.Context,
+	cfg quarkUCConfig,
+	cookie string,
+	item ResolvedItem,
+	targetFID string,
+) (string, map[string]string, int, error) {
+	payload := map[string]any{
+		"fids":            []string{targetFID},
+		"fids_token":      []string{item.FIDToken},
+		"pwd_id":          item.ShareID,
+		"stoken":          item.ShareToken,
+		"speedup_session": "",
+		"token":           "",
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.dlEndpoint, bytes.NewReader(raw))
+	if err != nil {
+		return "", nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", cfg.ua)
+	req.Header.Set("Referer", cfg.referer)
+	req.Header.Set("Origin", strings.TrimSuffix(cfg.referer, "/"))
+	req.Header.Set("Cookie", cookie)
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	mergedCookie := mergeSetCookies(cookie, resp.Header.Values("Set-Cookie"))
+	var qr struct {
+		Status  int    `json:"status"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    []struct {
+			DownloadURL string `json:"download_url"`
+			Size        int64  `json:"size"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&qr); err != nil {
+		return "", nil, 0, err
+	}
+	if (qr.Status != 0 && qr.Status != 200) || qr.Code != 0 || len(qr.Data) == 0 || qr.Data[0].DownloadURL == "" {
+		return "", nil, qr.Code, fmt.Errorf("%s免保存取链未放行（code=%d %s）", cfg.label, qr.Code, qr.Message)
+	}
+	hdrs := map[string]string{
+		"User-Agent": cfg.ua,
+		"Referer":    cfg.referer,
+	}
+	if mergedCookie != "" {
+		hdrs["Cookie"] = mergedCookie
+	}
+	return qr.Data[0].DownloadURL, hdrs, 0, nil
+}
+
 // resolveQuarkOrUCDownload 1:1 复刻原版 QuarkApi.kt / UCApi.kt 的完整取链流程：
 // - 夸克分享无 Cookie：走游客免登直链（≤50MB，提取响应 __pugs Cookie）；
 // - 个人网盘文件（ShareID 为空）：直接 POST /1/clouddrive/file/download 取直链；
@@ -196,6 +255,18 @@ func (r *Resolver) resolveQuarkOrUCDownload(ctx context.Context, platform, cooki
 			}
 			isGuestShare = true
 		} else {
+			// 夸克登录态默认优先尝试「免保存直链」（与 Android QuarkApi.getShareDownloadLinkWithoutSave 1:1 对齐）：
+			// 不建临时目录、不转存，直接携带分享凭证换直链；仅在服务端拒绝时才回退临时转存。
+			if !isUC && strings.TrimSpace(item.FIDToken) != "" {
+				noSaveURL, noSaveHdrs, noSaveCode, noSaveErr := r.tryQuarkDirectShareDownload(ctx, cfg, cookie, item, targetFID)
+				if noSaveErr == nil && noSaveURL != "" {
+					cleanupSucceeded = true
+					return noSaveURL, noSaveHdrs, nil
+				}
+				if noSaveCode == 31001 {
+					return "", nil, fmt.Errorf("夸克登录态已失效，请重新登录夸克网盘后再试")
+				}
+			}
 			baseDir, subDir, newFID, transferErr := r.transferQuarkUCShareFile(ctx, apiBase, pr, referer, ua, cookie, item, targetFID)
 			if baseDir != "" {
 				cleanupBaseDirFID = baseDir

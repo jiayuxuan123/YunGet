@@ -88,9 +88,12 @@ if (-not $SkipWindows) {
     $env:GOARCH = "amd64"
     $env:CGO_ENABLED = "0"
     $ldFlags = "-s -w -H=windowsgui -X github.com/jiayuxuan123/yunget-mygo/internal/version.Current=$Version"
+    $cliLdFlags = "-s -w -X github.com/jiayuxuan123/yunget-mygo/internal/version.Current=$Version"
     try {
         & $GoExe build -trimpath -ldflags $ldFlags -o (Join-Path $winOut "YunGet.exe") .
         if ($LASTEXITCODE -ne 0) { throw "windows go build failed" }
+        & $GoExe build -trimpath -ldflags $cliLdFlags -o (Join-Path $winOut "yunget-cli.exe") ./cmd/yunget-cli
+        if ($LASTEXITCODE -ne 0) { throw "windows yunget-cli go build failed" }
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue $sysoPath
     }
@@ -127,7 +130,7 @@ if (-not $SkipWindows) {
     # Portable ZIP
     $portableZip = Join-Path $WindowsOutputRoot "YunGet-$Version-windows-x64-portable.zip"
     if (Test-Path $portableZip) { Remove-Item -Force $portableZip }
-    Compress-Archive -Path (Join-Path $winOut "YunGet.exe"), (Join-Path $winOut "*.dll"), $resDst -DestinationPath $portableZip -Force
+    Compress-Archive -Path (Join-Path $winOut "YunGet.exe"), (Join-Path $winOut "yunget-cli.exe"), (Join-Path $winOut "*.dll"), $resDst -DestinationPath $portableZip -Force
     Write-Host "    Windows portable zip: $portableZip"
 
     # Locate makensis
@@ -244,9 +247,10 @@ Section "主程序与高速引擎" SecMain
   `${EndIf}
 $dllLockCleanupNsi
 
-  DetailPrint "正在释放主程序与 TurboDL 原生高速引擎..."
+  DetailPrint "正在释放主程序、CLI/MCP 工具与 TurboDL 原生高速引擎..."
   SetOutPath "`$INSTDIR"
   File "YunGet.exe"
+  File "yunget-cli.exe"
   File "*.dll"
   SetOutPath "`$INSTDIR\resources"
   File "resources\icon.png"
@@ -301,6 +305,7 @@ Section "Uninstall"
   Delete /REBOOTOK "`$INSTDIR\*.dll.old"
   Delete /REBOOTOK "`$INSTDIR\YunGet.exe"
   Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
+  Delete /REBOOTOK "`$INSTDIR\yunget-cli.exe"
   Delete "`$INSTDIR\uninstall.exe"
   RMDir "`$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet"

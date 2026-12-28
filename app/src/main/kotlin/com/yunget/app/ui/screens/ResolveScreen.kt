@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,8 @@ import com.yunget.app.ui.components.YunGetLoading
 import com.yunget.app.ui.theme.effectsDefault
 import com.yunget.app.ui.theme.effectsFast
 import com.yunget.app.ui.theme.LocalUiMetrics
+import com.yunget.app.ui.tour.TourController
+import com.yunget.app.ui.tour.tourAnchor
 import com.yunget.app.ui.components.ShareLinkField
 import com.yunget.app.ui.theme.spatialDefault
 import com.yunget.app.ui.theme.spatialFast
@@ -70,6 +73,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -98,9 +103,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
+import com.yunget.app.data.batch.MixedBatchSession
 import com.yunget.app.data.network.ShareLinkParser
 import com.yunget.app.data.network.SharePlatform
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.components.BatchReportDialog
+import com.yunget.app.ui.components.MixedBatchConfirmSheet
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.yunget.app.ui.resolve.DownloadLinkDialog
 import com.yunget.app.ui.resolve.ShareDetailScreen
 import com.yunget.app.ui.scanner.rememberQrScanLauncher
@@ -154,6 +166,7 @@ fun ResolveScreen(
     onOpenExternalWeb: (platform: String, url: String) -> Unit = { _, _ -> },
     /** 用户自定义 YunUI RenderIR 卡片动作路由（打开下载/账号/主题/设置等） */
     onCustomUiAction: (actionId: String) -> Unit = {},
+    tourController: TourController? = null,
     modifier: Modifier = Modifier
 ) {
     if (com.yunget.app.ui.theme.LocalAppUiStyle.current == com.yunget.app.ui.theme.AppUiStyle.CLASSIC) {
@@ -188,6 +201,141 @@ fun ResolveScreen(
     var link by rememberSaveable { mutableStateOf("") }
     var pwd by rememberSaveable { mutableStateOf("") }
     var pwdEdited by rememberSaveable { mutableStateOf(false) }
+    var pendingBatchPlan by remember { mutableStateOf<MixedBatchSession.BatchPlan?>(null) }
+    var batchReport by remember { mutableStateOf<MixedBatchSession.BatchReport?>(null) }
+
+    val dispatchBatchPlan: (MixedBatchSession.BatchPlan) -> Unit = { plan ->
+        pendingBatchPlan = null
+        val startedAt = System.currentTimeMillis()
+        val skippedOutcomes = plan.items
+            .filter { it.status == MixedBatchSession.ItemStatus.DUPLICATE_SKIPPED }
+            .map {
+                MixedBatchSession.BatchItemOutcome(
+                    itemId = it.id,
+                    fileName = it.resolvedSaveName,
+                    sourceUrl = it.normalizedUrl,
+                    providerLabel = it.providerLabel,
+                    succeeded = false,
+                    skippedDuplicate = true,
+                    errorMessage = it.reason,
+                )
+            }
+        val selectedReady = plan.items.filter {
+            it.selected && it.status == MixedBatchSession.ItemStatus.READY
+        }
+        selectedReady.forEach { item ->
+            ResolveHistoryStore.record(context, item.normalizedUrl, item.extractCode)
+        }
+        val directItems = selectedReady.filter {
+            it.sourceKind == MixedBatchSession.SourceKind.DIRECT_HTTP
+        }
+        val resolveItems = selectedReady.filter {
+            it.sourceKind != MixedBatchSession.SourceKind.DIRECT_HTTP
+        }
+
+        if (directItems.isEmpty() && resolveItems.size == 1) {
+            val single = resolveItems.first()
+            viewModel.startResolve(single.normalizedUrl, single.extractCode.ifBlank { null })
+        } else {
+            viewModel.viewModelScope.launch {
+                val outcomes = ArrayList<MixedBatchSession.BatchItemOutcome>(
+                    skippedOutcomes.size + selectedReady.size
+                )
+                outcomes.addAll(skippedOutcomes)
+
+                for (item in directItems) {
+                    viewModel.startResolve(item.normalizedUrl, item.extractCode.ifBlank { null })
+                    withTimeoutOrNull(300L) {
+                        snapshotFlow { viewModel.uiState }
+                            .first { it is ResolveUiState.Loading }
+                    }
+                    val terminal = withTimeoutOrNull(15_000L) {
+                        snapshotFlow { viewModel.uiState }
+                            .first { it !is ResolveUiState.Loading }
+                    }
+                    when (terminal) {
+                        is ResolveUiState.Error -> outcomes.add(
+                            MixedBatchSession.BatchItemOutcome(
+                                itemId = item.id,
+                                fileName = item.resolvedSaveName,
+                                sourceUrl = item.normalizedUrl,
+                                providerLabel = item.providerLabel,
+                                succeeded = false,
+                                errorMessage = terminal.message,
+                            )
+                        )
+                        null -> outcomes.add(
+                            MixedBatchSession.BatchItemOutcome(
+                                itemId = item.id,
+                                fileName = item.resolvedSaveName,
+                                sourceUrl = item.normalizedUrl,
+                                providerLabel = item.providerLabel,
+                                succeeded = false,
+                                errorMessage = "解析超时，请重试",
+                            )
+                        )
+                        else -> outcomes.add(
+                            MixedBatchSession.BatchItemOutcome(
+                                itemId = item.id,
+                                fileName = item.resolvedSaveName,
+                                sourceUrl = item.normalizedUrl,
+                                providerLabel = item.providerLabel,
+                                succeeded = true,
+                                bytesDownloaded = if (item.sizeBytes > 0L) item.sizeBytes else 0L,
+                            )
+                        )
+                    }
+                }
+
+                if (resolveItems.isNotEmpty()) {
+                    val first = resolveItems.first()
+                    viewModel.startResolve(first.normalizedUrl, first.extractCode.ifBlank { null })
+                    withTimeoutOrNull(300L) {
+                        snapshotFlow { viewModel.uiState }
+                            .first { it is ResolveUiState.Loading }
+                    }
+                    val firstTerminal = withTimeoutOrNull(20_000L) {
+                        snapshotFlow { viewModel.uiState }
+                            .first { it !is ResolveUiState.Loading }
+                    }
+                    val firstFailed = firstTerminal is ResolveUiState.Error || firstTerminal == null
+                    outcomes.add(
+                        MixedBatchSession.BatchItemOutcome(
+                            itemId = first.id,
+                            fileName = first.resolvedSaveName,
+                            sourceUrl = first.normalizedUrl,
+                            providerLabel = first.providerLabel,
+                            succeeded = !firstFailed,
+                            bytesDownloaded = if (!firstFailed && first.sizeBytes > 0L) first.sizeBytes else 0L,
+                            errorMessage = when (firstTerminal) {
+                                is ResolveUiState.Error -> firstTerminal.message
+                                null -> "解析超时，请重试"
+                                else -> ""
+                            },
+                        )
+                    )
+                    if (resolveItems.size > 1) {
+                        SnackbarController.show("其余 ${resolveItems.size - 1} 条分享链接已加入最近解析")
+                    }
+                }
+
+                val succeeded = outcomes.count { it.succeeded }
+                val failed = outcomes.count { !it.succeeded && !it.skippedDuplicate }
+                val skipped = outcomes.count { it.skippedDuplicate }
+                batchReport = MixedBatchSession.BatchReport(
+                    batchId = plan.batchId,
+                    title = plan.title,
+                    totalCount = outcomes.size,
+                    succeededCount = succeeded,
+                    failedCount = failed,
+                    skippedCount = skipped,
+                    totalBytes = outcomes.sumOf { it.bytesDownloaded },
+                    elapsedMillis = System.currentTimeMillis() - startedAt,
+                    outcomes = outcomes,
+                )
+            }
+        }
+    }
 
     // 剪贴板分享链接提示状态：待提示的剪贴板文本 + 已忽略的文本
     // 用 rememberSaveable：切换 Tab 后返回仍保留（避免「忽略后切页回来又弹」）
@@ -417,7 +565,9 @@ fun ResolveScreen(
                     clipboardContent = clipboardContent,
                     bookmarkViewModel = bookmarkViewModel,
                     onOpenBookmarks = onOpenBookmarks,
-                    onCustomUiAction = onCustomUiAction
+                    onCustomUiAction = onCustomUiAction,
+                    onOpenBatchPlan = { pendingBatchPlan = it },
+                    tourController = tourController,
                 )
             }
         }
@@ -459,6 +609,33 @@ fun ResolveScreen(
             onDismiss = { viewModel.dismissDownloadDialog() }
         )
     }
+
+    pendingBatchPlan?.let { plan ->
+        MixedBatchConfirmSheet(
+            plan = plan,
+            onPlanChange = { pendingBatchPlan = it },
+            onConfirm = dispatchBatchPlan,
+            onDismiss = { pendingBatchPlan = null },
+        )
+    }
+
+    batchReport?.let { report ->
+        BatchReportDialog(
+            report = report,
+            onRetryFailed = { failedOutcomes ->
+                batchReport = null
+                val retryText = failedOutcomes.joinToString("\n") { it.sourceUrl }
+                val retryPlan = buildBatchPlan(context, retryText)
+                if (retryPlan.items.size == 1) {
+                    val only = retryPlan.items.first()
+                    viewModel.startResolve(only.normalizedUrl, only.extractCode.ifBlank { null })
+                } else if (retryPlan.items.size > 1) {
+                    pendingBatchPlan = retryPlan
+                }
+            },
+            onDismiss = { batchReport = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -478,9 +655,12 @@ private fun ResolveInputContent(
     bookmarkViewModel: BookmarkViewModel,
     /** 点「管理」：切到收藏页 */
     onOpenBookmarks: () -> Unit,
-    onCustomUiAction: (actionId: String) -> Unit = {}
+    onCustomUiAction: (actionId: String) -> Unit = {},
+    onOpenBatchPlan: (MixedBatchSession.BatchPlan) -> Unit = {},
+    tourController: TourController? = null,
 ) {
     val context = LocalContext.current
+    var showGitHubTokenDialog by remember { mutableStateOf(false) }
     var showPassword by rememberSaveable { mutableStateOf(pwd.isNotBlank()) }
     var multiLineCandidates by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var history by remember { mutableStateOf(ResolveHistoryStore.load(context)) }
@@ -542,6 +722,7 @@ private fun ResolveInputContent(
         pwd = pwd,
         showPassword = showPassword,
         errorMessage = (state as? ResolveUiState.Error)?.message,
+        onConfigureGitHubToken = { showGitHubTokenDialog = true },
         multiLineCandidates = multiLineCandidates,
         onSelectCandidate = { candidate -> applyExtractedText(candidate) },
         onDismissCandidates = { multiLineCandidates = emptyList() },
@@ -558,8 +739,21 @@ private fun ResolveInputContent(
         onPasteLink = pasteLink,
         onScanQr = launchQrScanner,
         onTogglePassword = { showPassword = !showPassword },
-        onResolve = { runResolve(link, pwd) },
+        onResolve = {
+            if (MixedBatchSession.isSingleFastPath(link)) {
+                runResolve(link, pwd)
+            } else {
+                val plan = buildBatchPlan(context, link)
+                if (plan.items.size <= 1) {
+                    runResolve(link, pwd)
+                } else {
+                    onOpenBatchPlan(plan)
+                }
+            }
+        },
+        onResolveSingle = { singleLink, singlePwd -> runResolve(singleLink, singlePwd) },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        tourController = tourController,
         clipboardContent = clipboardContent,
         shortcutsContent = {
             if (com.yunget.app.ui.theme.ThemeController.customHomeSurfaceEnabled) {
@@ -647,7 +841,22 @@ private fun ResolveInputContent(
             }
         }
     )
+    if (showGitHubTokenDialog) {
+        com.yunget.app.ui.components.GitHubTokenDialog(
+            onDismiss = { showGitHubTokenDialog = false },
+        )
+    }
 }
+
+internal fun isGitHubTokenPromptError(message: String): Boolean =
+    message.contains("GitHub", ignoreCase = true) && (
+        message.contains("限额") ||
+            message.contains("限流") ||
+            message.contains("Token", ignoreCase = true) ||
+            message.contains("令牌") ||
+            message.contains("403") ||
+            message.contains("429")
+        )
 
 /** 生产与截图共用的输入界面；数据、导航及业务操作全部由调用方注入。 */
 @Composable
@@ -665,6 +874,9 @@ internal fun ResolveLandingContent(
     onTogglePassword: () -> Unit,
     onResolve: () -> Unit,
     modifier: Modifier = Modifier,
+    tourController: TourController? = null,
+    onResolveSingle: ((String, String) -> Unit)? = null,
+    onConfigureGitHubToken: (() -> Unit)? = null,
     multiLineCandidates: List<String> = emptyList(),
     onSelectCandidate: (String) -> Unit = {},
     onDismissCandidates: () -> Unit = {},
@@ -706,7 +918,9 @@ internal fun ResolveLandingContent(
                     ) {
                         clipboardContent()
 
-                        ShareLinkField(link, onLinkChange, onClearLink)
+                        Box(modifier = Modifier.fillMaxWidth().tourAnchor(tourController, "resolve_input")) {
+                            ShareLinkField(link, onLinkChange, onClearLink)
+                        }
 
                         if (multiLineCandidates.size > 1) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -869,9 +1083,14 @@ internal fun ResolveLandingContent(
                                     batchLinks.take(6).forEachIndexed { idx, item ->
                                         Surface(
                                             onClick = {
+                                                val singlePwd = item.inferredPwd.orEmpty()
                                                 onLinkChange(item.rawUrl)
-                                                onPwdChange(item.inferredPwd.orEmpty())
-                                                onResolve()
+                                                onPwdChange(singlePwd)
+                                                if (onResolveSingle != null) {
+                                                    onResolveSingle(item.rawUrl, singlePwd)
+                                                } else {
+                                                    onResolve()
+                                                }
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
@@ -935,6 +1154,22 @@ internal fun ResolveLandingContent(
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text("解析未完成", style = MaterialTheme.typography.titleSmall)
                                             Text(errorMessage, style = MaterialTheme.typography.bodyMedium)
+                                            if (onConfigureGitHubToken != null && isGitHubTokenPromptError(errorMessage)) {
+                                                Spacer(Modifier.height(4.dp))
+                                                OutlinedButton(
+                                                    onClick = onConfigureGitHubToken,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.45f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                    modifier = Modifier.heightIn(min = 36.dp),
+                                                ) {
+                                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("配置 GitHub 令牌")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1046,6 +1281,30 @@ private fun LoadingContent() {
             }
         }
     }
+}
+
+/** 构建混合批量下载计划：读取已安装 JS CloudProvider 匹配规则与当前磁盘可用空间。 */
+private fun buildBatchPlan(context: Context, rawInput: String): MixedBatchSession.BatchPlan {
+    val pluginRules = runCatching {
+        com.yunget.app.data.plugin.sharedPluginRuntime(context)
+            .providerAdapters()
+            .map { reg ->
+                val d = reg.instance.descriptor
+                MixedBatchSession.PluginPatternRule(
+                    pluginId = d.id,
+                    displayName = d.name,
+                    matchPatterns = d.matchPatterns,
+                )
+            }
+    }.getOrDefault(emptyList())
+    val freeBytes = runCatching {
+        android.os.Environment.getExternalStorageDirectory().usableSpace
+    }.getOrDefault(Long.MAX_VALUE)
+    return MixedBatchSession.buildPlan(
+        rawInput = rawInput,
+        pluginRules = pluginRules,
+        freeDiskBytes = freeBytes,
+    )
 }
 
 /** 安全读取剪贴板最新文本；失败返回 null（部分 ROM 可能限制剪贴板访问） */

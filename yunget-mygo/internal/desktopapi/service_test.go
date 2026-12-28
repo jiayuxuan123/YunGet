@@ -53,6 +53,7 @@ func (e *stubDesktopEngine) SubmitTorrent(_ context.Context, _, _, _ string, _ u
 }
 func (e *stubDesktopEngine) ReplaceSource(uint64, string, map[string]string) error { return nil }
 func (e *stubDesktopEngine) SetTaskSpeedLimit(uint64, uint64) error               { return nil }
+func (e *stubDesktopEngine) ApplyTaskPolicy(uint64, turbodl.TaskPolicyUpdate) error { return nil }
 func (e *stubDesktopEngine) SetMaxActiveTasks(uint32) error                       { return nil }
 func (e *stubDesktopEngine) NotifyNetworkChanged() error                          { return nil }
 func (e *stubDesktopEngine) QueryTransferStats(uint64) (turbodl.TransferStats, error) {

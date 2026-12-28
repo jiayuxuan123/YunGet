@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import com.yunget.app.data.db.MigrationV3Guard
 import com.yunget.app.ui.MainScreen
 import com.yunget.app.ui.screens.SafetyNoticeDialog
 import com.yunget.app.ui.theme.ComposeEmptyActivityTheme
@@ -67,9 +68,21 @@ class MainActivity : ComponentActivity() {
         // 那时 savedInstanceState 非空，再解析一次会让用户莫名其妙被弹回解析页。
         if (savedInstanceState == null) {
             handleDeepLink(intent)
-            // 延后 5 秒在后台 IO 线程静默回收陈旧更新缓存与导出日志，不阻塞首帧渲染
+            // 3.0 事务性数据迁移守护（只读保留 v2.8 数据库/配置快照 + 幂等回执，绝不静默删旧数据）
             val appCtx = applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching {
+                    val dbFiles = appCtx.databaseList()
+                        .map { appCtx.getDatabasePath(it) }
+                        .filter { it.isFile && !it.name.endsWith("-journal") && !it.name.endsWith("-shm") && !it.name.endsWith("-wal") }
+                    MigrationV3Guard(appCtx).runTransactional(
+                        fromSchema = "v2.8",
+                        toSchema = "v3.0",
+                        legacyFiles = dbFiles,
+                        execute = { mapOf("databases" to dbFiles.size) },
+                        verify = { counts -> (counts["databases"] ?: 0) == dbFiles.size },
+                    )
+                }
                 delay(5_000L)
                 runCatching { CacheHygiene.pruneCacheDir(appCtx.cacheDir) }
             }

@@ -1124,7 +1124,10 @@ var (
 	reLanzouSign     = regexp.MustCompile(`(?i)['"]?sign['"]?\s*:\s*['"]([^'"]+)['"]`)
 	reLanzouArg1     = regexp.MustCompile(`\barg1\s*=\s*'([0-9A-Fa-f]{40})'`)
 	reLanzouHost     = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn|woozooo)\.(?:com|net|org|cn)$`)
-	reLanzouSubDir   = regexp.MustCompile(`(?i)(?:folderlink|mbxfolder).+?href="/([^"]+)"[^>]*>\s*(.+?)<`)
+	reLanzouSubDir   = regexp.MustCompile(`(?is)(?:folderlink|mbxfolder|pc-folderlink)[^>]*>[\s\S]{0,400}?<a[^>]+href=["']/([^"'#?]+)["'][^>]*>([\s\S]{1,400}?)</a>`)
+	reLanzouTagStrip = regexp.MustCompile(`<[^>]+>`)
+	reLanzouFolderNameDiv = regexp.MustCompile(`(?is)class=["'][^"']*foldername[^"']*["'][^>]*>([\s\S]*?)</`)
+	reLanzouFileMorePath  = regexp.MustCompile(`(?i)(/filemoreajax\.php(?:\?file=\d+\b)?)`)
 	reLanzouSizeText = regexp.MustCompile(`(?i)([\d.]+)\s*([KMGT]?)`)
 	reLanzouShareID  = regexp.MustCompile(`(?i)(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)/([A-Za-z0-9_-]+)`)
 )
@@ -1357,6 +1360,166 @@ func lanzouJSParam(html, key string) string {
 	return lanzouJSVarValue(html, key)
 }
 
+type lanzouSubFolder struct {
+	fid  string
+	name string
+}
+
+func parseLanzouSubFolders(html string) []lanzouSubFolder {
+	var out []lanzouSubFolder
+	seen := map[string]bool{}
+	for _, m := range reLanzouSubDir.FindAllStringSubmatch(html, -1) {
+		fid := strings.TrimPrefix(strings.TrimSpace(m[1]), "/")
+		if fid == "" || strings.Contains(strings.ToLower(fid), "javascript:") || seen[fid] {
+			continue
+		}
+		seen[fid] = true
+		inner := m[2]
+		if nm := reLanzouFolderNameDiv.FindStringSubmatch(inner); len(nm) > 1 {
+			inner = nm[1]
+		}
+		clean := reLanzouTagStrip.ReplaceAllString(inner, " ")
+		clean = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ").Replace(clean)
+		clean = strings.Join(strings.Fields(clean), " ")
+		if clean == "" {
+			clean = fid
+		}
+		out = append(out, lanzouSubFolder{fid: fid, name: clean})
+	}
+	return out
+}
+
+type lanzouFolderParams struct {
+	lx       string
+	fid      string
+	uid      string
+	t        string
+	k        string
+	rep      string
+	up       string
+	ls       string
+	ajaxPath string
+	extra    map[string]string
+}
+
+func lanzouIsAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func extractLanzouFolderDataObject(source string) map[string]string {
+	low := strings.ToLower(source)
+	idx := strings.Index(low, "filemoreajax")
+	win := source
+	if idx >= 0 {
+		end := idx + 2500
+		if end > len(source) {
+			end = len(source)
+		}
+		win = source[idx:end]
+	}
+	reData := regexp.MustCompile(`data\s*:\s*(\{[^}]+\})`)
+	dm := reData.FindStringSubmatch(win)
+	if len(dm) < 2 {
+		return nil
+	}
+	body := dm[1]
+	reEntry := regexp.MustCompile(`['"]?([A-Za-z0-9_]+)['"]?\s*:\s*('[^']*'|"[^"]*"|[A-Za-z0-9_.$]+)`)
+	out := map[string]string{}
+	for _, em := range reEntry.FindAllStringSubmatch(body, -1) {
+		k := strings.TrimSpace(em[1])
+		raw := strings.TrimSpace(em[2])
+		if k == "" {
+			continue
+		}
+		var v string
+		switch {
+		case len(raw) >= 2 && ((raw[0] == '\'' && raw[len(raw)-1] == '\'') || (raw[0] == '"' && raw[len(raw)-1] == '"')):
+			v = raw[1 : len(raw)-1]
+		case lanzouIsAllDigits(raw):
+			v = raw
+		default:
+			if resolved := lanzouJSVarValue(source, raw); resolved != "" {
+				v = resolved
+			} else {
+				v = raw
+			}
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func extractLanzouFolderParams(html, fallbackFid string) lanzouFolderParams {
+	clean := stripLanzouNotes(html)
+	ajaxPath := "/filemoreajax.php"
+	if m := reLanzouFileMorePath.FindStringSubmatch(clean); len(m) > 1 {
+		ajaxPath = m[1]
+	} else if m := reLanzouFileMorePath.FindStringSubmatch(html); len(m) > 1 {
+		ajaxPath = m[1]
+	}
+	data := extractLanzouFolderDataObject(clean)
+	if data == nil {
+		data = extractLanzouFolderDataObject(html)
+	}
+	pick := func(key string) string {
+		if data != nil && strings.TrimSpace(data[key]) != "" {
+			return strings.TrimSpace(data[key])
+		}
+		if v := strings.TrimSpace(lanzouJSParam(clean, key)); v != "" {
+			return v
+		}
+		return strings.TrimSpace(lanzouJSParam(html, key))
+	}
+	p := lanzouFolderParams{
+		lx:       pick("lx"),
+		fid:      pick("fid"),
+		uid:      pick("uid"),
+		t:        pick("t"),
+		k:        pick("k"),
+		rep:      pick("rep"),
+		up:       pick("up"),
+		ls:       pick("ls"),
+		ajaxPath: ajaxPath,
+		extra:    map[string]string{},
+	}
+	if p.lx == "" {
+		p.lx = "2"
+	}
+	if p.fid == "" {
+		p.fid = fallbackFid
+	}
+	if p.rep == "" {
+		p.rep = "0"
+	}
+	if p.up == "" {
+		p.up = "1"
+	}
+	if p.ls == "" {
+		p.ls = "1"
+	}
+	reserved := map[string]bool{
+		"lx": true, "fid": true, "uid": true, "pg": true, "rep": true,
+		"t": true, "k": true, "up": true, "ls": true, "pwd": true,
+	}
+	for k, v := range data {
+		if !reserved[k] {
+			p.extra[k] = v
+		}
+	}
+	return p
+}
+
 func lanzouDataObject(html string) map[string]string {
 	reData := regexp.MustCompile(`data[:\s]+(\{[^}]+\})`)
 	bodies := reData.FindAllStringSubmatch(html, -1)
@@ -1543,12 +1706,24 @@ func (r *Resolver) lanzouFormPost(ctx context.Context, targetURL string, form ur
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
+		if u, uerr := url.Parse(uStr); uerr == nil {
+			jar.capture(u.Hostname(), resp.Header.Values("Set-Cookie"))
+		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		return resp.StatusCode, b, nil
 	}
 	status, raw, err := doOnce(targetURL)
 	if err != nil {
 		return nil, err
+	}
+	if ch := lanzouChallengeCookie(string(raw)); ch != "" {
+		if u, uerr := url.Parse(targetURL); uerr == nil {
+			jar.set(u.Hostname(), "acw_sc__v2", ch)
+			status, raw, err = doOnce(targetURL)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	if status == 404 || status == 405 || status == 407 {
 		alt := ""
@@ -2025,58 +2200,46 @@ func (r *Resolver) resolveLanzouShare(ctx context.Context, parsed *ParsedLink) (
 	if isFolder {
 		var items []ResolvedItem
 		seen := map[string]bool{}
-		for _, sub := range reLanzouSubDir.FindAllStringSubmatch(html, -1) {
-			fid := strings.TrimPrefix(strings.TrimSpace(sub[1]), "/")
-			name := strings.TrimSpace(sub[2])
-			if fid == "" || seen[fid] {
+		for _, sub := range parseLanzouSubFolders(html) {
+			if sub.fid == "" || seen[sub.fid] {
 				continue
 			}
-			seen[fid] = true
+			seen[sub.fid] = true
 			items = append(items, ResolvedItem{
-				ID:         fid,
-				Name:       sanitizeName(name),
+				ID:         sub.fid,
+				Name:       sanitizeName(sub.name),
 				IsDir:      true,
 				Platform:   "lanzou",
-				Path:       origin + "/" + fid,
+				Path:       origin + "/" + sub.fid,
 				ShareID:    parsed.ShareID,
 				ShareToken: parsed.Password,
 			})
 		}
-		clean := stripLanzouNotes(html)
-		lx := lanzouJSParam(clean, "lx")
-		if lx == "" {
-			lx = lanzouJSParam(html, "lx")
-		}
-		if lx == "" {
-			lx = "2"
-		}
-		fid := lanzouJSParam(clean, "fid")
-		if fid == "" {
-			fid = lanzouJSParam(html, "fid")
-		}
-		if fid == "" {
-			fid = shareKey
-		}
-		tParam := lanzouJSParam(clean, "t")
-		if tParam == "" {
-			tParam = lanzouJSParam(html, "t")
-		}
-		kParam := lanzouJSParam(clean, "k")
-		if kParam == "" {
-			kParam = lanzouJSParam(html, "k")
-		}
-		if tParam != "" && kParam != "" {
+		fparams := extractLanzouFolderParams(html, shareKey)
+		if fparams.t != "" && fparams.k != "" {
+			ajaxURL := lanzouAbsolutize(origin, fparams.ajaxPath)
 			pwdToSend := parsed.Password
 			for pg := 1; pg <= 50; pg++ {
 				form := url.Values{
-					"lx":  {lx},
-					"fid": {fid},
-					"t":   {tParam},
-					"k":   {kParam},
-					"pwd": {pwdToSend},
+					"lx":  {fparams.lx},
+					"fid": {fparams.fid},
 					"pg":  {strconv.Itoa(pg)},
+					"rep": {fparams.rep},
+					"t":   {fparams.t},
+					"k":   {fparams.k},
+					"up":  {fparams.up},
+					"ls":  {fparams.ls},
+					"pwd": {pwdToSend},
 				}
-				body, ferr := r.lanzouFormPost(ctx, origin+"/filemoreajax.php", form, finalURL, origin, jar)
+				if fparams.uid != "" {
+					form.Set("uid", fparams.uid)
+				}
+				for ek, ev := range fparams.extra {
+					if _, exists := form[ek]; !exists {
+						form.Set(ek, ev)
+					}
+				}
+				body, ferr := r.lanzouFormPost(ctx, ajaxURL, form, finalURL, origin, jar)
 				if ferr != nil {
 					if pg == 1 && len(items) == 0 {
 						return nil, "", ferr

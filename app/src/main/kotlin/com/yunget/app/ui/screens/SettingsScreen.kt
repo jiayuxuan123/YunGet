@@ -68,8 +68,13 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -153,10 +158,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import com.yunget.app.data.search.SettingsSearchIndex
+import com.yunget.app.ui.tour.TourController
+import com.yunget.app.ui.tour.tourAnchor
 
 /**
  * 「自动 DNS」在设置里的哨兵值。
@@ -233,6 +242,12 @@ fun SettingsScreen(
     onPluginsClick: (() -> Unit)? = null,
     onMarketClick: (() -> Unit)? = null,
     onManageAccountsClick: (() -> Unit)? = null,
+    onCollectionsClick: (() -> Unit)? = null,
+    onDevicePairingClick: (() -> Unit)? = null,
+    tourController: TourController? = null,
+    onTourNavigate: ((String) -> Unit)? = null,
+    pendingHighlightKey: String? = null,
+    onHighlightConsumed: () -> Unit = {},
     engineChoiceRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -273,6 +288,38 @@ fun SettingsScreen(
     var showThreadsDialog by remember { mutableStateOf(false) }
     var showProviderConcurrencyDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showToursDialog by remember { mutableStateOf(false) }
+    var highlightedKey by remember { mutableStateOf<String?>(null) }
+    val searchHits = remember(searchQuery) { SettingsSearchIndex.search(searchQuery) }
+    fun scrollIndexForKey(targetKey: String): Int = when (targetKey) {
+        "collection_list", "watch_policy", "device_pairing" -> 3
+        "save_dir", "threads", "speed_limit", "engine_switch" -> 4
+        "plugins_list", "plugin_sources", "modpack_import", "github_token", "github_mirror", "proxy" -> 5
+        "yunui_studio" -> 6
+        "whats_new", "diag_log" -> 8
+        else -> 0
+    }
+    LaunchedEffect(pendingHighlightKey) {
+        val key = pendingHighlightKey ?: return@LaunchedEffect
+        highlightedKey = key
+        settingsListState.animateScrollToItem(scrollIndexForKey(key))
+        onHighlightConsumed()
+    }
+    LaunchedEffect(tourController?.currentStep?.anchorId) {
+        val anchor = tourController?.currentStep?.anchorId ?: return@LaunchedEffect
+        val idx = scrollIndexForKey(anchor)
+        if (idx > 0) {
+            highlightedKey = anchor
+            settingsListState.animateScrollToItem(idx)
+        }
+    }
+    LaunchedEffect(highlightedKey) {
+        if (highlightedKey != null) {
+            delay(1500)
+            highlightedKey = null
+        }
+    }
     // 检查更新结果（非空时弹更新对话框）与内联即时反馈状态
     var updateRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -485,6 +532,114 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(ui.space(14.dp))
         ) {
+            item(key = "settings_search_bar") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("搜索设置项、功能或拼音首字母") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                    if (searchQuery.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            if (searchHits.isEmpty()) {
+                                Text(
+                                    text = "未找到匹配的设置项",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    searchHits.take(8).forEachIndexed { idx, hit ->
+                                        if (idx > 0) SettingsDivider()
+                                        val entry = hit.entry
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        searchQuery = ""
+                                                        when (entry.route) {
+                                                            "plugins" -> onPluginsClick?.invoke() ?: run { showPlugins = true }
+                                                            "plugin_market" -> {
+                                                                if (restrictOnlineFeatures) {
+                                                                    onRestrictedFeatureClick?.invoke() ?: run { showRestrictMarketDialog = true }
+                                                                } else {
+                                                                    onMarketClick?.invoke() ?: run { showMarket = true }
+                                                                }
+                                                            }
+                                                            "collections" -> onCollectionsClick?.invoke() ?: SnackbarController.show("请在主界面打开云取清单")
+                                                            "settings_relay" -> onDevicePairingClick?.invoke() ?: SnackbarController.show("请在主界面打开跨设备配对")
+                                                            "settings_appearance" -> {
+                                                                highlightedKey = entry.targetKey
+                                                                scope.launch { settingsListState.animateScrollToItem(scrollIndexForKey(entry.targetKey)) }
+                                                            }
+                                                            else -> {
+                                                                highlightedKey = entry.targetKey
+                                                                scope.launch { settingsListState.animateScrollToItem(scrollIndexForKey(entry.targetKey)) }
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = entry.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = entry.section,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (entry.tourId.isNotEmpty() && tourController != null) {
+                                                TextButton(
+                                                    onClick = {
+                                                        searchQuery = ""
+                                                        tourController.start(entry.tourId) { route ->
+                                                            onTourNavigate?.invoke(route)
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                ) {
+                                                    Text("带我去看看 →", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            } else {
+                                                Icon(
+                                                    Icons.Outlined.ChevronRight,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "download_overview") {
                 val rawEngineName = if (engineChoice == SettingsRepository.ENGINE_GOPEED) "Gopeed"
                     else DownloadEngineRegistry.find(settingsRepo.downloadEngineId)?.displayName ?: "TurboDL"
@@ -503,11 +658,40 @@ fun SettingsScreen(
                     onLogs = onLogViewClick,
                 )
             }
+            item(key = "settings_group_collections") {
+                SettingsGroup(title = "清单与跨设备", description = "云取清单补齐、局域网设备配对与交互式引导") {
+                    SettingsItem(
+                        icon = Icons.Outlined.Checklist,
+                        title = "云取清单",
+                        description = "模板清单、检查并补齐、整理预览撤销与定期追更",
+                        highlight = highlightedKey == "collection_list" || highlightedKey == "watch_policy",
+                        modifier = Modifier.tourAnchor(tourController, "collection_list"),
+                        onClick = { onCollectionsClick?.invoke() ?: SnackbarController.show("请在主界面打开云取清单") },
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.Outlined.Link,
+                        title = "跨设备配对",
+                        description = "配对局域网电脑端，查看回执并按需取回文件",
+                        highlight = highlightedKey == "device_pairing",
+                        modifier = Modifier.tourAnchor(tourController, "device_pairing"),
+                        onClick = { onDevicePairingClick?.invoke() ?: SnackbarController.show("请在主界面打开跨设备配对") },
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = Icons.Outlined.PlayArrow,
+                        title = "功能引导",
+                        description = "按需开启跨页聚光灯引导，随时可跳过",
+                        onClick = { showToursDialog = true },
+                    )
+                }
+            }
             item(key = "settings_group_0") {
                 SettingsGroup(title = "下载与引擎", description = "保存位置、并发限速、引擎参数与自动安装") {
                     SettingsItem(
                         icon = Icons.Outlined.FolderOpen,
                         title = "下载保存目录",
+                        highlight = highlightedKey == "save_dir",
                         valueText = downloadDirUri?.let { DownloadSaver.safDirDisplay(it) } ?: "Download",
                         description = if (!dirHealth.first) {
                             dirHealth.second
@@ -561,6 +745,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Tune,
                         title = "最大下载线程数",
+                        highlight = highlightedKey == "threads",
                         valueText = if (activeConns != null) "$shownThreads 条上限 · 当前 $activeConns 条" else "$shownThreads 条连接",
                         description = buildString {
                             append(ThreadCountAdvice.describe(shownThreads))
@@ -574,6 +759,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Speed,
                         title = "速度限制与失败重试",
+                        highlight = highlightedKey == "speed_limit",
                         valueText = "${speedLimitText(speedLimitBps)} · 重试 ${if (retryCount == 0) "关闭" else "${retryCount}次"}",
                         description = "限速：${speedLimitText(speedLimitBps)}（点此调整限速，长按调整重试次数）",
                         onClick = { showSpeedDialog = true },
@@ -588,6 +774,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Memory,
                         title = "下载引擎与高级参数",
+                        highlight = highlightedKey == "engine_switch",
                         valueText = if (engineChoice == SettingsRepository.ENGINE_GOPEED) {
                             "Gopeed"
                         } else {
@@ -677,6 +864,8 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Extension,
                         title = "插件与插件市场",
+                        highlight = highlightedKey == "plugins_list" || highlightedKey == "plugin_sources" || highlightedKey == "modpack_import",
+                        modifier = Modifier.tourAnchor(tourController, "plugins_list"),
                         valueText = "已安装 $pluginTotal · 启用 $pluginEnabled",
                         description = if (restrictOnlineFeatures) {
                             "当前版本存在已知安全风险，插件市场暂受限"
@@ -765,6 +954,8 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Lock,
                         title = "GitHub Token",
+                        highlight = highlightedKey == "github_token",
+                        modifier = Modifier.tourAnchor(tourController, "github_token"),
                         valueText = if (hasGitHubToken) "已配置 · 5000 次/小时" else "未配置 · 60 次/小时",
                         description = if (hasGitHubToken) {
                             "已加密保存，GitHub 解析与检查更新限额已提升至 5000 次/小时"
@@ -777,6 +968,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Dns,
                         title = "GitHub 网络镜像",
+                        highlight = highlightedKey == "github_mirror",
                         valueText = if (mirrorDraft.isBlank()) "自动 / 直连" else mirrorDraft,
                         description = when {
                             mirrorDraft.isNullOrBlank() -> "未设置（直连；国内可按需填写镜像前缀）"
@@ -788,6 +980,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Dns,
                         title = "自定义 DNS (DoH)",
+                        highlight = highlightedKey == "proxy",
                         valueText = if (dohUrl.isNullOrBlank()) "系统 DNS" else if (dohUrl == AUTO_DOH) "自动优选" else dohUrl,
                         description = when {
                             dohUrl == AUTO_DOH -> "自动（并发探测最快的公共 DoH）"
@@ -803,6 +996,8 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Palette,
                         title = "主题与外观",
+                        highlight = highlightedKey == "yunui_studio",
+                        modifier = Modifier.tourAnchor(tourController, "yunui_studio"),
                         description = "主题色、动态色彩、对比度与深色模式",
                         onClick = onThemeClick
                     )
@@ -1009,6 +1204,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.Outlined.Campaign,
                         title = "本版更新内容",
+                        highlight = highlightedKey == "whats_new",
                         valueText = "v$currentVersionName",
                         description = "查看 v$currentVersionName 更新亮点、项目声明与修复清单",
                         onClick = onWhatsNewClick
@@ -1036,6 +1232,7 @@ fun SettingsScreen(
                     SettingsItem(
                         icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         title = "实时日志与脱敏诊断导出",
+                        highlight = highlightedKey == "diag_log",
                         description = "查看实时运行日志，或预览脱敏后导出崩溃诊断记录",
                         onClick = onLogViewClick,
                         trailing = {
@@ -2140,6 +2337,53 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showToursDialog) {
+        AlertDialog(
+            onDismissRequest = { showToursDialog = false },
+            title = { Text("功能引导") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TourController.builtinTours.forEach { tour ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = tour.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    enabled = tourController != null,
+                                    onClick = {
+                                        showToursDialog = false
+                                        tourController?.start(tour.id) { route ->
+                                            onTourNavigate?.invoke(route)
+                                        }
+                                    },
+                                ) {
+                                    Text("带我去看看 →")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showToursDialog = false }) { Text("关闭") }
+            },
+        )
+    }
 }
 
 /**
@@ -2457,6 +2701,8 @@ private fun SettingsItem(
     trailing: @Composable (() -> Unit)? = null,
     checked: Boolean? = null,
     valueText: String? = null,
+    highlight: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val ui = LocalUiMetrics.current
     val supporting = com.yunget.app.ui.theme.settingSupportingText(
@@ -2465,15 +2711,15 @@ private fun SettingsItem(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressedBackground by animateColorAsState(
-        targetValue = if (pressed) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.055f)
-        } else {
-            Color.Transparent
+        targetValue = when {
+            highlight -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            pressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.055f)
+            else -> Color.Transparent
         },
-        animationSpec = motionTween(120),
+        animationSpec = motionTween(if (highlight) 260 else 120),
         label = "settingsRowPress",
     )
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
     val showDescriptions = com.yunget.app.ui.theme.LocalShowSettingDescriptions.current
     val inlineValue = !showDescriptions && !valueText.isNullOrBlank() && valueText.length <= 24 &&
         trailing == null && maxWidth >= 340.dp &&

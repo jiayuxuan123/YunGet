@@ -508,6 +508,7 @@ var defaultShortcuts = []shortcutKey{
 	{Ctrl, Key2},
 	{Ctrl, Key3},
 	{Ctrl, Key4},
+	{Ctrl, Key5},
 	{Ctrl, KeyN},
 	{0, KeyEscape},
 }

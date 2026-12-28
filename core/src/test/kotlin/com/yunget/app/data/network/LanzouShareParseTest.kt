@@ -365,4 +365,50 @@ class LanzouShareParseTest {
         )
         assertNull(api.extractFilenameFromContentDisposition("""attachment; filename="文件.apk""""))
     }
+
+    @Test
+    fun `新版蓝奏文件夹解析提取uid与rep等字段并剥离注释诱饵`() {
+        val html = """
+            <script>
+            // var fake_t = '0000'; data: {'lx':2,'fid':1,'t':'DECOY','k':'DECOY'}
+            var ibs = '1766889900';
+            var ihk = 'real_k_token_9988';
+            var uid_val = '4133097';
+            $.ajax({
+                type: 'post',
+                url: '/filemoreajax.php?file=9527123',
+                data: { 'lx': 2, 'fid': 9527123, 'uid': uid_val, 'pg': pgs, 'rep': '0', 't': ibs, 'k': ihk, 'up': 1, 'ls': 1, 'pwd': pwd },
+                dataType: 'json'
+            });
+            </script>
+        """.trimIndent()
+        val params = api.folderParamsOf(html, "b0fallback")!!
+        assertEquals("2", params.lx)
+        assertEquals("9527123", params.fid)
+        assertEquals("4133097", params.uid)
+        assertEquals("1766889900", params.t)
+        assertEquals("real_k_token_9988", params.k)
+        assertEquals("0", params.rep)
+        assertEquals("1", params.up)
+        assertEquals("1", params.ls)
+        assertEquals("/filemoreajax.php?file=9527123", params.ajaxPath)
+    }
+
+    @Test
+    fun `新版多行嵌套div子目录标签可正确提取名称与链接`() {
+        val html = """
+            <div class="pc-folderlink">
+              <a href="/b0via001" target="_blank">
+                <div class="foldername">Via美化版 &amp; 图标包</div>
+              </a>
+            </div>
+            <div class="mbxfolder">
+              <a href="/b0via002"><span>老版本归档</span></a>
+            </div>
+        """.trimIndent()
+        val folders = api.parseSubFolders(html)
+        assertEquals(listOf("b0via001", "b0via002"), folders.map { it.fid })
+        assertEquals(listOf("Via美化版 & 图标包", "老版本归档"), folders.map { it.fname })
+        assertTrue(folders.all { it.isdir })
+    }
 }

@@ -1,10 +1,13 @@
 "use strict";
 
+const EXT_PROTOCOL_VERSION = "2.3";
+
 const DEFAULT_SETTINGS = {
   relayPort: 17890,
   interceptEnabled: true,
   minSizeMb: 1,
-  sniffEnabled: true
+  sniffEnabled: true,
+  domainPrefs: {}
 };
 
 const providerRules = [
@@ -38,15 +41,26 @@ const sniffToggle = document.getElementById("sniff-toggle");
 const portInput = document.getElementById("port");
 const sniffCountNode = document.getElementById("sniff-count");
 const sniffListNode = document.getElementById("sniff-list");
+const batchBarNode = document.getElementById("batch-bar");
+const selectAllSniffChk = document.getElementById("select-all-sniff");
+const sendBatchBtn = document.getElementById("send-batch-btn");
 const rescanSniffBtn = document.getElementById("rescan-sniff");
 const clearSniffBtn = document.getElementById("clear-sniff");
 const providerNode = document.getElementById("provider");
 const urlNode = document.getElementById("url");
+const prefAlwaysBtn = document.getElementById("pref-always");
+const prefNeverBtn = document.getElementById("pref-never");
 const sendPcButton = document.getElementById("send-pc");
 const copyButton = document.getElementById("copy");
+const handBackBtn = document.getElementById("handback-btn");
 const statusNode = document.getElementById("status");
 
 let currentTab = null;
+let currentDomain = "";
+let currentDomainPref = "ask";
+let currentSniffItems = [];
+let selectedUrls = new Set();
+let lastHandBackItem = null;
 
 function hostMatches(host, base) {
   return host === base || host.endsWith(`.${base}`);
@@ -97,10 +111,51 @@ async function writeClipboard(text) {
   }
 }
 
+function getDomainFromUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return (u.hostname || "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function updateDomainPrefButtons() {
+  const disabled = !currentDomain;
+  prefAlwaysBtn.disabled = disabled;
+  prefNeverBtn.disabled = disabled;
+  prefAlwaysBtn.className = currentDomainPref === "always" ? "active" : "";
+  prefNeverBtn.className = currentDomainPref === "never" ? "active-never" : "";
+}
+
+function updateBatchBar() {
+  const total = currentSniffItems.length;
+  batchBarNode.hidden = total === 0;
+  const count = selectedUrls.size;
+  sendBatchBtn.textContent = `批量发送到云取 (${count})`;
+  sendBatchBtn.disabled = count === 0;
+  selectAllSniffChk.checked = total > 0 && count === total;
+  selectAllSniffChk.indeterminate = count > 0 && count < total;
+}
+
+function showHandBackCandidate(item) {
+  if (!item?.url || !/^https?:\/\//i.test(item.url)) {
+    lastHandBackItem = null;
+    handBackBtn.hidden = true;
+    return;
+  }
+  lastHandBackItem = item;
+  handBackBtn.hidden = false;
+}
+
 async function checkPcOnline() {
   const port = getPort();
   try {
-    const resp = await fetch(`http://127.0.0.1:${port}/ping`, { method: "GET" });
+    const resp = await fetch(`http://127.0.0.1:${port}/ping`, {
+      method: "GET",
+      headers: { "X-YunGet-Ext-Version": EXT_PROTOCOL_VERSION }
+    });
     if (resp.ok) {
       pcStateNode.textContent = "桌面端已在线";
       pcStateNode.className = "badge-status online";
@@ -154,9 +209,10 @@ function scanPageDomResources() {
   const CLOUD_HOSTS = [
     "pan.quark.cn", "drive.uc.cn", "pan.xunlei.com", "pan.baidu.com",
     "caiyun.139.com", "yun.139.com", "123pan.com", "123684.com", "123865.com",
-    "115.com", "115cdn.com", "woozooo.com", "ilanzou.com", "guangyapan.com",
+    "115.com", "115cdn.com", "woozooo.com", "ilanzou.com", "lanzou", "guangyapan.com",
     "feijipan.com", "feijix.com", "ctfile.com",
-    "alipan.com", "aliyundrive.com", "cloud.189.cn", "weiyun.com", "pan.wo.cn", "mypikpak.com"
+    "alipan.com", "aliyundrive.com", "cloud.189.cn", "weiyun.com", "pan.wo.cn",
+    "mypikpak.com", "pikpak.com", "drive.google.com", "mega.nz", "1drv.ms"
   ];
   const seen = new Set();
   const found = [];
@@ -238,7 +294,7 @@ function scanPageDomResources() {
       pushItem(href, nameOf(href, a.getAttribute("download"), a.textContent), DOWNLOAD_EXTS[ext], "download");
     } else if (hasDownloadAttr || isReleaseAsset) {
       pushItem(href, nameOf(href, a.getAttribute("download"), a.textContent), "直链", "download");
-    } else if (CLOUD_HOSTS.some((base) => host === base || host.endsWith(`.${base}`))) {
+    } else if (CLOUD_HOSTS.some((base) => host === base || host.endsWith(`.${base}`) || (base === "lanzou" && host.includes("lanzou")))) {
       // 跳过首页/登录页，保留分享链接或带路径的资源链接
       try {
         const p = new URL(href).pathname;
@@ -290,18 +346,31 @@ async function scanAndRenderSniffed() {
 }
 
 function renderSniffed(items) {
+  currentSniffItems = items;
+  selectedUrls = new Set(items.filter((it) => selectedUrls.has(it.url)).map((it) => it.url));
   sniffCountNode.textContent = String(items.length);
   sniffListNode.replaceChildren();
   if (!items.length) {
     const empty = document.createElement("li");
     empty.className = "empty";
-    empty.textContent = "当前页面未发现可下载直链或媒体资源；播放视频后可点右上角「扫描本页」。";
+    empty.textContent = "未发现候选链接；点击「采集当前页候选链接」刷新。";
     sniffListNode.appendChild(empty);
+    updateBatchBar();
     return;
   }
   for (const item of items) {
     const li = document.createElement("li");
     li.className = "sniff-item";
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "sniff-chk";
+    chk.checked = selectedUrls.has(item.url);
+    chk.addEventListener("change", () => {
+      if (chk.checked) selectedUrls.add(item.url);
+      else selectedUrls.delete(item.url);
+      updateBatchBar();
+    });
 
     const meta = document.createElement("div");
     meta.className = "sniff-meta";
@@ -345,6 +414,9 @@ function renderSniffed(items) {
         statusNode.textContent = isResolve
           ? `已发送到云取 PC 解析：${item.name}`
           : `已交给云取 PC 下载：${item.name}`;
+        if (!isResolve) {
+          showHandBackCandidate({ url: item.url, fileName: item.name });
+        }
       } catch (err) {
         const httpMsg = formatDesktopError(err);
         if (httpMsg) {
@@ -368,14 +440,16 @@ function renderSniffed(items) {
     });
 
     btns.append(dlBtn, cpBtn);
-    li.append(meta, btns);
+    li.append(chk, meta, btns);
     sniffListNode.appendChild(li);
   }
+  updateBatchBar();
 }
 
 async function init() {
   [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = currentTab?.url || "";
+  currentDomain = getDomainFromUrl(url);
   urlNode.textContent = url || "当前页面没有可发送的网址。";
   providerNode.textContent = providerFor(url);
   copyButton.disabled = !url;
@@ -388,13 +462,110 @@ async function init() {
   minSizeSelect.value = String(settings.minSizeMb);
   sniffToggle.checked = Boolean(settings.sniffEnabled);
 
+  if (currentDomain) {
+    const prefResp = await chrome.runtime.sendMessage({
+      type: "GET_DOMAIN_PREF",
+      domain: currentDomain
+    }).catch(() => null);
+    currentDomainPref = prefResp?.pref || "ask";
+  }
+  updateDomainPrefButtons();
+
+  const lastResp = await chrome.runtime.sendMessage({ type: "GET_LAST_INTERCEPTED" }).catch(() => null);
+  if (lastResp?.item?.url) {
+    showHandBackCandidate(lastResp.item);
+  }
+
   checkPcOnline();
   await scanAndRenderSniffed();
 
+  async function toggleDomainPref(targetPref) {
+    if (!currentDomain) return;
+    const nextPref = currentDomainPref === targetPref ? "ask" : targetPref;
+    const resp = await chrome.runtime.sendMessage({
+      type: "SET_DOMAIN_PREF",
+      domain: currentDomain,
+      pref: nextPref
+    }).catch(() => null);
+    if (resp?.ok) {
+      currentDomainPref = resp.pref;
+      updateDomainPrefButtons();
+      const label = currentDomainPref === "always"
+        ? `已设为：总是接管 ${currentDomain}`
+        : currentDomainPref === "never"
+          ? `已设为：不接管 ${currentDomain}`
+          : `已恢复默认规则：${currentDomain}`;
+      statusNode.textContent = label;
+    }
+  }
+
+  prefAlwaysBtn.addEventListener("click", () => toggleDomainPref("always"));
+  prefNeverBtn.addEventListener("click", () => toggleDomainPref("never"));
+
+  selectAllSniffChk.addEventListener("change", () => {
+    if (selectAllSniffChk.checked) {
+      selectedUrls = new Set(currentSniffItems.map((it) => it.url));
+    } else {
+      selectedUrls.clear();
+    }
+    renderSniffed(currentSniffItems);
+  });
+
+  sendBatchBtn.addEventListener("click", async () => {
+    const items = currentSniffItems.filter((it) => selectedUrls.has(it.url));
+    if (!items.length) return;
+    sendBatchBtn.disabled = true;
+    statusNode.textContent = `正在批量发送 ${items.length} 项到云取…`;
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "SEND_BATCH_TO_PC",
+        items: items.map((it) => ({
+          url: it.url,
+          fileName: it.name,
+          headers: it.headers || {},
+          mode: it.mode === "resolve" ? "resolve" : "download"
+        }))
+      });
+      if (resp?.succeeded > 0) {
+        statusNode.textContent = resp.failed > 0
+          ? `批量发送完成：成功 ${resp.succeeded}，失败 ${resp.failed}`
+          : `已批量发送 ${resp.succeeded} 项到云取 PC`;
+      } else {
+        statusNode.textContent = `批量发送失败（${resp?.errors?.[0] || "未连接到云取 PC"}）`;
+      }
+    } catch {
+      statusNode.textContent = "未连接到云取 PC";
+    } finally {
+      updateBatchBar();
+    }
+  });
+
+  handBackBtn.addEventListener("click", async () => {
+    if (!lastHandBackItem?.url) return;
+    handBackBtn.disabled = true;
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "HAND_BACK_DOWNLOAD",
+        url: lastHandBackItem.url,
+        fileName: lastHandBackItem.fileName || ""
+      });
+      if (resp?.ok) {
+        statusNode.textContent = "已取消接管并交回浏览器下载";
+        handBackBtn.hidden = true;
+      } else {
+        statusNode.textContent = `交回浏览器失败：${resp?.error || "未知错误"}`;
+      }
+    } catch {
+      statusNode.textContent = "交回浏览器下载失败";
+    } finally {
+      handBackBtn.disabled = false;
+    }
+  });
+
   rescanSniffBtn.addEventListener("click", async () => {
-    statusNode.textContent = "正在重新扫描当前页面…";
+    statusNode.textContent = "正在采集当前页候选链接…";
     await scanAndRenderSniffed();
-    statusNode.textContent = "页面扫描完成。";
+    statusNode.textContent = `已采集 ${currentSniffItems.length} 项候选链接`;
   });
 
   interceptToggle.addEventListener("change", async () => {

@@ -2,7 +2,9 @@ package com.yunget.app.data.download
 
 import android.content.Context
 import android.util.Log
+import com.yunget.app.BuildConfig
 import com.yunget.app.data.db.AppDatabase
+import com.yunget.app.data.plugin.CloudProviderRegistry
 import com.yunget.app.data.db.DownloadTaskDao
 import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.gopeed.GopeedEngine
@@ -54,9 +56,12 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.yunget.app.data.analytics.analyticsRefinedErrorCategory
 import com.yunget.app.data.analytics.analyticsSource
+import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.util.DiagLog
 import com.yunget.app.util.FlightRecorder
 import com.yunget.app.util.TaskInspectionSnapshot
+import dev.turbodl.plugin.runtime.ext.StrategyContext
+import dev.turbodl.plugin.runtime.ext.StrategyPhase
 
 /** 实时下载统计（用于 UI 展示速度/剩余时间/线程数） */
 data class DownloadStats(
@@ -1173,9 +1178,52 @@ class TurboDownloadManager(
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return@withContext null
 
-        val parsers = runCatching {
-            bootstrap.host.extensions.registrations(ExtensionPoints.LINK_PARSER)
-        }.getOrNull().orEmpty()
+        // 0. 优先匹配已安装的 JS CloudProvider 网盘插件（支持纯净宿主模式 YUNGET_PURE_HOST）
+        val matchedCloud = runCatching { CloudProviderRegistry(context).matchByUrl(trimmed) }.getOrNull()
+        if (matchedCloud != null && matchedCloud.fromPlugin && matchedCloud.pluginAdapter != null) {
+            val resolved = runCatching {
+                matchedCloud.pluginAdapter.invokeOperation("resolveShare", mapOf("url" to trimmed, "input" to trimmed))
+            }.getOrNull()
+            val rawItems = (resolved?.get("items") as? List<*>) ?: (resolved?.get("files") as? List<*>)
+            if (!rawItems.isNullOrEmpty()) {
+                val reqs = rawItems.mapNotNull { entry ->
+                    val m = entry as? Map<*, *> ?: return@mapNotNull null
+                    val u = (m["url"] as? String)?.trim().orEmpty()
+                        .ifEmpty { (m["downloadUrl"] as? String)?.trim().orEmpty() }
+                    if (u.isEmpty()) return@mapNotNull null
+                    val fn = (m["name"] as? String)?.trim().orEmpty()
+                        .ifEmpty { (m["fileName"] as? String)?.trim().orEmpty() }
+                    val hdrs = (m["headers"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
+                        if (k != null && v != null) k.toString() to v.toString() else null
+                    }?.toMap().orEmpty()
+                    DownloadRequest(
+                        url = u,
+                        destination = java.io.File(fn.ifEmpty { "download.bin" }),
+                        headers = hdrs,
+                        tags = mapOf(
+                            "platform" to matchedCloud.id,
+                            "title" to ((resolved?.get("title") as? String)?.trim().orEmpty().ifEmpty { fn }),
+                            "pluginSource" to matchedCloud.name,
+                        ),
+                    )
+                }
+                if (reqs.isNotEmpty()) {
+                    DiagLog.i(context, DiagLog.Category.PLUGIN, "链接由网盘插件 ${matchedCloud.name} 解析：${reqs.size} 项")
+                    return@withContext toResult(reqs)
+                }
+            }
+        }
+
+        // 用户已安装的 JS 插件优先于内置 bootstrap 原生插件；纯净宿主模式（YUNGET_PURE_HOST=true）跳过内置解析器
+        val userParsers = runCatching { sharedPluginRuntime(context).linkParsers() }.getOrDefault(emptyList())
+        val builtinParsers = if (BuildConfig.YUNGET_PURE_HOST) {
+            emptyList()
+        } else {
+            runCatching {
+                bootstrap.host.extensions.registrations(ExtensionPoints.LINK_PARSER)
+            }.getOrNull().orEmpty()
+        }
+        val parsers = if (userParsers.isEmpty()) builtinParsers else userParsers + builtinParsers
         if (parsers.isEmpty()) return@withContext null
 
         for (registration in parsers) {
@@ -1623,40 +1671,54 @@ class TurboDownloadManager(
                 NativePreviewRouting.supportsDirectLink(task.url, task.fileName)
             val expectedSha256 = TaskTransferPolicies.expectedSha256(task.transferPolicyJson)
                 ?.takeIf { tags[NativePreviewRouting.MEDIA_TAG] == null }
+            val baseConns = run {
+                if (singleConnFallback[id] == true) return@run 1
+                val failCount = rateLimitFailures[id] ?: 0
+                val policyCap = RateLimitCooldown.connectionLimit(
+                    platform = task.platform,
+                    url = task.url,
+                    configured = threadProvider().coerceIn(
+                        1,
+                        if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
+                    ),
+                    failures = failCount,
+                    safeCapEnabled = settings.providerSafeCapEnabled,
+                    providerOverrides = settings.providerThreadOverrides,
+                    maxAllowed = if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
+                )
+                val srcKey = RateLimitCooldown.sourceKey(task.platform, task.url)
+                val isStrict = srcKey != null && ProviderDownloadPolicy.managedProviders.firstOrNull { it.key == srcKey }?.strictThrottle == true
+                if (failCount > 0 && !isStrict) (policyCap shr failCount.coerceIn(0, 3)).coerceAtLeast(1) else policyCap
+            }
+            val prepared = EngineLayerPipeline.prepareBeforeSubmit(
+                context = context,
+                taskId = id,
+                rawUrl = task.url,
+                rawHeaders = restoredHeaders,
+                currentConnections = baseConns,
+                knownSize = knownSize,
+            )
+            val effectiveConns = prepared.maxConnectionsOverride?.coerceIn(
+                1,
+                if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
+            ) ?: baseConns
+            val baseMirrors = if (NativePreviewRouting.selected(task.transferPolicyJson)) {
+                emptyList()
+            } else {
+                DownloadPostProcessor.mirrors(task, prepared.headers)
+            }
             val request = DownloadRequest(
-                url = task.url,
+                url = prepared.url,
                 destination = out,
-                headers = restoredHeaders,
+                headers = prepared.headers,
                 knownSize = knownSize,
                 expectedSha256 = expectedSha256,
-                connectionsOverride = run {
-                    if (singleConnFallback[id] == true) return@run 1
-                    val failCount = rateLimitFailures[id] ?: 0
-                    val policyCap = RateLimitCooldown.connectionLimit(
-                        platform = task.platform,
-                        url = task.url,
-                        configured = threadProvider().coerceIn(
-                            1,
-                            if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
-                        ),
-                        failures = failCount,
-                        safeCapEnabled = settings.providerSafeCapEnabled,
-                        providerOverrides = settings.providerThreadOverrides,
-                        maxAllowed = if (isNativeHttp) SettingsRepository.MAX_DOWNLOAD_THREADS else SettingsRepository.COMPAT_DOWNLOAD_THREADS,
-                    )
-                    val srcKey = RateLimitCooldown.sourceKey(task.platform, task.url)
-                    val isStrict = srcKey != null && ProviderDownloadPolicy.managedProviders.firstOrNull { it.key == srcKey }?.strictThrottle == true
-                    if (failCount > 0 && !isStrict) (policyCap shr failCount.coerceIn(0, 3)).coerceAtLeast(1) else policyCap
-                },
+                connectionsOverride = effectiveConns,
                 // 稳定键 = Room 任务 id：使同一任务多次 submit 复用同一分片目录，
                 // 真正实现断点续传（暂停恢复 / 进程重启都从断点继续，而非从头下）。
                 stableKey = "room-$id",
                 tags = tags,
-                mirrors = if (NativePreviewRouting.selected(task.transferPolicyJson)) {
-                    emptyList()
-                } else {
-                    DownloadPostProcessor.mirrors(task, restoredHeaders)
-                },
+                mirrors = (baseMirrors + prepared.extraMirrors).distinct(),
             )
             kotlin.coroutines.coroutineContext.ensureActive()
             if ((pauseSerials[id] ?: 0L) != expectedPauseSerial) return@withLock
@@ -2584,6 +2646,13 @@ class TurboDownloadManager(
           } else {
               DownloadPostProcessor.process(context, task, downloadedFile)
           }
+          // 4) PostProcessLayer：失败不影响已完成任务的保存与入库
+          EngineLayerPipeline.runPostProcess(
+              context = context,
+              taskId = roomId,
+              url = task.url,
+              file = file,
+          )
           unregisteredProcessed = file.takeIf { it != downloadedFile }
           kotlinx.coroutines.currentCoroutineContext().ensureActive()
           val latest = dao.get(roomId) ?: return
@@ -2763,6 +2832,29 @@ class TurboDownloadManager(
                 turboIds[roomId] != event.taskId) return
             val failedDetails = client.taskDetails(event.taskId)
             val status = nativeFailure?.lastHttpStatus ?: failedDetails?.lastHttpStatus
+            val strategyDirective = EngineLayerPipeline.evaluateStrategy(
+                context = context,
+                strategyContext = StrategyContext(
+                    taskId = roomId.toString(),
+                    url = task.url,
+                    host = runCatching { java.net.URI(task.url).host.orEmpty() }.getOrDefault(""),
+                    phase = StrategyPhase.HTTP_ERROR,
+                    httpStatus = status ?: 0,
+                    activeConnections = _stats.value[roomId]?.chunkCount ?: 0,
+                    downloadedBytes = lastSeenBytes[roomId] ?: task.downloadedSize,
+                    totalBytes = taskSizes[roomId] ?: task.totalSize,
+                    errorCode = event.reason,
+                ),
+            )
+            if (strategyDirective != null) {
+                if (strategyDirective.maxConnections == 1 || strategyDirective.downgradeSingleConn == true) {
+                    singleConnFallback[roomId] = true
+                }
+                val delayMs = strategyDirective.retryDelayMs
+                if (delayMs != null && delayMs > 0) {
+                    rateLimitUntil[roomId] = System.currentTimeMillis() + delayMs.toLong().coerceAtMost(60_000L)
+                }
+            }
             val diagStage = nativeFailure?.failureStage
                 ?: failedDetails?.failureStage?.name?.lowercase()
                 ?: "transferring"

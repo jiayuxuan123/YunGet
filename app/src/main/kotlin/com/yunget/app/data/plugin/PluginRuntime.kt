@@ -24,8 +24,18 @@ import dev.turbodl.plugin.js.JsPluginConfig
 import dev.turbodl.plugin.js.JsPluginLoaderPlugin
 import dev.turbodl.plugin.js.JsScriptPlugin
 import dev.turbodl.plugin.js.JsScriptValidator
+import dev.turbodl.plugin.runtime.ExtensionRegistration
 import dev.turbodl.plugin.runtime.PluginHost
 import dev.turbodl.plugin.runtime.PluginSource
+import dev.turbodl.plugin.runtime.ext.ExtensionPoints
+import dev.turbodl.plugin.runtime.ext.LinkParser
+import dev.turbodl.plugin.runtime.ext.PostProcessLayer
+import dev.turbodl.plugin.runtime.ext.ProviderAdapter
+import dev.turbodl.plugin.runtime.ext.RequestLayer
+import dev.turbodl.plugin.runtime.ext.ResolverLayer
+import dev.turbodl.plugin.runtime.ext.StrategyLayer
+import dev.turbodl.plugin.runtime.ext.UiPanelContribution
+import dev.turbodl.plugin.runtime.ext.WebViewScriptContribution
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,22 +89,16 @@ class PluginRuntime(private val context: Context) {
         const val INVOCATION_TIMEOUT_MS = 20_000L
 
         /**
-         * 默认授予的能力。
+         * 默认授予的能力（最小权限默认）。
          *
-         * 刻意**不含** `storage` 与 `env`：脚本要这两样必须在自己的 `plugin.requires` 里声明，
-         * 而且用户能在插件详情里看到它声明了什么。`timer` 同理（会长期占用一个调度任务）。
-         * 这份集合是**上限**：脚本声明的是子集，实际授予是两者的交集 ——
-         * 也就是说在这个类里放宽，等于同时给所有插件放宽，改它之前先想清楚。
+         * 刻意**不含** `storage`、`timer`、`account`、`secrets`、`fs`、`webview`、`ui`、`strategy`：
+         * 脚本必须声明并由用户在 [PluginGrantStore] 中逐插件批准后才授予，绝不全局默认放开。
          */
-        val DEFAULT_GRANTS = setOf(
-            JsCapability.HTTP,
-            JsCapability.CRYPTO,
-            JsCapability.LOG,
-            JsCapability.TIME,
-        )
+        val DEFAULT_GRANTS = PluginGrantStore.MINIMAL_GRANTS
     }
 
     private val repo = PluginRepository(context)
+    val grantStore = PluginGrantStore(context)
 
     /** 加载/卸载串行化：两个插件同时装载会让 id 冲突与沙箱目录竞争变得不可推理。 */
     private val mutex = Mutex()
@@ -171,8 +175,39 @@ class PluginRuntime(private val context: Context) {
         }
     }
 
+    /** 调整单个插件的扩展能力授权；若该插件当前启用，立即重载使授权生效。 */
+    suspend fun setPluginGrant(id: String, capability: JsCapability, granted: Boolean): String? {
+        grantStore.setGrant(id, capability, granted)
+        val installed = repo.getInstalled(id)
+        return if (installed != null && installed.enabled) load(id) else null
+    }
+
     /** 当前真正在跑的脚本插件（引擎侧视角，含状态与已注册项）。 */
     fun livePlugins(): List<JsScriptPlugin.Info> = runCatching { loader()?.livePlugins() ?: emptyList() }.getOrDefault(emptyList())
+
+    fun linkParsers(): List<ExtensionRegistration<LinkParser>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.LINK_PARSER).orEmpty() }.getOrDefault(emptyList())
+
+    fun resolverLayers(): List<ExtensionRegistration<ResolverLayer>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.RESOLVER_LAYER).orEmpty() }.getOrDefault(emptyList())
+
+    fun requestLayers(): List<ExtensionRegistration<RequestLayer>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.REQUEST_LAYER).orEmpty() }.getOrDefault(emptyList())
+
+    fun strategyLayers(): List<ExtensionRegistration<StrategyLayer>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.STRATEGY_LAYER).orEmpty() }.getOrDefault(emptyList())
+
+    fun postProcessLayers(): List<ExtensionRegistration<PostProcessLayer>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.POST_PROCESS_LAYER).orEmpty() }.getOrDefault(emptyList())
+
+    fun providerAdapters(): List<ExtensionRegistration<ProviderAdapter>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.PROVIDER_ADAPTER).orEmpty() }.getOrDefault(emptyList())
+
+    fun webViewScripts(): List<ExtensionRegistration<WebViewScriptContribution>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.WEBVIEW_SCRIPT).orEmpty() }.getOrDefault(emptyList())
+
+    fun uiPanels(): List<ExtensionRegistration<UiPanelContribution>> =
+        runCatching { hostRef?.extensions?.registrations(ExtensionPoints.UI_PANEL).orEmpty() }.getOrDefault(emptyList())
 
     /**
      * 各插件声明的支持条目（P7）。
@@ -346,7 +381,9 @@ class PluginRuntime(private val context: Context) {
         val loader = JsPluginLoaderPlugin(
             engineConfig = TurboConfig(),
             jsConfig = JsPluginConfig(
-                permissions = DEFAULT_GRANTS,
+                // Loader 持有宿主总上限；每个插件在 loadJsLocked 中严格按 PluginGrantStore
+                // 收缩到 (MINIMAL_GRANTS ∪ userApproved(pluginId))，默认绝不开放 storage/timer 等敏感能力。
+                permissions = PluginGrantStore.HOST_CEILING,
                 evaluationTimeoutMillis = EVALUATION_TIMEOUT_MS,
                 invocationTimeoutMillis = INVOCATION_TIMEOUT_MS,
                 sandboxRoot = sandboxRoot(),
@@ -392,12 +429,17 @@ class PluginRuntime(private val context: Context) {
         runCatching { host.uninstall(p.id) }
 
         return runCatching {
+            val effectiveGrants = grantStore.effectiveGrants(p.id)
+                .joinToString(",") { it.jsName }
             host.loadSource(
                 PluginSource(
                     kind = "js",
                     uri = file.absolutePath,
-                    // pluginId 必须显式传：脚本文件名是派生名，而库里记的是用户可见的真实 id
-                    attributes = mapOf("pluginId" to p.id),
+                    // pluginId 必须显式传；permissions 严格按该插件的用户授权收敛
+                    attributes = mapOf(
+                        "pluginId" to p.id,
+                        "permissions" to effectiveGrants,
+                    ),
                 )
             )
             // 引擎的加载是"登记 + onLoad"，脚本自身的注册错误会体现在状态里

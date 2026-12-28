@@ -44,6 +44,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.yunget.app.ui.tour.TourController
+import com.yunget.app.ui.tour.tourAnchor
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -89,15 +93,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yunget.app.data.db.PluginInstalledEntity
 import com.yunget.app.data.plugin.InstalledPlugin
 import com.yunget.app.data.plugin.JsEngineProbe
+import com.yunget.app.data.plugin.ModpackManager
+import com.yunget.app.data.plugin.PluginGrantStore
 import com.yunget.app.data.plugin.PluginRepository
 import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.ModalSnackbarBox
+import com.yunget.app.ui.components.PluginYunUiPanelHost
 import com.yunget.app.ui.resolve.formatSize
 import com.yunget.app.ui.theme.effectsDefault
 import com.yunget.app.ui.theme.effectsFast
+import dev.turbodl.plugin.js.JsCapability
 import dev.turbodl.plugin.js.JsScriptPlugin
 import dev.turbodl.plugin.js.JsScriptValidator
+import dev.turbodl.plugin.runtime.ext.UiPanelContribution
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,7 +156,12 @@ import androidx.compose.material3.TopAppBar
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun PluginsScreen(
+    onBack: () -> Unit,
+    tourController: TourController? = null,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { PluginRepository(context) }
@@ -168,6 +182,8 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var detailId by remember { mutableStateOf<String?>(null) }
     var pendingUninstall by remember { mutableStateOf<InstalledPlugin?>(null) }
     var showPasteSheet by remember { mutableStateOf(false) }
+    var pendingModpack by remember { mutableStateOf<ModpackManager.ModpackPreview?>(null) }
+    var importingModpack by remember { mutableStateOf(false) }
     // 编辑器（新建 / 编辑已装插件）。null = 不显示；空串 = 新建；非空 = 编辑这个 id
     var editorFor by remember { mutableStateOf<String?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -291,6 +307,24 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
+    val modpackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val preview = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            ModpackManager.inspectArchive(stream).getOrThrow()
+                        } ?: error("无法读取所选整合包")
+                    }
+                }
+                preview.fold(
+                    onSuccess = { pendingModpack = it },
+                    onFailure = { t -> SnackbarController.show("校验整合包失败：${t.message ?: t.javaClass.simpleName}") }
+                )
+            }
+        }
+    }
+
     // 编辑器为独立全屏页，必须提前 return，否则渲染在全屏 Scaffold 之后无法显示
     if (showEditor) {
         PluginEditorScreen(
@@ -302,6 +336,16 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     // 详情跟着库里那一行走：卸载后记录没了，详情自己就关了
     val detailPlugin = detailId?.let { id -> installed.firstOrNull { it.id == id } }
+
+    LaunchedEffect(tourController?.currentStep?.anchorId, installed.size) {
+        when (tourController?.currentStep?.anchorId) {
+            "plugins_list" -> listState.animateScrollToItem(1)
+            "plugins_modpack_btn", "plugins_add_source" -> {
+                val targetIdx = (installed.size + 2).coerceAtLeast(1)
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -318,6 +362,7 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -347,9 +392,11 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
 
             item(key = "label") {
-                PluginsSectionLabel(
-                    if (installed.isEmpty()) "已安装插件" else "已安装插件 · ${installed.size} 个"
-                )
+                Box(modifier = Modifier.fillMaxWidth().tourAnchor(tourController, "plugins_list")) {
+                    PluginsSectionLabel(
+                        if (installed.isEmpty()) "已安装插件" else "已安装插件 · ${installed.size} 个"
+                    )
+                }
             }
 
             if (installed.isEmpty()) {
@@ -416,21 +463,94 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             Text("粘贴脚本", style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    // 引擎自检：结论走 Snackbar，逐项结果在上面那张卡里展开给用户看
-                    TextButton(
-                        onClick = {
-                            announceProbe = true
-                            probeStepsExpanded = true
-                            probeNonce++
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Outlined.Science, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("引擎自检")
+                        OutlinedButton(
+                            onClick = { modpackPicker.launch(arrayOf("*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .tourAnchor(tourController, "plugins_modpack_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("导入整合包", style = MaterialTheme.typography.labelLarge)
+                        }
+                        // 引擎自检：结论走 Snackbar，逐项结果在上面那张卡里展开给用户看
+                        TextButton(
+                            onClick = {
+                                announceProbe = true
+                                probeStepsExpanded = true
+                                probeNonce++
+                            },
+                            modifier = Modifier.height(44.dp),
+                        ) {
+                            Icon(Icons.Outlined.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("引擎自检")
+                        }
                     }
                 }
             }
         }
+    }
+
+    pendingModpack?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { if (!importingModpack) pendingModpack = null },
+            title = { Text("导入整合包：${pack.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("版本：${pack.version} · 来源：${pack.trustTier}")
+                    Text(
+                        if (pack.signatureValid) "签名校验：官方 Ed25519 已验签 ✓ + 全部 SHA-256 通过"
+                        else if (pack.signaturePresent) "签名校验：含社区签名 · 全部 SHA-256 通过"
+                        else "签名校验：未签名（仅 SHA-256 校验通过）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (pack.signatureValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("可安装 ${pack.compatiblePlugins.size} 个手机端兼容插件")
+                    if (pack.skippedWindowsOnly.isNotEmpty()) {
+                        Text(
+                            "已自动跳过 ${pack.skippedWindowsOnly.size} 个仅限电脑端项：${pack.skippedWindowsOnly.joinToString("、")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !importingModpack && pack.compatiblePlugins.isNotEmpty(),
+                    onClick = {
+                        importingModpack = true
+                        scope.launch {
+                            val res = ModpackManager(context).installCompatibleSubset(pack)
+                            res.fold(
+                                onSuccess = { summary ->
+                                    for (id in summary.installedIds) {
+                                        runtime.load(id)
+                                    }
+                                    refreshLive()
+                                    SnackbarController.show("已导入 ${summary.installedIds.size} 个插件")
+                                },
+                                onFailure = { t ->
+                                    SnackbarController.show("导入失败：${t.message ?: t.javaClass.simpleName}")
+                                }
+                            )
+                            importingModpack = false
+                            pendingModpack = null
+                        }
+                    }
+                ) { Text(if (importingModpack) "导入中…" else "确认导入") }
+            },
+            dismissButton = {
+                TextButton(enabled = !importingModpack, onClick = { pendingModpack = null }) { Text("取消") }
+            }
+        )
     }
 
     if (showPasteSheet) {
@@ -459,10 +579,32 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         LaunchedEffect(plugin.id, plugin.version) {
             canRollback = withContext(Dispatchers.IO) { repo.hasRollback(plugin.id) }
         }
+        val uiPanels = remember(plugin.id, livePlugins) {
+            runtime.uiPanels().filter { it.ownerPluginId == plugin.id }.map { it.instance }
+        }
+        var approvedGrants by remember(plugin.id) {
+            mutableStateOf(runtime.grantStore.approvedOptInGrants(plugin.id))
+        }
         PluginDetailSheet(
             plugin = plugin,
             live = livePlugins.firstOrNull { it.id == plugin.id },
             busy = plugin.id in busyIds,
+            approvedGrants = approvedGrants,
+            onToggleGrant = { cap, granted ->
+                val id = plugin.id
+                busyIds = busyIds + id
+                scope.launch {
+                    val err = runtime.setPluginGrant(id, cap, granted)
+                    approvedGrants = runtime.grantStore.approvedOptInGrants(id)
+                    livePlugins = runtime.livePlugins()
+                    busyIds = busyIds - id
+                    SnackbarController.show(
+                        err?.let { "授权已保存，但重载失败：$it" }
+                            ?: if (granted) "已授予 ${cap.jsName}" else "已撤销 ${cap.jsName}"
+                    )
+                }
+            },
+            uiPanels = uiPanels,
             onToggle = { enabled -> togglePlugin(plugin, enabled) },
             onRequestUninstall = { pendingUninstall = plugin },
             onEdit = { id -> detailId = null; editorFor = id; showEditor = true },
@@ -516,6 +658,7 @@ fun PluginsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     scope.launch {
                         // 先把它从引擎里摘掉再删文件：反过来的话，脚本文件已经没了而实例还挂着
                         runtime.unload(id)
+                        runtime.grantStore.purge(id)
                         repo.uninstall(id).fold(
                             onSuccess = {
                                 SnackbarController.show("已卸载「${target.name}」")
@@ -1035,12 +1178,15 @@ private fun ValidationReport(report: JsScriptValidator.Report) {
  * 卸载不在这个弹窗里直接做：它是不可逆的，二次确认由页面层的 AlertDialog 负责
  * （弹窗套弹窗在 M3 里体验很差，这一点本仓库其它页面已有先例）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PluginDetailSheet(
     plugin: InstalledPlugin,
     live: JsScriptPlugin.Info?,
     busy: Boolean,
+    approvedGrants: Set<JsCapability> = emptySet(),
+    onToggleGrant: (JsCapability, Boolean) -> Unit = { _, _ -> },
+    uiPanels: List<UiPanelContribution> = emptyList(),
     onToggle: (Boolean) -> Unit,
     onRequestUninstall: () -> Unit,
     /** 打开编辑器改这个插件的脚本。 */
@@ -1111,6 +1257,41 @@ private fun PluginDetailSheet(
                 value = plugin.declaredPermissions.joinToString("、")
                     .ifBlank { "无（默认只有 http / crypto / log / time）" }
             )
+            val optInCaps = remember(plugin.declaredPermissions, approvedGrants) {
+                val declared = plugin.declaredPermissions.mapNotNull { PluginGrantStore.parseCapability(it) }
+                    .filter { it in PluginGrantStore.OPT_IN_CAPABILITIES }
+                (declared + approvedGrants).distinct().sortedBy { it.jsName }
+            }
+            if (optInCaps.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "扩展权限授权（按插件单独生效）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (cap in optInCaps) {
+                        val granted = cap in approvedGrants
+                        FilterChip(
+                            selected = granted,
+                            onClick = { onToggleGrant(cap, !granted) },
+                            enabled = !busy,
+                            label = { Text("${cap.jsName} · ${PluginGrantStore.capabilityLabel(cap)}") },
+                        )
+                    }
+                }
+            }
+            if (uiPanels.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                for (panel in uiPanels) {
+                    PluginYunUiPanelHost(panel = panel)
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
             DetailField("安装时间", formatTimestamp(entity.installedAt))
             DetailField("最近变更", formatTimestamp(entity.updatedAt))
             if (entity.lastError.isNotBlank()) {

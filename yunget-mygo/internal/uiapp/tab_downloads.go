@@ -19,6 +19,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
+	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
@@ -183,10 +184,23 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		// 个人网盘或分享条目尚未换取直链：异步实时换取直链后再提交 TurboDL
 		a.setToastLocked("正在为「" + item.Name + "」获取高速直链…")
 		go func(it parser.ResolvedItem, sha string) {
-			_, sec, _ := a.store.AccountSecret(it.Platform)
+			_, sec, _ := a.accountSecretByAliases(it.Platform)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+			_, hasPlugin := a.findCloudProviderSpec(it.Platform)
+			var (
+				dl   string
+				hdrs map[string]string
+				err  error
+			)
+			if hasPlugin {
+				// 已安装对应网盘插件时强制走插件取链，报错原样呈现，绝不悄悄回落内置代码掩盖问题
+				dl, hdrs, err = a.resolveDownloadLinkViaPlugin(ctx, it, sec)
+			} else if provider.PureHostBuild {
+				err = fmt.Errorf("当前为纯净宿主模式，请先前往「插件与模组」安装 %s 插件", it.Platform)
+			} else {
+				dl, hdrs, err = a.resolver.ResolveDownloadLink(ctx, sec, it)
+			}
 			a.mu.Lock()
 			defer func() {
 				a.mu.Unlock()

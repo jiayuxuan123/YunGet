@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,8 +43,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -130,6 +134,7 @@ private fun QrScannerScreen(
     onResult: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember {
         mutableStateOf(
@@ -138,11 +143,50 @@ private fun QrScannerScreen(
         )
     }
     var requested by rememberSaveable { mutableStateOf(false) }
+    var decodingImage by remember { mutableStateOf(false) }
+    val active = remember { AtomicBoolean(true) }
+    val imageExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    DisposableEffect(Unit) {
+        active.set(true)
+        onDispose {
+            active.set(false)
+            imageExecutor.shutdownNow()
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { allowed ->
         granted = allowed
         requested = true
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null || decodingImage) return@rememberLauncherForActivityResult
+        decodingImage = true
+        imageExecutor.execute {
+            val decoded = QrDecoder.decodeImageUri(appContext, uri)
+            ContextCompat.getMainExecutor(appContext).execute {
+                if (!active.get()) return@execute
+                decodingImage = false
+                if (decoded != null) {
+                    onResult(decoded)
+                } else {
+                    Toast.makeText(appContext, "未在图片中识别到二维码", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val onPickImage = remember(pickImageLauncher, decodingImage) {
+        {
+            if (!decodingImage) {
+                pickImageLauncher.launch("image/*")
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -163,17 +207,26 @@ private fun QrScannerScreen(
     if (!granted) {
         QrPermissionScreen(
             requested = requested,
+            decodingImage = decodingImage,
             onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            onPickImage = onPickImage,
             onClose = onClose,
         )
         return
     }
 
-    QrCameraContent(onClose = onClose, onResult = onResult)
+    QrCameraContent(
+        decodingImage = decodingImage,
+        onPickImage = onPickImage,
+        onClose = onClose,
+        onResult = onResult,
+    )
 }
 
 @Composable
 private fun QrCameraContent(
+    decodingImage: Boolean,
+    onPickImage: () -> Unit,
     onClose: () -> Unit,
     onResult: (String) -> Unit,
 ) {
@@ -267,6 +320,24 @@ private fun QrCameraContent(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = onPickImage,
+                    enabled = !decodingImage,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = Color.White,
+                        disabledContentColor = Color.White.copy(alpha = 0.5f),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.height(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("相册", maxLines = 1)
+                }
                 IconButton(
                     onClick = { torchEnabled = !torchEnabled },
                     modifier = Modifier.size(48.dp),
@@ -345,7 +416,9 @@ private fun QrScannerOverlay() {
 @Composable
 private fun QrPermissionScreen(
     requested: Boolean,
+    decodingImage: Boolean,
     onRequest: () -> Unit,
+    onPickImage: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -376,6 +449,13 @@ private fun QrPermissionScreen(
             Spacer(Modifier.height(22.dp))
             Button(onClick = onRequest, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 Text("允许使用相机")
+            }
+            TextButton(
+                onClick = onPickImage,
+                enabled = !decodingImage,
+                modifier = Modifier.height(48.dp),
+            ) {
+                Text("从相册选择图片")
             }
             TextButton(
                 onClick = {

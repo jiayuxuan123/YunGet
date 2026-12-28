@@ -256,9 +256,9 @@ func NewService(dataDir string) (*Service, error) {
 		BufferBudgetBytes:     64 << 20,
 		GlobalSpeedLimitBytes: uint64(cfg.SpeedLimitMBPerSec * 1024 * 1024),
 	})
-	pm := plugin.NewManager()
+	pm := plugin.NewManagerMinimal()
 	pm.SetStorageDir(filepath.Join(st.DataDir(), "plugins", "storage"))
-	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", samplePluginScript)
+	_, _ = pm.LoadScriptWithGrants("parser.custom.demo", "builtin:demo", samplePluginScript, []string{"http", "crypto", "log", "time"})
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
 	anCl := analytics.NewClient(cfg.InstallID, AppVersion, cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {

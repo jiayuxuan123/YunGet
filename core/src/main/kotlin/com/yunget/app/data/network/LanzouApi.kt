@@ -39,8 +39,19 @@ import java.net.URI
 /** 个人盘登录态参数（文档 §B1）。 */
 data class LanzouLoginParams(val uid: String, val vei: String)
 
-/** 文件夹分页参数（文档 §A7）。 */
-data class LanzouFolderParams(val lx: String, val fid: String, val t: String, val k: String)
+/** 文件夹分页参数（文档 §A7，兼容新版 uid/rep/up/ls 与带 ?file= 的接口路径）。 */
+data class LanzouFolderParams(
+    val lx: String,
+    val fid: String,
+    val t: String,
+    val k: String,
+    val uid: String = "",
+    val rep: String = "0",
+    val up: String = "1",
+    val ls: String = "1",
+    val ajaxPath: String = "/filemoreajax.php",
+    val extraFields: Map<String, String> = emptyMap()
+)
 
 /** 分享页解析结果。 */
 data class LanzouSharePage(
@@ -397,19 +408,19 @@ class LanzouApi(
     /** A1/A2：获取分享页并解析（文件夹分享 / 文件分享）。 */
     suspend fun resolveShare(shareUrl: String, pwd: String?): LanzouSharePage = withContext(Dispatchers.IO) {
         val normalized = LanzouConstants.normalizeShareUrl(shareUrl)
-        var html = fetchPageFollowingLanzou(normalized)
+        var (effectiveUrl, html) = fetchPageWithFinalUrl(normalized)
         if (isExpiredOrMissingSharePage(html)) {
             throw IllegalStateException("该蓝奏分享链接已失效或文件已被取消分享")
         }
         // 带提取码却在密码页：先把码提交给分享页解锁（否则后面拿到的参数来自密码页，
         // 分页/取链全都会失败）。解锁失败就按原样继续，让上层给出准确报错。
         if (!pwd.isNullOrBlank() && isLockedSharePage(html)) {
-            unlockSharePage(normalized, pwd)?.let { html = it }
+            unlockSharePage(effectiveUrl, pwd)?.let { html = it }
             if (isExpiredOrMissingSharePage(html)) {
                 throw IllegalStateException("该蓝奏分享链接已失效或文件已被取消分享")
             }
         }
-        val uri = URI(normalized)
+        val uri = URI(effectiveUrl)
         val origin = "${uri.scheme}://${uri.host}"
         var title = extractTitle(html)
         var needsPwd = isLockedSharePage(html)
@@ -426,7 +437,7 @@ class LanzouApi(
             ?: Regex("""name=["']file["']\s+value=["'](\d+)["']""").find(html)?.groupValues?.get(1)
             ?: Regex("""file=(\d+)""").find(html)?.groupValues?.get(1)
         val folderParams = if (isFolder) {
-            // 分页参数在新版页面里是对象字面量（`'t':1666…, 'k':'5e30…'`），旧版是变量 ——
+            // 分页参数在新版页面里是对象字面量（`'t':1666…, 'k':'5e30…'`，且含 uid/rep/up/ls），旧版是变量 ——
             // folderParamsOf 两种都认；fid 缺失时才退回分享 key。
             folderParamsOf(html, uri.path.substringAfterLast('/'))
         } else null
@@ -448,7 +459,7 @@ class LanzouApi(
         // 携带提取码时立即走一次 ajaxm/ajaxfile 验证提取码并补全真实文件名与大小。
         if (!isFolder && needsPwd && !pwd.isNullOrBlank() && singleFile != null) {
             val prelim = LanzouSharePage(
-                shareUrl = normalized,
+                shareUrl = effectiveUrl,
                 baseUrl = origin,
                 title = title.ifBlank { "蓝奏分享" },
                 isFolder = false,
@@ -479,7 +490,7 @@ class LanzouApi(
         }
         LanzouLog.note("解析结果: key=$shareKey folder=$isFolder needsPwd=$needsPwd size=$displaySize iframe=${iframeUrl != null}")
         LanzouSharePage(
-            shareUrl = normalized,
+            shareUrl = effectiveUrl,
             baseUrl = origin,
             title = title.ifBlank { "蓝奏分享" },
             isFolder = isFolder,
@@ -506,12 +517,17 @@ class LanzouApi(
             // 子目录不在 filemoreajax 的返回里，它自己也是一个页面（GET {host}/{folderKey}），
             // 分页参数得从那个页面重新解析一份。以前这里忽略 dirFid、永远拿根目录的参数去请求，
             // 于是点进子目录只会再看到根目录的内容（或者报「分页重复」）。
-            val baseHtml = if (root) page.html else {
+            val (effectiveReferer, baseHtml) = if (root) {
+                page.shareUrl to page.html
+            } else {
                 val key = dirFid.removePrefix(LanzouConstants.FOLDER_PREFIX).trim()
-                fetchPageFollowingLanzou("${page.baseUrl}/$key")
+                fetchPageWithFinalUrl("${page.baseUrl}/$key")
             }
+            val effectiveOrigin = runCatching { URI(effectiveReferer) }.getOrNull()
+                ?.let { "${it.scheme}://${it.host}" } ?: page.baseUrl
             val params = (if (root) page.folderParams ?: folderParamsOf(baseHtml, "") else folderParamsOf(baseHtml, ""))
                 ?: throw IllegalStateException("蓝奏分享分页异常，请重试")
+            val ajaxEndpoint = absolutize(effectiveOrigin, params.ajaxPath)
             val all = mutableListOf<ShareFile>()
             // 子目录要先列出来：它们只在页面 HTML 上，不在分页结果里
             all += parseSubFolders(baseHtml)
@@ -532,28 +548,36 @@ class LanzouApi(
                 var json: JSONObject? = null
                 while (attempt <= 2) {
                     json = try {
+                        val reqFields = buildList {
+                            add("lx" to params.lx)
+                            add("fid" to params.fid)
+                            if (params.uid.isNotBlank()) add("uid" to params.uid)
+                            add("pg" to pg.toString())
+                            add("rep" to params.rep)
+                            add("t" to params.t)
+                            add("k" to params.k)
+                            add("up" to params.up)
+                            add("ls" to params.ls)
+                            add("pwd" to pwdToSend)
+                            val standard = setOf("lx", "fid", "uid", "pg", "rep", "t", "k", "up", "ls", "pwd")
+                            params.extraFields.forEach { (ek, ev) ->
+                                if (ek !in standard) add(ek to ev)
+                            }
+                        }
                         formPost(
-                            url = "${page.baseUrl}/filemoreajax.php",
-                            fields = listOf(
-                                "lx" to params.lx,
-                                "fid" to params.fid,
-                                "t" to params.t,
-                                "k" to params.k,
-                                "pwd" to pwdToSend,
-                                "pg" to pg.toString()
-                            ),
-                            referer = page.shareUrl,
-                            origin = page.baseUrl,
+                            url = ajaxEndpoint,
+                            fields = reqFields,
+                            referer = effectiveReferer,
+                            origin = effectiveOrigin,
                             cookie = null
                         )
-                        break
                     } catch (e: Exception) {
                         attempt++
                         if (attempt > 2) throw IllegalStateException("蓝奏请求过于频繁，请稍后再试")
                         delay(300)
                         null
                     }
-
+                    if (json != null) break
                 }
 
                 val body = json ?: break
@@ -1062,7 +1086,9 @@ class LanzouApi(
         return null
     }
 
-    private fun fetchPageFollowingLanzou(url: String): String {
+    private fun fetchPageFollowingLanzou(url: String): String = fetchPageWithFinalUrl(url).second
+
+    private fun fetchPageWithFinalUrl(url: String): Pair<String, String> {
         var current = url
         val challenged = mutableSetOf<String>()
         repeat(8) {
@@ -1075,6 +1101,7 @@ class LanzouApi(
                 .get()
                 .build()
             noRedirect.newCall(request).execute().use { resp ->
+                resp.headers("Set-Cookie").forEach { captureSetCookie(host, it) }
                 val code = resp.code
                 if (code in 300..399) {
                     val loc = resp.header("Location")
@@ -1102,7 +1129,7 @@ class LanzouApi(
                 if (body.contains("请求过于频繁") || body.contains("稍后再试")) {
                     throw IllegalStateException("蓝奏请求过于频繁，请稍后再试")
                 }
-                return body
+                return current to body
             }
         }
         throw IllegalStateException("蓝奏页面跳转次数过多，请重新解析")
@@ -1226,27 +1253,37 @@ class LanzouApi(
         origin: String,
         cookie: String?
     ): String {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", LanzouConstants.WEB_UA)
-            .header("Referer", referer)
-            .header("Origin", origin)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .apply {
-                val c = mergedCookie(hostOf(url), cookie)
-                if (c.isNotEmpty()) header("Cookie", c)
+        val host = hostOf(url)
+        repeat(2) { attempt ->
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", LanzouConstants.WEB_UA)
+                .header("Referer", referer)
+                .header("Origin", origin)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .apply {
+                    val c = mergedCookie(host, cookie)
+                    if (c.isNotEmpty()) header("Cookie", c)
+                }
+                .post(formBody(fields))
+                .build()
+            noRedirect.newCall(request).execute().use { resp ->
+                resp.headers("Set-Cookie").forEach { captureSetCookie(host, it) }
+                if (resp.code == 429) throw IllegalStateException("蓝奏请求过于频繁，请稍后再试")
+                val body = resp.body?.string().orEmpty()
+                if (body.length > 4_000_000) throw IllegalStateException("蓝奏解析服务返回内容过大，请稍后重试")
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("蓝奏解析服务响应异常（HTTP ${resp.code}），请稍后重试")
+                }
+                val challenge = lanzouChallengeCookie(body)
+                if (challenge != null && attempt == 0) {
+                    setCookie(host, "acw_sc__v2", challenge)
+                    return@use
+                }
+                return body
             }
-            .post(formBody(fields))
-            .build()
-        noRedirect.newCall(request).execute().use { resp ->
-            if (resp.code == 429) throw IllegalStateException("蓝奏请求过于频繁，请稍后再试")
-            val body = resp.body?.string().orEmpty()
-            if (body.length > 4_000_000) throw IllegalStateException("蓝奏解析服务返回内容过大，请稍后重试")
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("蓝奏解析服务响应异常（HTTP ${resp.code}），请稍后重试")
-            }
-            return body
         }
+        throw IllegalStateException("蓝奏返回了验证页面，请稍后重试或在分享页完成验证")
     }
 
     /** 蓝奏 CDN 对已下线或不支持方法的 ajaxfile.php / ajaxfiles.php 会返回 HTTP 404/405/407，自动回退到同源 ajaxm.php。 */
@@ -1515,34 +1552,105 @@ class LanzouApi(
      *
      * 子目录**不在** `filemoreajax` 的返回里，只在分享页 HTML 上；以前这里把它们全当成文件，
      * 于是点进去会走下载流程，报「缺少下载参数」。它们的 href 就是子目录自己的页面地址。
+     * 同时兼容新版多行排版与嵌套 `<div class="foldername">...</div>` 写法。
      */
-    internal fun parseSubFolders(html: String): List<ShareFile> =
-        Regex("""(?i)(?:folderlink|mbxfolder).+?href="/([^"]+)"[^>]*>\s*(.+?)<""")
-            .findAll(html)
-            .mapNotNull { m ->
+    internal fun parseSubFolders(html: String): List<ShareFile> {
+        val results = mutableListOf<ShareFile>()
+        val seen = mutableSetOf<String>()
+        val tagStripper = Regex("""<[^>]+>""")
+        val patterns = listOf(
+            Regex("""(?is)(?:folderlink|mbxfolder|pc-folderlink)[^>]*>[\s\S]{0,400}?<a[^>]+href=["']/([^"'#?]+)["'][^>]*>([\s\S]{1,400}?)</a>"""),
+            Regex("""(?is)(?:folderlink|mbxfolder|pc-folderlink)[^<]{0,200}?href=["']/([^"'#?]+)["'][^>]*>([\s\S]{1,400}?)</a>""")
+        )
+        for (pattern in patterns) {
+            for (m in pattern.findAll(html)) {
                 val fid = m.groupValues[1].trim().removePrefix("/")
-                val name = m.groupValues[2].trim()
-                if (fid.isBlank()) null
-                else ShareFile(
-                    fid = fid,
-                    fname = name.ifBlank { fid },
-                    fsize = 0L,
-                    isdir = true,
-                    pdirFid = "",
-                    fidToken = ""
+                if (fid.isBlank() || fid.contains("javascript:") || !seen.add(fid)) continue
+                val inner = m.groupValues[2]
+                val named = Regex("""(?is)class=["'][^"']*foldername[^"']*["'][^>]*>([\s\S]*?)</""").find(inner)?.groupValues?.get(1)
+                val rawName = (named ?: inner).replace(tagStripper, " ")
+                val name = decodeBasicHtmlEntities(rawName).replace(Regex("""\s+"""), " ").trim()
+                results.add(
+                    ShareFile(
+                        fid = fid,
+                        fname = name.ifBlank { fid },
+                        fsize = 0L,
+                        isdir = true,
+                        pdirFid = "",
+                        fidToken = ""
+                    )
                 )
             }
-            .distinctBy { it.fid }
-            .toList()
+        }
+        return results
+    }
 
-    /** 文件夹分页参数（lx/fid/t/k），变量与对象两种写法都认。 */
+    /** 文件夹分页参数（lx/fid/uid/t/k/rep/up/ls 及 ?file= 路径），先剥离注释诱饵并完整解析 filemoreajax data 对象。 */
     internal fun folderParamsOf(html: String, fallbackFid: String): LanzouFolderParams? {
-        val lx = jsParam(html, "lx") ?: "2"
-        val fid = jsParam(html, "fid") ?: fallbackFid
-        val t = jsParam(html, "t") ?: return null
-        val k = jsParam(html, "k") ?: return null
+        val clean = stripNotes(html)
+        val ajaxPath = Regex("""(?i)(/filemoreajax\.php(?:\?file=\d+\b)?)""").find(clean)?.groupValues?.get(1)
+            ?: Regex("""(?i)(/filemoreajax\.php(?:\?file=\d+\b)?)""").find(html)?.groupValues?.get(1)
+            ?: "/filemoreajax.php"
+
+        // 优先从 filemoreajax 所在的 data:{...} 对象完整提取所有字段（含 uid/rep/up/ls 及动态变量名）
+        val folderData: Map<String, String> = extractFolderDataObject(clean)
+            ?: extractFolderDataObject(html)
+            ?: emptyMap()
+
+        fun pick(key: String): String? =
+            folderData[key]?.takeIf { it.isNotBlank() }
+                ?: jsParam(clean, key)?.takeIf { it.isNotBlank() }
+                ?: jsParam(html, key)?.takeIf { it.isNotBlank() }
+
+        val lx = pick("lx") ?: "2"
+        val fid = pick("fid") ?: fallbackFid
+        val t = pick("t") ?: return null
+        val k = pick("k") ?: return null
         if (fid.isBlank() || t.isBlank() || k.isBlank()) return null
-        return LanzouFolderParams(lx, fid, t, k)
+        val uid = pick("uid").orEmpty()
+        val rep = pick("rep") ?: "0"
+        val up = pick("up") ?: "1"
+        val ls = pick("ls") ?: "1"
+        val reserved = setOf("lx", "fid", "uid", "pg", "rep", "t", "k", "up", "ls", "pwd")
+        val extras = folderData.filterKeys { it !in reserved }
+        return LanzouFolderParams(
+            lx = lx,
+            fid = fid,
+            t = t,
+            k = k,
+            uid = uid,
+            rep = rep,
+            up = up,
+            ls = ls,
+            ajaxPath = ajaxPath,
+            extraFields = extras
+        )
+    }
+
+    private fun extractFolderDataObject(source: String): Map<String, String>? {
+        val ajaxIdx = source.indexOf("filemoreajax", ignoreCase = true)
+        val searchWindow = if (ajaxIdx >= 0) {
+            source.substring(ajaxIdx, minOf(source.length, ajaxIdx + 2500))
+        } else {
+            source
+        }
+        val match = Regex("""data\s*:\s*(\{[^}]+\})""").find(searchWindow) ?: return null
+        val body = match.groupValues[1]
+        val out = LinkedHashMap<String, String>()
+        for (m in Regex("""['"]?([A-Za-z0-9_]+)['"]?\s*:\s*('[^']*'|"[^"]*"|[A-Za-z0-9_.$]+)""").findAll(body)) {
+            val key = m.groupValues[1]
+            if (key.isBlank()) continue
+            val raw = m.groupValues[2].trim()
+            val value = when {
+                raw.isEmpty() -> ""
+                (raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")) ->
+                    raw.substring(1, raw.length - 1)
+                raw.all { it.isDigit() } -> raw
+                else -> jsVarValue(source, raw) ?: jsVar(source, raw) ?: raw
+            }
+            out[key] = value
+        }
+        return out.ifEmpty { null }
     }
 
     private fun inputValue(html: String, name: String): String? =

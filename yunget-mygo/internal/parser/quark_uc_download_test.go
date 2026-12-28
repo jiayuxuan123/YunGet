@@ -69,6 +69,62 @@ func TestQuarkAndUCShareDownloadSavesToTempDirFirst(t *testing.T) {
 	}
 }
 
+func TestQuarkLoggedInShareNoSaveDirectDownloadSkipsTransfer(t *testing.T) {
+	transferCalled := false
+	r := &Resolver{
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch {
+				case strings.Contains(req.URL.Path, "/file/sort"), strings.Contains(req.URL.Path, "/share/sharepage/save"):
+					transferCalled = true
+					return jsonResp(200, `{"status":200,"code":0}`), nil
+				case strings.Contains(req.URL.Path, "/file/download"):
+					if req.Header.Get("Cookie") == "" {
+						t.Fatalf("expected logged-in Cookie on direct share download")
+					}
+					raw, _ := io.ReadAll(req.Body)
+					var body struct {
+						FIDs      []string `json:"fids"`
+						FIDsToken []string `json:"fids_token"`
+						PwdID     string   `json:"pwd_id"`
+						Stoken    string   `json:"stoken"`
+					}
+					_ = json.Unmarshal(raw, &body)
+					if len(body.FIDs) != 1 || body.FIDs[0] != "share_fid_direct" || body.PwdID != "pwd123" || body.Stoken != "stoken456" {
+						t.Fatalf("unexpected direct share payload: %s", string(raw))
+					}
+					resp := jsonResp(200, `{"status":200,"code":0,"data":[{"download_url":"https://dl-nosave.example.com/big.mkv","size":2147483648}]}`)
+					resp.Header.Add("Set-Cookie", "__puus=fresh_nosave_puus; Path=/")
+					return resp, nil
+				default:
+					return jsonResp(200, `{"code":0}`), nil
+				}
+			}),
+		},
+	}
+	dlURL, hdrs, err := r.ResolveDownloadLink(context.Background(), "__pus=aaa; __puus=old", ResolvedItem{
+		ID:         "share_fid_direct",
+		Name:       "big.mkv",
+		Platform:   "quark",
+		Size:       2 * 1024 * 1024 * 1024,
+		ShareID:    "pwd123",
+		ShareToken: "stoken456",
+		FIDToken:   "ftok789",
+	})
+	if err != nil {
+		t.Fatalf("expected direct no-save download to succeed, got: %v", err)
+	}
+	if transferCalled {
+		t.Fatalf("expected zero temp-save API calls when no-save direct download succeeds")
+	}
+	if dlURL != "https://dl-nosave.example.com/big.mkv" {
+		t.Fatalf("unexpected url: %q", dlURL)
+	}
+	if !strings.Contains(hdrs["Cookie"], "__puus=fresh_nosave_puus") {
+		t.Fatalf("expected refreshed __puus cookie, got %q", hdrs["Cookie"])
+	}
+}
+
 func TestQuarkLoggedInTransferSpaceFullFallsBackToGuestForSmallFiles(t *testing.T) {
 	var usedCookieOnDownload string
 	r := &Resolver{
@@ -80,6 +136,10 @@ func TestQuarkLoggedInTransferSpaceFullFallsBackToGuestForSmallFiles(t *testing.
 				case strings.Contains(req.URL.Path, "/share/sharepage/save"):
 					return jsonResp(200, `{"status":200,"code":32003,"message":"空间不足"}`), nil
 				case strings.Contains(req.URL.Path, "/file/download"):
+					// 登录态免保存被拒（模拟服务端要求转存），仅放行后续游客降级请求
+					if req.Header.Get("Cookie") != "" {
+						return jsonResp(200, `{"status":200,"code":23018,"message":"need save"}`), nil
+					}
 					usedCookieOnDownload = req.Header.Get("Cookie")
 					resp := jsonResp(200, `{"code":0,"data":[{"download_url":"https://dl-guest.example.com/small.bin","size":1048576}]}`)
 					resp.Header.Add("Set-Cookie", "__pugs=guest_pugs_123; Path=/")
@@ -125,7 +185,11 @@ func TestQuarkLoggedInTransferSpaceFullShowsClearHintForLargeFileAndUC(t *testin
 					case strings.Contains(req.URL.Path, "/share/sharepage/save"):
 						return jsonResp(200, `{"status":200,"code":32003,"message":"空间不足"}`), nil
 					case strings.Contains(req.URL.Path, "/file/download"):
-						t.Fatalf("should not call download when transfer failed without guest fallback")
+						// 夸克登录态免保存尝试返回需转存，但绝不应再触发游客降级下载
+						if req.Header.Get("Cookie") != "" {
+							return jsonResp(200, `{"status":200,"code":23018,"message":"need save"}`), nil
+						}
+						t.Fatalf("should not call guest download when transfer failed without guest fallback")
 						return nil, nil
 					default:
 						return jsonResp(200, `{"code":0}`), nil

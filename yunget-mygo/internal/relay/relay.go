@@ -48,9 +48,10 @@ type IncomingLink struct {
 	FileName string            `json:"fileName,omitempty"`
 	Passcode string            `json:"passcode,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
-	Mode     string            `json:"mode,omitempty"`
-	Source   string            `json:"source,omitempty"`
-	Token    string            `json:"token,omitempty"`
+	Mode       string            `json:"mode,omitempty"`
+	Source     string            `json:"source,omitempty"`
+	Token      string            `json:"token,omitempty"`
+	DeliveryID string            `json:"deliveryId,omitempty"`
 }
 
 // Server 兼容浏览器扩展与移动端的本机/局域网 HTTP 中继服务。
@@ -63,6 +64,13 @@ type Server struct {
 	lanToken   string
 	running    bool
 	onLink     func(IncomingLink)
+	pairing    *PairingManager
+}
+
+func (s *Server) SetPairingManager(pm *PairingManager) {
+	s.mu.Lock()
+	s.pairing = pm
+	s.mu.Unlock()
 }
 
 func NewServer(port int, onLink func(IncomingLink)) *Server {
@@ -123,7 +131,7 @@ func applyCORS(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-YunGet-Token, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-YunGet-Token, X-YunGet-Ext-Version, Authorization")
 	}
 	return true
 }
@@ -307,14 +315,25 @@ func (s *Server) handler() http.Handler {
 		if gotToken == "" {
 			gotToken = strings.TrimSpace(req.Token)
 		}
+		var pairedDeviceID string
 		if !loopback {
-			if !constantTimeTokenEqual(gotToken, s.lanToken) {
+			if s.pairing != nil {
+				if dev, ok := s.pairing.Authenticate(gotToken); ok {
+					pairedDeviceID = dev.ID
+				}
+			}
+			if pairedDeviceID == "" && !constantTimeTokenEqual(gotToken, s.lanToken) {
 				http.Error(w, "invalid lan token", http.StatusUnauthorized)
 				return
 			}
 		} else if gotToken != "" && s.lanToken != "" {
+			if s.pairing != nil {
+				if dev, ok := s.pairing.Authenticate(gotToken); ok {
+					pairedDeviceID = dev.ID
+				}
+			}
 			// 本机请求若显式附带了 Token，也必须与配置匹配
-			if !constantTimeTokenEqual(gotToken, s.lanToken) {
+			if pairedDeviceID == "" && !constantTimeTokenEqual(gotToken, s.lanToken) {
 				http.Error(w, "invalid lan token", http.StatusUnauthorized)
 				return
 			}
@@ -336,7 +355,17 @@ func (s *Server) handler() http.Handler {
 		}
 		req.Source = strings.TrimSpace(req.Source)
 		req.Token = strings.TrimSpace(req.Token)
+		req.DeliveryID = strings.TrimSpace(req.DeliveryID)
 		req.Headers = sanitizeHeaders(req.Headers)
+
+		// 跨设备投递唯一编号防重
+		if s.pairing != nil && req.DeliveryID != "" {
+			if dup := s.pairing.RegisterDelivery(req.DeliveryID, pairedDeviceID, req.Title, req.FileName); dup {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"duplicate":true}`))
+				return
+			}
+		}
 
 		if s.onLink != nil {
 			s.onLink(req)
@@ -347,9 +376,72 @@ func (s *Server) handler() http.Handler {
 
 	mux.HandleFunc("/ping", handleHealth)
 	mux.HandleFunc("/health", handleHealth)
+	mux.HandleFunc("/api/v1/health", handleHealth)
 	mux.HandleFunc("/enqueue", handlePush)
 	mux.HandleFunc("/api/push", handlePush)
 	mux.HandleFunc("/relay", handlePush)
+	mux.HandleFunc("/api/v1/pair/complete", func(w http.ResponseWriter, r *http.Request) {
+		if !applyCORS(w, r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodPost || s.pairing == nil {
+			http.Error(w, "pairing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var body struct {
+			Code       string `json:"code"`
+			DeviceID   string `json:"deviceId"`
+			DeviceName string `json:"deviceName"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		dev, err := s.pairing.CompletePair(body.Code, body.DeviceID, body.DeviceName)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(dev)
+	})
+	mux.HandleFunc("/api/v1/receipts", func(w http.ResponseWriter, r *http.Request) {
+		if !applyCORS(w, r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet || s.pairing == nil {
+			http.Error(w, "receipts unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		dev, ok := s.pairing.Authenticate(extractHeaderToken(r))
+		if !ok && !isLoopbackRemote(r.RemoteAddr) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if did := strings.TrimSpace(r.URL.Query().Get("deliveryId")); did != "" {
+			if rec, found := s.pairing.GetReceipt(did); found {
+				_ = json.NewEncoder(w).Encode(rec)
+				return
+			}
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(s.pairing.ListReceipts(dev.ID))
+	})
+	mux.HandleFunc("/api/v1/fetch", func(w http.ResponseWriter, r *http.Request) {
+		if s.pairing == nil {
+			http.Error(w, "fetch unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.pairing.ServeFetch(w, r)
+	})
 	return mux
 }
 

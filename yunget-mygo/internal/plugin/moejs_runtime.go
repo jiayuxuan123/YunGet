@@ -37,8 +37,8 @@ import (
 // （__turbodlCall / __turbodlRegister / __turbodlLog），零 QuickJS、零 JNI、零 JVM。
 
 const (
-	ABIMajor          = 1
-	ABIVersion        = "1.0.0"
+	ABIMajor          = 2
+	ABIVersion        = "2.0.0"
 	DefaultMemoryCap  = 32 << 20 // 32 MiB
 	EvalTimeout       = 5 * time.Second
 	InvocationTimeout = 20 * time.Second
@@ -79,25 +79,39 @@ func (d Descriptor) EffectiveSize() int64 {
 }
 
 type LoadedPlugin struct {
-	ID          string
-	Meta        Meta
-	SourceURI   string
-	Permissions []string
-	Parsers     int
-	PreHooks    int
-	PostHooks   int
-	Logs        []string
-	Error       string
-	mu          sync.Mutex
-	logMu       sync.Mutex
-	permMu      sync.RWMutex
-	declared    map[string]bool
-	rt          *moejs.Runtime
-	dispatch    moejs.Value
-	destroyFn   moejs.Value
-	hasDestroy  bool
-	parserCBs   []registeredCB
-	preHookCBs  []registeredCB
+	ID             string
+	Meta           Meta
+	SourceURI      string
+	Permissions    []string
+	Parsers        int
+	PreHooks       int
+	PostHooks      int
+	EventHandlers  int
+	FileHandlers   int
+	CloudProviders int
+	StrategyHooks  int
+	WebViewScripts int
+	UiPanels       int
+	Logs           []string
+	Error          string
+	mu             sync.Mutex
+	logMu          sync.Mutex
+	permMu         sync.RWMutex
+	declared       map[string]bool
+	grantMask      map[string]bool
+	rt             *moejs.Runtime
+	dispatch       moejs.Value
+	destroyFn      moejs.Value
+	hasDestroy     bool
+	parserCBs      []registeredCB
+	preHookCBs     []registeredCB
+	postHookCBs    []registeredCB
+	eventCBs       []registeredCB
+	fileHandlerCBs []registeredCB
+	cloudProviders []cloudProviderEntry
+	strategyHooks  []strategyHookEntry
+	webViewScripts []webViewScriptEntry
+	uiPanels       []uiPanelEntry
 }
 
 func (lp *LoadedPlugin) setDeclaredPermissions(perms []string) {
@@ -138,20 +152,27 @@ type registeredCB struct {
 }
 
 type Manager struct {
-	mu          sync.Mutex
-	plugins     map[string]*LoadedPlugin
-	client      *http.Client
-	grants      map[string]bool
-	storageMu   sync.Mutex
-	storageDir  string
-	memStorage  map[string]map[string][]byte
-	hostVersion string
+	mu           sync.Mutex
+	plugins      map[string]*LoadedPlugin
+	client       *http.Client
+	grants       map[string]bool
+	pluginGrants map[string]map[string]bool
+	storageMu    sync.Mutex
+	storageDir   string
+	memStorage   map[string]map[string][]byte
+	cookieMu     sync.Mutex
+	cookieJars   map[string]map[string]map[string]string
+	accountMu    sync.Mutex
+	accountVault AccountVault
+	hostVersion  string
 }
 
 func NewManager() *Manager {
 	return &Manager{
 		plugins: make(map[string]*LoadedPlugin),
 		client:  newSafeHTTPClient(nil),
+		// 保持 ABI v1 默认授权以兼容现有调用与单测；ABI v2 新增敏感权限（timer/secrets/account/fs/webview/ui/strategy）默认关闭。
+		// 严格最小权限场景请使用 NewManagerMinimal() + SetPluginGrants / LoadScriptWithGrants。
 		grants: map[string]bool{
 			"http":    true,
 			"network": true,
@@ -161,8 +182,11 @@ func NewManager() *Manager {
 			"storage": true,
 			"env":     true,
 		},
-		memStorage:  make(map[string]map[string][]byte),
-		hostVersion: version.Current,
+		pluginGrants: make(map[string]map[string]bool),
+		memStorage:   make(map[string]map[string][]byte),
+		cookieJars:   make(map[string]map[string]map[string]string),
+		accountVault: newMemoryAccountVault(),
+		hostVersion:  version.Current,
 	}
 }
 
@@ -190,8 +214,8 @@ func (m *Manager) SetGrant(perm string, allowed bool) {
 const abiShimJS = `
 const __cbs = new Map();
 let __nextCb = 1;
-const __meta = { id: __pluginId, name: __pluginId, version: "0.0.0", apiMajor: 1 };
-const __reqs = { permissions: [], abiMajor: 1 };
+const __meta = { id: __pluginId, name: __pluginId, version: "0.0.0", apiMajor: 2 };
+const __reqs = { permissions: [], abiMajor: 2 };
 let __initFn = null;
 let __destroyFn = null;
 let __initSet = false;
@@ -275,7 +299,7 @@ globalThis.plugin = {
   id: __pluginId,
   sourceUri: __sourceUri,
   manifest: { pluginId: __pluginId },
-  apiMajor: 1,
+  apiMajor: 2,
   defineMeta(m) {
     if (!m || typeof m !== "object") throw new TypeError("defineMeta expects an object");
     if (m.id) __meta.id = String(m.id);
@@ -291,8 +315,8 @@ globalThis.plugin = {
     if (!spec || typeof spec !== "object") return __reqs;
     if (typeof spec.abiMajor === "number") {
       __reqs.abiMajor = spec.abiMajor;
-      if (spec.abiMajor !== 1) {
-        const e = new Error("unsupported abiMajor " + spec.abiMajor + ", expected 1");
+      if (spec.abiMajor !== 1 && spec.abiMajor !== 2) {
+        const e = new Error("unsupported abiMajor " + spec.abiMajor + ", expected 1 or 2");
         e.code = "unsupported";
         throw e;
       }
@@ -309,6 +333,46 @@ globalThis.plugin = {
       }
     }
     return __reqs;
+  },
+  negotiate(spec) {
+    spec = spec && typeof spec === "object" ? spec : {};
+    const caps = __unwrap(__turbodlCall("host.capabilities", "{}"), "host.capabilities");
+    const minApi = typeof spec.minApi === "number" ? spec.minApi : 1;
+    const maxApi = typeof spec.maxApi === "number" ? spec.maxApi : caps.abiMajor;
+    if (!isFinite(minApi) || !isFinite(maxApi) || minApi > maxApi || minApi > caps.abiMajor || maxApi < 1) {
+      const e = new Error("unsupported abi version range [" + minApi + ", " + maxApi + "]");
+      e.code = "unsupported";
+      throw e;
+    }
+    const available = Array.isArray(caps.available) ? caps.available : [];
+    const granted = Array.isArray(caps.granted) ? caps.granted : [];
+    const reqCaps = Array.isArray(spec.requiredCapabilities) ? spec.requiredCapabilities : [];
+    const optCaps = Array.isArray(spec.optionalCapabilities) ? spec.optionalCapabilities : [];
+    for (let i = 0; i < reqCaps.length; i++) {
+      const c = String(reqCaps[i]);
+      if (available.indexOf(c) === -1 && c !== "network") {
+        const e = new Error("unsupported capability: " + c);
+        e.code = "unsupported";
+        throw e;
+      }
+      if (granted.indexOf(c) === -1) {
+        const e = new Error("permission denied for required capability: " + c);
+        e.code = "permission";
+        throw e;
+      }
+    }
+    const missingOptional = [];
+    for (let i = 0; i < optCaps.length; i++) {
+      const c = String(optCaps[i]);
+      if (granted.indexOf(c) === -1) missingOptional.push(c);
+    }
+    const negotiatedMajor = maxApi < 2 ? 1 : caps.abiMajor;
+    __reqs.abiMajor = negotiatedMajor;
+    return {
+      abiMajor: negotiatedMajor,
+      granted: granted.slice(),
+      missingOptional: missingOptional
+    };
   },
   registerParser(impl) {
     if (!impl || typeof impl.parse !== "function") {
@@ -337,6 +401,106 @@ globalThis.plugin = {
     __cbs.set(id, (p) => impl.afterFinish(p));
     return __unwrap(__turbodlRegister("postHook", id, JSON.stringify({ priority: prio })), "plugin.registerTaskPostHook");
   },
+  registerFileHandler(impl) {
+    if (!impl || typeof impl.handle !== "function") {
+      throw new TypeError("registerFileHandler expects an object with handle()");
+    }
+    const id = __nextCb++;
+    const prio = typeof impl.priority === "number" ? impl.priority : 200;
+    __cbs.set(id, (p) => {
+      if (typeof impl.match === "function" && !impl.match(p)) return null;
+      return impl.handle(p);
+    });
+    return __unwrap(__turbodlRegister("fileHandler", id, JSON.stringify({ priority: prio })), "plugin.registerFileHandler");
+  },
+  registerCloudProvider(spec) {
+    if (!spec || typeof spec !== "object" || !spec.id || !spec.name) {
+      throw new TypeError("registerCloudProvider expects an object with id and name");
+    }
+    const cbNames = [
+      "verifyAccount", "refreshToken", "listDir", "searchFiles",
+      "resolveShare", "getDownloadLink", "getDownloadUrl", "onRefreshDownloadLink", "cleanupTemp",
+      "fetchQuota", "createFolder", "renameItem", "moveItems", "deleteItems", "saveShare",
+      "startQrLogin", "pollQrLogin", "sendSmsCode", "verifySmsLogin"
+    ];
+    const callbacks = {};
+    for (let i = 0; i < cbNames.length; i++) {
+      const k = cbNames[i];
+      if (typeof spec[k] === "function") {
+        const cid = __nextCb++;
+        const fn = spec[k];
+        __cbs.set(cid, (p) => fn.call(spec, p));
+        callbacks[k] = cid;
+      }
+    }
+    if (!callbacks.getDownloadLink && callbacks.getDownloadUrl) {
+      callbacks.getDownloadLink = callbacks.getDownloadUrl;
+    }
+    if (!callbacks.getDownloadUrl && callbacks.getDownloadLink) {
+      callbacks.getDownloadUrl = callbacks.getDownloadLink;
+    }
+    return __unwrap(__turbodlRegister("cloudProvider", 0, JSON.stringify({
+      id: String(spec.id),
+      name: String(spec.name),
+      icon: spec.icon ? String(spec.icon) : "",
+      matchPatterns: Array.isArray(spec.matchPatterns) ? spec.matchPatterns : [],
+      capabilities: Array.isArray(spec.capabilities) ? spec.capabilities : [],
+      loginSpec: spec.loginSpec === undefined ? null : spec.loginSpec,
+      priority: typeof spec.priority === "number" ? spec.priority : 200,
+      callbacks: callbacks
+    })), "plugin.registerCloudProvider");
+  },
+  registerResolverLayer(impl) {
+    return __registerStrategyHook("resolverLayer", impl, ["resolve", "evaluate", "fn"]);
+  },
+  registerRequestLayer(impl) {
+    return __registerStrategyHook("requestLayer", impl, ["prepare", "evaluate", "fn"]);
+  },
+  registerStrategyLayer(impl) {
+    return __registerStrategyHook("strategyLayer", impl, ["evaluate", "decide", "fn"]);
+  },
+  registerPostProcessLayer(impl) {
+    return __registerStrategyHook("postProcessLayer", impl, ["process", "evaluate", "fn"]);
+  },
+  registerWebViewScript(spec) {
+    if (!spec || typeof spec !== "object") {
+      throw new TypeError("registerWebViewScript expects an object");
+    }
+    let bridgeCbId = 0;
+    if (typeof spec.onBridgeMessage === "function") {
+      bridgeCbId = __nextCb++;
+      const fn = spec.onBridgeMessage;
+      __cbs.set(bridgeCbId, (p) => fn.call(spec, p));
+    }
+    return __unwrap(__turbodlRegister("webViewScript", 0, JSON.stringify({
+      id: spec.id ? String(spec.id) : "",
+      matches: Array.isArray(spec.matches) ? spec.matches : [],
+      runAt: spec.runAt ? String(spec.runAt) : "document_idle",
+      script: spec.script ? String(spec.script) : "",
+      priority: typeof spec.priority === "number" ? spec.priority : 200,
+      bridgeCbId: bridgeCbId
+    })), "plugin.registerWebViewScript");
+  },
+  registerUiPanel(spec) {
+    if (!spec || typeof spec !== "object" || typeof spec.render !== "function") {
+      throw new TypeError("registerUiPanel expects an object with render()");
+    }
+    const renderId = __nextCb++;
+    __cbs.set(renderId, (p) => spec.render(p));
+    let actionCbId = 0;
+    if (typeof spec.onAction === "function") {
+      actionCbId = __nextCb++;
+      const fn = spec.onAction;
+      __cbs.set(actionCbId, (p) => fn.call(spec, p));
+    }
+    return __unwrap(__turbodlRegister("uiPanel", renderId, JSON.stringify({
+      id: spec.id ? String(spec.id) : "",
+      slot: spec.slot ? String(spec.slot) : "",
+      title: spec.title ? String(spec.title) : "",
+      priority: typeof spec.priority === "number" ? spec.priority : 200,
+      actionCbId: actionCbId
+    })), "plugin.registerUiPanel");
+  },
   onEvent(fn) {
     if (typeof fn !== "function") throw new TypeError("onEvent expects a function");
     const id = __nextCb++;
@@ -357,10 +521,48 @@ globalThis.plugin = {
   }
 };
 
+function __registerStrategyHook(kind, impl, methodNames) {
+  let fn = null;
+  let prio = 200;
+  let domains = [];
+  if (typeof impl === "function") {
+    fn = impl;
+  } else if (impl && typeof impl === "object") {
+    prio = typeof impl.priority === "number" ? impl.priority : 200;
+    if (Array.isArray(impl.domains)) domains = impl.domains;
+    for (let i = 0; i < methodNames.length; i++) {
+      if (typeof impl[methodNames[i]] === "function") {
+        fn = (p) => impl[methodNames[i]](p);
+        break;
+      }
+    }
+  }
+  if (typeof fn !== "function") {
+    throw new TypeError(kind + " expects a function or handler object");
+  }
+  const id = __nextCb++;
+  __cbs.set(id, fn);
+  return __unwrap(__turbodlRegister(kind, id, JSON.stringify({ priority: prio, domains: domains })), "plugin." + kind);
+}
+
 globalThis.host = {
+  capabilities() {
+    return __unwrap(__turbodlCall("host.capabilities", "{}"), "host.capabilities");
+  },
   http: {
     request(req) { return __unwrap(__turbodlCall("http.request", JSON.stringify(req || {})), "host.http.request"); },
     get(url, headers) { return __unwrap(__turbodlCall("http.request", JSON.stringify({ method: "GET", url, headers: headers || {} })), "host.http.get"); },
+    batch(requests, maxConcurrency) {
+      const payload = { requests: Array.isArray(requests) ? requests : [] };
+      if (typeof maxConcurrency === "number") payload.maxConcurrency = maxConcurrency;
+      return __unwrap(__turbodlCall("http.batch", JSON.stringify(payload)), "host.http.batch");
+    },
+  },
+  cookie: {
+    get(domain) { return __unwrap(__turbodlCall("cookie.get", JSON.stringify({ domain: domain == null ? "" : String(domain) })), "host.cookie.get"); },
+    set(domain, name, value) { return __unwrap(__turbodlCall("cookie.set", JSON.stringify({ domain: domain == null ? "" : String(domain), name: name == null ? "" : String(name), value: value == null ? "" : String(value) })), "host.cookie.set"); },
+    remove(domain, name) { return __unwrap(__turbodlCall("cookie.remove", JSON.stringify({ domain: domain == null ? "" : String(domain), name: name == null ? "" : String(name) })), "host.cookie.remove"); },
+    clear(domain) { return __unwrap(__turbodlCall("cookie.clear", JSON.stringify(domain == null ? {} : { domain: String(domain) })), "host.cookie.clear"); },
   },
   crypto: {
     md5(s) { return __unwrap(__turbodlCall("crypto.md5", JSON.stringify(__encodeInput(s))), "host.crypto.md5"); },
@@ -393,6 +595,73 @@ globalThis.host = {
     },
     base64Decode(text) {
       return __unwrap(__turbodlCall("crypto.base64Decode", JSON.stringify({ input: text == null ? "" : String(text) })), "host.crypto.base64Decode");
+    },
+    base64DecodeText(text) {
+      return __unwrap(__turbodlCall("crypto.base64DecodeText", JSON.stringify({ input: text == null ? "" : String(text) })), "host.crypto.base64DecodeText");
+    },
+    utf8Encode(text) {
+      return __unwrap(__turbodlCall("crypto.utf8Encode", JSON.stringify({ input: text == null ? "" : String(text) })), "host.crypto.utf8Encode");
+    },
+    utf8Decode(b64) {
+      return __unwrap(__turbodlCall("crypto.utf8Decode", JSON.stringify({ input: b64 == null ? "" : String(b64) })), "host.crypto.utf8Decode");
+    },
+    urlEncode(text) {
+      return __unwrap(__turbodlCall("crypto.urlEncode", JSON.stringify({ input: text == null ? "" : String(text) })), "host.crypto.urlEncode");
+    },
+    urlDecode(text) {
+      return __unwrap(__turbodlCall("crypto.urlDecode", JSON.stringify({ input: text == null ? "" : String(text) })), "host.crypto.urlDecode");
+    },
+    aesGcmEncrypt(keyB64, ivB64, plainB64, aadB64) {
+      return __unwrap(__turbodlCall("crypto.aesGcmEncrypt", JSON.stringify({
+        keyB64: keyB64 == null ? "" : String(keyB64),
+        ivB64: ivB64 == null ? "" : String(ivB64),
+        plainB64: plainB64 == null ? "" : String(plainB64),
+        aadB64: aadB64 == null ? "" : String(aadB64)
+      })), "host.crypto.aesGcmEncrypt");
+    },
+    aesGcmDecrypt(keyB64, ivB64, cipherB64, aadB64) {
+      return __unwrap(__turbodlCall("crypto.aesGcmDecrypt", JSON.stringify({
+        keyB64: keyB64 == null ? "" : String(keyB64),
+        ivB64: ivB64 == null ? "" : String(ivB64),
+        cipherB64: cipherB64 == null ? "" : String(cipherB64),
+        aadB64: aadB64 == null ? "" : String(aadB64)
+      })), "host.crypto.aesGcmDecrypt");
+    },
+    aesCbcEncrypt(keyB64, ivB64, plainB64) {
+      return __unwrap(__turbodlCall("crypto.aesCbcEncrypt", JSON.stringify({
+        keyB64: keyB64 == null ? "" : String(keyB64),
+        ivB64: ivB64 == null ? "" : String(ivB64),
+        plainB64: plainB64 == null ? "" : String(plainB64)
+      })), "host.crypto.aesCbcEncrypt");
+    },
+    aesCbcDecrypt(keyB64, ivB64, cipherB64) {
+      return __unwrap(__turbodlCall("crypto.aesCbcDecrypt", JSON.stringify({
+        keyB64: keyB64 == null ? "" : String(keyB64),
+        ivB64: ivB64 == null ? "" : String(ivB64),
+        cipherB64: cipherB64 == null ? "" : String(cipherB64)
+      })), "host.crypto.aesCbcDecrypt");
+    },
+  },
+  account: {
+    list() { return __unwrap(__turbodlCall("account.list", "{}"), "host.account.list"); },
+    getActive() { return __unwrap(__turbodlCall("account.getActive", "{}"), "host.account.getActive"); },
+    getSecret(accountId, key) {
+      return __unwrap(__turbodlCall("account.getSecret", JSON.stringify({
+        accountId: accountId == null ? "" : String(accountId),
+        key: key == null ? "" : String(key)
+      })), "host.account.getSecret");
+    },
+    saveAccount(accountId, meta, secrets) {
+      return __unwrap(__turbodlCall("account.saveAccount", JSON.stringify({
+        accountId: accountId == null ? "" : String(accountId),
+        meta: meta && typeof meta === "object" ? meta : {},
+        secrets: secrets && typeof secrets === "object" ? secrets : {}
+      })), "host.account.saveAccount");
+    },
+    removeAccount(accountId) {
+      return __unwrap(__turbodlCall("account.removeAccount", JSON.stringify({
+        accountId: accountId == null ? "" : String(accountId)
+      })), "host.account.removeAccount");
     },
   },
   time: {
@@ -433,6 +702,10 @@ globalThis.host = {
 `
 
 func (m *Manager) LoadScript(id, sourceURI, script string) (*LoadedPlugin, error) {
+	return m.loadScriptWithMask(id, sourceURI, script, nil)
+}
+
+func (m *Manager) loadScriptWithMask(id, sourceURI, script string, grantMask map[string]bool) (*LoadedPlugin, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, errors.New("plugin id is empty")
 	}
@@ -440,6 +713,7 @@ func (m *Manager) LoadScript(id, sourceURI, script string) (*LoadedPlugin, error
 		ID:        id,
 		SourceURI: sourceURI,
 		Meta:      Meta{ID: id, Name: id, Version: "0.0.0", APIMajor: ABIMajor},
+		grantMask: grantMask,
 	}
 	rt := moejs.NewRuntime(moejs.Options{
 		MemoryLimit: DefaultMemoryCap,
@@ -485,7 +759,15 @@ func (m *Manager) LoadScript(id, sourceURI, script string) (*LoadedPlugin, error
 			lp.preHookCBs = append(lp.preHookCBs, cb)
 			lp.PreHooks = len(lp.preHookCBs)
 		case "postHook":
-			lp.PostHooks++
+			lp.postHookCBs = append(lp.postHookCBs, cb)
+			lp.PostHooks = len(lp.postHookCBs)
+		case "event":
+			lp.eventCBs = append(lp.eventCBs, cb)
+			lp.EventHandlers = len(lp.eventCBs)
+		default:
+			if resp, handled := m.handleRegisterV2(lp, kindV.GoString(), cb.id, optsV.GoString()); handled {
+				return moejs.String(resp), nil
+			}
 		}
 		return moejs.String(envelopeOK(map[string]any{
 			"handle":   cb.id,
@@ -549,7 +831,7 @@ func (m *Manager) LoadScript(id, sourceURI, script string) (*LoadedPlugin, error
 		}
 	}
 	for _, perm := range lp.Permissions {
-		if !m.isGranted(perm) {
+		if !m.isEffectiveGrant(lp, perm) {
 			return nil, fmt.Errorf("permission denied: plugin %s requires %q", id, perm)
 		}
 	}
@@ -576,6 +858,12 @@ func (m *Manager) LoadScript(id, sourceURI, script string) (*LoadedPlugin, error
 	m.mu.Lock()
 	prev := m.plugins[id]
 	m.plugins[id] = lp
+	if grantMask != nil {
+		if m.pluginGrants == nil {
+			m.pluginGrants = make(map[string]map[string]bool)
+		}
+		m.pluginGrants[id] = grantMask
+	}
 	m.mu.Unlock()
 	if prev != nil {
 		m.invokeDestroy(prev)
@@ -796,7 +1084,7 @@ func (m *Manager) hasPermission(lp *LoadedPlugin, perm string) bool {
 	if lp == nil {
 		return false
 	}
-	return lp.hasDeclaredPermission(perm) && m.isGranted(perm)
+	return lp.hasDeclaredPermission(perm) && m.isEffectiveGrant(lp, perm)
 }
 
 func (m *Manager) hasHTTPPermission(lp *LoadedPlugin) bool {
@@ -804,7 +1092,7 @@ func (m *Manager) hasHTTPPermission(lp *LoadedPlugin) bool {
 		return false
 	}
 	for _, p := range []string{"network", "http"} {
-		if lp.hasDeclaredPermission(p) && m.isGranted(p) {
+		if lp.hasDeclaredPermission(p) && m.isEffectiveGrant(lp, p) {
 			return true
 		}
 	}
@@ -1351,218 +1639,235 @@ func (m *Manager) handleHostCall(lp *LoadedPlugin, path, payload string) string 
 		if !m.hasHTTPPermission(lp) {
 			return envelopeErr("permission", "permission denied: plugin must declare and be granted network/http permission")
 		}
-		var p struct {
-			Method          string            `json:"method"`
-			URL             string            `json:"url"`
-			Headers         map[string]string `json:"headers"`
-			Body            string            `json:"body"`
-			BodyBase64      string            `json:"bodyBase64"`
-			As              string            `json:"as"`
-			TimeoutMillis   *float64          `json:"timeoutMillis"`
-			MaxBytes        *float64          `json:"maxBytes"`
-			OriginURL       string            `json:"originUrl"`
-			FollowRedirects *bool             `json:"followRedirects"`
-		}
-		if err := json.Unmarshal([]byte(payload), &p); err != nil {
-			return envelopeErr("validation", err.Error())
-		}
-		if len(p.URL) > 8192 {
-			return envelopeErr("limit", "request url exceeds 8192 characters")
-		}
-		u, err := url.Parse(p.URL)
-		if err != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || u.Hostname() == "" {
-			return envelopeErr("permission", "only http/https URLs allowed")
-		}
-		host := strings.ToLower(u.Hostname())
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-			return envelopeErr("permission", "loopback/link-local addresses are blocked")
-		}
-		if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
-			return envelopeErr("permission", "private/loopback/link-local IP addresses are blocked")
-		}
-		method := strings.ToUpper(strings.TrimSpace(p.Method))
-		if method == "" {
-			method = http.MethodGet
-		}
-		switch method {
-		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead, http.MethodDelete, http.MethodPatch, http.MethodOptions:
-		default:
-			return envelopeErr("permission", "disallowed HTTP method: "+method)
-		}
-		var bodyBytesIn []byte
-		if p.BodyBase64 != "" {
-			b, berr := base64.StdEncoding.DecodeString(p.BodyBase64)
-			if berr != nil {
-				return envelopeErr("validation", "invalid bodyBase64: "+berr.Error())
-			}
-			bodyBytesIn = b
-		} else if p.Body != "" {
-			bodyBytesIn = []byte(p.Body)
-		}
-		if len(bodyBytesIn) > maxHTTPReqBodyBytes {
-			return envelopeErr("limit", "request body exceeded 2 MiB limit")
-		}
-		if len(bodyBytesIn) > 0 && (method == http.MethodGet || method == http.MethodHead || method == http.MethodDelete || method == http.MethodOptions) {
-			return envelopeErr("permission", method+" requests cannot carry a body")
-		}
-		asMode := strings.ToLower(strings.TrimSpace(p.As))
-		if asMode == "" {
-			asMode = "text"
-		}
-		if asMode != "text" && asMode != "base64" && asMode != "none" {
-			return envelopeErr("validation", "invalid 'as' mode: "+p.As)
-		}
-		timeout := time.Duration(maxHTTPTimeoutMs) * time.Millisecond
-		if p.TimeoutMillis != nil {
-			if *p.TimeoutMillis <= 0 {
-				return envelopeErr("validation", "timeoutMillis must be > 0")
-			}
-			if *p.TimeoutMillis < float64(maxHTTPTimeoutMs) {
-				timeout = time.Duration(*p.TimeoutMillis) * time.Millisecond
-			}
-		}
-		maxResp := int64(maxHTTPRespBodyBytes)
-		if p.MaxBytes != nil && *p.MaxBytes > 0 && int64(*p.MaxBytes) < maxResp {
-			maxResp = int64(*p.MaxBytes)
-		}
-
-		var bodyReader io.Reader
-		if len(bodyBytesIn) > 0 {
-			bodyReader = strings.NewReader(string(bodyBytesIn))
-		}
-		req, err := http.NewRequest(method, p.URL, bodyReader)
-		if err != nil {
-			return envelopeErr("validation", err.Error())
-		}
-		var credOrigin *url.URL
-		if strings.TrimSpace(p.OriginURL) != "" {
-			if ou, oerr := url.Parse(strings.TrimSpace(p.OriginURL)); oerr == nil {
-				credOrigin = ou
-			}
-		}
-		hasUA := false
-		for k, v := range p.Headers {
-			lk := strings.ToLower(strings.TrimSpace(k))
-			if lk == "user-agent" {
-				hasUA = true
-			}
-			if credOrigin != nil && !sameOrigin(credOrigin, u) {
-				if lk == "authorization" || lk == "cookie" || lk == "referer" || lk == "origin" || lk == "proxy-authorization" {
-					continue
-				}
-			}
-			req.Header.Set(k, v)
-		}
-		if !hasUA {
-			req.Header.Set("User-Agent", "TurboDL-js-plugin/1")
-		}
-
-		cl := *m.client
-		cl.Timeout = timeout
-		followRedirects := p.FollowRedirects != nil && *p.FollowRedirects
-		redirectCount := 0
-		if !followRedirects {
-			// 宿主默认不跟随重定向（followRedirects: false）
-			cl.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			}
-		} else {
-			const maxPluginRedirects = 5
-			cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if len(via) > maxPluginRedirects {
-					return fmt.Errorf("stopped after %d redirects", maxPluginRedirects)
-				}
-				if req.URL == nil {
-					return errors.New("redirect target url is nil")
-				}
-				scheme := strings.ToLower(req.URL.Scheme)
-				if scheme != "http" && scheme != "https" {
-					return fmt.Errorf("permission denied: redirect to disallowed scheme %q", req.URL.Scheme)
-				}
-				rhost := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
-				if rhost == "" || rhost == "localhost" || strings.HasSuffix(rhost, ".localhost") {
-					return errors.New("ssrf blocked: loopback/link-local addresses are blocked")
-				}
-				if rip := net.ParseIP(rhost); rip != nil && isBlockedIP(rip) {
-					return fmt.Errorf("ssrf blocked: private/loopback/link-local IP %s is blocked", rip.String())
-				}
-				if len(via) > 0 {
-					prev := via[len(via)-1].URL
-					orig := via[0].URL
-					if !sameOrigin(prev, req.URL) || !sameOrigin(orig, req.URL) {
-						req.Header.Del("Authorization")
-						req.Header.Del("Cookie")
-						req.Header.Del("Referer")
-						req.Header.Del("Origin")
-						req.Header.Del("Proxy-Authorization")
-					}
-				}
-				redirectCount++
-				return nil
-			}
-		}
-		resp, err := cl.Do(req)
-		if err != nil {
-			return envelopeErr("network", err.Error())
-		}
-		defer resp.Body.Close()
-
-		var respBytes []byte
-		var byteCount int64
-		if asMode == "none" {
-			n, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResp+1))
-			if rerr != nil {
-				return envelopeErr("network", rerr.Error())
-			}
-			if n > maxResp {
-				return envelopeErr("limit", "response body exceeded maxBytes limit")
-			}
-			byteCount = n
-		} else {
-			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
-			if rerr != nil {
-				return envelopeErr("network", rerr.Error())
-			}
-			if int64(len(raw)) > maxResp {
-				return envelopeErr("limit", "response body exceeded maxBytes limit")
-			}
-			respBytes = raw
-			byteCount = int64(len(raw))
-		}
-
-		hdrs := make(map[string]string, len(resp.Header))
-		for k, v := range resp.Header {
-			if len(v) > 0 {
-				hdrs[strings.ToLower(k)] = v[0]
-			}
-		}
-		statusText := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
-		if statusText == "" {
-			statusText = http.StatusText(resp.StatusCode)
-		}
-		finalURL := p.URL
-		if resp.Request != nil && resp.Request.URL != nil {
-			finalURL = resp.Request.URL.String()
-		}
-		res := map[string]any{
-			"ok":         resp.StatusCode >= 200 && resp.StatusCode < 300,
-			"status":     resp.StatusCode,
-			"statusText": statusText,
-			"url":        finalURL,
-			"redirects":  redirectCount,
-			"headers":    hdrs,
-			"bytes":      byteCount,
-		}
-		switch asMode {
-		case "text":
-			res["body"] = string(respBytes)
-		case "base64":
-			res["bodyBase64"] = base64.StdEncoding.EncodeToString(respBytes)
+		res, code, msg := m.executeHTTPRequest(lp, json.RawMessage(payload))
+		if code != "" {
+			return envelopeErr(code, msg)
 		}
 		return envelopeOK(res)
 	default:
+		if resp, handled := m.handleHostCallV2(lp, path, payload); handled {
+			return resp
+		}
 		return envelopeErr("unsupported", "unknown host path: "+path)
 	}
+}
+
+func (m *Manager) executeHTTPRequest(lp *LoadedPlugin, reqJSON json.RawMessage) (map[string]any, string, string) {
+	var p struct {
+		Method          string            `json:"method"`
+		URL             string            `json:"url"`
+		Headers         map[string]string `json:"headers"`
+		Body            string            `json:"body"`
+		BodyBase64      string            `json:"bodyBase64"`
+		As              string            `json:"as"`
+		TimeoutMillis   *float64          `json:"timeoutMillis"`
+		MaxBytes        *float64          `json:"maxBytes"`
+		OriginURL       string            `json:"originUrl"`
+		FollowRedirects *bool             `json:"followRedirects"`
+	}
+	if err := json.Unmarshal(reqJSON, &p); err != nil {
+		return nil, "validation", err.Error()
+	}
+	if len(p.URL) > 8192 {
+		return nil, "limit", "request url exceeds 8192 characters"
+	}
+	u, err := url.Parse(p.URL)
+	if err != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || u.Hostname() == "" {
+		return nil, "permission", "only http/https URLs allowed"
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return nil, "permission", "loopback/link-local addresses are blocked"
+	}
+	if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
+		return nil, "permission", "private/loopback/link-local IP addresses are blocked"
+	}
+	method := strings.ToUpper(strings.TrimSpace(p.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead, http.MethodDelete, http.MethodPatch, http.MethodOptions:
+	default:
+		return nil, "permission", "disallowed HTTP method: " + method
+	}
+	var bodyBytesIn []byte
+	if p.BodyBase64 != "" {
+		b, berr := base64.StdEncoding.DecodeString(p.BodyBase64)
+		if berr != nil {
+			return nil, "validation", "invalid bodyBase64: " + berr.Error()
+		}
+		bodyBytesIn = b
+	} else if p.Body != "" {
+		bodyBytesIn = []byte(p.Body)
+	}
+	if len(bodyBytesIn) > maxHTTPReqBodyBytes {
+		return nil, "limit", "request body exceeded 2 MiB limit"
+	}
+	if len(bodyBytesIn) > 0 && (method == http.MethodGet || method == http.MethodHead || method == http.MethodDelete || method == http.MethodOptions) {
+		return nil, "permission", method + " requests cannot carry a body"
+	}
+	asMode := strings.ToLower(strings.TrimSpace(p.As))
+	if asMode == "" {
+		asMode = "text"
+	}
+	if asMode != "text" && asMode != "base64" && asMode != "none" {
+		return nil, "validation", "invalid 'as' mode: " + p.As
+	}
+	timeout := time.Duration(maxHTTPTimeoutMs) * time.Millisecond
+	if p.TimeoutMillis != nil {
+		if *p.TimeoutMillis <= 0 {
+			return nil, "validation", "timeoutMillis must be > 0"
+		}
+		if *p.TimeoutMillis < float64(maxHTTPTimeoutMs) {
+			timeout = time.Duration(*p.TimeoutMillis) * time.Millisecond
+		}
+	}
+	maxResp := int64(maxHTTPRespBodyBytes)
+	if p.MaxBytes != nil && *p.MaxBytes > 0 && int64(*p.MaxBytes) < maxResp {
+		maxResp = int64(*p.MaxBytes)
+	}
+
+	var bodyReader io.Reader
+	if len(bodyBytesIn) > 0 {
+		bodyReader = strings.NewReader(string(bodyBytesIn))
+	}
+	req, err := http.NewRequest(method, p.URL, bodyReader)
+	if err != nil {
+		return nil, "validation", err.Error()
+	}
+	var credOrigin *url.URL
+	if strings.TrimSpace(p.OriginURL) != "" {
+		if ou, oerr := url.Parse(strings.TrimSpace(p.OriginURL)); oerr == nil {
+			credOrigin = ou
+		}
+	}
+	hasUA := false
+	for k, v := range p.Headers {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "user-agent" {
+			hasUA = true
+		}
+		if credOrigin != nil && !sameOrigin(credOrigin, u) {
+			if lk == "authorization" || lk == "cookie" || lk == "referer" || lk == "origin" || lk == "proxy-authorization" {
+				continue
+			}
+		}
+		req.Header.Set(k, v)
+	}
+	if !hasUA {
+		req.Header.Set("User-Agent", "TurboDL-js-plugin/2")
+	}
+
+	cl := *m.client
+	cl.Timeout = timeout
+	followRedirects := p.FollowRedirects != nil && *p.FollowRedirects
+	redirectCount := 0
+	if !followRedirects {
+		// 宿主默认不跟随重定向（followRedirects: false）
+		cl.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	} else {
+		const maxPluginRedirects = 5
+		cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) > maxPluginRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxPluginRedirects)
+			}
+			if req.URL == nil {
+				return errors.New("redirect target url is nil")
+			}
+			scheme := strings.ToLower(req.URL.Scheme)
+			if scheme != "http" && scheme != "https" {
+				return fmt.Errorf("permission denied: redirect to disallowed scheme %q", req.URL.Scheme)
+			}
+			rhost := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
+			if rhost == "" || rhost == "localhost" || strings.HasSuffix(rhost, ".localhost") {
+				return errors.New("ssrf blocked: loopback/link-local addresses are blocked")
+			}
+			if rip := net.ParseIP(rhost); rip != nil && isBlockedIP(rip) {
+				return fmt.Errorf("ssrf blocked: private/loopback/link-local IP %s is blocked", rip.String())
+			}
+			if len(via) > 0 {
+				prev := via[len(via)-1].URL
+				orig := via[0].URL
+				if !sameOrigin(prev, req.URL) || !sameOrigin(orig, req.URL) {
+					req.Header.Del("Authorization")
+					req.Header.Del("Cookie")
+					req.Header.Del("Referer")
+					req.Header.Del("Origin")
+					req.Header.Del("Proxy-Authorization")
+				}
+			}
+			redirectCount++
+			return nil
+		}
+	}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return nil, "network", err.Error()
+	}
+	defer resp.Body.Close()
+
+	var respBytes []byte
+	var byteCount int64
+	if asMode == "none" {
+		n, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResp+1))
+		if rerr != nil {
+			return nil, "network", rerr.Error()
+		}
+		if n > maxResp {
+			return nil, "limit", "response body exceeded maxBytes limit"
+		}
+		byteCount = n
+	} else {
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
+		if rerr != nil {
+			return nil, "network", rerr.Error()
+		}
+		if int64(len(raw)) > maxResp {
+			return nil, "limit", "response body exceeded maxBytes limit"
+		}
+		respBytes = raw
+		byteCount = int64(len(raw))
+	}
+
+	hdrs := make(map[string]string, len(resp.Header))
+	hdrsList := make(map[string][]string, len(resp.Header))
+	for k, v := range resp.Header {
+		if len(v) > 0 {
+			lk := strings.ToLower(k)
+			hdrs[lk] = v[0]
+			cp := make([]string, len(v))
+			copy(cp, v)
+			hdrsList[lk] = cp
+		}
+	}
+	statusText := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
+	if statusText == "" {
+		statusText = http.StatusText(resp.StatusCode)
+	}
+	finalURL := p.URL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	res := map[string]any{
+		"ok":          resp.StatusCode >= 200 && resp.StatusCode < 300,
+		"status":      resp.StatusCode,
+		"statusText":  statusText,
+		"url":         finalURL,
+		"redirects":   redirectCount,
+		"headers":     hdrs,
+		"headersList": hdrsList,
+		"bytes":       byteCount,
+	}
+	switch asMode {
+	case "text":
+		res["body"] = string(respBytes)
+	case "base64":
+		res["bodyBase64"] = base64.StdEncoding.EncodeToString(respBytes)
+	}
+	return res, "", ""
 }
 
 func (m *Manager) allowedEnvValue(name string) (string, bool) {
@@ -1708,18 +2013,113 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, resolver ipResolve
 		return nil, fmt.Errorf("ssrf blocked: no IP resolved for %q", host)
 	}
 	// 先校验全部解析出的 IP，防止混合公网/私网记录绕过，再直接拨号已校验 IP（防 DNS 重绑定）
+	var v4, v6 []net.IP
 	for _, ipAddr := range ips {
 		if isBlockedIP(ipAddr.IP) {
 			return nil, fmt.Errorf("ssrf blocked: resolved IP %s for %q is not allowed", ipAddr.IP.String(), host)
 		}
+		if ipAddr.IP.To4() != nil {
+			v4 = append(v4, ipAddr.IP)
+		} else {
+			v6 = append(v6, ipAddr.IP)
+		}
 	}
-	var lastErr error
-	for _, ipAddr := range ips {
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+	return dialValidatedHappyEyeballs(ctx, dialer, network, port, v4, v6)
+}
+
+// dialValidatedHappyEyeballs 在已通过 SSRF 校验的 IPv4/IPv6 地址集合上执行 Happy Eyeballs 竞速，
+// 避免在无 IPv6 路由网络下按顺序死等 8s IPv6 超时导致网盘列表与解析卡顿。
+func dialValidatedHappyEyeballs(ctx context.Context, dialer *net.Dialer, network, port string, v4, v6 []net.IP) (net.Conn, error) {
+	dialSeq := func(dctx context.Context, list []net.IP) (net.Conn, error) {
+		var lastErr error
+		for _, ip := range list {
+			conn, err := dialer.DialContext(dctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if dctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
+	}
+	if len(v4) == 0 {
+		return dialSeq(ctx, v6)
+	}
+	if len(v6) == 0 {
+		return dialSeq(ctx, v4)
+	}
+
+	// 双栈场景：优先拨 IPv4，200ms 内未连通再并发启动 IPv6 竞速，先连通者立即返回并取消另一路
+	type dialRes struct {
+		conn net.Conn
+		err  error
+	}
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch := make(chan dialRes, 2)
+
+	go func() {
+		conn, err := dialSeq(raceCtx, v4)
+		select {
+		case ch <- dialRes{conn: conn, err: err}:
+		default:
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
+	}()
+
+	fallbackTimer := time.NewTimer(200 * time.Millisecond)
+	defer fallbackTimer.Stop()
+
+	var firstErr error
+	select {
+	case res := <-ch:
+		if res.err == nil && res.conn != nil {
+			return res.conn, nil
+		}
+		firstErr = res.err
+		// IPv4 快速失败，立即尝试 IPv6
+		conn, err := dialSeq(raceCtx, v6)
 		if err == nil {
 			return conn, nil
 		}
-		lastErr = err
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, err
+	case <-fallbackTimer.C:
+		// IPv4 超过 200ms 未连通，启动 IPv6 并发竞速
+		go func() {
+			conn, err := dialSeq(raceCtx, v6)
+			select {
+			case ch <- dialRes{conn: conn, err: err}:
+			default:
+				if conn != nil {
+					_ = conn.Close()
+				}
+			}
+		}()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	var lastErr error
+	for i := 0; i < 2; i++ {
+		select {
+		case res := <-ch:
+			if res.err == nil && res.conn != nil {
+				cancel()
+				return res.conn, nil
+			}
+			if res.err != nil {
+				lastErr = res.err
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return nil, lastErr
 }

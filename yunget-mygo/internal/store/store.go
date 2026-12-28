@@ -153,6 +153,7 @@ type Settings struct {
 	YunUIStyleJSON            string             `json:"yunuiStyleJson,omitempty"`
 	CustomHomeLayoutEnabled   bool               `json:"customHomeLayoutEnabled,omitempty"`
 	CustomHomeLayoutJSON      string             `json:"customHomeLayoutJson,omitempty"`
+	MCPEnabled                bool               `json:"mcpEnabled,omitempty"`
 }
 
 // PresetBookmarkCategories 1:1 复刻 BookmarkEntity.PRESET_CATEGORIES。

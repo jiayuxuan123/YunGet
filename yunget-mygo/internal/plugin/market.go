@@ -16,20 +16,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-const SupportedMarketSchema = 1
+const SupportedMarketSchema = 2
 
 type MirrorRoute string
 
 const (
+	RouteOfficialCFMirror   MirrorRoute = "OFFICIAL_CF_MIRROR"
 	RouteSourceMirror       MirrorRoute = "SOURCE_MIRROR"
 	RouteGlobalGitHubMirror MirrorRoute = "GLOBAL_GITHUB_MIRROR"
+	RoutePublicChinaMirror  MirrorRoute = "PUBLIC_CHINA_MIRROR"
 	RouteDirect             MirrorRoute = "DIRECT"
+)
+
+const (
+	officialGitHubRawPrefix = "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/"
+	officialCFMirrorPrefix  = "https://community.yunget.yunl.us.ci/plugins-mirror/"
+	publicChinaMirrorPrefix = "https://ghfast.top/"
 )
 
 type MirrorCandidate struct {
@@ -37,7 +46,9 @@ type MirrorCandidate struct {
 	Route MirrorRoute
 }
 
-// MirrorCandidates 1:1 复刻 PluginMirror.kt 候选回退顺序（本源镜像 -> 全局 GitHub 镜像 -> 直连）。
+// MirrorCandidates 候选回退顺序：
+// 本源自定义镜像 -> 全局 GitHub 镜像 -> 官方国内 Cloudflare Edge 镜像 -> 公共国内加速镜像 -> GitHub 原始直连。
+// 所有通道取回的字节走完全同一条本地 Ed25519 + SHA-256 验签链。
 func MirrorCandidates(rawURL, globalPrefix, sourceMirror string) []MirrorCandidate {
 	raw := strings.TrimSpace(rawURL)
 	u, err := url.Parse(raw)
@@ -63,6 +74,14 @@ func MirrorCandidates(rawURL, globalPrefix, sourceMirror string) []MirrorCandida
 		add(MirrorCandidate{URL: apply(raw, sm), Route: RouteSourceMirror})
 	} else if gp := strings.TrimSpace(globalPrefix); gp != "" && isGitHubHost(u.Host) {
 		add(MirrorCandidate{URL: apply(raw, gp), Route: RouteGlobalGitHubMirror})
+	}
+	// 官方 YunGet-Plugins 仓库资源默认优先走国内直连的 Cloudflare Edge 镜像，未自定义镜像时额外提供公共国内镜像保底
+	if strings.HasPrefix(raw, officialGitHubRawPrefix) {
+		rel := strings.TrimPrefix(raw, officialGitHubRawPrefix)
+		add(MirrorCandidate{URL: officialCFMirrorPrefix + rel, Route: RouteOfficialCFMirror})
+		if strings.TrimSpace(sourceMirror) == "" && strings.TrimSpace(globalPrefix) == "" {
+			add(MirrorCandidate{URL: apply(raw, publicChinaMirrorPrefix), Route: RoutePublicChinaMirror})
+		}
 	}
 	add(MirrorCandidate{URL: raw, Route: RouteDirect})
 	return out
@@ -355,39 +374,90 @@ type PluginSource struct {
 }
 
 type InstalledRecord struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version"`
-	Enabled      bool     `json:"enabled"`
-	ScriptPath   string   `json:"scriptPath"`
-	ScriptSHA256 string   `json:"scriptSha256"`
-	SourceKind   string   `json:"sourceKind"` // paste / file / market
-	SourceURI    string   `json:"sourceUri"`
-	TrustLevel   string   `json:"trustLevel"`
-	Permissions  []string `json:"permissions,omitempty"`
-	InstalledAt  int64    `json:"installedAt"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Enabled        bool     `json:"enabled"`
+	ScriptPath     string   `json:"scriptPath"`
+	ScriptSHA256   string   `json:"scriptSha256"`
+	SourceKind     string   `json:"sourceKind"` // paste / file / market
+	SourceURI      string   `json:"sourceUri"`
+	TrustLevel     string   `json:"trustLevel"`
+	Permissions    []string `json:"permissions,omitempty"`
+	ApprovedGrants []string `json:"approvedGrants,omitempty"`
+	InstalledAt    int64    `json:"installedAt"`
 }
 
 type RollbackSnapshot struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version"`
-	ScriptPath   string   `json:"scriptPath"`
-	ScriptSHA256 string   `json:"scriptSha256"`
-	SourceKind   string   `json:"sourceKind"`
-	SourceURI    string   `json:"sourceUri"`
-	TrustLevel   string   `json:"trustLevel"`
-	Permissions  []string `json:"permissions,omitempty"`
-	SavedAt      int64    `json:"savedAt"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	ScriptPath     string   `json:"scriptPath"`
+	ScriptSHA256   string   `json:"scriptSha256"`
+	SourceKind     string   `json:"sourceKind"`
+	SourceURI      string   `json:"sourceUri"`
+	TrustLevel     string   `json:"trustLevel"`
+	Permissions    []string `json:"permissions,omitempty"`
+	ApprovedGrants []string `json:"approvedGrants,omitempty"`
+	SavedAt        int64    `json:"savedAt"`
 }
 
 type Repository struct {
-	mu         sync.Mutex
-	rootDir    string
-	manager    *Manager
-	installed  map[string]InstalledRecord
-	sources    []PluginSource
-	sourceKeys map[string]string
+	mu            sync.Mutex
+	rootDir       string
+	manager       *Manager
+	installed     map[string]InstalledRecord
+	sources       []PluginSource
+	sourceKeys    map[string]string
+	managedGrants map[string]bool
+}
+
+var minimalDefaultGrants = []string{"http", "network", "crypto", "log", "time"}
+
+func isMinimalDefaultGrant(perm string) bool {
+	for _, g := range minimalDefaultGrants {
+		if g == perm {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveGrants(approved []string) []string {
+	return mergePermissions(minimalDefaultGrants, approved)
+}
+
+func (r *Repository) syncManagerGrantsLocked() {
+	if r.manager == nil {
+		return
+	}
+	needed := map[string]bool{}
+	for _, rec := range r.installed {
+		if !rec.Enabled {
+			continue
+		}
+		for _, g := range rec.ApprovedGrants {
+			g = strings.TrimSpace(g)
+			if g != "" && !isMinimalDefaultGrant(g) {
+				needed[g] = true
+			}
+		}
+	}
+	if r.managedGrants == nil {
+		r.managedGrants = map[string]bool{}
+	}
+	for g := range needed {
+		if !r.managedGrants[g] {
+			r.manager.SetGrant(g, true)
+			r.managedGrants[g] = true
+		}
+	}
+	for g := range r.managedGrants {
+		if !needed[g] {
+			r.manager.SetGrant(g, false)
+			delete(r.managedGrants, g)
+		}
+	}
 }
 
 var reValidPluginID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$`)
@@ -416,10 +486,11 @@ func OpenRepository(dataDir string, mgr *Manager) (*Repository, error) {
 		}
 	}
 	repo := &Repository{
-		rootDir:    root,
-		manager:    mgr,
-		installed:  map[string]InstalledRecord{},
-		sourceKeys: map[string]string{},
+		rootDir:       root,
+		manager:       mgr,
+		installed:     map[string]InstalledRecord{},
+		sourceKeys:    map[string]string{},
+		managedGrants: map[string]bool{},
 	}
 	repo.loadState()
 	repo.bootEnabledPlugins()
@@ -475,15 +546,23 @@ func (r *Repository) bootEnabledPlugins() {
 	if r.manager == nil {
 		return
 	}
+	r.mu.Lock()
+	r.syncManagerGrantsLocked()
+	snapshot := make([]InstalledRecord, 0, len(r.installed))
 	for _, rec := range r.installed {
-		if !rec.Enabled {
-			continue
+		if rec.Enabled {
+			snapshot = append(snapshot, rec)
 		}
+	}
+	r.mu.Unlock()
+	for _, rec := range snapshot {
 		if b, err := os.ReadFile(rec.ScriptPath); err == nil {
 			if err := verifyScriptSHA256(b, rec.ScriptSHA256); err != nil {
 				continue
 			}
-			_, _ = r.manager.LoadScript(rec.ID, rec.SourceURI, string(b))
+			eff := effectiveGrants(rec.ApprovedGrants)
+			r.manager.SetPluginGrants(rec.ID, eff)
+			_, _ = r.manager.LoadScriptWithGrants(rec.ID, rec.SourceURI, string(b), eff)
 		}
 	}
 }
@@ -509,6 +588,7 @@ func (r *Repository) ListInstalled() []InstalledRecord {
 	for _, rec := range r.installed {
 		out = append(out, rec)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
@@ -520,21 +600,58 @@ func (r *Repository) ListSources() []PluginSource {
 	return out
 }
 
+var reGitHubShorthand = regexp.MustCompile(`^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$`)
+
+func normalizeSourceInput(name, rawURL string) (string, string, error) {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" {
+		return "", "", fmt.Errorf("插件源地址不能为空")
+	}
+	derivedName := ""
+	if !strings.Contains(raw, "://") {
+		trimmed := strings.Trim(raw, "/")
+		if m := reGitHubShorthand.FindStringSubmatch(trimmed); m != nil {
+			owner := m[1]
+			repo := strings.TrimSuffix(m[2], ".git")
+			if owner != "." && owner != ".." && repo != "" && repo != "." && repo != ".." {
+				raw = fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/main/plugins.json", owner, repo)
+				derivedName = owner + "/" + repo
+			}
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "", fmt.Errorf("插件源地址须为 http(s)://... 或 owner/repo")
+	}
+	finalName := strings.TrimSpace(name)
+	if finalName == "" {
+		if derivedName != "" {
+			finalName = derivedName
+		} else if strings.EqualFold(u.Hostname(), "raw.githubusercontent.com") {
+			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+			if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+				finalName = parts[0] + "/" + parts[1]
+			}
+		}
+		if finalName == "" {
+			finalName = u.Host
+		}
+	}
+	return finalName, raw, nil
+}
+
 func (r *Repository) AddSource(name, indexURL, mirrorPrefix string) error {
-	indexURL = strings.TrimSpace(indexURL)
-	if !strings.HasPrefix(indexURL, "http://") && !strings.HasPrefix(indexURL, "https://") {
-		return fmt.Errorf("插件源地址必须以 http:// 或 https:// 开头")
+	finalName, finalURL, err := normalizeSourceInput(name, indexURL)
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id := fmt.Sprintf("src-%d", time.Now().UnixMilli())
-	if strings.TrimSpace(name) == "" {
-		name = indexURL
-	}
 	r.sources = append(r.sources, PluginSource{
 		ID:           id,
-		Name:         strings.TrimSpace(name),
-		IndexURL:     indexURL,
+		Name:         finalName,
+		IndexURL:     finalURL,
 		MirrorPrefix: strings.TrimSpace(mirrorPrefix),
 		TrustLevel:   "community",
 		Enabled:      true,
@@ -653,10 +770,47 @@ func (r *Repository) InstallScript(id, name, version, script, sourceKind, source
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	var approved []string
+	if prev, ok := r.installed[id]; ok {
+		approved = mergePermissions(nil, prev.ApprovedGrants)
+	} else if (sourceKind == "local-studio" || sourceKind == "modpack") && len(perms) > 0 {
+		// 本地制作工坊或用户已预览确认的整合包，按用户确认的能力初始化单插件白名单；
+		// 其他来源（如插件市场）仍严格保持最小默认权限 {http, crypto, log, time}
+		approved = mergePermissions(nil, perms)
+	}
+	eff := effectiveGrants(approved)
+
 	// 在持有 r.mu 时按统一锁序（r.mu -> m.mu）完成沙盒加载校验与落盘，消除并发安装锁序竞争
+	var loadedMeta Meta
 	if r.manager != nil {
-		if _, err := r.manager.LoadScript(id, sourceURI, script); err != nil {
+		r.syncManagerGrantsLocked()
+		for _, g := range eff {
+			if !isMinimalDefaultGrant(g) {
+				r.manager.SetGrant(g, true)
+			}
+		}
+		r.manager.SetPluginGrants(id, eff)
+		lp, err := r.manager.LoadScriptWithGrants(id, sourceURI, script, eff)
+		if err != nil {
+			r.syncManagerGrantsLocked()
 			return InstalledRecord{}, fmt.Errorf("moejs 沙盒加载校验失败: %w", err)
+		}
+		if lp != nil {
+			loadedMeta = lp.Meta
+		}
+	}
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) == id {
+		if strings.TrimSpace(loadedMeta.Name) != "" {
+			name = strings.TrimSpace(loadedMeta.Name)
+		} else if parsedName := extractMetaFieldFromJS(script, "name"); parsedName != "" {
+			name = parsedName
+		}
+	}
+	if strings.TrimSpace(version) == "" || sourceKind == "modpack" {
+		if strings.TrimSpace(loadedMeta.Version) != "" {
+			version = strings.TrimSpace(loadedMeta.Version)
+		} else if parsedVer := extractMetaFieldFromJS(script, "version"); parsedVer != "" {
+			version = parsedVer
 		}
 	}
 
@@ -665,7 +819,9 @@ func (r *Repository) InstallScript(id, name, version, script, sourceKind, source
 		if r.manager != nil {
 			if prev, ok := r.installed[id]; ok && prev.Enabled {
 				if pb, perr := os.ReadFile(prev.ScriptPath); perr == nil && verifyScriptSHA256(pb, prev.ScriptSHA256) == nil {
-					_, _ = r.manager.LoadScript(prev.ID, prev.SourceURI, string(pb))
+					prevEff := effectiveGrants(prev.ApprovedGrants)
+					r.manager.SetPluginGrants(prev.ID, prevEff)
+					_, _ = r.manager.LoadScriptWithGrants(prev.ID, prev.SourceURI, string(pb), prevEff)
 				}
 			} else {
 				r.manager.Unload(id)
@@ -677,33 +833,36 @@ func (r *Repository) InstallScript(id, name, version, script, sourceKind, source
 	// 若已存在旧版本，保存单代回滚快照（对应 PluginRollbackStore.save）
 	if prev, ok := r.installed[id]; ok && prev.ScriptPath != "" && prev.ScriptPath != scriptPath {
 		r.saveRollbackLocked(RollbackSnapshot{
-			ID:           prev.ID,
-			Name:         prev.Name,
-			Version:      prev.Version,
-			ScriptPath:   prev.ScriptPath,
-			ScriptSHA256: prev.ScriptSHA256,
-			SourceKind:   prev.SourceKind,
-			SourceURI:    prev.SourceURI,
-			TrustLevel:   prev.TrustLevel,
-			Permissions:  prev.Permissions,
-			SavedAt:      time.Now().UnixMilli(),
+			ID:             prev.ID,
+			Name:           prev.Name,
+			Version:        prev.Version,
+			ScriptPath:     prev.ScriptPath,
+			ScriptSHA256:   prev.ScriptSHA256,
+			SourceKind:     prev.SourceKind,
+			SourceURI:      prev.SourceURI,
+			TrustLevel:     prev.TrustLevel,
+			Permissions:    prev.Permissions,
+			ApprovedGrants: prev.ApprovedGrants,
+			SavedAt:        time.Now().UnixMilli(),
 		})
 	}
 
 	rec := InstalledRecord{
-		ID:           id,
-		Name:         nonEmpty(name, id),
-		Version:      nonEmpty(version, "1.0.0"),
-		Enabled:      true,
-		ScriptPath:   scriptPath,
-		ScriptSHA256: shaHex,
-		SourceKind:   nonEmpty(sourceKind, "paste"),
-		SourceURI:    sourceURI,
-		TrustLevel:   nonEmpty(trustLevel, "local"),
-		Permissions:  perms,
-		InstalledAt:  time.Now().UnixMilli(),
+		ID:             id,
+		Name:           nonEmpty(name, id),
+		Version:        nonEmpty(version, "1.0.0"),
+		Enabled:        true,
+		ScriptPath:     scriptPath,
+		ScriptSHA256:   shaHex,
+		SourceKind:     nonEmpty(sourceKind, "paste"),
+		SourceURI:      sourceURI,
+		TrustLevel:     nonEmpty(trustLevel, "local"),
+		Permissions:    perms,
+		ApprovedGrants: approved,
+		InstalledAt:    time.Now().UnixMilli(),
 	}
 	r.installed[id] = rec
+	r.syncManagerGrantsLocked()
 	r.saveInstalledLocked()
 	r.cleanupOrphanScriptsLocked()
 	return rec, nil
@@ -952,29 +1111,77 @@ func (r *Repository) Rollback(id string) (InstalledRecord, error) {
 	if err := verifyScriptSHA256(scriptBytes, snap.ScriptSHA256); err != nil {
 		return InstalledRecord{}, fmt.Errorf("回滚脚本完整性校验失败: %w", err)
 	}
+	approved := mergePermissions(nil, snap.ApprovedGrants)
 	if r.manager != nil {
-		if _, err := r.manager.LoadScript(snap.ID, snap.SourceURI, string(scriptBytes)); err != nil {
+		eff := effectiveGrants(approved)
+		prevNeeded := r.installed[id].ApprovedGrants
+		tmpRec := r.installed[id]
+		tmpRec.ApprovedGrants = approved
+		tmpRec.Enabled = true
+		r.installed[id] = tmpRec
+		r.syncManagerGrantsLocked()
+		r.manager.SetPluginGrants(snap.ID, eff)
+		if _, err := r.manager.LoadScriptWithGrants(snap.ID, snap.SourceURI, string(scriptBytes), eff); err != nil {
+			tmpRec.ApprovedGrants = prevNeeded
+			r.installed[id] = tmpRec
+			r.syncManagerGrantsLocked()
 			return InstalledRecord{}, fmt.Errorf("回滚版本加载失败: %w", err)
 		}
 	}
 	rec := InstalledRecord{
-		ID:           snap.ID,
-		Name:         snap.Name,
-		Version:      snap.Version,
-		Enabled:      true,
-		ScriptPath:   snap.ScriptPath,
-		ScriptSHA256: snap.ScriptSHA256,
-		SourceKind:   snap.SourceKind,
-		SourceURI:    snap.SourceURI,
-		TrustLevel:   snap.TrustLevel,
-		Permissions:  snap.Permissions,
-		InstalledAt:  time.Now().UnixMilli(),
+		ID:             snap.ID,
+		Name:           snap.Name,
+		Version:        snap.Version,
+		Enabled:        true,
+		ScriptPath:     snap.ScriptPath,
+		ScriptSHA256:   snap.ScriptSHA256,
+		SourceKind:     snap.SourceKind,
+		SourceURI:      snap.SourceURI,
+		TrustLevel:     snap.TrustLevel,
+		Permissions:    snap.Permissions,
+		ApprovedGrants: approved,
+		InstalledAt:    time.Now().UnixMilli(),
 	}
 	r.installed[id] = rec
+	r.syncManagerGrantsLocked()
 	r.saveInstalledLocked()
 	_ = os.Remove(r.rollbackPath(id))
 	r.cleanupOrphanScriptsLocked()
 	return rec, nil
+}
+
+// SetPluginGrants 持久化插件的用户显式授权项，同步宿主 Manager 授权并热重载启用中的脚本。
+func (r *Repository) SetPluginGrants(id string, grants []string) error {
+	id = strings.TrimSpace(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.installed[id]
+	if !ok {
+		return fmt.Errorf("插件不存在")
+	}
+	rec.ApprovedGrants = mergePermissions(nil, grants)
+	r.installed[id] = rec
+	r.saveInstalledLocked()
+	r.syncManagerGrantsLocked()
+	if r.manager == nil {
+		return nil
+	}
+	eff := effectiveGrants(rec.ApprovedGrants)
+	r.manager.SetPluginGrants(rec.ID, eff)
+	if !rec.Enabled {
+		return nil
+	}
+	b, err := os.ReadFile(rec.ScriptPath)
+	if err != nil {
+		return fmt.Errorf("读取插件脚本失败: %w", err)
+	}
+	if err := verifyScriptSHA256(b, rec.ScriptSHA256); err != nil {
+		return err
+	}
+	if _, err := r.manager.LoadScriptWithGrants(rec.ID, rec.SourceURI, string(b), eff); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (r *Repository) SetEnabled(id string, enabled bool) error {
@@ -992,7 +1199,16 @@ func (r *Repository) SetEnabled(id string, enabled bool) error {
 		if err := verifyScriptSHA256(b, rec.ScriptSHA256); err != nil {
 			return err
 		}
-		if _, err := r.manager.LoadScript(rec.ID, rec.SourceURI, string(b)); err != nil {
+		prevEnabled := rec.Enabled
+		rec.Enabled = true
+		r.installed[id] = rec
+		r.syncManagerGrantsLocked()
+		eff := effectiveGrants(rec.ApprovedGrants)
+		r.manager.SetPluginGrants(rec.ID, eff)
+		if _, err := r.manager.LoadScriptWithGrants(rec.ID, rec.SourceURI, string(b), eff); err != nil {
+			rec.Enabled = prevEnabled
+			r.installed[id] = rec
+			r.syncManagerGrantsLocked()
 			return err
 		}
 	} else if !enabled && r.manager != nil {
@@ -1000,6 +1216,7 @@ func (r *Repository) SetEnabled(id string, enabled bool) error {
 	}
 	rec.Enabled = enabled
 	r.installed[id] = rec
+	r.syncManagerGrantsLocked()
 	r.saveInstalledLocked()
 	return nil
 }
@@ -1009,6 +1226,7 @@ func (r *Repository) Uninstall(id string) {
 	defer r.mu.Unlock()
 	if _, ok := r.installed[id]; ok {
 		delete(r.installed, id)
+		r.syncManagerGrantsLocked()
 		r.saveInstalledLocked()
 	}
 	_ = os.Remove(r.rollbackPath(id))
@@ -1059,4 +1277,12 @@ func nonEmpty(a, fallback string) string {
 		return strings.TrimSpace(a)
 	}
 	return fallback
+}
+
+func extractMetaFieldFromJS(script, field string) string {
+	re := regexp.MustCompile(`plugin\.defineMeta\s*\(\s*\{[\s\S]*?\b` + regexp.QuoteMeta(field) + `\s*:\s*["']([^"']+)["']`)
+	if m := re.FindStringSubmatch(script); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
 }

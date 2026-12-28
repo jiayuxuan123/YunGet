@@ -60,9 +60,21 @@ internal object PluginMirror {
         /** 设置里的全局 GitHub 镜像（只对 GitHub 系主机生效）。 */
         GLOBAL_GITHUB_MIRROR,
 
+        /** 官方国内 Cloudflare Edge 镜像（0 D1 消耗，配合本地 Ed25519+SHA-256 验签）。 */
+        OFFICIAL_CF_MIRROR,
+
+        /** 公共国内 GitHub 加速镜像保底。 */
+        PUBLIC_CHINA_MIRROR,
+
         /** 原始地址直连 —— 永远排在最后，是保底。 */
         DIRECT,
     }
+
+    private const val OFFICIAL_GITHUB_RAW_PREFIX =
+        "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/"
+    private const val OFFICIAL_CF_MIRROR_PREFIX =
+        "https://community.yunget.yunl.us.ci/plugins-mirror/"
+    private const val PUBLIC_CHINA_MIRROR_PREFIX = "https://ghfast.top/"
 
     /** 一个候选地址及其来源。 */
     data class Candidate(val url: String, val route: Route)
@@ -101,6 +113,13 @@ internal object PluginMirror {
             }
         }
 
+        if (raw.startsWith(OFFICIAL_GITHUB_RAW_PREFIX)) {
+            val rel = raw.removePrefix(OFFICIAL_GITHUB_RAW_PREFIX)
+            put(Candidate(OFFICIAL_CF_MIRROR_PREFIX + rel, Route.OFFICIAL_CF_MIRROR))
+            if (custom.isBlank() && globalPrefix.trim().isBlank()) {
+                put(Candidate(applyMirror(raw, PUBLIC_CHINA_MIRROR_PREFIX), Route.PUBLIC_CHINA_MIRROR))
+            }
+        }
         put(Candidate(raw, Route.DIRECT))
         return out.values.toList()
     }
@@ -157,8 +176,10 @@ internal object PluginMirror {
 
 /** 界面上显示用的通道说明。 */
 internal fun PluginMirror.Route.describe(): String = when (this) {
+    PluginMirror.Route.OFFICIAL_CF_MIRROR -> "官方国内镜像"
     PluginMirror.Route.SOURCE_MIRROR -> "本源镜像"
     PluginMirror.Route.GLOBAL_GITHUB_MIRROR -> "全局镜像"
+    PluginMirror.Route.PUBLIC_CHINA_MIRROR -> "公共国内镜像"
     PluginMirror.Route.DIRECT -> "直连"
 }
 

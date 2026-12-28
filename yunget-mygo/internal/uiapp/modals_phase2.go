@@ -3,6 +3,9 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -88,6 +91,308 @@ func (a *App) fetchMarketSourceLocked(src plugin.PluginSource) {
 		a.mu.Unlock()
 		a.invalidate()
 	}()
+}
+
+// installRemoteOfficialModpackLocked 通过内置国内 CF Edge 镜像（自动回退公共国内镜像与 GitHub 直连）
+// 一键下载官方 .ygpack 整合包，校验 Ed25519 签名与全部 SHA-256 后批量安装并热加载。
+func (a *App) installRemoteOfficialModpackLocked(packFile, title, globalMirror string) {
+	if a.marketBusy || a.pluginRepo == nil || a.store == nil {
+		return
+	}
+	a.marketBusy = true
+	a.marketStatus = "正在从国内镜像下载「" + title + "」…"
+	rawURL := "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/packs/" + strings.TrimLeft(packFile, "/")
+	cands := plugin.MirrorCandidates(rawURL, globalMirror, "")
+	destDir := filepath.Join(a.store.DataDir(), "modpacks")
+	destPath := filepath.Join(destDir, filepath.Base(packFile))
+	cl := a.sharedHTTPClientLocked(25 * time.Second)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		var payload []byte
+		var usedRoute plugin.MirrorRoute
+		var lastErr error
+		for _, cand := range cands {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, cand.URL, nil)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			req.Header.Set("User-Agent", "YunGet/3.0")
+			resp, err := cl.Do(req)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			data, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+			resp.Body.Close()
+			if rerr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || len(data) < 64 {
+				if rerr != nil {
+					lastErr = rerr
+				} else {
+					lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+				}
+				continue
+			}
+			payload = data
+			usedRoute = cand.Route
+			break
+		}
+		if len(payload) == 0 {
+			a.mu.Lock()
+			a.marketBusy = false
+			if lastErr != nil {
+				a.marketStatus = "下载整合包失败：" + lastErr.Error()
+			} else {
+				a.marketStatus = "下载整合包失败：全部镜像通道不可达"
+			}
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+		_ = os.MkdirAll(destDir, 0o755)
+		if err := os.WriteFile(destPath, payload, 0o644); err != nil {
+			a.mu.Lock()
+			a.marketBusy = false
+			a.marketStatus = "保存整合包失败：" + err.Error()
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+		a.mu.Lock()
+		a.modpackPathInput = destPath
+		a.importModpackLocked(destPath)
+		a.marketBusy = false
+		a.marketStatus = fmt.Sprintf("「%s」已完成（通道：%s）· %s", title, usedRoute, a.modpackStatusText)
+		a.pluginMarketSubTab = 1
+		a.setToastLocked("已一键安装并启用「" + title + "」")
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []plugin.MarketPlugin, globalMirror string) {
+	if a.marketBusy || a.pluginRepo == nil || len(items) == 0 {
+		return
+	}
+	a.marketBusy = true
+	a.marketStatus = fmt.Sprintf("正在批量校验并安装 0/%d …", len(items))
+	sm := src.MirrorPrefix
+	tl := src.TrustLevel
+	go func() {
+		okCount := 0
+		failCount := 0
+		var lastErr string
+		for idx, pl := range items {
+			latest := pl.Latest()
+			if latest == nil {
+				continue
+			}
+			a.mu.Lock()
+			a.marketStatus = fmt.Sprintf("正在批量校验并安装 %d/%d：%s…", idx+1, len(items), pl.Name)
+			a.mu.Unlock()
+			a.invalidate()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			_, err := a.pluginRepo.InstallFromMarket(ctx, pl, *latest, globalMirror, sm, tl)
+			cancel()
+			if err != nil {
+				failCount++
+				lastErr = pl.Name + ": " + err.Error()
+			} else {
+				okCount++
+			}
+		}
+		a.mu.Lock()
+		a.marketBusy = false
+		syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+		a.reloadPluginsLocked()
+		a.marketSelectedIDs = map[string]bool{}
+		if failCount == 0 {
+			a.marketStatus = fmt.Sprintf("批量安装完成：成功 %d 个并已热加载至运行态", okCount)
+			a.pluginMarketSubTab = 1
+		} else {
+			a.marketStatus = fmt.Sprintf("批量安装完成：成功 %d 个，失败 %d 个（%s）", okCount, failCount, lastErr)
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+var optInPluginCaps = []string{"storage", "account", "strategy", "ui", "webview"}
+
+func (a *App) addMarketSourceAndFetchLocked() {
+	if a.pluginRepo == nil || strings.TrimSpace(a.marketSrcURLInput) == "" {
+		return
+	}
+	prevLen := len(a.pluginRepo.ListSources())
+	if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
+		a.marketStatus = "添加失败：" + err.Error()
+		return
+	}
+	a.marketSrcNameInput = ""
+	a.marketSrcURLInput = ""
+	sources := a.pluginRepo.ListSources()
+	if len(sources) > prevLen {
+		added := sources[len(sources)-1]
+		a.marketStatus = "已添加插件源：" + added.Name
+		a.fetchMarketSourceLocked(added)
+		return
+	}
+	a.marketStatus = "已添加自定义插件源"
+}
+
+func pluginOptInCaps(rec plugin.InstalledRecord, livePerms []string) []string {
+	declared := map[string]bool{}
+	for _, list := range [][]string{rec.Permissions, rec.ApprovedGrants, livePerms} {
+		for _, item := range list {
+			declared[strings.TrimSpace(item)] = true
+		}
+	}
+	var out []string
+	for _, capName := range optInPluginCaps {
+		if declared[capName] {
+			out = append(out, capName)
+		}
+	}
+	return out
+}
+
+func hasGrant(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func toggleGrant(list []string, target string) ([]string, bool) {
+	if hasGrant(list, target) {
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if item != target {
+				out = append(out, item)
+			}
+		}
+		return out, false
+	}
+	out := make([]string, 0, len(list)+1)
+	out = append(out, list...)
+	out = append(out, target)
+	return out, true
+}
+
+func (a *App) ensurePluginPanelMapsLocked() {
+	if a.pluginPanelNodes == nil {
+		a.pluginPanelNodes = map[string][]YunIRNode{}
+	}
+	if a.pluginPanelState == nil {
+		a.pluginPanelState = map[string]map[string]string{}
+	}
+	if a.pluginPanelErr == nil {
+		a.pluginPanelErr = map[string]string{}
+	}
+}
+
+func (a *App) clearPluginPanelCacheLocked(pluginID string) {
+	prefix := pluginID + ":"
+	for k := range a.pluginPanelNodes {
+		if k == pluginID || strings.HasPrefix(k, prefix) {
+			delete(a.pluginPanelNodes, k)
+		}
+	}
+	for k := range a.pluginPanelErr {
+		if k == pluginID || strings.HasPrefix(k, prefix) {
+			delete(a.pluginPanelErr, k)
+		}
+	}
+}
+
+func (a *App) refreshPluginPanelIRLocked(pluginID, panelID string) {
+	if a.plugins == nil {
+		return
+	}
+	a.ensurePluginPanelMapsLocked()
+	stStr := a.pluginPanelState[panelID]
+	if stStr == nil {
+		stStr = map[string]string{}
+		a.pluginPanelState[panelID] = stStr
+	}
+	stAny := make(map[string]any, len(stStr))
+	for k, v := range stStr {
+		stAny[k] = v
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := a.plugins.RenderUiPanel(ctx, pluginID, panelID, stAny)
+	if err != nil {
+		a.pluginPanelErr[panelID] = err.Error()
+		delete(a.pluginPanelNodes, panelID)
+		return
+	}
+	nodes, err := DecodeYunIR(string(raw))
+	if err != nil {
+		a.pluginPanelErr[panelID] = err.Error()
+		delete(a.pluginPanelNodes, panelID)
+		return
+	}
+	delete(a.pluginPanelErr, panelID)
+	a.pluginPanelNodes[panelID] = nodes
+}
+
+func (a *App) renderPluginUIPanelLocked(c *ui.Context, p Palette, pluginID string, panel plugin.UiPanelSpec) {
+	a.ensurePluginPanelMapsLocked()
+	if _, hasNodes := a.pluginPanelNodes[panel.ID]; !hasNodes {
+		if _, hasErr := a.pluginPanelErr[panel.ID]; !hasErr {
+			a.refreshPluginPanelIRLocked(pluginID, panel.ID)
+		}
+	}
+	st := a.pluginPanelState[panel.ID]
+	if st == nil {
+		st = map[string]string{}
+		a.pluginPanelState[panel.ID] = st
+	}
+	ui.Column(c.Key("plpanel-"+panel.ID)).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+		nodes := a.pluginPanelNodes[panel.ID]
+		// 若首节点已是 heading/title，不再重复渲染外层标题
+		hasLeadingHeading := len(nodes) > 0 && (strings.EqualFold(nodes[0].Type, "heading") || strings.EqualFold(nodes[0].Type, "title"))
+		if !hasLeadingHeading && strings.TrimSpace(panel.Title) != "" {
+			ui.Text(c, panel.Title).FontSize(12).Bold().TextColor(p.OnSurface)
+		}
+		if errMsg := a.pluginPanelErr[panel.ID]; errMsg != "" {
+			ui.Text(c, errMsg).FontSize(11).TextColor(p.Error)
+			return
+		}
+		RenderYunIRSurface(c, p, nodes, st, func(eventID, action string, payload any) {
+			if a.plugins == nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			evPayload := map[string]any{
+				"eventId":  eventID,
+				"actionId": eventID,
+				"fieldId":  eventID,
+				"action":   action,
+				"payload":  payload,
+				"value":    payload,
+				"state":    st,
+			}
+			if b, ok := payload.(bool); ok {
+				evPayload["checked"] = b
+			}
+			_, err := a.plugins.DispatchUiAction(ctx, pluginID, panel.ID, evPayload)
+			if err != nil {
+				a.pluginPanelErr[panel.ID] = err.Error()
+				return
+			}
+			delete(a.pluginPanelErr, panel.ID)
+			// 以插件重新渲染后的权威状态为准，清空旧表单覆盖缓存（兼容开关切换与恢复默认）
+			a.pluginPanelState[panel.ID] = map[string]string{}
+			a.refreshPluginPanelIRLocked(pluginID, panel.ID)
+		})
+	})
 }
 
 // renderPhase2Modals 渲染社区直览、官方公告、分类书签与插件市场/回滚中心弹窗。
@@ -351,142 +656,421 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 		for _, r := range installed {
 			instMap[r.ID] = r
 		}
-		a.renderModalShell(c, p, "pl-market", 740, "moejs 插件市场与回滚中心", func() { a.showPluginMarket = false }, func() {
+		a.renderModalShell(c, p, "pl-market", 740, "插件与模组", func() { a.showPluginMarket = false }, func() {
+			SegmentedControl(c, p, []SegmentOption{
+				{Key: "pl-tab-market", Label: "插件市场", Selected: a.pluginModalTab == 0, OnSelect: func() { a.pluginModalTab = 0 }},
+				{Key: "pl-tab-mods", Label: "加载与方案", Selected: a.pluginModalTab == 1, OnSelect: func() {
+					syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+					a.pluginModalTab = 1
+				}},
+				{Key: "pl-tab-pack", Label: "整合包", Selected: a.pluginModalTab == 2, OnSelect: func() { a.pluginModalTab = 2 }},
+				{Key: "pl-tab-author", Label: "制作插件", Selected: a.pluginModalTab == 3, OnSelect: func() { a.pluginModalTab = 3 }},
+				{Key: "pl-tab-mcp", Label: "AI 与 MCP", Selected: a.pluginModalTab == 4, OnSelect: func() { a.pluginModalTab = 4 }},
+			})
+			if a.pluginModalTab != 0 {
+				mkH := float32(360)
+				if vh > 0 && vh-260 < mkH {
+					mkH = max(180, vh-260)
+				}
+				ui.Scroll(c.Key(fmt.Sprintf("pl-modpack-scroll-%d", a.pluginModalTab))).FillWidth().Height(mkH).Children(func() {
+					ui.Column(c).FillWidth().Gap(12).Children(func() {
+						if a.pluginModalTab == 4 {
+							a.renderMCPAndDocsPanelLocked(c, p, cfg)
+						} else {
+							a.renderModAndPackSection(c, p)
+						}
+					})
+				})
+				return
+			}
 			if a.marketStatus != "" {
 				ui.Text(c, a.marketStatus).FontSize(12).TextColor(p.Primary)
 			}
 			if a.marketBusy {
-				ui.Progress(c, -1).Label("正在同步插件源")
+				ui.Progress(c, -1).Label("正在同步或安装插件")
 			}
 
-			// 添加自定义插件源
-			addSource := func() {
-				if strings.TrimSpace(a.marketSrcURLInput) == "" {
-					return
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if FilterChip(c.Key("mk-sub-browse"), p, "一键整合包与插件源", a.pluginMarketSubTab == 0).Clicked() {
+					a.pluginMarketSubTab = 0
 				}
-				if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
-					a.marketStatus = err.Error()
-				} else {
-					a.marketSrcNameInput = ""
-					a.marketSrcURLInput = ""
-					a.marketStatus = "已添加自定义插件源"
+				if FilterChip(c.Key("mk-sub-installed"), p, fmt.Sprintf("已安装插件（%d）", len(installed)), a.pluginMarketSubTab == 1).Clicked() {
+					a.pluginMarketSubTab = 1
 				}
-			}
-			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-				ui.TextInput(c.Key("mk-src-name"), &a.marketSrcNameInput).Placeholder("源名称（可选）").Width(140)
-				if ui.TextInput(c.Key("mk-src-url"), &a.marketSrcURLInput).Placeholder("插件源 plugins.json 地址 (https://...)").Grow(1).Submitted() {
-					addSource()
-				}
-				if TonalButton(c.Key("mk-src-add"), p, "添加源").Disabled(strings.TrimSpace(a.marketSrcURLInput) == "").Clicked() {
-					addSource()
+				ui.Box(c).Grow(1)
+				if OutlinedBtn(c.Key("mk-sub-tour"), p, "装插件引导").Padding(4, 10).Clicked() {
+					a.startTourLocked("tour_v3_plugins")
 				}
 			})
 
-			mkH := float32(320)
-			if vh > 0 && vh-280 < mkH {
-				mkH = max(180, vh-280)
+			mkH := float32(340)
+			if vh > 0 && vh-260 < mkH {
+				mkH = max(180, vh-260)
 			}
-			ui.Scroll(c).FillWidth().Height(mkH).Children(func() {
+			ui.Scroll(c.Key(fmt.Sprintf("mk-scroll-%d", a.pluginMarketSubTab))).FillWidth().Height(mkH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
-					ui.Textf(c, "插件源（%d 个）", len(sources)).FontSize(13).Bold().TextColor(p.OnSurface)
-					for i, s := range sources {
-						src := s
-						idx := a.marketIndexes[src.ID]
-						ui.Column(c.Key(fmt.Sprintf("mksrc-%d", i))).FillWidth().Padding(10).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+					if a.pluginMarketSubTab == 0 {
+						quickGuideCard := ui.Column(c.Key("mk-quick-guide")).FillWidth().Padding(10, 12).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant)
+						a.highlightSettingBorder(quickGuideCard, p, "plugins_add_source").Children(func() {
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-								ui.Column(c).Grow(1).Gap(2).Children(func() {
-									ui.Text(c, src.Name).FontSize(13).Bold().TextColor(p.OnSurface)
-									ui.Text(c, src.IndexURL).FontSize(11).TextColor(p.OnSurfaceVariant)
-								})
-								if OutlinedBtn(c.Key(fmt.Sprintf("mkref-%d", i)), p, "拉取索引").Disabled(a.marketBusy).Clicked() {
-									a.fetchMarketSourceLocked(src)
+								ui.Text(c, "官方一键整合包 · 国内 Cloudflare Edge 镜像加速").FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
+								if len(installed) == 0 {
+									DesktopPillColors(c, "推荐一键装齐", p.PrimaryContainer, p.OnPrimaryContainer)
+								} else {
+									DesktopPillColors(c, "Ed25519 + SHA-256 验签", p.TertiaryContainer, p.OnTertiaryContainer)
 								}
-								if src.ID != "official-yunget" {
-									if OutlinedBtn(c.Key(fmt.Sprintf("mkdel-%d", i)), p, "移除").Clicked() {
-										a.pluginRepo.RemoveSource(src.ID)
+							})
+							ui.Text(c, "直接点下方按钮即可一个包一次性装好全部 17 家网盘与增强插件（支持随时在「整合包」页一键回滚）；国内优先走 community.yunget.yunl.us.ci/plugins-mirror/ 并自动回退公共镜像与直连。").FontSize(11).TextColor(p.OnSurfaceVariant)
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+								if PrimaryBtn(c.Key("mk-pack-all"), p, "一键安装官方全量整合包（17 网盘 + 增强）").Padding(7, 12).Disabled(a.marketBusy).Clicked() {
+									a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix)
+								}
+								if TonalButton(c.Key("mk-pack-starter"), p, "一键安装推荐整合包").Padding(7, 12).Disabled(a.marketBusy).Clicked() {
+									a.installRemoteOfficialModpackLocked("starter-power-pack.ygpack", "官方推荐增强整合包", cfg.GitHubMirrorPrefix)
+								}
+							})
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+								if OutlinedBtn(c.Key("mk-quick-fetch"), p, "拉取单插件目录").Padding(5, 10).Disabled(a.marketBusy || len(sources) == 0).Clicked() {
+									target := sources[0]
+									for _, s := range sources {
+										if s.ID == "official-yunget" {
+											target = s
+											break
+										}
+									}
+									a.fetchMarketSourceLocked(target)
+								}
+								if OutlinedBtn(c.Key("mk-quick-pack"), p, "导入本地 .ygpack").Padding(5, 10).Clicked() {
+									a.pluginModalTab = 2
+									a.mpSubTab = 0
+								}
+								if OutlinedBtn(c.Key("mk-quick-copy"), p, "复制镜像源地址").Padding(5, 10).Clicked() {
+									mygo.Clipboard.WriteText("https://community.yunget.yunl.us.ci/plugins-mirror/plugins.json")
+									a.marketStatus = "已复制官方国内镜像源地址到剪贴板"
+								}
+							})
+							addSource := func() {
+								a.addMarketSourceAndFetchLocked()
+							}
+							ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+								ui.TextInput(c.Key("mk-src-name"), &a.marketSrcNameInput).Placeholder("源名称（可选）").Width(140)
+								if ui.TextInput(c.Key("mk-src-url"), &a.marketSrcURLInput).Placeholder("plugins.json 地址或 owner/repo").Grow(1).Submitted() {
+									addSource()
+								}
+								if TonalButton(c.Key("mk-src-add"), p, "添加源").Disabled(strings.TrimSpace(a.marketSrcURLInput) == "").Clicked() {
+									addSource()
+								}
+							})
+						})
+
+						ui.Textf(c, "插件源（%d 个）", len(sources)).FontSize(13).Bold().TextColor(p.OnSurface)
+						if a.marketSelectedIDs == nil {
+							a.marketSelectedIDs = map[string]bool{}
+						}
+						for i, s := range sources {
+							src := s
+							idx := a.marketIndexes[src.ID]
+							ui.Column(c.Key("mksrc-"+src.ID)).FillWidth().Padding(10).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+									ui.Column(c).Grow(1).Gap(2).Children(func() {
+										ui.Text(c, src.Name).FontSize(13).Bold().TextColor(p.OnSurface)
+										ui.Text(c, src.IndexURL).FontSize(11).TextColor(p.OnSurfaceVariant)
+									})
+									if OutlinedBtn(c.Key("mkref-"+src.ID), p, "拉取索引").Disabled(a.marketBusy).Clicked() {
+										a.fetchMarketSourceLocked(src)
+									}
+									if src.ID != "official-yunget" {
+										if OutlinedBtn(c.Key("mkdel-"+src.ID), p, "移除").Clicked() {
+											a.pluginRepo.RemoveSource(src.ID)
+										}
+									}
+								})
+								if idx != nil && len(idx.Plugins) > 0 {
+									var selectedList []plugin.MarketPlugin
+									var uninstalledProviders []plugin.MarketPlugin
+									for _, mp := range idx.Plugins {
+										if a.marketSelectedIDs[mp.ID] {
+											selectedList = append(selectedList, mp)
+										}
+										if strings.HasPrefix(mp.ID, "provider.") {
+											if _, has := instMap[mp.ID]; !has {
+												uninstalledProviders = append(uninstalledProviders, mp)
+											}
+										}
+									}
+									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+										if OutlinedBtn(c.Key("mk-sel-all-"+src.ID), p, "全选未装").Padding(4, 9).Clicked() {
+											for _, mp := range idx.Plugins {
+												if _, has := instMap[mp.ID]; !has {
+													a.marketSelectedIDs[mp.ID] = true
+												}
+											}
+										}
+										if OutlinedBtn(c.Key("mk-sel-clr-"+src.ID), p, "清空选择").Padding(4, 9).Clicked() {
+											a.marketSelectedIDs = map[string]bool{}
+										}
+										if len(uninstalledProviders) > 0 {
+											if TonalButton(c.Key("mk-inst-drv-"+src.ID), p, fmt.Sprintf("装未装网盘（%d）", len(uninstalledProviders))).Padding(4, 10).Disabled(a.marketBusy).Clicked() {
+												a.batchInstallMarketPluginsLocked(src, uninstalledProviders, cfg.GitHubMirrorPrefix)
+											}
+										}
+										if len(selectedList) > 0 {
+											if PrimaryBtn(c.Key("mk-inst-sel-"+src.ID), p, fmt.Sprintf("批量安装已选（%d）", len(selectedList))).Padding(4, 10).Disabled(a.marketBusy).Clicked() {
+												a.batchInstallMarketPluginsLocked(src, selectedList, cfg.GitHubMirrorPrefix)
+											}
+										}
+									})
+									for _, mp := range idx.Plugins {
+										pl := mp
+										latest := pl.Latest()
+										if latest == nil {
+											continue
+										}
+										cur, hasCur := instMap[pl.ID]
+										checked := a.marketSelectedIDs[pl.ID]
+										ui.Row(c.Key(fmt.Sprintf("mkp-%d-%s", i, pl.ID))).FillWidth().Padding(8).Gap(8).Radius(8).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
+											if ui.Checkbox(c.Key("mkchk-"+src.ID+"-"+pl.ID), &checked, "").Changed() {
+												if checked {
+													a.marketSelectedIDs[pl.ID] = true
+												} else {
+													delete(a.marketSelectedIDs, pl.ID)
+												}
+											}
+											ui.Column(c).Grow(1).Gap(2).Children(func() {
+												ui.Textf(c, "%s v%s (%s)", pl.Name, latest.Version, pl.ID).FontSize(13).Bold().TextColor(p.OnSurface)
+												ui.Text(c, pl.Description).FontSize(11).TextColor(p.OnSurfaceVariant)
+											})
+											btnLbl := "安装"
+											if hasCur {
+												if plugin.CompareSemver(latest.Version, cur.Version) > 0 {
+													btnLbl = "更新到 v" + latest.Version
+												} else {
+													btnLbl = "重装"
+												}
+											}
+											if PrimaryBtn(c.Key("mkinst-"+src.ID+"-"+pl.ID), p, btnLbl).Disabled(a.marketBusy).Clicked() {
+												a.batchInstallMarketPluginsLocked(src, []plugin.MarketPlugin{pl}, cfg.GitHubMirrorPrefix)
+											}
+										})
 									}
 								}
 							})
-							if idx != nil {
-								for pi, mp := range idx.Plugins {
-									pl := mp
-									latest := pl.Latest()
-									if latest == nil {
-										continue
+						}
+						return
+					}
+
+					// 子页 1：已安装持久插件（始终在顶部直达，支持搜索、分类筛选、一键启停、权限与配置面板）
+					instHeader := ui.Row(c.Key("mk-inst-hdr")).FillWidth().Padding(4, 6).Radius(8).Gap(8).AlignItems(ui.Center).Wrap()
+					a.highlightSettingBorder(instHeader, p, "plugins_grants").Children(func() {
+						ui.Textf(c, "已安装持久插件（%d 个）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
+						if OutlinedBtn(c.Key("mk-all-enable"), p, "全部启用").Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
+							for _, r := range installed {
+								if !r.Enabled {
+									_ = a.pluginRepo.SetEnabled(r.ID, true)
+								}
+							}
+							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+							a.reloadPluginsLocked()
+							a.marketStatus = "已启用全部已安装插件"
+						}
+						if OutlinedBtn(c.Key("mk-all-disable"), p, "全部停用").Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
+							for _, r := range installed {
+								if r.Enabled {
+									_ = a.pluginRepo.SetEnabled(r.ID, false)
+								}
+							}
+							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+							a.reloadPluginsLocked()
+							a.marketStatus = "已停用全部已安装插件"
+						}
+					})
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.TextInput(c.Key("mk-inst-search"), &a.pluginMarketSearch).Placeholder("搜索已安装插件（名称或 ID）…").Grow(1)
+						if strings.TrimSpace(a.pluginMarketSearch) != "" {
+							if OutlinedBtn(c.Key("mk-inst-clr"), p, "清除").Padding(4, 8).Clicked() {
+								a.pluginMarketSearch = ""
+							}
+						}
+					})
+					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+						for _, cat := range []struct{ key, lbl string }{
+							{"", "全部"},
+							{"provider", "网盘"},
+							{"parser", "解析与加速"},
+							{"strategy", "策略与后处理"},
+							{"engine", "引擎与脚本"},
+						} {
+							ck := cat.key
+							if FilterChip(c.Key("mk-cat-"+ck), p, cat.lbl, a.pluginMarketCat == ck).Clicked() {
+								a.pluginMarketCat = ck
+							}
+						}
+					})
+					livePermsMap := map[string][]string{}
+					liveNameMap := map[string]string{}
+					liveVerMap := map[string]string{}
+					panelsByPlugin := map[string][]plugin.UiPanelSpec{}
+					if a.plugins != nil {
+						for _, lp := range a.plugins.List() {
+							livePermsMap[lp.ID] = lp.Permissions
+							if strings.TrimSpace(lp.Meta.Name) != "" {
+								liveNameMap[lp.ID] = strings.TrimSpace(lp.Meta.Name)
+							}
+							if strings.TrimSpace(lp.Meta.Version) != "" {
+								liveVerMap[lp.ID] = strings.TrimSpace(lp.Meta.Version)
+							}
+						}
+						for _, sp := range a.plugins.UiPanels("") {
+							panelsByPlugin[sp.PluginID] = append(panelsByPlugin[sp.PluginID], sp)
+						}
+					}
+					q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
+					matchCat := func(id string) bool {
+						switch a.pluginMarketCat {
+						case "":
+							return true
+						case "provider":
+							return strings.HasPrefix(id, "provider.")
+						case "parser":
+							return strings.HasPrefix(id, "parser.")
+						case "strategy":
+							return strings.HasPrefix(id, "strategy.") || strings.HasPrefix(id, "postprocess.")
+						case "engine":
+							return strings.HasPrefix(id, "engine.") || strings.HasPrefix(id, "userscript.") || strings.HasPrefix(id, "ui.")
+						default:
+							return true
+						}
+					}
+					shownCount := 0
+					for _, r := range installed {
+						rec := r
+						if !matchCat(rec.ID) {
+							continue
+						}
+						displayName := strings.TrimSpace(rec.Name)
+						if displayName == "" || displayName == rec.ID {
+							if ln := liveNameMap[rec.ID]; ln != "" {
+								displayName = ln
+							} else {
+								displayName = rec.ID
+							}
+						}
+						displayVer := strings.TrimSpace(rec.Version)
+						if lv := liveVerMap[rec.ID]; lv != "" && (displayVer == "" || rec.SourceKind == "modpack") {
+							displayVer = lv
+						}
+						if q != "" && !strings.Contains(strings.ToLower(rec.ID), q) && !strings.Contains(strings.ToLower(displayName), q) {
+							continue
+						}
+						shownCount++
+						canRollback := a.pluginRepo.HasRollback(rec.ID)
+						caps := pluginOptInCaps(rec, livePermsMap[rec.ID])
+						panels := panelsByPlugin[rec.ID]
+						ui.Column(c.Key("mkinsted-"+rec.ID)).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+								ui.Column(c).Grow(1).Gap(2).Children(func() {
+									if displayName != rec.ID {
+										ui.Textf(c, "%s v%s (%s)", displayName, displayVer, rec.ID).FontSize(13).Bold().TextColor(p.OnSurface)
+									} else {
+										ui.Textf(c, "%s v%s", rec.ID, displayVer).FontSize(13).Bold().TextColor(p.OnSurface)
 									}
-									cur, hasCur := instMap[pl.ID]
-									ui.Row(c.Key(fmt.Sprintf("mkp-%d-%d", i, pi))).FillWidth().Padding(8).Gap(8).Radius(8).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
-										ui.Column(c).Grow(1).Gap(2).Children(func() {
-											ui.Textf(c, "%s v%s (%s)", pl.Name, latest.Version, pl.ID).FontSize(13).Bold().TextColor(p.OnSurface)
-											ui.Text(c, pl.Description).FontSize(11).TextColor(p.OnSurfaceVariant)
-										})
-										btnLbl := "安装"
-										if hasCur {
-											if plugin.CompareSemver(latest.Version, cur.Version) > 0 {
-												btnLbl = "更新到 v" + latest.Version
+									ui.Textf(c, "来源：%s · SHA-256: %s", rec.SourceKind, rec.ScriptSHA256[:min(12, len(rec.ScriptSHA256))]).FontSize(11).TextColor(p.OnSurfaceVariant)
+								})
+								if len(panels) > 0 {
+									panelLbl := "配置面板"
+									if a.openPluginPanelID == rec.ID {
+										panelLbl = "收起面板"
+									}
+									if TonalButton(c.Key("mkpan-"+rec.ID), p, panelLbl).Clicked() {
+										if a.openPluginPanelID == rec.ID {
+											a.openPluginPanelID = ""
+										} else {
+											a.openPluginPanelID = rec.ID
+											a.clearPluginPanelCacheLocked(rec.ID)
+										}
+									}
+								}
+								togLbl := "启用"
+								if rec.Enabled {
+									togLbl = "停用"
+								}
+								if OutlinedBtn(c.Key("mktog-"+rec.ID), p, togLbl).Clicked() {
+									if err := a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled); err != nil {
+										a.marketStatus = "切换失败：" + err.Error()
+									} else {
+										syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+										a.reloadPluginsLocked()
+										if !rec.Enabled {
+											a.marketStatus = "已启用插件：" + displayName
+										} else {
+											a.marketStatus = "已停用插件：" + displayName
+										}
+									}
+									a.setToastLocked(a.marketStatus)
+									a.clearPluginPanelCacheLocked(rec.ID)
+								}
+								if canRollback {
+									if TonalButton(c.Key("mkrb-"+rec.ID), p, "回滚上一版").Clicked() {
+										if rb, err := a.pluginRepo.Rollback(rec.ID); err != nil {
+											a.marketStatus = "回滚失败：" + err.Error()
+										} else {
+											syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+											a.reloadPluginsLocked()
+											a.clearPluginPanelCacheLocked(rec.ID)
+											a.marketStatus = fmt.Sprintf("已回滚 %s 至 v%s", rb.Name, rb.Version)
+										}
+										a.setToastLocked(a.marketStatus)
+									}
+								}
+								if OutlinedBtn(c.Key("mkun-"+rec.ID), p, "卸载").Clicked() {
+									a.pluginRepo.Uninstall(rec.ID)
+									if a.modMgr != nil {
+										_ = a.modMgr.RemoveMod(rec.ID)
+									}
+									a.reloadPluginsLocked()
+									if a.openPluginPanelID == rec.ID {
+										a.openPluginPanelID = ""
+									}
+									a.clearPluginPanelCacheLocked(rec.ID)
+									a.marketStatus = "已卸载插件：" + displayName
+									a.setToastLocked(a.marketStatus)
+								}
+							})
+							if len(caps) > 0 {
+								ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+									for _, capName := range caps {
+										capKey := capName
+										granted := hasGrant(rec.ApprovedGrants, capKey)
+										clicked := false
+										if granted {
+											clicked = TonalButton(c.Key("mkcap-"+rec.ID+"-"+capKey), p, "✓ "+capKey).Clicked()
+										} else {
+											clicked = OutlinedBtn(c.Key("mkcap-"+rec.ID+"-"+capKey), p, capKey).Clicked()
+										}
+										if clicked {
+											next, on := toggleGrant(rec.ApprovedGrants, capKey)
+											if err := a.pluginRepo.SetPluginGrants(rec.ID, next); err != nil {
+												a.marketStatus = fmt.Sprintf("已更新 %s 授权，重载提示：%s", capKey, err.Error())
+											} else if on {
+												a.marketStatus = fmt.Sprintf("已授予 %s：%s", rec.Name, capKey)
 											} else {
-												btnLbl = "重装"
+												a.marketStatus = fmt.Sprintf("已撤销 %s：%s", rec.Name, capKey)
 											}
+											a.reloadPluginsLocked()
+											a.clearPluginPanelCacheLocked(rec.ID)
 										}
-										if PrimaryBtn(c.Key(fmt.Sprintf("mkinst-%d-%d", i, pi)), p, btnLbl).Disabled(a.marketBusy).Clicked() {
-											a.marketBusy = true
-											a.marketStatus = "正在校验 SHA-256 并安装 " + pl.Name + "…"
-											ver := *latest
-											gm := cfg.GitHubMirrorPrefix
-											sm := src.MirrorPrefix
-											tl := src.TrustLevel
-											go func() {
-												ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-												defer cancel()
-												rec, err := a.pluginRepo.InstallFromMarket(ctx, pl, ver, gm, sm, tl)
-												a.mu.Lock()
-												a.marketBusy = false
-												if err != nil {
-													a.marketStatus = "安装失败：" + err.Error()
-												} else {
-													a.marketStatus = fmt.Sprintf("已安装 %s v%s 并加载至 moejs 沙盒", rec.Name, rec.Version)
-												}
-												a.mu.Unlock()
-												a.invalidate()
-											}()
-										}
-									})
+									}
+								})
+							}
+							if a.openPluginPanelID == rec.ID && len(panels) > 0 {
+								for _, panel := range panels {
+									a.renderPluginUIPanelLocked(c, p, rec.ID, panel)
 								}
 							}
 						})
 					}
-
-					HDivider(c, p)
-					ui.Textf(c, "已安装持久插件（%d 个）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurface)
-					for i, r := range installed {
-						rec := r
-						canRollback := a.pluginRepo.HasRollback(rec.ID)
-						ui.Row(c.Key(fmt.Sprintf("mkinsted-%d", i))).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Textf(c, "%s v%s (%s)", rec.Name, rec.Version, rec.ID).FontSize(13).Bold().TextColor(p.OnSurface)
-								ui.Textf(c, "来源：%s · SHA-256: %s", rec.SourceKind, rec.ScriptSHA256[:min(12, len(rec.ScriptSHA256))]).FontSize(11).TextColor(p.OnSurfaceVariant)
-							})
-							togLbl := "启用"
-							if rec.Enabled {
-								togLbl = "停用"
-							}
-							if OutlinedBtn(c.Key(fmt.Sprintf("mktog-%d", i)), p, togLbl).Clicked() {
-								_ = a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled)
-							}
-							if canRollback {
-								if TonalButton(c.Key(fmt.Sprintf("mkrb-%d", i)), p, "回滚上一版").Clicked() {
-									if rb, err := a.pluginRepo.Rollback(rec.ID); err != nil {
-										a.marketStatus = "回滚失败：" + err.Error()
-									} else {
-										a.marketStatus = fmt.Sprintf("已回滚 %s 至 v%s", rb.Name, rb.Version)
-									}
-								}
-							}
-							if OutlinedBtn(c.Key(fmt.Sprintf("mkun-%d", i)), p, "卸载").Clicked() {
-								a.pluginRepo.Uninstall(rec.ID)
-								a.marketStatus = "已卸载插件：" + rec.Name
-							}
-						})
+					if len(installed) > 0 && shownCount == 0 {
+						ui.Text(c, "当前筛选条件下没有匹配的插件").FontSize(12).TextColor(p.OnSurfaceVariant)
 					}
 				})
 			})

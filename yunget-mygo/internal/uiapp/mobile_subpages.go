@@ -1228,15 +1228,11 @@ func (a *App) renderMobilePluginsPage(c *ui.Context, p Palette, cfg store.Settin
 					ui.Text(c, "添加自定义插件源").FontSize(14).Bold().TextColor(p.OnSurface)
 					ui.TextInput(c.Key("mpl-name"), &a.marketSrcNameInput).Placeholder("源名称（可选）").FillWidth()
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.TextInput(c.Key("mpl-url"), &a.marketSrcURLInput).Placeholder("plugins.json 地址 (https://...)").Grow(1)
+						if ui.TextInput(c.Key("mpl-url"), &a.marketSrcURLInput).Placeholder("plugins.json 地址或 owner/repo").Grow(1).Submitted() {
+							a.addMarketSourceAndFetchLocked()
+						}
 						if MobileTonalPillBtn(c.Key("mpl-add"), p, "添加").Disabled(strings.TrimSpace(a.marketSrcURLInput) == "").Clicked() {
-							if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
-								a.marketStatus = err.Error()
-							} else {
-								a.marketSrcNameInput = ""
-								a.marketSrcURLInput = ""
-								a.marketStatus = "已添加自定义插件源"
-							}
+							a.addMarketSourceAndFetchLocked()
 						}
 					})
 				})
@@ -1307,23 +1303,53 @@ func (a *App) renderMobilePluginsPage(c *ui.Context, p Palette, cfg store.Settin
 
 				// 已安装插件
 				ui.Textf(c, "已安装插件（%d）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurfaceVariant).Padding(4, 4, 0, 4)
+				livePermsMap := map[string][]string{}
+				panelsByPlugin := map[string][]plugin.UiPanelSpec{}
+				if a.plugins != nil {
+					for _, lp := range a.plugins.List() {
+						livePermsMap[lp.ID] = lp.Permissions
+					}
+					for _, sp := range a.plugins.UiPanels("") {
+						panelsByPlugin[sp.PluginID] = append(panelsByPlugin[sp.PluginID], sp)
+					}
+				}
 				for i, r := range installed {
 					rec := r
+					caps := pluginOptInCaps(rec, livePermsMap[rec.ID])
+					panels := panelsByPlugin[rec.ID]
 					MobileTonalCard(c, p, dark, 18, 12, func() {
 						ui.Textf(c, "%s v%s", rec.Name, rec.Version).FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Row(c.Key(fmt.Sprintf("mpl-ed-%d", i))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key(fmt.Sprintf("mpl-ed-%d", i))).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 							togLbl := "启用"
 							if rec.Enabled {
 								togLbl = "停用"
 							}
 							if MobileSubtlePillBtn(c.Key(fmt.Sprintf("mpl-tg-%d", i)), p, dark, togLbl).Clicked() {
-								_ = a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled)
+								if err := a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled); err != nil {
+									a.marketStatus = "切换失败：" + err.Error()
+								}
+								a.clearPluginPanelCacheLocked(rec.ID)
+							}
+							if len(panels) > 0 {
+								panelLbl := "配置面板"
+								if a.openPluginPanelID == rec.ID {
+									panelLbl = "收起面板"
+								}
+								if MobileTonalPillBtn(c.Key(fmt.Sprintf("mpl-pan-%d", i)), p, panelLbl).Clicked() {
+									if a.openPluginPanelID == rec.ID {
+										a.openPluginPanelID = ""
+									} else {
+										a.openPluginPanelID = rec.ID
+										a.clearPluginPanelCacheLocked(rec.ID)
+									}
+								}
 							}
 							if a.pluginRepo.HasRollback(rec.ID) {
 								if MobileTonalPillBtn(c.Key(fmt.Sprintf("mpl-rb-%d", i)), p, "回滚").Clicked() {
 									if rb, err := a.pluginRepo.Rollback(rec.ID); err != nil {
 										a.marketStatus = err.Error()
 									} else {
+										a.clearPluginPanelCacheLocked(rec.ID)
 										a.marketStatus = "已回滚 " + rb.Name + " 至 v" + rb.Version
 									}
 								}
@@ -1331,9 +1357,43 @@ func (a *App) renderMobilePluginsPage(c *ui.Context, p Palette, cfg store.Settin
 							ui.Spacer(c)
 							if OutlinedBtn(c.Key(fmt.Sprintf("mpl-un-%d", i)), p, "卸载").Clicked() {
 								a.pluginRepo.Uninstall(rec.ID)
+								if a.openPluginPanelID == rec.ID {
+									a.openPluginPanelID = ""
+								}
+								a.clearPluginPanelCacheLocked(rec.ID)
 								a.marketStatus = "已卸载：" + rec.Name
 							}
 						})
+						if len(caps) > 0 {
+							ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+								for _, capName := range caps {
+									capKey := capName
+									granted := hasGrant(rec.ApprovedGrants, capKey)
+									clicked := false
+									if granted {
+										clicked = MobileTonalPillBtn(c.Key(fmt.Sprintf("mpl-cap-%d-%s", i, capKey)), p, "✓ "+capKey).Clicked()
+									} else {
+										clicked = MobileSubtlePillBtn(c.Key(fmt.Sprintf("mpl-cap-%d-%s", i, capKey)), p, dark, capKey).Clicked()
+									}
+									if clicked {
+										next, on := toggleGrant(rec.ApprovedGrants, capKey)
+										if err := a.pluginRepo.SetPluginGrants(rec.ID, next); err != nil {
+											a.marketStatus = fmt.Sprintf("已更新 %s 授权，重载提示：%s", capKey, err.Error())
+										} else if on {
+											a.marketStatus = fmt.Sprintf("已授予 %s：%s", rec.Name, capKey)
+										} else {
+											a.marketStatus = fmt.Sprintf("已撤销 %s：%s", rec.Name, capKey)
+										}
+										a.clearPluginPanelCacheLocked(rec.ID)
+									}
+								}
+							})
+						}
+						if a.openPluginPanelID == rec.ID && len(panels) > 0 {
+							for _, panel := range panels {
+								a.renderPluginUIPanelLocked(c, p, rec.ID, panel)
+							}
+						}
 					})
 				}
 			})

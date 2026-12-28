@@ -87,6 +87,22 @@ class UpdateVersionTest {
         assertTrue("主版本更高的测试版，仍高于低版本的正式版", cmp("2.7.0-dev1", "2.6.9") > 0)
     }
 
+    @Test
+    fun calVerAndFourSegmentOrdering() {
+        assertTrue("CalVer 26.12.28 应大于 2.8.22", cmp("26.12.28", "2.8.22") > 0)
+        assertTrue("v26.12.28 应大于 2.8.22", cmp("v26.12.28", "2.8.22") > 0)
+        assertTrue("四段 27.01.15.1 应大于 27.01.15", cmp("27.01.15.1", "27.01.15") > 0)
+        assertTrue("27.01.15 应大于 27.01.15-beta.1", cmp("27.01.15", "27.01.15-beta.1") > 0)
+        assertTrue("27.01.15-beta.10 应大于 27.01.15-beta.2", cmp("27.01.15-beta.10", "27.01.15-beta.2") > 0)
+        assertTrue("27.01.15-beta.2 应大于 27.01.15-beta.1", cmp("27.01.15-beta.2", "27.01.15-beta.1") > 0)
+        assertEquals("前导零 27.01.15 应等于 27.1.15", 0, cmp("27.01.15", "27.1.15"))
+        assertEquals("build 元数据应被忽略", 0, cmp("27.01.15+build.1", "27.01.15"))
+        assertEquals("预发布后的 build 元数据应被忽略", 0, cmp("27.01.15-beta.1+build.2", "27.01.15-beta.1"))
+        val best = listOf("v2.8.22", "v27.01.15-beta.1", "v27.01.15.1", "v26.12.28", "v27.01.15")
+            .maxWithOrNull { a, b -> cmp(a, b) }
+        assertEquals("v27.01.15.1", best)
+    }
+
     // ---------------------------------------------------------------- 选版逻辑
     // 直接验证"从一批 release 里挑出该提示用户的那一个"
 

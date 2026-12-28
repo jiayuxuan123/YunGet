@@ -30,3 +30,31 @@ func TestLanzouFilenameExtractionSkipsGenericPlaceholders(t *testing.T) {
 		t.Fatalf("expected generic CD filename to be ignored, got %q", got)
 	}
 }
+
+func TestLanzouFolderParamsAndNestedSubFolders(t *testing.T) {
+	html := `
+	<div class="pc-folderlink">
+	  <a href="/b0via001" target="_blank">
+	    <div class="foldername">Via美化版 &amp; 图标包</div>
+	  </a>
+	</div>
+	<script>
+	// data: { 'lx': 2, 'fid': 1, 't': 'DECOY', 'k': 'DECOY' }
+	var ibs = '1766889900';
+	var ihk = 'real_k_token_9988';
+	var uid_val = '4133097';
+	$.ajax({
+		type: 'post',
+		url: '/filemoreajax.php?file=9527123',
+		data: { 'lx': 2, 'fid': 9527123, 'uid': uid_val, 'pg': pgs, 'rep': '0', 't': ibs, 'k': ihk, 'up': 1, 'ls': 1, 'pwd': pwd }
+	});
+	</script>`
+	subs := parseLanzouSubFolders(html)
+	if len(subs) != 1 || subs[0].fid != "b0via001" || subs[0].name != "Via美化版 & 图标包" {
+		t.Fatalf("unexpected subfolders: %+v", subs)
+	}
+	p := extractLanzouFolderParams(html, "b0fallback")
+	if p.fid != "9527123" || p.uid != "4133097" || p.t != "1766889900" || p.k != "real_k_token_9988" || p.ajaxPath != "/filemoreajax.php?file=9527123" {
+		t.Fatalf("unexpected folder params: %+v", p)
+	}
+}

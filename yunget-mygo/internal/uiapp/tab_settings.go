@@ -110,6 +110,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	}
 	ui.Column(c).Fill().Padding(24, 26, 0, 26).Gap(16).Children(func() {
 		ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
+		a.renderSettingsSearchBar(c, p)
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				for _, group := range groups {
@@ -151,37 +152,40 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				// 1. 存储与文件
 				section("下载与引擎", "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
-						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-							ui.TextInput(c.Key("set-dldir-in"), &a.dlDirInput).Placeholder("下载目录路径").Grow(1)
-							if OutlinedBtn(c.Key("set-dldir-pick"), p, "浏览选择…").Clicked() {
-								go func() {
-									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-										Parent:      a.win,
-										Title:       "选择默认下载目录",
-										DefaultPath: cfg.DownloadDir,
-										Directory:   true,
-									})
-									if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
-										a.mu.Lock()
-										a.dlDirInput = paths[0]
-										_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = paths[0] })
-										a.setToastLocked("默认下载目录已设为：" + paths[0])
-										a.mu.Unlock()
-										a.invalidate()
-									}
-								}()
-							}
-							if OutlinedBtn(c.Key("set-dldir-open"), p, "打开目录").Clicked() {
-								_ = platform.OpenFolder(cfg.DownloadDir)
-							}
-							if PrimaryBtn(c.Key("set-dldir-save"), p, "保存目录").Padding(8, 14).Clicked() {
-								d := strings.TrimSpace(a.dlDirInput)
-								if d != "" {
-									_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = d })
-									a.setToastLocked("默认下载目录已更新")
+						dlDirRow := ui.Column(c).FillWidth().Padding(8).Radius(10).Gap(8)
+						a.highlightSettingBorder(dlDirRow, p, "dl_dir").Children(func() {
+							ui.Text(c, "默认下载目录").FontSize(14).Bold().TextColor(p.OnSurface)
+							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+								ui.TextInput(c.Key("set-dldir-in"), &a.dlDirInput).Placeholder("下载目录路径").Grow(1)
+								if OutlinedBtn(c.Key("set-dldir-pick"), p, "浏览选择…").Clicked() {
+									go func() {
+										paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+											Parent:      a.win,
+											Title:       "选择默认下载目录",
+											DefaultPath: cfg.DownloadDir,
+											Directory:   true,
+										})
+										if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+											a.mu.Lock()
+											a.dlDirInput = paths[0]
+											_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = paths[0] })
+											a.setToastLocked("默认下载目录已设为：" + paths[0])
+											a.mu.Unlock()
+											a.invalidate()
+										}
+									}()
 								}
-							}
+								if OutlinedBtn(c.Key("set-dldir-open"), p, "打开目录").Clicked() {
+									_ = platform.OpenFolder(cfg.DownloadDir)
+								}
+								if PrimaryBtn(c.Key("set-dldir-save"), p, "保存目录").Padding(8, 14).Clicked() {
+									d := strings.TrimSpace(a.dlDirInput)
+									if d != "" {
+										_ = a.store.UpdateSettings(func(s *store.Settings) { s.DownloadDir = d })
+										a.setToastLocked("默认下载目录已更新")
+									}
+								}
+							})
 						})
 					})
 					HDivider(c, p)
@@ -246,8 +250,11 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					if cfg.GlobalThreads >= 16 {
 						step = 4
 					}
-					StepperRow(c, p, "st-conns", "单任务并发连接数", "HTTP 分片上限取决于服务器的 Range 支持和实际传输情况", cfg.GlobalThreads, 1, policy.MaxDownloadThreads, step, "线程", func(v int) {
-						_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
+					threadsWrap := ui.Column(c).FillWidth().Padding(4).Radius(10).Gap(8)
+					a.highlightSettingBorder(threadsWrap, p, "threads").Children(func() {
+						StepperRow(c, p, "st-conns", "单任务并发连接数", "HTTP 分片上限取决于服务器的 Range 支持和实际传输情况", cfg.GlobalThreads, 1, policy.MaxDownloadThreads, step, "线程", func(v int) {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.GlobalThreads = v })
+						})
 					})
 					threadPresets := []int{16, 32, 64, 128, 256, 512}
 					threadSegs := make([]SegmentOption, 0, len(threadPresets))
@@ -278,7 +285,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					HDivider(c, p)
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
+					speedWrap := ui.Column(c).FillWidth().Padding(4).Radius(10).Gap(8)
+					a.highlightSettingBorder(speedWrap, p, "speed_limit").Children(func() {
 						ui.Text(c, "全局下载限速").FontSize(14).Bold().TextColor(p.OnSurface)
 						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 							ui.TextInput(c.Key("set-spdlmt"), &a.speedLimitInput).Placeholder("输入限速值（MB/s，留空或 0 表示不限速）").Grow(1)
@@ -457,6 +465,14 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 
+				// 2.5 下载引擎切换与外部引擎管理
+				section("下载与引擎", "下载引擎", "切换内置与外部下载引擎，查看在线状态并配置自动回切。", func() {
+					engWrap := ui.Column(c).FillWidth().Padding(4).Radius(10).Gap(10)
+					a.highlightSettingBorder(engWrap, p, "engine_switch").Children(func() {
+						a.renderDownloadEnginesCard(c, p, cfg)
+					})
+				})
+
 				// 3. 网络、代理与镜像加速（含 SFTP）
 				section("网络与扩展", "网络、代理与镜像加速", "代理同时作用于网盘解析接口与 TurboDL 下载内核；GitHub 镜像仅用于 GitHub 源码与 Release 下载。", func() {
 					saveProxy := func() {
@@ -480,7 +496,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						_ = a.syncResolverNetworkLocked(a.store.Settings())
 						a.setToastLocked("GitHub 镜像前缀已保存并立即生效")
 					}
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					proxyWrap := ui.Row(c).FillWidth().Padding(4).Radius(10).Gap(10).AlignItems(ui.Center)
+					a.highlightSettingBorder(proxyWrap, p, "proxy").Children(func() {
 						if ui.TextInput(c.Key("set-proxy"), &a.proxyInput).Placeholder("网络代理（例如 http://127.0.0.1:7897 或 socks5://127.0.0.1:7891）").Grow(1).Submitted() {
 							saveProxy()
 						}
@@ -496,7 +513,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							saveDoH()
 						}
 					})
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					mirrorWrap := ui.Row(c).FillWidth().Padding(4).Radius(10).Gap(10).AlignItems(ui.Center)
+					a.highlightSettingBorder(mirrorWrap, p, "github_mirror").Children(func() {
 						if ui.TextInput(c.Key("set-mirror"), &a.mirrorInput).Placeholder("GitHub 下载镜像前缀（可选，例如 https://ghfast.top/）").Grow(1).Submitted() {
 							saveMirror()
 						}
@@ -571,7 +589,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						}
 					})
 					HDivider(c, p)
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					themeWrap := ui.Row(c).FillWidth().Padding(4).Radius(10).Gap(10).AlignItems(ui.Center).Wrap()
+					a.highlightSettingBorder(themeWrap, p, "theme").Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Text(c, "主题模式").FontSize(14).Bold().TextColor(p.OnSurface)
 							if cfg.ShowSettingHints {
@@ -857,46 +876,42 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							})
 						}
 					}
+					HDivider(c, p)
+					a.renderDevicePairingCard(c, p)
 				})
 
-				// 8. JS 插件沙箱与插件市场
-				section("网络与扩展", "插件系统与插件市场", "内置隔离 JS 插件运行时，兼容云取 plugin.*/host.* 接口，支持插件市场、SHA-256 校验与一键回滚。", func() {
+				// 8. JS 插件沙箱与插件市场（紧凑摘要卡，完整列表/搜索/分类/制作/整合包统一在「插件与模组」窗口管理）
+				section("网络与扩展", "插件与模组管理", "统一管理网盘插件、解析器、策略层、油猴脚本、整合包制作与导入，支持国内镜像源与本地 Ed25519 验签。", func() {
 					plDisabled := a.isPluginMarketDisabledLocked()
 					if plDisabled {
 						ui.Text(c, "当前版本处于安全受限状态，插件市场与扩展入口已暂不可用；核心下载、已有网盘与配置导出保持正常。").FontSize(12).TextColor(p.Error)
 					}
-					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件市场与回滚中心").Disabled(plDisabled).Clicked() {
-							a.showPluginMarket = true
-						}
-					})
 					loaded := a.plugins.List()
-					for _, lp := range loaded {
-						ui.Row(c.Key("pl-"+lp.ID)).FillWidth().Padding(10, 12).Radius(10).Background(p.SurfaceContainer).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Textf(c, "%s (%s) v%s", lp.Meta.Name, lp.ID, lp.Meta.Version).FontSize(13).Bold().TextColor(p.OnSurface)
-								ui.Textf(c, "解析器：%d · 权限：%s", lp.Parsers, strings.Join(lp.Permissions, ", ")).FontSize(11).TextColor(p.OnSurfaceVariant)
-							})
-							DesktopPillColors(c, "运行中", p.TertiaryContainer, p.OnTertiaryContainer)
+					cpCount := len(a.plugins.CloudProviders())
+					panelCount := len(a.plugins.UiPanels(""))
+					safeOn := a.modMgr != nil && a.modMgr.SafeMode()
+					ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(p.SurfaceContainer).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Textf(c, "运行中 %d 个插件 · %d 个网盘提供者 · %d 个配置面板", len(loaded), cpCount, panelCount).FontSize(13).Bold().TextColor(p.OnSurface)
+							if safeOn {
+								ui.Text(c, "安全模式已开启：第三方插件当前已暂停加载").FontSize(11.5).TextColor(p.Error)
+							} else {
+								ui.Text(c, "也可直接点击左侧导航栏「插件」随时打开，支持关键词搜索与分类筛选").FontSize(11.5).TextColor(p.OnSurfaceVariant)
+							}
 						})
-					}
-					ui.TextInput(c.Key("pl-id"), &a.pluginIDInput).Placeholder("插件 ID，例如 parser.custom").FillWidth()
-					ui.TextArea(c.Key("pl-script"), &a.pluginScriptInput).Height(140)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if ui.TextInput(c.Key("pl-test-in"), &a.pluginTestInput).Placeholder("输入测试链接…").Grow(1).Submitted() && !plDisabled {
-							a.runPluginTestAsyncLocked(true)
+						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件与模组").Disabled(plDisabled).Clicked() {
+							a.showPluginMarket = true
+							a.pluginModalTab = 0
 						}
-						btnLbl := "加载并测试"
-						if pluginTestBusyMap[a] {
-							btnLbl = "测试中…"
+						if TonalButton(c.Key("pl-open-pack"), p, "整合包").Disabled(plDisabled).Clicked() {
+							a.showPluginMarket = true
+							a.pluginModalTab = 2
 						}
-						if PrimaryBtn(c.Key("pl-run"), p, btnLbl).Disabled(plDisabled || pluginTestBusyMap[a]).Clicked() {
-							a.runPluginTestAsyncLocked(true)
+						if OutlinedBtn(c.Key("pl-open-author"), p, "制作插件").Disabled(plDisabled).Clicked() {
+							a.showPluginMarket = true
+							a.pluginModalTab = 3
 						}
 					})
-					if a.pluginTestOutput != "" {
-						ui.Text(c, a.pluginTestOutput).FontSize(12).TextColor(p.Primary)
-					}
 				})
 
 				// 9. 2.8.15 升级自检、无凭证快照与低打扰更新控制
@@ -1213,6 +1228,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							_ = platform.OpenFolder(a.store.DataDir())
 						}
 					})
+					HDivider(c, p)
+					a.renderTourLauncherCard(c, p)
 				})
 			})
 		})

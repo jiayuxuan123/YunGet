@@ -16,6 +16,7 @@ var (
 	deskRetry    = navIcon(`<path d="M3 5v6h6M4 10a8 8 0 1 1 1 7"/>`)
 	deskCommand  = navIcon(`<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 10h.1M10 10h.1M14 10h.1M18 10h.1M8 15h8"/>`)
 	deskBookmark = navIcon(`<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/>`)
+	deskPuzzle   = navIcon(`<path d="M19.4 13.5a2 2 0 1 0 0-3h-1.4V7a1 1 0 0 0-1-1h-3.5V4.6a2 2 0 1 0-3 0V6H7a1 1 0 0 0-1 1v3.5H4.6a2 2 0 1 0 0 3H6V17a1 1 0 0 0 1 1h3.5v1.4a2 2 0 1 0 3 0V18H17a1 1 0 0 0 1-1v-3.5h1.4Z"/>`)
 	deskSpeech   = navIcon(`<path d="M20 11a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 14-4Z"/><path d="M9 10h6M9 13h4"/>`)
 	deskNotice   = navIcon(`<path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4ZM10 20a2 2 0 0 0 4 0"/>`)
 	deskGauge    = navIcon(`<path d="M4 18a9 9 0 1 1 16 0H4ZM12 14l4-5"/>`)
@@ -309,11 +310,16 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}).Clicked()
 		}
 		for _, tab := range []struct {
-			id   int
-			icon *ui.SVG
-			name string
+			id       int
+			icon     *ui.SVG
+			name     string
+			shortcut int
 		}{
-			{TabResolve, IconLink, "链接解析"}, {TabDrive, IconCloud, "我的网盘"}, {TabDownload, IconDownload, "下载管理"}, {TabSettings, IconSettings, "设置"},
+			{TabResolve, IconLink, "链接解析", 1},
+			{TabDrive, IconCloud, "我的网盘", 2},
+			{TabDownload, IconDownload, "下载管理", 3},
+			{TabCollections, deskList, "清单", 5},
+			{TabSettings, IconSettings, "设置", 4},
 		} {
 			badge := ""
 			if tab.id == TabDownload && activeCount > 0 {
@@ -322,7 +328,7 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			if tab.id == TabSettings && a.hasUnreadUpdateLocked(cfg) {
 				badge = "更新"
 			}
-			if nav(fmt.Sprintf("rail-%d", tab.id), tab.icon, tab.name, fmt.Sprintf("%s  Ctrl+%d", tab.name, tab.id+1), tab.id == a.currentTab, badge) {
+			if nav(fmt.Sprintf("rail-%d", tab.id), tab.icon, tab.name, fmt.Sprintf("%s  Ctrl+%d", tab.name, tab.shortcut), tab.id == a.currentTab, badge) {
 				a.currentTab = tab.id
 			}
 		}
@@ -330,6 +336,27 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			ui.Box(c).Height(7)
 			HDivider(c, p)
 			ui.Box(c).Height(7)
+			plBadge := ""
+			if a.plugins != nil {
+				if n := len(a.plugins.List()); n > 0 {
+					plBadge = fmt.Sprint(n)
+				} else {
+					plBadge = "安装"
+				}
+			}
+			plHighlight := a.isSettingHighlighted("nav_plugins_entry")
+			plBox := ui.Box(c.Key("rail-plugins-wrap")).FillWidth().Radius(10)
+			if plHighlight {
+				plBox.Border(2, p.Primary).Background(p.PrimaryContainer)
+			}
+			plBox.Children(func() {
+				if nav("rail-plugins", deskPuzzle, "插件与模组", "管理网盘插件、整合包与制作插件", a.showPluginMarket || plHighlight, plBadge) {
+					a.showPluginMarket = true
+					if plHighlight {
+						a.advanceTourLocked()
+					}
+				}
+			})
 			if nav("rail-bookmarks", deskBookmark, "书签", "管理书签", false, "") {
 				a.showBookmarks = true
 			}

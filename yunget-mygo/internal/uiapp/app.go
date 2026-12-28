@@ -2,6 +2,8 @@ package uiapp
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,25 +24,34 @@ import (
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/analytics"
+	"github.com/jiayuxuan123/yunget-mygo/internal/batch"
 	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
+	"github.com/jiayuxuan123/yunget-mygo/internal/collection"
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
+	"github.com/jiayuxuan123/yunget-mygo/internal/enginehub"
+	"github.com/jiayuxuan123/yunget-mygo/internal/migration"
+	"github.com/jiayuxuan123/yunget-mygo/internal/modmgr"
+	"github.com/jiayuxuan123/yunget-mygo/internal/modpack"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
+	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/tour"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
 
 const (
-	TabResolve  = 0
-	TabDrive    = 1
-	TabDownload = 2
-	TabSettings = 3
+	TabResolve     = 0
+	TabDrive       = 1
+	TabDownload    = 2
+	TabSettings    = 3
+	TabCollections = 4
 )
 
 const (
@@ -138,14 +150,23 @@ type App struct {
 	mu          sync.Mutex
 	store       *store.Store
 	engine      turbodl.Engine
+	engineHub   *enginehub.Hub
 	resolver    *parser.Resolver
 	plugins     *plugin.Manager
 	pluginRepo  *plugin.Repository
-	analytics   *analytics.Client
-	blackbox    *diagnostics.FlightRecorder
-	quotaGate   *diagnostics.BlackboxQuotaGate
-	taskWatcher *diagnostics.TaskAnomalyDetector
-	relaySrv    *relay.Server
+	modMgr           *modmgr.Manager
+	providers        *provider.Registry
+	isolatedVault    plugin.AccountVault
+	migrationReceipt *migration.Receipt
+	analytics        *analytics.Client
+	blackbox         *diagnostics.FlightRecorder
+	quotaGate        *diagnostics.BlackboxQuotaGate
+	taskWatcher      *diagnostics.TaskAnomalyDetector
+	relaySrv         *relay.Server
+	collections      *collection.Store
+	pairingMgr       *relay.PairingManager
+	taskDeliveryIDs  map[string]string
+	tourCtrl         *tour.Controller
 	win         *mygo.Window
 
 	// mygo 1.0 原生能力状态（细粒度信号控制器、原生命令面板、原生堆叠 Toast 与 DWM 主题源去重）
@@ -193,6 +214,16 @@ type App struct {
 	selectedResIDs map[string]bool
 	historyTab     int // 0=最近解析, 1=收藏夹
 
+	// M4 batch confirm modal & report state
+	activeBatchPlan     *batch.BatchPlan
+	batchCategoryFilter string
+	batchCodeInput      string
+	batchLastReport     *batch.BatchReport
+	showBatchReport     bool
+	batchCodeDrafts     map[string]string
+	batchLastCodes      map[string]string
+	batchSubmitting     bool
+
 	// Drive tab state
 	selectedDrive    string
 	selectedWebDrive string
@@ -200,6 +231,7 @@ type App struct {
 	driveFileSearch  string
 	driveSort        FileSortOption
 	driveBusy        bool
+	driveLoadSeq     uint64
 	driveErr         string
 	driveFiles       []parser.ResolvedItem
 	driveSelectedIDs map[string]bool
@@ -381,6 +413,79 @@ type App struct {
 	marketSrcNameInput string
 	marketSrcURLInput  string
 	marketIndexes      map[string]*plugin.MarketIndex
+	openPluginPanelID  string
+	pluginPanelNodes   map[string][]YunIRNode
+	pluginPanelState   map[string]map[string]string
+	pluginPanelErr     map[string]string
+
+	// 下载引擎切换与外部引擎表单状态
+	engineKindInput     string
+	engineNameInput     string
+	engineEndpointInput string
+	engineSecretInput   string
+	engineStatusText    string
+	engineStatuses      []enginehub.HealthStatus
+	engineStatusBusy    bool
+	engineStatusAt      time.Time
+
+	// 插件与模组（加载顺序 / 配置方案 / 整合包制作器 / 模组制作工坊）状态
+	pluginModalTab         int // 0=插件市场, 1=加载与方案, 2=整合包, 3=制作插件, 4=AI与MCP
+	pluginMarketSubTab     int // 0=一键整合包与插件源, 1=已安装插件
+	mcpDocTab              int // 0=插件开发, 1=整合包规范, 2=CLI与MCP
+	pluginMarketSearch     string
+	pluginMarketCat        string // "", "provider", "parser", "strategy", "engine"
+	marketSelectedIDs      map[string]bool
+	modProfileNameInput    string
+	modStatusText          string
+	modpackPathInput       string
+	modpackLastRollbackDir string
+	modpackStatusText      string
+	mpSubTab               int // 0=导入预览, 1=制作导出
+	mpInspectReport        *modpack.InspectReport
+	mpLastAddedIDs         []string
+	mpLastUpdatedIDs       []string
+	mpExportName           string
+	mpExportID             string
+	mpExportVersion        string
+	mpExportAuthor         string
+	mpExportDesc           string
+	mpPlatformWin          bool
+	mpPlatformAndroid      bool
+	mpIncludeTheme         bool
+	mpIncludeDLConfig      bool
+	mpIncludeModOrder      bool
+	mpSelectedIDs          map[string]bool
+	authorTemplate         string
+	authorID               string
+	authorName             string
+	authorVersion          string
+	authorAuthor           string
+	authorPerms            map[string]bool
+	authorCode             string
+	authorTestInput        string
+	authorStatus           string
+	authorTestOut          string
+
+	// M5 云取清单状态
+	selectedCollectionID string
+	colNewNameInput      string
+	colNewTemplate       string
+	colCheckPlan         *collection.CheckAndCompletePlan
+	colOrganizePreview   *collection.OrganizePreview
+	colLastUndo          *collection.OrganizeUndoJournal
+	colOrganizeMode      collection.OrganizeMode
+	colOrganizePrefix    string
+	colDuplicates        [][]string
+	colStatusText        string
+
+	// M6 设置全局搜索与高亮状态
+	settingsSearchQuery string
+	highlightSettingKey string
+	highlightUntil      time.Time
+
+	// M6 跨设备配对状态
+	pairActiveChallenge *relay.PairChallenge
+	pairStatusText      string
 
 	// 零轮询剪贴板与系统栏状态去重 + 移动端新增交互状态
 	lastClipCheckAt       time.Time
@@ -464,16 +569,71 @@ func NewApp() *App {
 		log.Fatalf("init store: %v", err)
 	}
 	cfg := st.Settings()
-	eng, _ := turbodl.Open(turbodl.EngineOptions{
+	engineOpts := turbodl.EngineOptions{
 		CheckpointDir:         filepath.Join(st.DataDir(), "checkpoints"),
 		MaxActiveTasks:        uint32(cfg.MaxConcurrentTasks),
 		MaxTotalConnections:   policy.MaxDownloadThreads,
 		BufferBudgetBytes:     64 << 20,
 		GlobalSpeedLimitBytes: uint64(cfg.SpeedLimitMBPerSec * 1024 * 1024),
+	}
+	eng, _ := turbodl.Open(engineOpts)
+	hub := enginehub.NewHub(enginehub.NewBuiltinProvider(eng, version.Current), st.DataDir(), engineOpts)
+	// 3.0 启动事务性数据迁移守护（只读保留旧 state.json 备份 + 核对条目数 + 幂等回执）
+	migReceipt, migErr := migration.RunTransactional(migration.TxPlan{
+		DataDir:     st.DataDir(),
+		FromSchema:  "v2.8",
+		ToSchema:    "v3.0",
+		LegacyFiles: []string{"state.json"},
+		Execute: func(dataDir, stagingDir string) (map[string]int, error) {
+			counts := map[string]int{
+				"tasks":    len(st.Tasks()),
+				"accounts": len(st.AllAccounts()),
+				"history":  len(st.History()),
+			}
+			marker, _ := json.MarshalIndent(map[string]any{
+				"schema": "3.0",
+				"counts": counts,
+				"at":     time.Now().UTC().Format(time.RFC3339),
+			}, "", "  ")
+			if err := os.WriteFile(filepath.Join(stagingDir, "schema_v3_meta.json"), marker, 0o644); err != nil {
+				return nil, err
+			}
+			return counts, nil
+		},
+		Verify: func(dataDir, stagingDir string, counts map[string]int) error {
+			raw, err := os.ReadFile(filepath.Join(stagingDir, "schema_v3_meta.json"))
+			if err != nil || len(raw) == 0 {
+				return fmt.Errorf("missing staged schema_v3_meta.json")
+			}
+			if counts["tasks"] != len(st.Tasks()) || counts["accounts"] != len(st.AllAccounts()) {
+				return fmt.Errorf("reconciliation mismatch")
+			}
+			return nil
+		},
 	})
-	pm := plugin.NewManager()
-	_, _ = pm.LoadScript("parser.custom.demo", "builtin:demo", sampleMoeJSPlugin)
+	if migErr != nil {
+		st.AddLog("WARN", "migration", "3.0 数据迁移守护告警（已保留旧数据）："+migErr.Error())
+	} else if migReceipt != nil {
+		st.AddLog("INFO", "migration", fmt.Sprintf("3.0 数据迁移已核验（任务 %d，账号 %d，旧备份：%s）",
+			migReceipt.ReconciledCounts["tasks"], migReceipt.ReconciledCounts["accounts"], migReceipt.LegacyBackupDir))
+	}
+
+	pm := plugin.NewManagerMinimal()
+	var isoVault plugin.AccountVault
+	if vkey, kerr := deriveIsolatedVaultKey(st.DataDir()); kerr == nil {
+		if iv, verr := provider.NewIsolatedAccountVault(filepath.Join(st.DataDir(), "accounts_isolated"), vkey); verr == nil {
+			isoVault = &isolatedAccountVaultAdapter{vault: iv}
+			pm.SetAccountVault(isoVault)
+		} else {
+			st.AddLog("WARN", "plugin", "隔离账号凭证库初始化失败："+verr.Error())
+		}
+	}
 	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
+	modMgr, _ := modmgr.Open(st.DataDir())
+	syncInstalledToModMgr(prepo, modMgr)
+	colStore, _ := collection.OpenStore(st.DataDir())
+	pairMgr := relay.OpenPairingManager(st.DataDir())
+	tourCtrl := tour.OpenController(st.DataDir())
 	anCl := analytics.NewClient(cfg.InstallID, version.Current, cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
 		anCl.Track("app_open", nil)
@@ -507,10 +667,22 @@ func NewApp() *App {
 
 	a := &App{
 		store:              st,
-		engine:             eng,
+		engine:             hub,
+		engineHub:          hub,
 		resolver:           parser.NewResolver(),
 		plugins:            pm,
 		pluginRepo:         prepo,
+		modMgr:             modMgr,
+		isolatedVault:      isoVault,
+		migrationReceipt:   migReceipt,
+		collections:        colStore,
+		pairingMgr:         pairMgr,
+		taskDeliveryIDs:    map[string]string{},
+		tourCtrl:           tourCtrl,
+		colNewTemplate:     "course",
+		colOrganizeMode:    collection.OrganizeKeepOriginal,
+		engineKindInput:    string(enginehub.KindAria2RPC),
+		providers:          provider.NewRegistry(),
 		analytics:          anCl,
 		blackbox:           blackbox,
 		quotaGate:          quotaGate,
@@ -573,7 +745,7 @@ func NewApp() *App {
 	if runtime.GOOS == "windows" {
 		a.resolver.BrowserExtractor = cdp.ExtractPageHTML
 	}
-	st.AddLog("INFO", "engine", fmt.Sprintf("下载引擎已就绪：%s (native=%v)", eng.BackendName(), eng.NativeLoaded()))
+	st.AddLog("INFO", "engine", fmt.Sprintf("下载引擎已就绪：%s (native=%v)", hub.BackendName(), hub.NativeLoaded()))
 	a.syncRelayServer(cfg)
 
 	if runtime.GOOS == "windows" {
@@ -608,6 +780,15 @@ func NewApp() *App {
 	}
 
 	go a.taskSaveLoop()
+	a.mu.Lock()
+	a.reloadPluginsLocked()
+	// 首次进入 3.0 且尚未安装任何插件（且未跳过装插件引导、未展示更新弹窗）时，自动启动可跳过的装插件交互引导
+	if runtime.GOOS == "windows" && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" &&
+		!a.showWhatsNew && a.pluginRepo != nil && len(a.pluginRepo.ListInstalled()) == 0 &&
+		a.tourCtrl != nil && !a.tourCtrl.IsCompleted("tour_v3_plugins") {
+		a.startTourLocked("tour_v3_plugins")
+	}
+	a.mu.Unlock()
 	go a.pollLoop()
 	if runtime.GOOS == "windows" && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" {
 		go func() {
@@ -709,12 +890,22 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 				name = strings.TrimSpace(in.Title)
 			}
 			a.currentTab = TabDownload
+			prevLen := len(a.tasks)
 			a.enqueueItemWithSHALocked(parser.ResolvedItem{
 				Name:     name,
 				URL:      strings.TrimSpace(in.URL),
 				Platform: "direct",
 				Headers:  in.Headers,
 			}, "")
+			if in.DeliveryID != "" && len(a.tasks) > prevLen {
+				if a.taskDeliveryIDs == nil {
+					a.taskDeliveryIDs = map[string]string{}
+				}
+				a.taskDeliveryIDs[a.tasks[0].ID] = in.DeliveryID
+				if a.pairingMgr != nil {
+					a.pairingMgr.UpdateReceipt(in.DeliveryID, "downloading", 0, int64(a.tasks[0].TotalBytes), "", "")
+				}
+			}
 			a.setToastLocked("已接收来自" + srcTitle + "的直链并加入下载队列")
 			a.mu.Unlock()
 			a.store.AddLog("INFO", "relay", "收到推送直链并入队："+in.URL)
@@ -735,6 +926,9 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 		}
 		a.invalidate()
 	})
+	if a.pairingMgr != nil {
+		a.relaySrv.SetPairingManager(a.pairingMgr)
+	}
 	if err := a.relaySrv.Start(); err != nil {
 		a.store.AddLog("ERROR", "relay", fmt.Sprintf("中继服务启动失败（端口 %d）：%v", cfg.RelayPort, err))
 		a.notify(fmt.Sprintf("扩展/手机推送监听端口 %d 启动失败：%v", cfg.RelayPort, err))
@@ -913,8 +1107,50 @@ func (a *App) pollLoop() {
 						_ = a.engine.Forget(tid)
 					}
 				}
+				// 同步跨设备推送回执与局域网按需取回就绪状态
+				if a.pairingMgr != nil && a.taskDeliveryIDs != nil {
+					if did, bound := a.taskDeliveryIDs[a.tasks[i].ID]; bound && did != "" {
+						pct := 0
+						if a.tasks[i].TotalBytes > 0 {
+							pct = int((a.tasks[i].Downloaded * 100) / uint64(a.tasks[i].TotalBytes))
+							if pct > 100 {
+								pct = 100
+							}
+						}
+						recStatus := "downloading"
+						localPath := ""
+						errMsg := ""
+						switch snap.State {
+						case turbodl.StateCompleted:
+							recStatus = "completed"
+							pct = 100
+							localPath = a.tasks[i].SavePath
+						case turbodl.StateFailed:
+							recStatus = "failed"
+							errMsg = a.tasks[i].ErrorMessage
+						case turbodl.StateCancelled:
+							recStatus = "cancelled"
+						case turbodl.StateQueued, turbodl.StateProbing:
+							recStatus = "queued"
+						}
+						a.pairingMgr.UpdateReceipt(did, recStatus, pct, int64(a.tasks[i].TotalBytes), localPath, errMsg)
+						if isTerminalState(snap.State) {
+							delete(a.taskDeliveryIDs, a.tasks[i].ID)
+						}
+					}
+				}
 				// 过期直链（HTTP 401/403/410，以及迅雷 400 / 夸克 UC 412）自动触发换链续传
 				srcKey := policy.SourceKey(a.tasks[i].Platform, a.tasks[i].URL, a.tasks[i].SourceLabel)
+				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed {
+					a.evalAndApplyStrategyLocked(i, "strategy", map[string]any{
+						"phase":      "http_error",
+						"event":      "error",
+						"httpStatus": int(snap.HTTPStatus),
+						"message":    snap.Message,
+						"url":        a.tasks[i].URL,
+						"platform":   a.tasks[i].Platform,
+					})
+				}
 				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
 					len(a.tasks[i].SourceMeta) > 0 &&
 					policy.IsExpiredSourceFailureForSource(int(snap.HTTPStatus), snap.Message, srcKey) &&
@@ -1023,6 +1259,13 @@ func (a *App) pollLoop() {
 					a.autoStallRecovered[rec.ID]++
 					stallSince[rec.ID] = now
 					a.store.AddLog("WARN", "download", fmt.Sprintf("检测到任务停滞 >=45s，触发第 %d 次自动恢复：%s", a.autoStallRecovered[rec.ID], rec.FileName))
+					a.evalAndApplyStrategyLocked(i, "strategy", map[string]any{
+						"phase":      "slow_tail",
+						"event":      "stall",
+						"downloaded": rec.Downloaded,
+						"url":        rec.URL,
+						"platform":   rec.Platform,
+					})
 					if len(rec.SourceMeta) > 0 {
 						autoRefreshIdx = append(autoRefreshIdx, i)
 					} else if rec.EngineTaskID > 0 {
@@ -1438,8 +1681,9 @@ func (a *App) view(c *ui.Context) {
 
 	blockedByPolicy := a.isPolicyBlockedLocked()
 
-	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..4 / Ctrl+N / Esc
-	if !blockedByPolicy {
+	// 原版快捷键 1:1 复刻：Ctrl+K / Ctrl+1..5 / Ctrl+N / Esc
+	modalOpen := a.hasOpenModalLocked(cfg)
+	if !blockedByPolicy && !modalOpen {
 		if c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
 			a.toggleCommandPaletteLocked()
 		}
@@ -1455,9 +1699,14 @@ func (a *App) view(c *ui.Context) {
 		if c.Shortcut(ui.Ctrl, ui.Key4) {
 			a.currentTab = TabSettings
 		}
+		if c.Shortcut(ui.Ctrl, ui.Key5) {
+			a.currentTab = TabCollections
+		}
 		if c.Shortcut(ui.Ctrl, ui.KeyN) {
 			a.showNewDownload = true
 		}
+	} else if !blockedByPolicy && a.showCommandPalette && c.Shortcut(ui.Ctrl, ui.KeyK) && !c.ShortcutRepeated() {
+		a.toggleCommandPaletteLocked()
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
 		if blockedByPolicy {
@@ -1483,8 +1732,16 @@ func (a *App) view(c *ui.Context) {
 				if !a.updateDownloading {
 					a.showUpdateDialog = false
 				}
+			case a.showWhatsNew:
+				a.closeWhatsNewLocked()
 			case cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency:
 				// 被分网盘安全并发提示弹窗遮挡时，优先忽略 Esc 避免误关下层弹窗
+			case a.showBatchReport:
+				a.showBatchReport = false
+			case a.activeBatchPlan != nil:
+				if !a.batchSubmitting {
+					a.activeBatchPlan = nil
+				}
 			case a.showCommandPalette:
 				a.showCommandPalette = false
 			case a.showThemeStudio:
@@ -1523,8 +1780,6 @@ func (a *App) view(c *ui.Context) {
 				a.removeTaskID = ""
 			case a.showBookmarks:
 				a.showBookmarks = false
-			case a.showWhatsNew:
-				a.closeWhatsNewLocked()
 			case a.showSupport:
 				a.showSupport = false
 			case a.openSource != nil && a.openSource.showLicensesModal:
@@ -1546,6 +1801,8 @@ func (a *App) view(c *ui.Context) {
 				a.desktopQueueTools = false
 			case a.currentMobilePage() != "" || (a.mobileRouter != nil && a.mobileRouter.CanGoBack()):
 				a.popMobilePage()
+			case a.tourCtrl != nil && a.hasActiveTourLocked():
+				a.skipTourLocked()
 			}
 		}
 	}
@@ -1608,18 +1865,19 @@ func (a *App) view(c *ui.Context) {
 			a.renderBottomBar(c, p, cfg.LiquidGlassEnabled, activeCount)
 		}
 
-		// Toast Snackbar（采用干净高对比不透明浮条，绝不套液态玻璃糊住底下文字）
-		if a.toastText != "" && !a.nativeToastMounted {
-			toastMaxW := vw - 48
-			if toastMaxW > 520 {
-				toastMaxW = 520
+		renderTopToast := func() {
+			if a.toastText != "" && !a.nativeToastMounted {
+				toastMaxW := vw - 48
+				if toastMaxW > 520 {
+					toastMaxW = 520
+				}
+				if toastMaxW < 220 {
+					toastMaxW = 220
+				}
+				ui.Box(c.Key("top-toast")).Absolute().Bottom(20).Right(24).MaxWidth(toastMaxW).Padding(10, 16).Radius(10).Background(p.OnSurface).Children(func() {
+					ui.Text(c, a.toastText).FontSize(12.5).Bold().TextColor(p.Surface)
+				})
 			}
-			if toastMaxW < 220 {
-				toastMaxW = 220
-			}
-			ui.Box(c).Absolute().Bottom(20).Right(24).MaxWidth(toastMaxW).Padding(10, 16).Radius(10).Background(p.OnSurface).Children(func() {
-				ui.Text(c, a.toastText).FontSize(12).TextColor(p.Surface)
-			})
 		}
 
 		if blockedByPolicy {
@@ -1628,24 +1886,75 @@ func (a *App) view(c *ui.Context) {
 					a.renderWebDAVModal(c, p)
 				}
 			}
+			renderTopToast()
 			return
 		}
 
 		// YunUI 专业工作室优先于常规弹窗，支持从设置页或命令面板直达
 		if a.showThemeStudio {
 			a.renderThemeStudioModal(c, p, cfg)
+			renderTopToast()
 			return
 		}
 
 		// 2.8.15 新增弹窗（更新内容 / 赞助与求星标）优先于通用弹窗
 		if !a.renderDesktop2815Modals(c, p, cfg) {
-			// Wave 5B 弹窗与增强命令面板
-			if !a.renderWave5Modals(c, p, cfg) {
-				// 全部原版弹窗覆盖层
-				a.renderModals(c, p, cfg)
+			if !a.renderBatchModals(c, p, cfg) {
+				// Wave 5B 弹窗与增强命令面板
+				if !a.renderWave5Modals(c, p, cfg) {
+					// 全部原版弹窗覆盖层
+					a.renderModals(c, p, cfg)
+				}
 			}
 		}
+
+		// M6 按需触发的跨页聚光灯功能引导浮条（永不冷启动阻塞；非目标弹窗打开时自动退让避免遮挡）
+		a.renderTourBannerOrOverlay(c, p, cfg)
+
+		// 顶层 Toast Snackbar：置于全部弹窗与引导层之上，绝不被弹窗遮罩遮挡
+		renderTopToast()
 	})
+}
+
+func (a *App) hasActiveTourLocked() bool {
+	if a.tourCtrl == nil {
+		return false
+	}
+	_, _, _, _, ok := a.tourCtrl.Current()
+	return ok
+}
+
+func (a *App) hasOpenModalLocked(cfg store.Settings) bool {
+	return a.showThemeStudio ||
+		a.showWhatsNew ||
+		a.showBatchReport ||
+		a.activeBatchPlan != nil ||
+		a.showCommandPalette ||
+		a.showPluginMarket ||
+		a.showNewDownload ||
+		a.showLogViewer ||
+		a.showWebDAV ||
+		a.showDiagPreview ||
+		a.showBookmarks ||
+		a.showSupport ||
+		a.showAnnouncements ||
+		a.showCommunity ||
+		a.showProviderConcurrency ||
+		a.showWave5Automation ||
+		a.showBatchDeleteModal ||
+		a.showPartialRepair ||
+		a.accountDialogKey != "" ||
+		a.webLoginKind != "" ||
+		a.previewItem != nil ||
+		a.showUpdateDialog ||
+		a.hashVerifyTaskID != "" ||
+		a.detailTaskID != "" ||
+		a.removeTaskID != "" ||
+		a.replaceLinkTaskID != "" ||
+		a.dlRenameTaskID != "" ||
+		a.dlRenameResolveItem != nil ||
+		(a.openSource != nil && a.openSource.showLicensesModal) ||
+		(cfg.ConcurrencyNoticeSeenVer < policy.ConcurrencyNoticeVersion && !a.showProviderConcurrency)
 }
 
 func (a *App) renderBottomBar(c *ui.Context, p Palette, useGlass bool, activeCount int) {
@@ -1659,6 +1968,7 @@ func (a *App) renderBottomBar(c *ui.Context, p Palette, useGlass bool, activeCou
 			{TabResolve, "解析", IconLink},
 			{TabDrive, "网盘", IconCloud},
 			{TabDownload, "下载", IconDownload},
+			{TabCollections, "清单", deskList},
 			{TabSettings, "设置", IconSettings},
 		}
 		for _, tb := range tabs {
@@ -1728,6 +2038,8 @@ func (a *App) renderTabBody(c *ui.Context, p Palette, cfg store.Settings) {
 		a.renderDriveTab(c, p, cfg)
 	case TabDownload:
 		a.renderDownloadsTab(c, p, cfg)
+	case TabCollections:
+		a.renderCollectionsTab(c, p, cfg)
 	case TabSettings:
 		a.renderSettingsTab(c, p, cfg)
 	}
@@ -2077,4 +2389,216 @@ func Run() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func deriveIsolatedVaultKey(dataDir string) ([]byte, error) {
+	masterPath := filepath.Join(dataDir, ".master.key")
+	if master, err := os.ReadFile(masterPath); err == nil && len(master) == 32 {
+		h := sha256.New()
+		h.Write([]byte("yunget:accounts_isolated:v1:"))
+		h.Write(master)
+		return h.Sum(nil), nil
+	}
+	vaultDir := filepath.Join(dataDir, "accounts_isolated")
+	if err := os.MkdirAll(vaultDir, 0o700); err != nil {
+		return nil, err
+	}
+	keyPath := filepath.Join(vaultDir, ".vault.key")
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+type isolatedAccountVaultAdapter struct {
+	vault *provider.IsolatedAccountVault
+}
+
+func (a *isolatedAccountVaultAdapter) toRecord(sum provider.AccountSummary, secretKeys []string) plugin.AccountRecord {
+	meta := map[string]any{
+		"displayName": sum.DisplayName,
+		"status":      sum.Status,
+		"providerId":  sum.ProviderID,
+	}
+	for k, v := range sum.Extra {
+		var decoded any
+		if json.Unmarshal([]byte(v), &decoded) == nil {
+			meta[k] = decoded
+		} else {
+			meta[k] = v
+		}
+	}
+	sort.Strings(secretKeys)
+	return plugin.AccountRecord{
+		ID:         sum.AccountID,
+		Meta:       meta,
+		Active:     sum.IsDefault,
+		Updated:    sum.UpdatedAtUnix,
+		SecretKeys: secretKeys,
+	}
+}
+
+func (a *isolatedAccountVaultAdapter) List(pluginID string) ([]plugin.AccountRecord, error) {
+	summaries, err := a.vault.ListAccounts(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plugin.AccountRecord, 0, len(summaries))
+	for _, s := range summaries {
+		var keys []string
+		if acc, gerr := a.vault.GetAccount(pluginID, s.AccountID); gerr == nil {
+			for k := range acc.Credentials {
+				keys = append(keys, k)
+			}
+		}
+		out = append(out, a.toRecord(s, keys))
+	}
+	return out, nil
+}
+
+func (a *isolatedAccountVaultAdapter) GetActive(pluginID string) (*plugin.AccountRecord, error) {
+	list, err := a.List(pluginID)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	rec := list[0]
+	return &rec, nil
+}
+
+func (a *isolatedAccountVaultAdapter) GetSecret(pluginID, accountID, key string) (string, bool, error) {
+	val, ok, err := a.vault.GetCredential(pluginID, accountID, key)
+	if errors.Is(err, provider.ErrAccountNotFound) {
+		return "", false, nil
+	}
+	return val, ok, err
+}
+
+func (a *isolatedAccountVaultAdapter) SaveAccount(pluginID, accountID string, meta map[string]any, secrets map[string]string) error {
+	existing, _ := a.vault.ListAccounts(pluginID)
+	sum := provider.AccountSummary{
+		AccountID:     accountID,
+		ProviderID:    pluginID,
+		UpdatedAtUnix: time.Now().UnixMilli(),
+		Extra:         map[string]string{},
+	}
+	isActive := len(existing) == 0
+	for k, v := range meta {
+		switch k {
+		case "displayName":
+			if s, ok := v.(string); ok {
+				sum.DisplayName = s
+			}
+		case "status":
+			if s, ok := v.(string); ok {
+				sum.Status = s
+			}
+		case "active":
+			if b, ok := v.(bool); ok {
+				isActive = b
+			}
+		default:
+			if s, ok := v.(string); ok {
+				sum.Extra[k] = s
+			} else if b, err := json.Marshal(v); err == nil {
+				sum.Extra[k] = string(b)
+			}
+		}
+	}
+	sum.IsDefault = isActive
+	if isActive {
+		normID, _ := provider.NormalizeNamespaceID(accountID)
+		for _, prev := range existing {
+			if prev.IsDefault && prev.AccountID != normID {
+				if acc, gerr := a.vault.GetAccount(pluginID, prev.AccountID); gerr == nil {
+					acc.Summary.IsDefault = false
+					_ = a.vault.PutAccount(pluginID, acc)
+				}
+			}
+		}
+	}
+	creds := make(map[string]string, len(secrets))
+	for k, v := range secrets {
+		if strings.TrimSpace(k) != "" {
+			creds[k] = v
+		}
+	}
+	return a.vault.PutAccount(pluginID, provider.VaultAccount{
+		Summary:     sum,
+		Credentials: creds,
+	})
+}
+
+func (a *isolatedAccountVaultAdapter) RemoveAccount(pluginID, accountID string) (bool, error) {
+	err := a.vault.DeleteAccount(pluginID, accountID)
+	if errors.Is(err, provider.ErrAccountNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if rest, lerr := a.vault.ListAccounts(pluginID); lerr == nil && len(rest) > 0 && !rest[0].IsDefault {
+		if acc, gerr := a.vault.GetAccount(pluginID, rest[0].AccountID); gerr == nil {
+			acc.Summary.IsDefault = true
+			_ = a.vault.PutAccount(pluginID, acc)
+		}
+	}
+	return true, nil
+}
+
+// evalAndApplyStrategyLocked 安全调度插件策略钩子并下发到下载引擎；任何异常/缺省均隔离，不影响任务主生命周期。
+func (a *App) evalAndApplyStrategyLocked(taskIdx int, phase string, ctxData map[string]any) (applied bool) {
+	if a.plugins == nil || a.engine == nil || taskIdx < 0 || taskIdx >= len(a.tasks) {
+		return false
+	}
+	rec := a.tasks[taskIdx]
+	if rec.EngineTaskID == 0 {
+		return false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if a.store != nil {
+				a.store.AddLog("WARN", "plugin", fmt.Sprintf("策略钩子异常已隔离：%v", r))
+			}
+			applied = false
+		}
+	}()
+	host := urlHostOnly(rec.URL)
+	dir, err := a.plugins.EvalStrategy(host, phase, ctxData)
+	if err != nil || dir.PluginID == "" {
+		return false
+	}
+	var upd turbodl.TaskPolicyUpdate
+	if dir.MaxConnections > 0 {
+		upd.Mask |= turbodl.PolicyMaskConnections
+		upd.Connections = uint32(dir.MaxConnections)
+	}
+	if dir.MinChunkBytes > 0 {
+		upd.Mask |= turbodl.PolicyMaskRequestWindow
+		upd.RequestWindowBytes = uint64(dir.MinChunkBytes)
+	}
+	if dir.RateLimitBps > 0 {
+		upd.Mask |= turbodl.PolicyMaskSpeedLimit
+		upd.SpeedLimitBytes = uint64(dir.RateLimitBps)
+	}
+	if dir.RetryBackoffMs > 0 {
+		upd.Mask |= turbodl.PolicyMaskRetryDelayMs
+		upd.RetryDelayMs = uint32(dir.RetryBackoffMs)
+	}
+	if upd.Mask == 0 {
+		return false
+	}
+	if err := a.engine.ApplyTaskPolicy(rec.EngineTaskID, upd); err != nil {
+		if a.store != nil {
+			a.store.AddLog("WARN", "plugin", "策略下发失败（已忽略）："+err.Error())
+		}
+		return false
+	}
+	return true
 }

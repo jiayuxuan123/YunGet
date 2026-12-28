@@ -10,6 +10,7 @@ import (
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
+	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
@@ -32,7 +33,14 @@ func (a *App) submitCreateFolderLocked(drv string) {
 		_, sec, _ := a.store.AccountSecret(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := a.resolver.CreateFolder(ctx, drv, sec, parentID, name)
+		handled, err := a.createFolderViaPlugin(ctx, drv, sec, parentID, name)
+		if !handled {
+			if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 插件或插件未实现新建文件夹", drv)
+			} else {
+				err = a.resolver.CreateFolder(ctx, drv, sec, parentID, name)
+			}
+		}
 		a.mu.Lock()
 		if err != nil {
 			a.setToastLocked("新建失败：" + err.Error())
@@ -62,7 +70,14 @@ func (a *App) submitRenameItemLocked(drv string) {
 		_, sec, _ := a.store.AccountSecret(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := a.resolver.RenameDriveItem(ctx, drv, sec, target, newName)
+		handled, err := a.renameItemViaPlugin(ctx, drv, sec, target, newName)
+		if !handled {
+			if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 插件或插件未实现重命名", drv)
+			} else {
+				err = a.resolver.RenameDriveItem(ctx, drv, sec, target, newName)
+			}
+		}
 		a.mu.Lock()
 		if err != nil {
 			a.setToastLocked("重命名失败：" + err.Error())
@@ -89,33 +104,49 @@ func (a *App) loadDriveFilesLocked() {
 	drv := a.selectedDrive
 	kw := strings.TrimSpace(a.driveFileSearch)
 	parentID := a.currentDriveParentID()
-	if a.driveBusy {
-		return
-	}
+	a.driveLoadSeq++
+	seq := a.driveLoadSeq
 	a.driveBusy = true
 	a.driveErr = ""
 	a.driveSelectedIDs = map[string]bool{}
 
 	go func() {
-		_, sec, ok := a.store.AccountSecret(drv)
+		_, sec, ok := a.accountSecretByAliases(drv)
+		if spec, found := a.findCloudProviderSpec(drv); found {
+			if vsec := a.resolvePluginSecret(spec.PluginID, sec); vsec != "" {
+				sec = vsec
+				ok = true
+			}
+		}
 		if !ok || sec == "" {
 			a.mu.Lock()
-			a.driveBusy = false
-			a.driveFiles = nil
-			a.driveErr = "尚未登录该网盘，点击右上角「立即登录」配置账号。"
+			if a.driveLoadSeq == seq {
+				a.driveBusy = false
+				a.driveFiles = nil
+				a.driveErr = "尚未登录该网盘，点击右上角「立即登录」配置账号。"
+			}
 			a.mu.Unlock()
 			a.invalidate()
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 		defer cancel()
-		items, err := a.resolver.ListDriveDir(ctx, drv, sec, parentID, kw)
+		items, handled, err := a.listDriveDirViaPlugin(ctx, drv, sec, parentID, kw)
+		if !handled {
+			if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 的网盘插件或该插件未实现目录浏览", drv)
+			} else {
+				items, err = a.resolver.ListDriveDir(ctx, drv, sec, parentID, kw)
+			}
+		}
 		a.mu.Lock()
-		a.driveBusy = false
-		if err != nil {
-			a.driveErr = err.Error()
-		} else {
-			a.driveFiles = items
+		if a.driveLoadSeq == seq {
+			a.driveBusy = false
+			if err != nil {
+				a.driveErr = err.Error()
+			} else {
+				a.driveFiles = items
+			}
 		}
 		a.mu.Unlock()
 		a.invalidate()
@@ -125,6 +156,12 @@ func (a *App) loadDriveFilesLocked() {
 func (a *App) refreshDriveQuotaLocked(drv string) {
 	go func() {
 		_, sec, ok := a.store.AccountSecret(drv)
+		if spec, found := a.findCloudProviderSpec(drv); found {
+			if vsec := a.resolvePluginSecret(spec.PluginID, sec); vsec != "" {
+				sec = vsec
+				ok = true
+			}
+		}
 		if !ok || sec == "" {
 			a.notify("尚未登录该网盘，无法查询容量")
 			return
@@ -132,7 +169,14 @@ func (a *App) refreshDriveQuotaLocked(drv string) {
 		acc, _ := a.store.PrimaryAccount(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		q, err := a.resolver.FetchQuota(ctx, drv, sec)
+		q, handled, err := a.fetchQuotaViaPlugin(ctx, drv, sec)
+		if !handled {
+			if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 插件或插件未实现容量查询", drv)
+			} else {
+				q, err = a.resolver.FetchQuota(ctx, drv, sec)
+			}
+		}
 		if err != nil {
 			a.notify("查询容量失败：" + err.Error())
 			return
@@ -213,6 +257,10 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						if !kind.SupportsPersonalDrive {
 							continue
 						}
+						_, hasJSPlugin := a.findCloudProviderSpec(kind.Key)
+						if provider.PureHostBuild && !hasJSPlugin {
+							continue
+						}
 						if term != "" && !strings.Contains(strings.ToLower(kind.DisplayName), term) && !strings.Contains(strings.ToLower(kind.Key), term) {
 							continue
 						}
@@ -251,13 +299,25 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 										if selected {
 											t.Bold()
 										}
+										if hasJSPlugin && !logged {
+											ui.Box(c).Shrink(0).Padding(1, 5).Radius(6).Background(p.PrimaryContainer).Children(func() {
+												ui.Text(c, "插件").FontSize(10).Bold().TextColor(p.OnPrimaryContainer).MaxLines(1)
+											})
+										}
 									})
 									if logged {
-										ui.Text(c, "已登录").FontSize(11).TextColor(p.Primary)
+										ui.Text(c, "已登录").FontSize(11).TextColor(p.Primary).Shrink(0)
 									}
 								})
 								if logged {
-									ui.Text(c, acc.DisplayLabel()).FontSize(11).TextColor(p.OnSurfaceVariant)
+									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, acc.DisplayLabel()).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).Grow(1)
+										if hasJSPlugin {
+											ui.Box(c).Shrink(0).Padding(1, 5).Radius(6).Background(p.PrimaryContainer).Children(func() {
+												ui.Text(c, "插件").FontSize(10).Bold().TextColor(p.OnPrimaryContainer).MaxLines(1)
+											})
+										}
+									})
 									if acc.TotalBytes > 0 {
 										ratio := float64(acc.UsedBytes) / float64(acc.TotalBytes)
 										if ratio < 0 {
@@ -311,6 +371,16 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						if btn.Clicked() {
 							a.selectedWebDrive = wd.ID
 						}
+					}
+					if matchedNative == 0 && provider.PureHostBuild {
+						ui.Column(c).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainer).Children(func() {
+							ui.Text(c, "纯净宿主模式 · 尚未安装网盘插件").FontSize(12).Bold().TextColor(p.OnSurface)
+							ui.Text(c, "安装网盘插件或导入 .ygpack 整合包后即可在此登录与管理网盘。").FontSize(11).TextColor(p.OnSurfaceVariant)
+							if PrimaryBtn(c.Key("pure-open-pl"), p, "安装网盘插件").FillWidth().Clicked() {
+								a.showPluginMarket = true
+								a.pluginModalTab = 2
+							}
+						})
 					}
 					if matchedNative == 0 && matchedWeb == 0 {
 						ui.Text(c, "未找到匹配的网盘").FontSize(12).TextColor(p.OnSurfaceVariant).Padding(6)
@@ -660,7 +730,14 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 									_, sec, _ := a.store.AccountSecret(drv)
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
-									err := a.resolver.DeleteDriveItems(ctx, drv, sec, targets)
+									handled, err := a.deleteItemsViaPlugin(ctx, drv, sec, targets)
+									if !handled {
+										if provider.PureHostBuild {
+											err = fmt.Errorf("未安装 %s 插件或插件未实现删除", drv)
+										} else {
+											err = a.resolver.DeleteDriveItems(ctx, drv, sec, targets)
+										}
+									}
 									a.mu.Lock()
 									if err != nil {
 										a.setToastLocked("删除失败：" + err.Error())
@@ -700,7 +777,14 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 										_, sec, _ := a.store.AccountSecret(drv)
 										ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 										defer cancel()
-										err := a.resolver.MoveDriveItems(ctx, drv, sec, targets, dest)
+										handled, err := a.moveItemsViaPlugin(ctx, drv, sec, targets, dest)
+										if !handled {
+											if provider.PureHostBuild {
+												err = fmt.Errorf("未安装 %s 插件或插件未实现移动", drv)
+											} else {
+												err = a.resolver.MoveDriveItems(ctx, drv, sec, targets, dest)
+											}
+										}
 										a.mu.Lock()
 										if err != nil {
 											a.setToastLocked("移动失败：" + err.Error())
@@ -874,7 +958,14 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 									_, sec, _ := a.store.AccountSecret(drvKey)
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
-									err := a.resolver.DeleteDriveItems(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})
+									handled, err := a.deleteItemsViaPlugin(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})
+									if !handled {
+										if provider.PureHostBuild {
+											err = fmt.Errorf("未安装 %s 插件或插件未实现删除", drvKey)
+										} else {
+											err = a.resolver.DeleteDriveItems(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})
+										}
+									}
 									a.mu.Lock()
 									if err != nil {
 										a.setToastLocked("删除失败：" + err.Error())

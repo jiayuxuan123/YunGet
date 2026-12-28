@@ -278,3 +278,84 @@ func TestDiskTamperDetectionOrphanCleanupAndInstallConcurrency(t *testing.T) {
 		t.Fatalf("expected consistent installed vs loaded plugin after concurrent installs: inst=%+v loaded=%+v", inst, loaded)
 	}
 }
+
+func TestAddSourceNormalizationAndMinimalApprovedGrants(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManagerMinimal()
+	repo, err := OpenRepository(dataDir, mgr)
+	if err != nil {
+		t.Fatalf("OpenRepository failed: %v", err)
+	}
+
+	// 1) AddSource 规范化 owner/repo、去空白、校验协议并自动推导名称
+	if err := repo.AddSource("", "  alice/my-plugins  ", ""); err != nil {
+		t.Fatalf("expected owner/repo shorthand accepted: %v", err)
+	}
+	if err := repo.AddSource("", "ftp://example.com/plugins.json", ""); err == nil {
+		t.Fatal("expected non-http(s) source rejected")
+	}
+	srcs := repo.ListSources()
+	last := srcs[len(srcs)-1]
+	if last.Name != "alice/my-plugins" || last.IndexURL != "https://raw.githubusercontent.com/alice/my-plugins/main/plugins.json" {
+		t.Fatalf("unexpected normalized source: %+v", last)
+	}
+
+	// 2) 最小权限下未授权 ui/storage 的脚本加载被拒，显式授权后热重载并持久化跨重启生效
+	uiScript := `
+plugin.defineMeta({ id: "panel.demo", name: "PanelDemo", version: "1.0.0" });
+plugin.requires({ permissions: ["ui"], abiMajor: 2 });
+plugin.registerUiPanel({
+  slot: "settings",
+  title: "测试面板",
+  render() { return [{ key: "lbl", kind: "text", props: { text: "ok" } }]; },
+  onAction() { return { ok: true }; }
+});
+`
+	if _, err := repo.InstallScript("panel.demo", "PanelDemo", "1.0.0", uiScript, "paste", "", "local", []string{"ui"}); err == nil {
+		t.Fatal("expected InstallScript requiring unapproved ui permission to fail under NewManagerMinimal")
+	}
+
+	// 先装一个基础脚本再验证 SetPluginGrants 仅授权目标插件、不泄露给同宿主其它插件
+	baseScript := `
+plugin.defineMeta({ id: "base.a", name: "BaseA", version: "1.0.0" });
+plugin.requires({ permissions: ["log"], abiMajor: 2 });
+`
+	otherScript := `
+plugin.defineMeta({ id: "base.b", name: "BaseB", version: "1.0.0" });
+plugin.requires({ permissions: ["log"], abiMajor: 2 });
+`
+	if _, err := repo.InstallScript("base.a", "BaseA", "1.0.0", baseScript, "paste", "", "local", []string{"log", "storage"}); err != nil {
+		t.Fatalf("install base.a: %v", err)
+	}
+	if _, err := repo.InstallScript("base.b", "BaseB", "1.0.0", otherScript, "paste", "", "local", []string{"log"}); err != nil {
+		t.Fatalf("install base.b: %v", err)
+	}
+	if err := repo.SetPluginGrants("base.a", []string{"storage"}); err != nil {
+		t.Fatalf("SetPluginGrants base.a: %v", err)
+	}
+	if !mgr.isEffectiveGrant(mgr.plugins["base.a"], "storage") {
+		t.Fatal("expected base.a to have effective storage grant after approval")
+	}
+	if mgr.isEffectiveGrant(mgr.plugins["base.b"], "storage") {
+		t.Fatal("expected base.b NOT to inherit storage grant from base.a")
+	}
+
+	// 重启后 ApprovedGrants 持久化恢复，且撤销后重新收紧
+	mgr2 := NewManagerMinimal()
+	repo2, err := OpenRepository(dataDir, mgr2)
+	if err != nil {
+		t.Fatalf("reopen repo: %v", err)
+	}
+	if !mgr2.isEffectiveGrant(mgr2.plugins["base.a"], "storage") {
+		t.Fatal("expected base.a storage grant persisted across reopen")
+	}
+	if mgr2.isEffectiveGrant(mgr2.plugins["base.b"], "storage") {
+		t.Fatal("expected base.b storage grant still denied after reopen")
+	}
+	if err := repo2.SetPluginGrants("base.a", nil); err != nil {
+		t.Fatalf("revoke base.a storage: %v", err)
+	}
+	if mgr2.isEffectiveGrant(mgr2.plugins["base.a"], "storage") {
+		t.Fatal("expected base.a storage grant revoked")
+	}
+}

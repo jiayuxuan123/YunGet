@@ -44,6 +44,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.yunget.app.data.plugin.ModpackManager
+import com.yunget.app.ui.tour.TourController
+import com.yunget.app.ui.tour.tourAnchor
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -114,6 +118,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
@@ -161,7 +166,13 @@ import androidx.compose.material3.TopAppBar
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun PluginMarketScreen(
+    onBack: () -> Unit,
+    tourController: TourController? = null,
+    onOpenPlugins: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { PluginRepository(context) }
@@ -197,6 +208,75 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var detail by remember { mutableStateOf<PluginDetailTarget?>(null) }
     var pendingInstall by remember { mutableStateOf<PluginDetailTarget?>(null) }
     var installing by remember { mutableStateOf(false) }
+
+    // 一键官方整合包 & 勾选批量安装状态
+    var downloadingPack by remember { mutableStateOf<String?>(null) }
+    var pendingOfficialPack by remember { mutableStateOf<ModpackManager.ModpackPreview?>(null) }
+    var installingOfficialPack by remember { mutableStateOf(false) }
+    var selectedCatalogIds by remember { mutableStateOf(emptySet<String>()) }
+    var batchProgressText by remember { mutableStateOf<String?>(null) }
+
+    val startOfficialPackDownload: (String, String) -> Unit = { packFile, title ->
+        if (downloadingPack == null && !installingOfficialPack) {
+            downloadingPack = title
+            scope.launch {
+                val mirror = com.yunget.app.data.prefs.SettingsRepository(context).githubMirrorPrefix
+                ModpackManager.downloadAndInspectOfficialPack(packFile, mirror).fold(
+                    onSuccess = { preview ->
+                        pendingOfficialPack = preview
+                    },
+                    onFailure = { t ->
+                        SnackbarController.show("下载「$title」失败：${t.message ?: t.javaClass.simpleName}")
+                    }
+                )
+                downloadingPack = null
+            }
+        }
+    }
+
+    val runBatchInstall: (List<PluginDetailTarget>) -> Unit = { targets ->
+        if (targets.isNotEmpty() && !installing && batchProgressText == null) {
+            installing = true
+            scope.launch {
+                var ok = 0
+                var failed = 0
+                var lastErr = ""
+                for ((i, target) in targets.withIndex()) {
+                    batchProgressText = "正在安装 ${i + 1}/${targets.size}：${target.plugin.name}…"
+                    client.installOrUpdate(
+                        plugin = target.plugin,
+                        version = target.version,
+                        sourceId = target.source.id,
+                        trustLevel = target.trustLevel,
+                        index = target.index,
+                    ).fold(
+                        onSuccess = { row ->
+                            runtime.load(row.id)
+                            ok++
+                        },
+                        onFailure = { t ->
+                            failed++
+                            lastErr = "${target.plugin.name}：${t.message ?: t.javaClass.simpleName}"
+                        }
+                    )
+                }
+                selectedCatalogIds = emptySet()
+                batchProgressText = null
+                installing = false
+                SnackbarController.show(
+                    if (failed == 0) "批量安装完成：已安装并启用 $ok 个插件"
+                    else "批量安装完成：成功 $ok 个，失败 $failed 个（$lastErr）"
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(tourController?.currentStep?.anchorId) {
+        when (tourController?.currentStep?.anchorId) {
+            "market_quick_guide" -> listState.animateScrollToItem(0)
+            "market_batch_bar" -> listState.animateScrollToItem(3)
+        }
+    }
 
     // 分类筛选（null = 全部）。候选分类从**当前拉到的索引**里现算：
     // 分类是源声明什么就有什么，宿主不维护一份全局清单 —— 源加了新分类，
@@ -386,12 +466,100 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // ---- 区块 0：官方一键整合包与国内镜像源快捷卡 ----
+            item(key = "official:quick_guide") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tourAnchor(tourController, "market_quick_guide"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "官方一键整合包 · 国内 CF 镜像加速",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "一键下载官方 .ygpack 整合包即可一次性装齐全部 17 家网盘与手机端增强插件（自动跳过仅限电脑端项，国内优先走 Cloudflare Edge 镜像并本地 Ed25519 + SHA-256 验签）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (downloadingPack != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "正在通过国内镜像下载并验签「$downloadingPack」…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { startOfficialPackDownload("all-cloud-drives.ygpack", "官方全量网盘整合包") },
+                            enabled = downloadingPack == null && !installingOfficialPack,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("一键安装官方全量整合包（17 家网盘 + 增强）")
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { startOfficialPackDownload("starter-power-pack.ygpack", "官方推荐整合包") },
+                                enabled = downloadingPack == null && !installingOfficialPack,
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("推荐整合包", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                            "yunget-mirror",
+                                            "https://community.yunget.yunl.us.ci/plugins-mirror/plugins.json"
+                                        )
+                                    )
+                                    SnackbarController.show("已复制官方国内镜像源地址")
+                                },
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("复制镜像源", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (onOpenPlugins != null) {
+                                OutlinedButton(
+                                    onClick = onOpenPlugins,
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text("已装/本地包", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // ---- 区块 1：插件源 ----
             item(key = "sources:label") {
                 MarketSectionLabel(if (sources.isEmpty()) "插件源" else "插件源 · ${sources.size} 个")
@@ -554,9 +722,84 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
 
-            // ---- 区块 3：源里的插件 ----
+            // ---- 区块 3：源里的插件（支持一键装未装网盘与勾选批量安装） ----
             item(key = "catalog:label") {
                 MarketSectionLabel("源里的插件")
+            }
+            val enabledSourcesForBatch = sources.distinctBy { it.id }.filter { it.enabled }
+            val allCatalogTargets = enabledSourcesForBatch.flatMap { src ->
+                val idx = indexes[src.id] ?: return@flatMap emptyList()
+                val trust = MarketIndex.effectiveTrust(idx, src.trustLevel)
+                idx.plugins.distinctBy { it.id }.mapNotNull { pl ->
+                    val ver = pl.newestVersion() ?: return@mapNotNull null
+                    PluginDetailTarget(
+                        plugin = pl,
+                        version = ver,
+                        source = src,
+                        index = idx,
+                        trustLevel = PluginTrust.gradeFor(trust, ver.keyId),
+                    )
+                }
+            }
+            val uninstalledProviderTargets = allCatalogTargets.filter {
+                it.plugin.id.startsWith("provider.") && !installedById.containsKey(it.plugin.id)
+            }
+            val selectedTargets = allCatalogTargets.filter { it.plugin.id in selectedCatalogIds }
+            item(key = "catalog:batch_bar") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tourAnchor(tourController, "market_batch_bar"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (batchProgressText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = batchProgressText.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (uninstalledProviderTargets.isNotEmpty()) {
+                            Button(
+                                onClick = { runBatchInstall(uninstalledProviderTargets) },
+                                enabled = !installing && batchProgressText == null,
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("一键安装未装网盘（${uninstalledProviderTargets.size}）")
+                            }
+                        }
+                        if (allCatalogTargets.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedCatalogIds = allCatalogTargets
+                                        .filter { !installedById.containsKey(it.plugin.id) }
+                                        .map { it.plugin.id }
+                                        .toSet()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("全选未装") }
+                        }
+                        if (selectedTargets.isNotEmpty()) {
+                            Button(
+                                onClick = { runBatchInstall(selectedTargets) },
+                                enabled = !installing && batchProgressText == null,
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("安装已选（${selectedTargets.size}）") }
+                            TextButton(onClick = { selectedCatalogIds = emptySet() }) { Text("清空") }
+                        }
+                    }
+                }
             }
             // 分类筛选行：从启用的源里现算候选。分类是"源声明什么就有什么"，
             // 宿主不维护全局清单，加了新分类不用发版。
@@ -639,29 +882,104 @@ fun PluginMarketScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
                 items(plugins, key = { "catalog:" + source.id + ":" + it.id }) { plugin ->
-                    MarketPluginRow(
-                        plugin = plugin,
-                        trustLevel = PluginTrust.gradeFor(sourceTrust, plugin.newestVersion()?.keyId.orEmpty()),
-                        local = installedById[plugin.id],
-                        // 「可更新」直接取检查更新的结论，不在这里自己再比一次版本 ——
-                        // 那样会出现"这一行说可更新、上面那段说没有"的自相矛盾
-                        availableUpdate = report?.updates?.firstOrNull { it.installedId == plugin.id },
-                        onOpen = {
-                            val version = plugin.newestVersion()
-                            if (version != null && index != null) {
-                                detail = PluginDetailTarget(
-                                    plugin = plugin,
-                                    version = version,
-                                    source = source,
-                                    index = index,
-                                    trustLevel = PluginTrust.gradeFor(sourceTrust, version.keyId),
-                                )
-                            }
+                    val checked = plugin.id in selectedCatalogIds
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                selectedCatalogIds = if (isChecked) {
+                                    selectedCatalogIds + plugin.id
+                                } else {
+                                    selectedCatalogIds - plugin.id
+                                }
+                            },
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            MarketPluginRow(
+                                plugin = plugin,
+                                trustLevel = PluginTrust.gradeFor(sourceTrust, plugin.newestVersion()?.keyId.orEmpty()),
+                                local = installedById[plugin.id],
+                                // 「可更新」直接取检查更新的结论，不在这里自己再比一次版本 ——
+                                // 那样会出现"这一行说可更新、上面那段说没有"的自相矛盾
+                                availableUpdate = report?.updates?.firstOrNull { it.installedId == plugin.id },
+                                onOpen = {
+                                    val version = plugin.newestVersion()
+                                    if (version != null && index != null) {
+                                        detail = PluginDetailTarget(
+                                            plugin = plugin,
+                                            version = version,
+                                            source = source,
+                                            index = index,
+                                            trustLevel = PluginTrust.gradeFor(sourceTrust, version.keyId),
+                                        )
+                                    }
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
+    }
+
+    pendingOfficialPack?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { if (!installingOfficialPack) pendingOfficialPack = null },
+            title = { Text("一键安装整合包：${pack.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("版本：${pack.version} · 来源：${pack.trustTier}")
+                    Text(
+                        text = if (pack.signatureValid) "官方 Ed25519 签名 + 全量 SHA-256 校验通过 ✓"
+                        else "全量 SHA-256 校验通过",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text("将自动安装并热加载 ${pack.compatiblePlugins.size} 个手机端兼容插件（含全部 17 家网盘）。")
+                    if (pack.skippedWindowsOnly.isNotEmpty()) {
+                        Text(
+                            text = "已自动跳过 ${pack.skippedWindowsOnly.size} 个仅限电脑端引擎项：${pack.skippedWindowsOnly.joinToString("、")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !installingOfficialPack && pack.compatiblePlugins.isNotEmpty(),
+                    onClick = {
+                        installingOfficialPack = true
+                        scope.launch {
+                            ModpackManager(context).installCompatibleSubset(pack).fold(
+                                onSuccess = { summary ->
+                                    for (id in summary.installedIds) {
+                                        runtime.load(id)
+                                    }
+                                    SnackbarController.show("已一键安装并启用 ${summary.installedIds.size} 个插件")
+                                },
+                                onFailure = { t ->
+                                    SnackbarController.show("安装整合包失败：${t.message ?: t.javaClass.simpleName}")
+                                }
+                            )
+                            installingOfficialPack = false
+                            pendingOfficialPack = null
+                        }
+                    },
+                ) {
+                    Text(if (installingOfficialPack) "安装中…" else "确认一键安装")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !installingOfficialPack,
+                    onClick = { pendingOfficialPack = null },
+                ) { Text("取消") }
+            },
+        )
     }
 
     if (showAddSheet) {

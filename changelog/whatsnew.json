@@ -1,50 +1,88 @@
 {
-  "version": "2.8.22",
-  "versionCode": 131,
-  "engineVersion": "0.8.3-beta.2",
-  "date": "2026-12-27",
-  "headline": "TurboDL 0.8.3-beta.2 满并发保稳与 99% 秒级收尾、双端 YunUI 专业工作室、动态取色与强调色修复",
+  "version": "26.12.28",
+  "versionCode": 132,
+  "engineVersion": "0.8.3",
+  "date": "2026-12-28",
+  "headline": "云取 3.0 架构版（日期版本号）：全 17 家网盘跨端插件化与国内镜像源、完整整合包与模组工坊、CLI & MCP AI 自动化、极速切盘与交互引导",
   "items": [
     {
       "id": "support",
       "icon": "heart",
       "title": "支持作者继续打磨云取",
       "description": "如果云取对你有帮助，欢迎在赞赏页面支持维护，或前往 GitHub 点亮星标。",
-      "platforms": ["android", "windows"],
+      "platforms": [
+        "android",
+        "windows"
+      ],
       "action": "support",
       "excludeFromReleaseNotes": true
     },
     {
-      "id": "engine-083-b2",
-      "icon": "bolt",
-      "title": "TurboDL 0.8.3-beta.2：多波热连接池与 99% 亚秒级收尾",
-      "description": "升级内置原生下载引擎至 0.8.3-beta.2：将热连接池扩至 512 路并采用多波次引导队列，修复高并发连接数沿进度直线跌落问题；独立统计热复用首包延迟，尾段启用 40ms 巡检与亚秒级热连接重派/细拆，彻底解决最后 99% 卡顿数秒问题；本地代理与慢跨境路由自适应保护冷 TLS 握手不崩溃。",
-      "platforms": ["android", "windows"],
-      "action": "engine"
-    },
-    {
-      "id": "yunui-pro-studio",
-      "icon": "palette",
-      "title": "双端升级专业级「YunUI 工作室」（Spec v2 跨端互通）",
-      "description": "彻底重做手机端与电脑端自定义外观编辑器：支持 16 个语义色彩角色可视化精调、基于主色一键派生 4 种风格浅/深整套色板、实时 WCAG 对比度检测与一键校正、Undo/Redo 与实时联动预览舞台；全面开放全局卡片圆角、按钮圆角、描边粗细、卡片质感（柔和/描边/扁平/色调）、进度条形态（波浪/直线/分段）、导航栏风格与密度缩放，所有参数真实作用于全应用。",
-      "platforms": ["android", "windows"],
-      "action": "theme"
-    },
-    {
-      "id": "visual-workbench-builder",
+      "id": "v3-plugin-ecosystem",
       "icon": "tune",
-      "title": "可视化首页/工作台积木搭建器，告别手写 JSON",
-      "description": "双端工作室内置可视化 RenderIR 积木编辑器，支持增删、排序、编辑标题、快捷动作按钮组、指标键值、进度条与分割线，实时生效于 Android 首页与 Windows 解析工作台；同时保留高级 v2 JSON 代码视图，手机与电脑一键互导复刻整套主题与布局。",
-      "platforms": ["android", "windows"],
-      "action": "theme"
+      "title": "17 家网盘跨端插件化 + 国内 CF 镜像源与极速网络",
+      "description": "全部 17 家网盘支持跨端 JS 插件（一份插件双端通用），支持按插件逐项授权、独立加密账号隔离仓与下载任务硬解耦（插件异常不影响正在下载的大文件）；内置官方国内 Cloudflare Edge 加速通道与公共镜像回退（全通道本地 Ed25519 + SHA-256 验签），插件网络层升级 Happy Eyeballs 双栈竞速消除 IPv6 卡顿。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "plugins",
+      "tourId": "tour_v3_plugins"
     },
     {
-      "id": "dynamic-accent-fix",
+      "id": "v3-modpack-and-studio",
+      "icon": "tune",
+      "title": "全新「插件与模组」一级入口、完整整合包与模组工坊",
+      "description": "桌面端左侧导航栏新增独立「插件与模组」入口，支持分类筛选、搜索、全部启停与可交互 YunUI 配置面板；内置 .ygpack 签名整合包预览/制作/导出（自动剥离全部账号凭证）与一键回滚，以及含 6 套 ABI v2 模板的模组工坊（支持载入本地脚本调试与导出完整插件工程）。",
+      "platforms": [
+        "windows"
+      ],
+      "action": "plugins",
+      "tourId": "tour_v3_plugins"
+    },
+    {
+      "id": "v3-cli-and-mcp",
+      "icon": "memory",
+      "title": "AI 时代开发与自动化：yunget-cli 命令行与 Stdio MCP Server",
+      "description": "随桌面端附带 yunget-cli.exe 与标准 Stdio MCP Server（yunget-cli.exe mcp），AI 助手可直接调用 9 项工具完成插件脚手架生成、校验、安装、真实网盘目录/直链测试及整合包打包导入，并配套《插件开发》《整合包》《CLI 与 MCP》三份完整开发文档。",
+      "platforms": [
+        "windows"
+      ],
+      "action": "plugins"
+    },
+    {
+      "id": "v3-batch-and-collections",
+      "icon": "bolt",
+      "title": "混合批量一次确认 + 云取清单与检查补齐",
+      "description": "粘贴多条混排链接时自动配对提取码、去重、同名异源防覆盖并评估磁盘空间，单链接保持原有极速短路径；全新云取清单支持授权目录索引、保存前整理预览与安全撤销、一键检查并补齐（自动找回移动文件）及按条件定期追更；浏览器扩展同步升至 v2.3。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "collections",
+      "tourId": "tour_v3_collections"
+    },
+    {
+      "id": "v3-win-engine-mods",
+      "icon": "memory",
+      "title": "Windows 下载引擎替换、加载顺序与配置方案",
+      "description": "内置 TurboDL 升级至 0.8.3 正式版并开放低频策略热调接口；电脑端支持在设置中切换同 ABI 外部 DLL 以及本机 aria2 / Gopeed / yt-dlp 引擎（离线自动回切内置引擎），新增插件加载顺序、依赖排布、冲突一键消解、多套配置方案与安全模式。",
+      "platforms": [
+        "windows"
+      ],
+      "action": "engine",
+      "tourId": "tour_win_engines"
+    },
+    {
+      "id": "v3-search-tour-pairing",
       "icon": "shield",
-      "title": "修复 Android 动态取色偏回云取蓝与 Windows 强调色失效",
-      "description": "根治 Android 12+ 开启动态色彩后仍回退为云取蓝的问题，全页面与 YunUI 组件真实跟随系统壁纸取色且与自定义形体解耦；修复 Windows 端在非默认 YunUI 皮肤下切换蓝/青/绿/紫/橙/红强调色不生效的问题，并新增「跟随皮肤」选项。",
-      "platforms": ["android", "windows"],
-      "action": "theme"
+      "title": "3.0 装插件交互引导、设置全局搜索、跨设备配对与近期修复",
+      "description": "新增可跳过的 4 步装插件实景高亮引导与设置关键词/拼音首字母全局搜索；局域网跨设备支持 6 位配对码、投递防重回执与已完成文件按需取回；同步修复蓝奏云空目录（#31）、夸克免保存直链优先（#30）、扫码相册导入与 GitHub 限流一键配令牌（#28）。",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "action": "about"
     }
   ]
 }

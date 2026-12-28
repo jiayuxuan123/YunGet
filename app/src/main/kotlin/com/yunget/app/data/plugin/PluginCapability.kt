@@ -154,7 +154,8 @@ internal object PluginCapability {
      * 它就该从这份清单里移除（并同步发版说明），否则两套写法会长期并存。
      */
     val LEGACY_NAMES: Set<String> = setOf(
-        // JS 插件的宿主能力（TurboDL 的 JsCapability 的旧写法）
+        // JS 插件的宿主能力（TurboDL ABI v1/v2）
         "http", "crypto", "log", "storage", "time", "env", "timer",
+        "secrets", "account", "fs", "webview", "ui", "strategy",
     )
 }

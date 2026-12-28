@@ -1,11 +1,18 @@
 "use strict";
 
+const EXT_PROTOCOL_VERSION = "2.3";
+
 const DEFAULT_SETTINGS = {
   relayPort: 17890,
   interceptEnabled: true,
   minSizeMb: 1,
-  sniffEnabled: true
+  sniffEnabled: true,
+  domainPrefs: {}
 };
+
+const DOMAIN_PREF_VALUES = new Set(["always", "never", "ask"]);
+const BYPASS_TTL_MS = 30 * 1000;
+const bypassDownloads = new Map();
 
 const ALWAYS_INTERCEPT_EXTS = new Set([
   "apk", "msi", "exe", "dmg", "pkg", "deb", "rpm", "appimage",
@@ -53,7 +60,88 @@ const inflightHeaders = new Map();
 
 async function getSettings() {
   const stored = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
-  return { ...DEFAULT_SETTINGS, ...stored };
+  const rawPrefs = stored.domainPrefs && typeof stored.domainPrefs === "object" ? stored.domainPrefs : {};
+  return { ...DEFAULT_SETTINGS, ...stored, domainPrefs: rawPrefs };
+}
+
+function getDomainFromUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return (u.hostname || "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function normalizeDomainPref(pref) {
+  return DOMAIN_PREF_VALUES.has(pref) ? pref : "ask";
+}
+
+function resolveEffectiveDomainPref(downloadItem, domainPrefs) {
+  const prefs = domainPrefs && typeof domainPrefs === "object" ? domainPrefs : {};
+  const urlHost = getDomainFromUrl(downloadItem.finalUrl || downloadItem.url || "");
+  if (urlHost && DOMAIN_PREF_VALUES.has(prefs[urlHost]) && prefs[urlHost] !== "ask") {
+    return prefs[urlHost];
+  }
+  const refHost = getDomainFromUrl(downloadItem.referrer || "");
+  if (refHost && DOMAIN_PREF_VALUES.has(prefs[refHost]) && prefs[refHost] !== "ask") {
+    return prefs[refHost];
+  }
+  return "ask";
+}
+
+async function setDomainPref(domain, pref) {
+  const host = String(domain || "").trim().toLowerCase();
+  if (!host) return {};
+  const nextPref = normalizeDomainPref(pref);
+  const { domainPrefs = {} } = await chrome.storage.local.get("domainPrefs");
+  const next = domainPrefs && typeof domainPrefs === "object" ? { ...domainPrefs } : {};
+  if (nextPref === "ask") {
+    delete next[host];
+  } else {
+    next[host] = nextPref;
+  }
+  await chrome.storage.local.set({ domainPrefs: next });
+  return next;
+}
+
+function markBypassUrl(rawUrl) {
+  if (!rawUrl) return;
+  bypassDownloads.set(rawUrl, Date.now() + BYPASS_TTL_MS);
+  if (bypassDownloads.size > 100) {
+    const now = Date.now();
+    for (const [k, exp] of bypassDownloads.entries()) {
+      if (exp <= now) bypassDownloads.delete(k);
+    }
+  }
+}
+
+function consumeBypassUrl(rawUrl) {
+  if (!rawUrl || !bypassDownloads.has(rawUrl)) return false;
+  const exp = bypassDownloads.get(rawUrl);
+  bypassDownloads.delete(rawUrl);
+  return exp > Date.now();
+}
+
+async function handBackToBrowserDownload({ url, fileName = "", downloadId = null }) {
+  const targetUrl = String(url || "").trim();
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    throw new Error("无效的浏览器下载链接");
+  }
+  markBypassUrl(targetUrl);
+  if (typeof downloadId === "number") {
+    try {
+      await chrome.downloads.resume(downloadId);
+      return { ok: true, method: "resume" };
+    } catch {}
+  }
+  const opts = { url: targetUrl, conflictAction: "uniquify" };
+  if (fileName && !/[\\/]/.test(fileName)) {
+    opts.filename = fileName;
+  }
+  const nextId = await chrome.downloads.download(opts);
+  return { ok: true, method: "download", downloadId: nextId };
 }
 
 function getExtFromUrl(rawUrl) {
@@ -121,6 +209,7 @@ async function pingDesktop(port, timeoutMs = 800) {
   try {
     const resp = await fetch(`http://127.0.0.1:${port}/ping`, {
       method: "GET",
+      headers: { "X-YunGet-Ext-Version": EXT_PROTOCOL_VERSION },
       signal: controller.signal
     });
     return resp.ok;
@@ -145,14 +234,18 @@ async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode =
   try {
     const resp = await fetch(`http://127.0.0.1:${port}/enqueue`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-YunGet-Ext-Version": EXT_PROTOCOL_VERSION
+      },
       signal: controller.signal,
       body: JSON.stringify({
         url,
         fileName,
         headers: safeHeaders,
         mode,
-        source: "extension"
+        source: "extension",
+        extVersion: EXT_PROTOCOL_VERSION
       })
     });
     if (!resp.ok) {
@@ -166,6 +259,31 @@ async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode =
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function enqueueBatchToDesktop({ port, items }) {
+  const list = Array.isArray(items) ? items : [];
+  let succeeded = 0;
+  let failed = 0;
+  const errors = [];
+  for (const item of list) {
+    if (!item?.url) continue;
+    try {
+      await enqueueToDesktop({
+        port,
+        url: item.url,
+        fileName: item.fileName || item.name || "",
+        headers: item.headers || {},
+        mode: item.mode || "download"
+      });
+      await saveRecentHistory(item.url);
+      succeeded++;
+    } catch (err) {
+      failed++;
+      errors.push(err?.message || "failed");
+    }
+  }
+  return { ok: failed === 0, succeeded, failed, errors };
 }
 
 function notify(title, message) {
@@ -256,14 +374,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // ============================================================================
 // 2. 自动拦截浏览器下载 → 交给云取 PC 满速下载
 // ============================================================================
-function shouldInterceptDownload(item, settings) {
-  if (!settings.interceptEnabled) return false;
+function shouldInterceptDownload(item, settings, domainPref = "ask") {
   const rawUrl = item.finalUrl || item.url || "";
   if (!/^https?:\/\//i.test(rawUrl)) return false;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(rawUrl)) return false;
 
   const ext = getExtFromName(item.filename) || getExtFromUrl(rawUrl);
   if (ext && SKIP_INTERCEPT_EXTS.has(ext)) return false;
+
+  if (domainPref === "never") return false;
+  if (domainPref === "always") return true;
+
+  if (!settings.interceptEnabled) return false;
 
   const minBytes = Math.max(0, Number(settings.minSizeMb) || 0) * 1024 * 1024;
   if (minBytes === 0) return true;
@@ -278,8 +400,14 @@ function shouldInterceptDownload(item, settings) {
 chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
   (async () => {
     try {
+      const url = downloadItem.finalUrl || downloadItem.url || "";
+      if (consumeBypassUrl(url) || consumeBypassUrl(downloadItem.url || "")) {
+        suggest();
+        return;
+      }
       const settings = await getSettings();
-      if (!shouldInterceptDownload(downloadItem, settings)) {
+      const domainPref = resolveEffectiveDomainPref(downloadItem, settings.domainPrefs);
+      if (!shouldInterceptDownload(downloadItem, settings, domainPref)) {
         suggest();
         return;
       }
@@ -288,7 +416,6 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         suggest();
         return;
       }
-      const url = downloadItem.finalUrl || downloadItem.url;
       const fileName = baseFileName(downloadItem.filename, url);
       const headers = {};
       if (downloadItem.referrer && /^https?:\/\//i.test(downloadItem.referrer)) {
@@ -302,6 +429,9 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         mode: "download"
       });
       await saveRecentHistory(url);
+      await chrome.storage.session.set({
+        lastIntercepted: { url, fileName, at: Date.now() }
+      });
       let cancelled = false;
       try {
         await chrome.downloads.cancel(downloadItem.id);
@@ -540,6 +670,40 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         });
         await saveRecentHistory(message.url);
         sendResponse({ ok: true });
+        return;
+      }
+      if (message?.type === "SEND_BATCH_TO_PC") {
+        const result = await enqueueBatchToDesktop({
+          port: settings.relayPort,
+          items: message.items || []
+        });
+        sendResponse(result);
+        return;
+      }
+      if (message?.type === "GET_DOMAIN_PREF") {
+        const host = String(message.domain || getDomainFromUrl(message.url || "")).toLowerCase();
+        const pref = host ? normalizeDomainPref(settings.domainPrefs[host]) : "ask";
+        sendResponse({ ok: true, domain: host, pref });
+        return;
+      }
+      if (message?.type === "SET_DOMAIN_PREF") {
+        const host = String(message.domain || getDomainFromUrl(message.url || "")).toLowerCase();
+        const nextPrefs = await setDomainPref(host, message.pref);
+        sendResponse({ ok: true, domain: host, pref: normalizeDomainPref(nextPrefs[host]) });
+        return;
+      }
+      if (message?.type === "HAND_BACK_DOWNLOAD") {
+        const fallback = await handBackToBrowserDownload({
+          url: message.url,
+          fileName: message.fileName || "",
+          downloadId: message.downloadId
+        });
+        sendResponse(fallback);
+        return;
+      }
+      if (message?.type === "GET_LAST_INTERCEPTED") {
+        const data = await chrome.storage.session.get("lastIntercepted");
+        sendResponse({ ok: true, item: data.lastIntercepted || null });
         return;
       }
       if (message?.type === "GET_SNIFFED") {

@@ -63,7 +63,7 @@ data class MarketIndex(
          * 而不是"尽力猜字段"：猜错的表现是插件列表里出现错误的版本号或权限，
          * 那比明确说"这个源需要更新的应用"糟糕得多。
          */
-        const val SUPPORTED_SCHEMA = 1
+        const val SUPPORTED_SCHEMA = 2
 
         /**
          * 解析索引。

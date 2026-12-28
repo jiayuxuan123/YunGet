@@ -13,9 +13,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebStorage
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebChromeClient
 import android.webkit.WebViewClient
+import com.yunget.app.data.plugin.WebViewUserScriptBridge
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -707,6 +709,17 @@ fun ExternalDriveLoginScreen(
                             factory = { viewContext ->
                                 WebView(viewContext).apply {
                                     webViewRef = this
+                                    val userScriptBridge = WebViewUserScriptBridge(viewContext)
+                                    addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun postMessage(scriptId: String, payloadJson: String): String {
+                                                val res = userScriptBridge.dispatchBridgeMessage(scriptId, payloadJson)
+                                                return if (res != null) org.json.JSONObject(res).toString() else "null"
+                                            }
+                                        },
+                                        "__yungetNativeBridge",
+                                    )
                                     configureDriveWebView(
                                         webView = this,
                                         desktopMode = useDesktopMode,
@@ -850,12 +863,22 @@ fun ExternalDriveLoginScreen(
                                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                             pageError = null
                                             DiagnosticLog.webview("external_page_started", url, summary = "platform=$platform desktop=$useDesktopMode")
+                                            if (view != null && !url.isNullOrBlank()) {
+                                                val startJs = userScriptBridge.buildInjectionBundle(url, "document_start")
+                                                if (startJs.isNotEmpty()) view.evaluateJavascript(startJs, null)
+                                            }
                                         }
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             loadProgress = 100
                                             CookieManager.getInstance().flush()
                                             DiagnosticLog.webview("external_page_finished", url, summary = "platform=$platform desktop=$useDesktopMode")
+                                            if (view != null && !url.isNullOrBlank()) {
+                                                val endJs = userScriptBridge.buildInjectionBundle(url, "document_end")
+                                                if (endJs.isNotEmpty()) view.evaluateJavascript(endJs, null)
+                                                val idleJs = userScriptBridge.buildInjectionBundle(url, "document_idle")
+                                                if (idleJs.isNotEmpty()) view.evaluateJavascript(idleJs, null)
+                                            }
                                             // 天翼云盘登录页为 PC 固定宽双栏布局（右侧为扫码与账密登录框），在手机竖屏下容易截断一半：
                                             // 注入自适应布局与缩放，确保二维码与账号登录面板完整居中显示，并顺手捕获 browserId。
                                             if (platform == "tianyi" && view != null) {

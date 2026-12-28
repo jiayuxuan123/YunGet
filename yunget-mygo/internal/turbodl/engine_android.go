@@ -807,6 +807,7 @@ func (e *androidNativeEngine) SetSpeedLimit(bytesPerSec uint64) error {
 }
 
 func (e *androidNativeEngine) SetTaskSpeedLimit(uint64, uint64) error       { return nil }
+func (e *androidNativeEngine) ApplyTaskPolicy(uint64, TaskPolicyUpdate) error { return nil }
 func (e *androidNativeEngine) SetMaxActiveTasks(uint32) error               { return nil }
 func (e *androidNativeEngine) NotifyNetworkChanged() error                  { return nil }
 func (e *androidNativeEngine) QueryTransferStats(uint64) (TransferStats, error) {

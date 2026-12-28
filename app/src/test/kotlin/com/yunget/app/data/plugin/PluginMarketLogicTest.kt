@@ -49,10 +49,10 @@ class PluginMarketLogicTest {
     """.trimIndent()
 
     /** 示例插件脚本的**摘要**（真实值，见 YunGet-Plugins/plugins.json）。 */
-    private val sampleSha256 = "b1aa85197621be29befd0f84d0144326d13e8b156c42c1f170d7845455de0fd7"
+    private val sampleSha256 = "f9cf6a06218e77caffaa6c1f888e889d0e07634f416b7630a7cbf7c13b409350"
 
     private val sampleSignature =
-        "MefY8mdHpgss7UJw8kxN2XY7BV4sOwEF62Wp0+R1TXCV5gp78RFFAvv0mv2omU9Fg0gKdHK6HWUUAmsq5l0dDg=="
+        "HW55GQTCwj1i/es1pJ0CmeR8R64Ix1aYJtNiiZ4Jx8wXnem1S2zGr16v85ZmZxa1OsA2IdLs/t/ZjJc8+q9uDg=="
 
     /** 真实脚本的**字节**：验签必须对原始字节做，所以这里按 SHA-256 反推不可行 —— 直接用内容。 */
     private val sampleScript: ByteArray by lazy { readSampleScriptBytes() }

@@ -501,13 +501,13 @@ object UpdateChecker {
                 }
             }
 
-    /** 把 `v2.6.9-dev12` 拆成 ([2,6,9], "dev12")；无后缀时第二项为 null。 */
+    /** 把 `v2.6.9-dev12` 拆成 ([2,6,9], "dev12")；无后缀时第二项为 null，并按 SemVer §10 忽略 `+build` 元数据。 */
     private fun splitVersion(v: String): Pair<List<Int>, String?> {
-        val s = v.trim().trimStart('v', 'V')
-        val idx = s.indexOfFirst { it == '-' || it == '+' }
+        val s = v.trim().trimStart('v', 'V').substringBefore('+').trim()
+        val idx = s.indexOf('-')
         val base = if (idx < 0) s else s.substring(0, idx)
         val pre = if (idx < 0) null else s.substring(idx + 1).takeIf { it.isNotBlank() }
-        return base.split(".").map { it.toIntOrNull() ?: 0 } to pre
+        return base.split(".").map { it.trim().toIntOrNull() ?: 0 } to pre
     }
 
     /** 当前应用版本号（packageManager.versionName） */

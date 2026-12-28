@@ -24,6 +24,7 @@ type unifiedWhatsNewDoc struct {
 		Description string   `json:"description"`
 		Platforms   []string `json:"platforms"`
 		Action      string   `json:"action"`
+		TourID      string   `json:"tourId,omitempty"`
 	} `json:"items"`
 }
 
@@ -82,8 +83,22 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 	if p.Dark {
 		panelBg = p.SurfaceContainer
 	}
-	ui.Box(c.Key("whatsnew-scrim")).Absolute().Fill().Background(scrim).Center().Padding(24).Children(func() {
-		ui.Column(c.Key("whatsnew-card")).Width(504).Padding(24).Radius(16).Background(panelBg).Gap(12).Children(func() {
+	_, vh := c.Size()
+	scrollMaxH := float32(340)
+	if vh > 0 && vh-230 < scrollMaxH {
+		scrollMaxH = vh - 230
+		if scrollMaxH < 150 {
+			scrollMaxH = 150
+		}
+	}
+	scrimBox := ui.Box(c.Key("whatsnew-scrim")).Absolute().Fill().Background(scrim).Center().Padding(20).Modal().OnClick(func() {
+		a.closeWhatsNewLocked()
+	})
+	if scrimBox.OverlayShortcut(0, ui.KeyEscape) {
+		a.closeWhatsNewLocked()
+	}
+	scrimBox.Children(func() {
+		ui.Column(c.Key("whatsnew-card")).Width(504).Padding(22).Radius(16).Background(panelBg).Gap(12).OnClick(func() {}).Children(func() {
 			// 顶部标题栏：左标题 + 右版本号
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "更新内容").FontSize(21).Bold().TextColor(p.OnSurface)
@@ -115,7 +130,13 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					return deskWrench
 				}
 			}
-			actionFor := func(act string) func() {
+			actionFor := func(act, tourID string) func() {
+				if tourID != "" {
+					return func() {
+						a.closeWhatsNewLocked()
+						a.startTourLocked(tourID)
+					}
+				}
 				switch act {
 				case "support":
 					return func() {
@@ -151,6 +172,16 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 						a.currentTab = TabSettings
 						a.desktopSettingsFilter = "备份与迁移"
 					}
+				case "plugins":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.showPluginMarket = true
+					}
+				case "collections":
+					return func() {
+						a.closeWhatsNewLocked()
+						a.currentTab = TabCollections
+					}
 				default:
 					return nil
 				}
@@ -175,11 +206,11 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 					icon:  iconFor(raw.Icon),
 					title: raw.Title,
 					desc:  raw.Description,
-					click: actionFor(raw.Action),
+					click: actionFor(raw.Action, raw.TourID),
 				})
 			}
 
-			ui.Scroll(c.Key("wn-scroll")).FillWidth().MaxHeight(460).Children(func() {
+			ui.Scroll(c.Key("wn-scroll")).FillWidth().MaxHeight(scrollMaxH).Children(func() {
 				ui.Column(c).FillWidth().Gap(0).Children(func() {
 					for idx, it := range items {
 						entry := it
@@ -215,13 +246,21 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 
 			HDivider(c, p)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("共 %d 项更新 · 滚轮向下可查看全部详情", len(items))).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+				ui.Text(c, fmt.Sprintf("共 %d 项更新 · 滚轮向下可查看全部详情（点击条目可直接启动对应引导）", len(items))).FontSize(11.5).TextColor(p.OnSurfaceVariant)
 			})
-			if ui.ButtonBase(c.Key("wn-close")).FillWidth().Height(42).Radius(10).Center().Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).Children(func() {
-				ui.Text(c, "关闭").FontSize(14).Bold().TextColor(p.OnSurface)
-			}).Clicked() {
-				a.closeWhatsNewLocked()
-			}
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.ButtonBase(c.Key("wn-tour")).Grow(1).Height(42).Radius(10).Center().Background(p.Primary).HoverBackground(p.Primary).Children(func() {
+					ui.Text(c, "开始 3.0 装插件引导 →").FontSize(14).Bold().TextColor(p.OnPrimary)
+				}).Clicked() {
+					a.closeWhatsNewLocked()
+					a.startTourLocked("tour_v3_plugins")
+				}
+				if ui.ButtonBase(c.Key("wn-close")).Width(132).Height(42).Radius(10).Center().Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).Children(func() {
+					ui.Text(c, "跳过 / 关闭").FontSize(14).Bold().TextColor(p.OnSurface)
+				}).Clicked() {
+					a.closeWhatsNewLocked()
+				}
+			})
 		})
 	})
 }
@@ -235,8 +274,25 @@ func (a *App) renderSupportModal(c *ui.Context, p Palette, cfg store.Settings) {
 	if p.Dark {
 		panelBg = p.SurfaceContainer
 	}
-	ui.Box(c.Key("support-scrim")).Absolute().Fill().Background(scrim).Center().Padding(20).Children(func() {
-		ui.Column(c.Key("support-card")).Width(504).Padding(22).Radius(16).Background(panelBg).Gap(12).Children(func() {
+	_, vh := c.Size()
+	scrollMaxH := float32(420)
+	if vh > 0 {
+		if avail := vh - 190; avail < scrollMaxH {
+			scrollMaxH = avail
+		}
+		if scrollMaxH < 180 {
+			scrollMaxH = 180
+		}
+	}
+	closeSupport := func() {
+		a.showSupport = false
+	}
+	scrimBox := ui.Box(c.Key("support-scrim")).Absolute().Fill().Modal().Background(scrim).Center().Padding(20).OnClick(closeSupport)
+	if scrimBox.OverlayShortcut(0, ui.KeyEscape) {
+		closeSupport()
+	}
+	scrimBox.Children(func() {
+		ui.Column(c.Key("support-card")).Width(504).Padding(20).Radius(16).Background(panelBg).Gap(10).OnClick(func() {}).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "支持开发与求星标").FontSize(20).Bold().TextColor(p.OnSurface)
 				ui.Box(c).Grow(1)
@@ -244,57 +300,62 @@ func (a *App) renderSupportModal(c *ui.Context, p Palette, cfg store.Settings) {
 			})
 			ui.Text(c, "云取一直免费、开源且无广告。若对你有帮助，欢迎扫码赞赏，或前往 GitHub 点亮 Star 支持维护。").FontSize(13).TextColor(p.OnSurfaceVariant)
 
-			// 1. 求赞助（微信 / 支付宝赞赏码，扁平无套娃底框）
-			SegmentedControl(c, p, []SegmentOption{
-				{Key: "sup-wx", Label: "微信赞赏", Selected: a.supportTab == 0, OnSelect: func() { a.supportTab = 0 }},
-				{Key: "sup-ali", Label: "支付宝赞赏", Selected: a.supportTab == 1, OnSelect: func() { a.supportTab = 1 }},
-			})
-			qrKey := "weixin_qr"
-			qrHint := "微信扫一扫赞赏支持"
-			if a.supportTab == 1 {
-				qrKey = "alipay_qr"
-				qrHint = "支付宝扫一扫赞赏支持"
-			}
-			ui.Column(c).FillWidth().Padding(4, 0).AlignItems(ui.Center).Gap(6).Children(func() {
-				if img := loadMobileImage(qrKey); img != nil {
-					ui.Box(c).Width(176).Height(176).Radius(12).Background(ui.RGB(255, 255, 255)).Padding(6).Center().Children(func() {
-						ui.Image(c, img).Fit(ui.Contain).Width(164).Height(164)
+			ui.Scroll(c.Key("support-scroll")).FillWidth().MaxHeight(scrollMaxH).Children(func() {
+				ui.Column(c).FillWidth().Gap(10).Children(func() {
+					// 1. 求赞助（微信 / 支付宝赞赏码，扁平无套娃底框）
+					SegmentedControl(c, p, []SegmentOption{
+						{Key: "sup-wx", Label: "微信赞赏", Selected: a.supportTab == 0, OnSelect: func() { a.supportTab = 0 }},
+						{Key: "sup-ali", Label: "支付宝赞赏", Selected: a.supportTab == 1, OnSelect: func() { a.supportTab = 1 }},
 					})
-				} else {
-					ui.Text(c, "请访问官网支持页获取赞赏码").FontSize(13).TextColor(p.OnSurfaceVariant)
-				}
-				ui.Text(c, qrHint).FontSize(12).TextColor(p.OnSurfaceVariant)
-			})
-
-			HDivider(c, p)
-
-			// 2. 求星标（紧贴求赞助下方）
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, deskStar).Size(18, 18).TextColor(p.Primary)
-					ui.Text(c, "免费支持 · 点亮 GitHub 星标").FontSize(15).Bold().TextColor(p.OnSurface)
-				})
-				ui.Text(c, "不方便赞赏也没关系，给开源仓库点一颗 Star 同样是对项目最大的鼓励。").FontSize(12).TextColor(p.OnSurfaceVariant)
-				starRow := func(key, name, repo, link string) {
-					ui.Row(c).FillWidth().Padding(9, 12).Radius(10).Background(p.SurfaceContainerLow).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, name).FontSize(14).Bold().TextColor(p.OnSurface)
-							ui.Text(c, repo).FontSize(12).TextColor(p.OnSurfaceVariant)
-						})
-						if TonalButton(c.Key(key), p, "去点星标").Clicked() {
-							_ = platform.OpenURL(link)
+					qrKey := "weixin_qr"
+					qrHint := "微信扫一扫赞赏支持"
+					if a.supportTab == 1 {
+						qrKey = "alipay_qr"
+						qrHint = "支付宝扫一扫赞赏支持"
+					}
+					ui.Column(c).FillWidth().Padding(4, 0).AlignItems(ui.Center).Gap(6).Children(func() {
+						if img := loadMobileImage(qrKey); img != nil {
+							ui.Box(c).Width(168).Height(168).Radius(12).Background(ui.RGB(255, 255, 255)).Padding(6).Center().Children(func() {
+								ui.Image(c, img).Fit(ui.Contain).Width(156).Height(156)
+							})
+						} else {
+							ui.Text(c, "请访问官网支持页获取赞赏码").FontSize(13).TextColor(p.OnSurfaceVariant)
 						}
+						ui.Text(c, qrHint).FontSize(12).TextColor(p.OnSurfaceVariant)
 					})
-				}
-				starRow("sup-star-yg", "云取 YunGet", "github.com/jiayuxuan123/YunGet", "https://github.com/jiayuxuan123/YunGet")
-				starRow("sup-star-tdl", "TurboDL 下载引擎", "github.com/jiayuxuan123/TurboDL", "https://github.com/jiayuxuan123/TurboDL")
+
+					HDivider(c, p)
+
+					// 2. 求星标（紧贴求赞助下方）
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, deskStar).Size(18, 18).TextColor(p.Primary)
+							ui.Text(c, "免费支持 · 点亮 GitHub 星标").FontSize(15).Bold().TextColor(p.OnSurface)
+						})
+						ui.Text(c, "不方便赞赏也没关系，给开源仓库点一颗 Star 同样是对项目最大的鼓励。").FontSize(12).TextColor(p.OnSurfaceVariant)
+						starRow := func(key, name, repo, link string) {
+							ui.Row(c).FillWidth().Padding(9, 12).Radius(10).Background(p.SurfaceContainerLow).AlignItems(ui.Center).Gap(10).Children(func() {
+								ui.Column(c).Grow(1).Gap(2).Children(func() {
+									ui.Text(c, name).FontSize(14).Bold().TextColor(p.OnSurface)
+									ui.Text(c, repo).FontSize(12).TextColor(p.OnSurfaceVariant)
+								})
+								if TonalButton(c.Key(key), p, "去点星标").Clicked() {
+									_ = platform.OpenURL(link)
+								}
+							})
+						}
+						starRow("sup-star-yg", "云取 YunGet", "github.com/jiayuxuan123/YunGet", "https://github.com/jiayuxuan123/YunGet")
+						starRow("sup-star-tdl", "TurboDL 下载引擎", "github.com/jiayuxuan123/TurboDL", "https://github.com/jiayuxuan123/TurboDL")
+					})
+
+					ui.Text(c, fmt.Sprintf("云取 v%s · 由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨", version.Current)).FontSize(11).TextColor(p.OnSurfaceVariant)
+				})
 			})
 
-			ui.Text(c, fmt.Sprintf("云取 v%s · 由维护者与 DeepSeek、ChatGPT、Gemini 协作打磨", version.Current)).FontSize(11).TextColor(p.OnSurfaceVariant)
 			if ui.ButtonBase(c.Key("sup-close-x")).FillWidth().Height(40).Radius(10).Center().Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).Children(func() {
 				ui.Text(c, "关闭").FontSize(14).Bold().TextColor(p.OnSurface)
 			}).Clicked() {
-				a.showSupport = false
+				closeSupport()
 			}
 		})
 	})

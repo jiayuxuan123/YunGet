@@ -139,6 +139,7 @@ func (a *App) submitSmsLoginLocked(kind DriveKind) {
 			a.accErr = err.Error()
 		} else {
 			_ = a.store.SaveAccountEx(kind.Key, nick, rem, sec, -1, -1, addNew)
+			a.saveAccountToPluginVault(kind.Key, nick, sec)
 			a.accSmsCode = ""
 			a.accSmsChallenge = nil
 			a.accSmsHint = ""
@@ -174,6 +175,7 @@ func (a *App) submitPasswordLoginLocked(kind DriveKind) {
 			a.accErr = err.Error()
 		} else {
 			_ = a.store.SaveAccountEx(kind.Key, nick, rem, sec, -1, -1, addNew)
+			a.saveAccountToPluginVault(kind.Key, nick, sec)
 			a.accPassInput = ""
 			a.accountDialogKey = ""
 			reloginID := a.reloginAccountID
@@ -553,6 +555,54 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 			}
 			if a.accMode == 0 || a.accMode == 1 {
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(10).Children(func() {
+					if spec, hasPlugin := a.findCloudProviderSpec(kind.Key); hasPlugin && a.plugins.CloudProviderHasMethod(spec.ID, "verifyAccount") {
+						if TonalButton(c.Key("acc-verify-plugin"), p, "插件校验并保存").Clicked() {
+							sec := strings.TrimSpace(a.accCredInput)
+							if sec == "" {
+								a.accErr = "凭证不能为空"
+							} else {
+								nickIn := strings.TrimSpace(a.accNickInput)
+								remIn := a.accRemarkInput
+								addNew := a.accAddAsNew
+								drvKey := kind.Key
+								dispName := kind.DisplayName
+								a.accErr = ""
+								a.setToastLocked("正在通过插件「" + spec.Name + "」校验账号…")
+								go func() {
+									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+									defer cancel()
+									vnick, used, total, _, verr := a.verifyAccountViaPlugin(ctx, drvKey, sec)
+									a.mu.Lock()
+									if verr != nil {
+										a.accErr = "插件校验失败：" + verr.Error()
+									} else {
+										finalNick := nickIn
+										if finalNick == "" {
+											finalNick = vnick
+										}
+										if finalNick == "" {
+											finalNick = dispName + "账号"
+										}
+										_ = a.store.SaveAccountEx(drvKey, finalNick, remIn, sec, used, total, addNew)
+										a.saveAccountToPluginVault(drvKey, finalNick, sec)
+										reloginID := a.reloginAccountID
+										a.reloginAccountID = ""
+										a.accountDialogKey = ""
+										if resumed := a.autoResumeTasksForReloggedAccountLocked(drvKey, reloginID); resumed == 0 {
+											a.setToastLocked(dispName + "（插件校验通过）账号已隔离加密保存")
+										}
+										if a.selectedDrive == drvKey {
+											a.driveBreadcrumbs = nil
+											a.driveFiles = nil
+											a.loadDriveFilesLocked()
+										}
+									}
+									a.mu.Unlock()
+									a.invalidate()
+								}()
+							}
+						}
+					}
 					if PrimaryBtn(c.Key("acc-save"), p, "AES-GCM 加密保存").Clicked() {
 						sec := strings.TrimSpace(a.accCredInput)
 						if sec == "" {
@@ -565,6 +615,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 							if err := a.store.SaveAccountEx(kind.Key, nick, a.accRemarkInput, sec, -1, -1, a.accAddAsNew); err != nil {
 								a.accErr = "保存失败：" + err.Error()
 							} else {
+								a.saveAccountToPluginVault(kind.Key, nick, sec)
 								reloginID := a.reloginAccountID
 								a.reloginAccountID = ""
 								a.accountDialogKey = ""

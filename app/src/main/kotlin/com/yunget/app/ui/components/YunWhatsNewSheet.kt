@@ -76,6 +76,7 @@ internal fun parseWhatsNewItemsFromJson(
     onOpenSupport: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
+    onStartTour: ((String) -> Unit)? = null,
 ): List<WhatsNewEntry> {
     val root = JSONObject(rawJson)
     val arr = root.optJSONArray("items") ?: return emptyList()
@@ -96,10 +97,12 @@ internal fun parseWhatsNewItemsFromJson(
         val title = obj.optString("title").trim()
         val desc = obj.optString("description").trim()
         if (title.isEmpty()) continue
-        val action: (() -> Unit)? = when (obj.optString("action")) {
-            "support" -> ({ onDismiss(); onOpenSupport() })
-            "about" -> ({ onDismiss(); onOpenAbout() })
-            "migration" -> ({ onDismiss(); onOpenMigrationCenter() })
+        val tourId = obj.optString("tourId").trim()
+        val action: (() -> Unit)? = when {
+            tourId.isNotEmpty() && onStartTour != null -> ({ onDismiss(); onStartTour(tourId) })
+            obj.optString("action") == "support" -> ({ onDismiss(); onOpenSupport() })
+            obj.optString("action") == "about" -> ({ onDismiss(); onOpenAbout() })
+            obj.optString("action") == "migration" -> ({ onDismiss(); onOpenMigrationCenter() })
             else -> null
         }
         out.add(
@@ -120,6 +123,7 @@ internal fun loadWhatsNewItemsFromAssets(
     onOpenSupport: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
+    onStartTour: ((String) -> Unit)? = null,
 ): List<WhatsNewEntry> {
     if (context != null) {
         val parsed = runCatching {
@@ -131,6 +135,7 @@ internal fun loadWhatsNewItemsFromAssets(
                 onOpenSupport = onOpenSupport,
                 onOpenAbout = onOpenAbout,
                 onOpenMigrationCenter = onOpenMigrationCenter,
+                onStartTour = onStartTour,
             )
         }.getOrNull()
         if (!parsed.isNullOrEmpty()) return parsed
@@ -201,6 +206,7 @@ fun YunWhatsNewSheet(
     onOpenSupport: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
+    onStartTour: ((String) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -211,6 +217,7 @@ fun YunWhatsNewSheet(
             onOpenSupport = onOpenSupport,
             onOpenAbout = onOpenAbout,
             onOpenMigrationCenter = onOpenMigrationCenter,
+            onStartTour = onStartTour,
         )
     }
 
@@ -227,6 +234,12 @@ fun YunWhatsNewSheet(
                 versionCode = versionCode,
                 items = items,
                 onDismiss = onDismiss,
+                onStartPluginTour = if (onStartTour != null) {
+                    {
+                        onDismiss()
+                        onStartTour("tour_v3_plugins")
+                    }
+                } else null,
             )
         }
     }
@@ -238,6 +251,7 @@ internal fun YunWhatsNewSheetBody(
     versionCode: Int,
     items: List<WhatsNewEntry>,
     onDismiss: () -> Unit,
+    onStartPluginTour: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -301,26 +315,56 @@ internal fun YunWhatsNewSheetBody(
             modifier = Modifier.padding(horizontal = 22.dp),
         )
         Spacer(Modifier.height(10.dp))
-        Surface(
-            onClick = onDismiss,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+            if (onStartPluginTour != null) {
+                Surface(
+                    onClick = onStartPluginTour,
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "开始 3.0 装插件引导 →",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                }
+            }
+            Surface(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
-                Text(
-                    text = "关闭",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (onStartPluginTour != null) "跳过 / 关闭" else "关闭",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }

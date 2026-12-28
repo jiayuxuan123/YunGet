@@ -189,6 +189,19 @@ func stripFallbackTaskID(taskID uint64) uint64 {
 	return taskID &^ fallbackTaskIDBit
 }
 
+type cTaskPolicyUpdate struct {
+	StructSize          uint32
+	ABIVersion          uint32
+	Mask                uint32
+	Connections         uint32
+	RequestWindowBytes  uint64
+	TransferFlags       uint32
+	HTTPVersion         uint32
+	SpeedLimitBytes     uint64
+	RetryDelayMs        uint32
+	Reserved            uint32
+}
+
 type windowsNativeEngine struct {
 	mu               sync.Mutex
 	opts             EngineOptions
@@ -199,6 +212,7 @@ type windowsNativeEngine struct {
 	destroy          *syscall.Proc
 	setLimit         *syscall.Proc
 	setTaskLimit     *syscall.Proc
+	applyTaskPolicy  *syscall.Proc
 	setMaxTasks      *syscall.Proc
 	networkChanged   *syscall.Proc
 	taskSubmit       *syscall.Proc
@@ -224,6 +238,14 @@ func Open(opts EngineOptions) (Engine, error) {
 		return eng, nil
 	}
 	return newFallbackEngine(opts, fmt.Sprintf("原生 DLL 未加载（%v），已使用纯 Go HTTP 引擎", err)), nil
+}
+
+// OpenDLL 从指定路径加载同 ABI 外部引擎 DLL（用于引擎替换中枢的热插拔 .dll 替换）。
+func OpenDLL(dllPath string, opts EngineOptions) (Engine, error) {
+	if strings.TrimSpace(dllPath) == "" {
+		return nil, errors.New("turbodl: empty dll path")
+	}
+	return openWindowsNativeFromPath(dllPath, opts)
 }
 
 func findWindowsDLL() (string, error) {
@@ -257,6 +279,10 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openWindowsNativeFromPath(dllPath, opts)
+}
+
+func openWindowsNativeFromPath(dllPath string, opts EngineOptions) (Engine, error) {
 	// 仅在加载原生 DLL 期间将所在目录加入搜索路径（libcurl-x64.dll / libtorrent-rasterbar.dll / av*.dll 同目录），用后立即恢复。
 	dllDir := filepath.Dir(dllPath)
 	k32 := syscall.NewLazyDLL("kernel32.dll")
@@ -323,6 +349,7 @@ func openWindowsNative(opts EngineOptions) (Engine, error) {
 	e.torrentSubmit, _ = find("td_torrent_submit")
 	e.mediaSubmit, _ = find("td_media_submit")
 	e.setTaskLimit, _ = find("td_task_set_speed_limit")
+	e.applyTaskPolicy, _ = find("td_task_apply_policy")
 	e.setMaxTasks, _ = find("td_engine_set_max_active_tasks")
 	e.networkChanged, _ = find("td_engine_network_changed")
 	e.taskStats, _ = find("td_task_transfer_stats")
@@ -935,6 +962,47 @@ func (e *windowsNativeEngine) SetTaskSpeedLimit(taskID uint64, bytesPerSec uint6
 	rc, _, _ := e.setTaskLimit.Call(e.handle, uintptr(taskID), uintptr(bytesPerSec))
 	if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
 		return fmt.Errorf("td_task_set_speed_limit failed: rc=%d", int32(rc))
+	}
+	return nil
+}
+
+func (e *windowsNativeEngine) ApplyTaskPolicy(taskID uint64, update TaskPolicyUpdate) error {
+	if update.Mask == 0 || taskID == 0 {
+		return nil
+	}
+	if isFallbackTaskID(taskID) {
+		fb := e.getFallback()
+		if fb == nil {
+			return nil
+		}
+		return fb.ApplyTaskPolicy(stripFallbackTaskID(taskID), update)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 || e.applyTaskPolicy == nil {
+		// 兼容未包含 td_task_apply_policy 的旧版 DLL：至少落盘单任务限速
+		if (update.Mask&PolicyMaskSpeedLimit) != 0 && e.setTaskLimit != nil {
+			rc, _, _ := e.setTaskLimit.Call(e.handle, uintptr(taskID), uintptr(update.SpeedLimitBytes))
+			if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
+				return fmt.Errorf("td_task_set_speed_limit fallback failed: rc=%d", int32(rc))
+			}
+		}
+		return nil
+	}
+	cu := cTaskPolicyUpdate{
+		StructSize:         uint32(unsafe.Sizeof(cTaskPolicyUpdate{})),
+		ABIVersion:         ABIVersion,
+		Mask:               update.Mask,
+		Connections:        update.Connections,
+		RequestWindowBytes: update.RequestWindowBytes,
+		TransferFlags:      update.TransferFlags,
+		HTTPVersion:        update.HTTPVersion,
+		SpeedLimitBytes:    update.SpeedLimitBytes,
+		RetryDelayMs:       update.RetryDelayMs,
+	}
+	rc, _, _ := e.applyTaskPolicy.Call(e.handle, uintptr(taskID), uintptr(unsafe.Pointer(&cu)))
+	if int32(rc) != ResultOK && int32(rc) != ResultNotFound {
+		return fmt.Errorf("td_task_apply_policy failed: rc=%d", int32(rc))
 	}
 	return nil
 }

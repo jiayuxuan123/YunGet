@@ -136,6 +136,26 @@ func (m HTTPMetrics) ProtocolLabel() string {
 }
 
 // Engine 是 TurboDL 原生 C-ABI 引擎的跨平台纯 Go 接口（零 JVM）。
+// TaskPolicyUpdate 对应 C ABI td_task_policy_update，供可插拔策略层在低频控制点热调任务参数。
+const (
+	PolicyMaskConnections    uint32 = 1 << 0
+	PolicyMaskRequestWindow  uint32 = 1 << 1
+	PolicyMaskTransferFlags  uint32 = 1 << 2
+	PolicyMaskHTTPVersion    uint32 = 1 << 3
+	PolicyMaskSpeedLimit     uint32 = 1 << 4
+	PolicyMaskRetryDelayMs   uint32 = 1 << 5
+)
+
+type TaskPolicyUpdate struct {
+	Mask               uint32
+	Connections        uint32
+	RequestWindowBytes uint64
+	TransferFlags      uint32
+	HTTPVersion        uint32
+	SpeedLimitBytes    uint64
+	RetryDelayMs       uint32
+}
+
 type Engine interface {
 	BackendName() string
 	NativeLoaded() bool
@@ -152,6 +172,7 @@ type Engine interface {
 	Poll(maxEvents int) ([]Event, error)
 	SetSpeedLimit(bytesPerSec uint64) error
 	SetTaskSpeedLimit(taskID uint64, bytesPerSec uint64) error
+	ApplyTaskPolicy(taskID uint64, update TaskPolicyUpdate) error
 	SetMaxActiveTasks(maxTasks uint32) error
 	NotifyNetworkChanged() error
 	Close() error

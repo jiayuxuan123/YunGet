@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.LargeTopAppBar
@@ -164,6 +165,8 @@ import com.yunget.app.ui.navigation.usesNavigationRail
 import com.yunget.app.ui.theme.motionTween
 import com.yunget.app.ui.screens.AboutScreen
 import com.yunget.app.ui.screens.AnalyticsDisclosureDialog
+import com.yunget.app.ui.screens.CollectionsScreen
+import com.yunget.app.ui.screens.DevicePairingScreen
 import com.yunget.app.ui.screens.DownloadScreen
 import com.yunget.app.ui.screens.DriveScreen
 import com.yunget.app.ui.screens.OnboardingScreen
@@ -177,6 +180,8 @@ import com.yunget.app.ui.screens.CommunityWebScreen
 import com.yunget.app.ui.screens.SupportScreen
 import com.yunget.app.ui.screens.ThemeScreen
 import com.yunget.app.ui.screens.UpdateDialog
+import com.yunget.app.ui.tour.SpotlightTourOverlay
+import com.yunget.app.ui.tour.TourController
 import com.yunget.app.ui.viewmodel.BaiduAccountViewModel
 import com.yunget.app.ui.viewmodel.BaiduCloudViewModel
 import com.yunget.app.ui.viewmodel.C139AccountViewModel
@@ -829,6 +834,77 @@ fun MainScreen(
     var showEngineAdvancedOverlay by rememberSaveable { mutableStateOf(false) }
     var showPluginsOverlay by rememberSaveable { mutableStateOf(false) }
     var showMarketOverlay by rememberSaveable { mutableStateOf(false) }
+    var showCollectionsOverlay by rememberSaveable { mutableStateOf(false) }
+    var showDevicePairingOverlay by rememberSaveable { mutableStateOf(false) }
+    var settingsHighlightKey by remember { mutableStateOf<String?>(null) }
+    val tourController = remember(context) { TourController(context) }
+    val handleTourNavigate: (String) -> Unit = { route ->
+        when (route) {
+            "resolve" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                showTheme = false
+                currentTab = MainTab.Resolve
+            }
+            "plugins" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showMarketOverlay = false
+                showTheme = false
+                showPluginsOverlay = true
+            }
+            "plugin_market" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showTheme = false
+                if (policyVerdict.status == VersionPolicyStatus.RESTRICT) {
+                    showRestrictNoticeDialog = true
+                } else {
+                    showMarketOverlay = true
+                }
+            }
+            "collections" -> {
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                showTheme = false
+                showCollectionsOverlay = true
+            }
+            "settings_relay" -> {
+                showCollectionsOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                showTheme = false
+                showDevicePairingOverlay = true
+            }
+            "settings_appearance" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                currentTab = MainTab.Settings
+                settingsHighlightKey = "yunui_studio"
+            }
+            "settings_network" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                currentTab = MainTab.Settings
+                settingsHighlightKey = "github_token"
+            }
+            "settings_download", "settings_about" -> {
+                showCollectionsOverlay = false
+                showDevicePairingOverlay = false
+                showPluginsOverlay = false
+                showMarketOverlay = false
+                currentTab = MainTab.Settings
+            }
+        }
+    }
     var engineOverlayRev by remember { mutableStateOf(0) }
     var communityFromAnnouncement by rememberSaveable { mutableStateOf(false) }
     var communityUrl by rememberSaveable { mutableStateOf(CommunityApi.BASE_URL) }
@@ -962,6 +1038,7 @@ fun MainScreen(
         MainAppBar(
             currentTab, scrollBehavior,
             onBookmarks = { showBookmarks = true },
+            onCollections = { showCollectionsOverlay = true },
             onProviderConcurrency = {
                 providerSafeCapEnabled = settings.providerSafeCapEnabled
                 providerThreadOverrides = settings.providerThreadOverrides
@@ -1068,8 +1145,10 @@ fun MainScreen(
                                 "open_settings" -> currentTab = MainTab.Settings
                                 "open_bookmarks" -> showBookmarks = true
                                 "open_drive" -> currentTab = MainTab.Drive
+                                "open_collections" -> showCollectionsOverlay = true
                             }
                         },
+                        tourController = tourController,
                     )
                     MainTab.Drive -> DriveScreen(
                         scrollBehavior = scrollBehavior,
@@ -1224,6 +1303,12 @@ fun MainScreen(
                         onEngineAdvancedClick = { showEngineAdvancedOverlay = true },
                         onPluginsClick = { showPluginsOverlay = true },
                         onMarketClick = { showMarketOverlay = true },
+                        onCollectionsClick = { showCollectionsOverlay = true },
+                        onDevicePairingClick = { showDevicePairingOverlay = true },
+                        tourController = tourController,
+                        onTourNavigate = handleTourNavigate,
+                        pendingHighlightKey = settingsHighlightKey,
+                        onHighlightConsumed = { settingsHighlightKey = null },
                         engineChoiceRevision = engineOverlayRev,
                         onLogViewClick = { showLogViewer = true },
                         onAnnouncementClick = { showAnnouncement = true },
@@ -1310,17 +1395,11 @@ fun MainScreen(
                     }
                 }
             }
-            // 全局 Snackbar（横屏无底部栏，悬浮底部居中）
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
         }
     } else {
         // 竖屏：Scaffold + 底部导航栏
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = { topBarContent() },
             bottomBar = {
                 MainBottomBar(
@@ -2020,6 +2099,7 @@ fun MainScreen(
     ) {
         com.yunget.app.ui.screens.PluginsScreen(
             onBack = { showPluginsOverlay = false },
+            tourController = tourController,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -2029,6 +2109,11 @@ fun MainScreen(
     ) {
         com.yunget.app.ui.screens.PluginMarketScreen(
             onBack = { showMarketOverlay = false },
+            tourController = tourController,
+            onOpenPlugins = {
+                showMarketOverlay = false
+                showPluginsOverlay = true
+            },
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -2170,6 +2255,98 @@ fun MainScreen(
             addNew = loginAddNew,
         )
     }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showCollectionsOverlay,
+        onBack = { showCollectionsOverlay = false },
+    ) {
+        CollectionsScreen(
+            onBack = { showCollectionsOverlay = false },
+            tourController = tourController,
+            onEnqueueUrls = { items ->
+                scope.launch {
+                    items.forEach { (url, fileName) ->
+                        downloadManager.enqueue(url = url, fileName = fileName)
+                    }
+                    showCollectionsOverlay = false
+                    openActiveDownloads()
+                }
+            },
+        )
+    }
+    com.yunget.app.ui.components.YunSubpageOverlay(
+        visible = showDevicePairingOverlay,
+        onBack = { showDevicePairingOverlay = false },
+    ) {
+        DevicePairingScreen(
+            onBack = { showDevicePairingOverlay = false },
+            onFetchFile = { url, fileName, headers, size, expectedSha256 ->
+                scope.launch {
+                    downloadManager.enqueue(
+                        url = url,
+                        fileName = fileName,
+                        headers = headers,
+                        size = size,
+                        submission = DownloadSubmissionContext(expectedSha256 = expectedSha256),
+                    )
+                    showDevicePairingOverlay = false
+                    openActiveDownloads()
+                }
+            },
+        )
+    }
+    var tourPackInstalling by remember { mutableStateOf(false) }
+    SpotlightTourOverlay(
+        controller = tourController,
+        onNavigate = handleTourNavigate,
+        stepActionLabel = { step ->
+            if (step.anchorId == "market_quick_guide") "立即一键安装官方全量整合包（17 家网盘）" else null
+        },
+        stepActionBusy = tourPackInstalling,
+        onStepAction = { step ->
+            if (step.anchorId == "market_quick_guide" && !tourPackInstalling) {
+                tourPackInstalling = true
+                scope.launch {
+                    val mirror = settings.githubMirrorPrefix
+                    val previewRes = com.yunget.app.data.plugin.ModpackManager.downloadAndInspectOfficialPack(
+                        packFile = "all-cloud-drives.ygpack",
+                        globalMirrorPrefix = mirror,
+                    )
+                    previewRes.fold(
+                        onSuccess = { preview ->
+                            val installRes = com.yunget.app.data.plugin.ModpackManager(context).installCompatibleSubset(preview)
+                            installRes.fold(
+                                onSuccess = { summary ->
+                                    val rt = com.yunget.app.data.plugin.sharedPluginRuntime(context)
+                                    for (id in summary.installedIds) {
+                                        rt.load(id)
+                                    }
+                                    SnackbarController.show("已一键安装并启用 ${summary.installedIds.size} 个网盘与增强插件")
+                                    tourController.next(handleTourNavigate)
+                                },
+                                onFailure = { err ->
+                                    SnackbarController.show("整合包安装失败：${err.message ?: err.javaClass.simpleName}")
+                                }
+                            )
+                        },
+                        onFailure = { err ->
+                            SnackbarController.show("下载官方整合包失败：${err.message ?: err.javaClass.simpleName}")
+                        }
+                    )
+                    tourPackInstalling = false
+                }
+            }
+        },
+    )
+    // 顶层全局 SnackbarHost：置于全部全屏二级页与聚光灯引导浮层之上，绝不被覆盖或静默吞掉
+    val hasTopOverlay = showPluginsOverlay || showMarketOverlay || showCollectionsOverlay ||
+        showDevicePairingOverlay || showDownloadEngineOverlay || showEngineAdvancedOverlay ||
+        showAbout || showSupport || showTheme || tourController.activeTour != null
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = if (hasTopOverlay) 24.dp else 88.dp),
+    )
     }
     }
 
@@ -2239,6 +2416,10 @@ fun MainScreen(
             onOpenMigrationCenter = {
                 settings.lastSeenWhatsNewVersion = verName
                 showMigrationPrep = true
+            },
+            onStartTour = { tourId ->
+                settings.lastSeenWhatsNewVersion = verName
+                tourController.start(tourId) { route -> handleTourNavigate(route) }
             },
         )
     }
@@ -2921,6 +3102,7 @@ internal fun MainAppBar(
     tab: MainTab,
     scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior? = null,
     onBookmarks: () -> Unit = {},
+    onCollections: () -> Unit = {},
     onProviderConcurrency: () -> Unit = {},
     onNotifications: () -> Unit = {},
     unreadNotifications: Int = 0,
@@ -2956,6 +3138,16 @@ internal fun MainAppBar(
             Spacer(Modifier.size(4.dp))
         }
         if (tab == MainTab.Download) {
+            androidx.compose.material3.IconButton(onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCollections()
+            }) {
+                Icon(
+                    Icons.Outlined.Checklist,
+                    contentDescription = "云取清单",
+                )
+            }
+            Spacer(Modifier.size(4.dp))
             androidx.compose.material3.IconButton(onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onProviderConcurrency()

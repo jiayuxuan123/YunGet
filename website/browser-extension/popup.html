@@ -89,12 +89,49 @@
     }
     .sniff-item {
       display: grid;
-      grid-template-columns: 1fr auto;
+      grid-template-columns: auto 1fr auto;
       gap: 8px;
       align-items: center;
       padding: 8px 10px;
       border: 1px solid var(--line);
       background: var(--surface);
+    }
+    .sniff-chk { margin: 0; cursor: pointer; }
+    .domain-prefs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .domain-prefs button {
+      min-height: 30px;
+      padding: 3px 8px;
+      font-size: 12px;
+    }
+    .domain-prefs button.active {
+      border-color: var(--route);
+      background: color-mix(in srgb, var(--route) 18%, var(--surface));
+      color: var(--route);
+    }
+    .domain-prefs button.active-never {
+      border-color: var(--signal);
+      background: color-mix(in srgb, var(--signal) 15%, var(--surface));
+      color: var(--signal);
+    }
+    .batch-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .handback-btn {
+      width: 100%;
+      min-height: 30px;
+      margin-top: 6px;
+      font-size: 12px;
+      border-color: var(--signal);
+      color: var(--signal);
     }
     .sniff-meta { min-width: 0; }
     .sniff-top { display: flex; align-items: center; gap: 6px; }
@@ -165,7 +202,7 @@
 <body>
   <div class="head">
     <div>
-      <p class="eyebrow">YUNGET · LINK RELAY 2.1</p>
+      <p class="eyebrow">YUNGET · LINK RELAY 2.3</p>
       <h1>云取链接助手</h1>
     </div>
     <span class="badge-status" id="pc-state">检测中…</span>
@@ -194,26 +231,37 @@
 
   <section class="section" aria-labelledby="sniff-title">
     <div class="section-head">
-      <h2 id="sniff-title">本页嗅探到的资源（<span id="sniff-count">0</span>）</h2>
+      <h2 id="sniff-title">本页候选资源（<span id="sniff-count">0</span>）</h2>
       <div class="sniff-btns">
-        <button class="link-btn" id="rescan-sniff" type="button">扫描本页</button>
+        <button class="link-btn" id="rescan-sniff" type="button">采集当前页候选链接</button>
         <button class="link-btn" id="clear-sniff" type="button">清空</button>
       </div>
     </div>
     <ul class="sniff-list" id="sniff-list">
       <li class="empty">正在扫描当前页面链接与网络媒体资源…</li>
     </ul>
+    <div class="batch-bar" id="batch-bar" hidden>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="select-all-sniff"> 全选
+      </label>
+      <button class="primary mini-btn" id="send-batch-btn" type="button">批量发送到云取 (0)</button>
+    </div>
   </section>
 
   <section class="section" aria-label="当前网页">
     <div class="current">
       <div class="provider" id="provider">正在读取当前页面</div>
       <p class="url" id="url">…</p>
+      <div class="domain-prefs" id="domain-prefs">
+        <button id="pref-always" type="button">总是接管此网站</button>
+        <button id="pref-never" type="button">不接管此网站</button>
+      </div>
     </div>
     <div class="actions">
       <button class="primary" id="send-pc" type="button">发送当前页到云取解析</button>
       <button id="copy" type="button">复制当前链接</button>
     </div>
+    <button class="handback-btn" id="handback-btn" type="button" hidden>取消接管并交回浏览器下载</button>
   </section>
 
   <p class="status" id="status" aria-live="polite"></p>

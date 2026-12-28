@@ -138,12 +138,21 @@ fun PluginEditorScreen(
     val stale = report != null && validatedText != text
 
     /** 跑一次校验。**校验结果与当时的文本一起记住**，供上面的过期判断使用。 */
-    suspend fun runValidate(snapshot: String) {
+    suspend fun runValidate(snapshot: String, announce: Boolean = false) {
         validating = true
         val r = runCatching { runtime.validate(snapshot) }.getOrNull()
         report = r
         validatedText = snapshot
         validating = false
+        if (announce) {
+            SnackbarController.show(
+                when {
+                    r == null -> "校验异常：无法启动沙盒，请检查脚本语法"
+                    r.ok -> "语法与 ABI 校验通过 ✓，可点击下方保存并热加载"
+                    else -> "校验未通过：${r.syntaxError ?: "请检查上方校验报告"}"
+                }
+            )
+        }
     }
 
     // 自动校验：停止输入 800ms 后才跑（每次校验都要新建一个 JS 运行时，不能按键就跑）
@@ -270,7 +279,7 @@ fun PluginEditorScreen(
                 ) { Text("插入示例") }
 
                 OutlinedButton(
-                    onClick = { scope.launch { runValidate(text) } },
+                    onClick = { scope.launch { runValidate(text, announce = true) } },
                     enabled = !validating && text.isNotBlank(),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -291,17 +300,12 @@ fun PluginEditorScreen(
                         val result = repo.installFromText(snapshot, fileName)
                         result.fold(
                             onSuccess = { id ->
-                                // 编辑已装插件时顺手重载：用户点了保存就该立刻生效，
-                                // 而不是"显示已保存但跑的还是旧脚本"
-                                if (initialPluginId != null) {
-                                    runtime.unload(id)
-                                    val err = runtime.load(id)
-                                    SnackbarController.show(
-                                        if (err == null) "已保存并重新加载：$id" else "已保存，但加载失败：$err"
-                                    )
-                                } else {
-                                    SnackbarController.show("已安装：$id（到「插件」页启用）")
-                                }
+                                // 无论新建还是编辑，保存后都立即热加载并给出明确结果提示
+                                runtime.unload(id)
+                                val err = runtime.load(id)
+                                SnackbarController.show(
+                                    if (err == null) "已保存并热加载：$id" else "已安装 $id，但加载失败：$err"
+                                )
                             },
                             onFailure = { SnackbarController.show("保存失败：${it.message.orEmpty()}") }
                         )

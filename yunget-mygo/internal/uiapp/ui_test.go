@@ -391,6 +391,7 @@ func (e *stubUIEngine) Poll(maxEvents int) ([]turbodl.Event, error) {
 }
 func (e *stubUIEngine) SetSpeedLimit(uint64) error                           { return nil }
 func (e *stubUIEngine) SetTaskSpeedLimit(uint64, uint64) error               { return nil }
+func (e *stubUIEngine) ApplyTaskPolicy(uint64, turbodl.TaskPolicyUpdate) error { return nil }
 func (e *stubUIEngine) SetMaxActiveTasks(uint32) error                       { return nil }
 func (e *stubUIEngine) NotifyNetworkChanged() error                          { return nil }
 func (e *stubUIEngine) QueryTransferStats(uint64) (turbodl.TransferStats, error) {

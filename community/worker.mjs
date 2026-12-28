@@ -271,6 +271,38 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       if (request.method === 'GET' && path === '/app.js') return secureResponse(script, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path === '/analytics.css') return secureResponse(analyticsStyle, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path === '/analytics.js') return secureResponse(analyticsScript, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path.startsWith('/plugins-mirror/')) {
+        // 0 D1 消耗、Cloudflare Edge 缓存的官方插件与整合包国内镜像分发通道（校验由客户端本地 Ed25519+SHA-256 强制执行）
+        const rel = path.slice('/plugins-mirror/'.length);
+        const allowed =
+          rel === 'plugins.json' ||
+          /^keys\/[A-Za-z0-9._-]+\.pub$/.test(rel) ||
+          /^packs\/[A-Za-z0-9._-]+\.ygpack$/.test(rel) ||
+          /^plugins\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.(?:js|json)$/.test(rel);
+        if (!allowed || rel.includes('..')) fail(404, '未找到镜像资源');
+        const upstream = `https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/${rel}`;
+        const res = await fetch(upstream, {
+          headers: {'User-Agent': 'YunGet-Plugins-Mirror/3.0'},
+          cf: {cacheTtlByStatus: {'200-299': 300, '404': 5, '500-599': 0}, cacheEverything: true},
+        });
+        if (!res.ok) return secureResponse({error: `上游插件仓返回 HTTP ${res.status}`}, res.status, {'Cache-Control': 'no-store'});
+        const contentType = rel.endsWith('.json')
+          ? 'application/json; charset=utf-8'
+          : rel.endsWith('.js')
+            ? 'application/javascript; charset=utf-8'
+            : rel.endsWith('.ygpack')
+              ? 'application/zip'
+              : 'text/plain; charset=utf-8';
+        return new Response(res.body, {
+          status: 200,
+          headers: {
+            'Content-Type': contentType,
+            'Cache-Control': 'public, max-age=300, s-maxage=300',
+            'Access-Control-Allow-Origin': '*',
+            'X-YunGet-Mirror': 'cloudflare-edge',
+          },
+        });
+      }
       if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.52', nativeApi: true}, 200, {'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path.startsWith('/verification/')) {
         if (!env.ASSETS) fail(503, '验证资源暂不可用');

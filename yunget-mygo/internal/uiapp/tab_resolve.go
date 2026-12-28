@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/batch"
 	"github.com/jiayuxuan123/yunget-mygo/internal/export"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -272,6 +273,10 @@ func (a *App) startResolveLocked(inputOverride string) {
 	if a.resolveBusy {
 		return
 	}
+	if !batch.IsSingleFastPath(text) {
+		a.openBatchConfirmLocked(text, "批量下载确认")
+		return
+	}
 	pwd := strings.TrimSpace(a.passcode)
 	a.resolveBusy = true
 	a.resolveErr = ""
@@ -297,6 +302,18 @@ func (a *App) startResolveLocked(inputOverride string) {
 				linePwd := pwd
 				if detected := parser.Detect(line); detected != nil && detected.Password != "" {
 					linePwd = detected.Password
+				}
+				if pItems, pLabel, handled, perr := a.resolveShareViaPlugin(ctx, line, linePwd); handled {
+					if perr != nil {
+						failCount++
+						lastErr = fmt.Errorf("%s: %w", pLabel, perr)
+						a.store.AddLog("WARN", "resolve", fmt.Sprintf("批量插件解析第 %d 行失败 [%s]：%v", li+1, pLabel, perr))
+					} else {
+						okCount++
+						lastPlat = pLabel
+						allItems = append(allItems, pItems...)
+					}
+					continue
 				}
 				if descs, pluginName, err := a.plugins.Parse(ctx, line); err == nil && len(descs) > 0 {
 					okCount++
@@ -366,7 +383,30 @@ func (a *App) startResolveLocked(inputOverride string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		// 1. 优先尝试 moejs 纯 Go JS 插件解析
+		// 1. 优先由已安装的 JS CloudProvider 网盘插件解析（命中后不再悄悄回落内置代码，便于实测核验每个插件）
+		if pItems, pLabel, handled, perr := a.resolveShareViaPlugin(ctx, text, pwd); handled {
+			a.mu.Lock()
+			a.resolveBusy = false
+			if perr != nil {
+				a.resolveErr = fmt.Sprintf("[%s] %v", pLabel, perr)
+				a.resolveNotice = ""
+				a.store.AddLog("WARN", "resolve", fmt.Sprintf("插件解析失败 [%s]：%v", pLabel, perr))
+			} else if len(pItems) == 0 {
+				a.resolveErr = fmt.Sprintf("[%s] 未解析到有效文件条目", pLabel)
+				a.resolveNotice = ""
+			} else {
+				a.resolvedItems = pItems
+				a.resolvedSource = pLabel
+				a.resolveNotice = fmt.Sprintf("由插件「%s」解析完成，共 %d 项", pLabel, len(pItems))
+				a.store.RecordHistory(text, pwd, pItems[0].Name, pLabel)
+				a.store.AddLog("INFO", "resolve", a.resolveNotice)
+			}
+			a.mu.Unlock()
+			a.invalidate()
+			return
+		}
+
+		// 1b. 优先尝试 moejs 通用链接解析插件
 		if descs, pluginName, err := a.plugins.Parse(ctx, text); err == nil && len(descs) > 0 {
 			items := make([]parser.ResolvedItem, 0, len(descs))
 			for i, d := range descs {
@@ -523,6 +563,9 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 					if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动识别）").Width(166).Submitted() {
 						a.startResolveLocked("")
 					}
+					if OutlinedBtn(c.Key("res-import-txt"), p, "导入 TXT 链接列表").Padding(5, 10).Disabled(a.resolveBusy).Clicked() {
+						a.importBatchTxtDialogLocked()
+					}
 					if strings.TrimSpace(a.rawInput) != "" && OutlinedBtn(c.Key("res-clear"), p, "清空").Clicked() {
 						a.rawInput = ""
 						resolveLastAutoRawMap[a] = ""
@@ -667,7 +710,19 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 			}
 			if a.resolveErr != "" {
 				ui.Box(c).FillWidth().Padding(10, 14).Radius(12).Background(p.ErrorContainer).Children(func() {
-					ui.Text(c, a.resolveErr).FontSize(12).TextColor(p.OnErrorContainer)
+					if isGitHubTokenPromptError(a.resolveErr) {
+						ui.Column(c).FillWidth().Gap(8).Children(func() {
+							ui.Text(c, a.resolveErr).FontSize(12).TextColor(p.OnErrorContainer)
+							ui.Row(c).Gap(8).Children(func() {
+								if OutlinedBtn(c.Key("res-gh-token"), p, "配置 GitHub 令牌").Clicked() {
+									a.openAccountDialogLocked("github")
+									a.accMode = 0
+								}
+							})
+						})
+					} else {
+						ui.Text(c, a.resolveErr).FontSize(12).TextColor(p.OnErrorContainer)
+					}
 				})
 			}
 
@@ -1029,4 +1084,17 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 			}
 		})
 	})
+}
+
+func isGitHubTokenPromptError(msg string) bool {
+	low := strings.ToLower(msg)
+	if !strings.Contains(low, "github") {
+		return false
+	}
+	return strings.Contains(msg, "限额") ||
+		strings.Contains(msg, "限流") ||
+		strings.Contains(low, "token") ||
+		strings.Contains(msg, "令牌") ||
+		strings.Contains(low, "403") ||
+		strings.Contains(low, "429")
 }
