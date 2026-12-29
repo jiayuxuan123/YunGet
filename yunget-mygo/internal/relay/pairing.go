@@ -29,10 +29,18 @@ type PairedDevice struct {
 
 // PairChallenge is an ephemeral QR pairing challenge valid for 5 minutes.
 type PairChallenge struct {
-	Code      string `json:"code"`
-	ExpiresAt int64  `json:"expiresAt"`
-	HostName  string `json:"hostName"`
+	Code            string `json:"code"`
+	ExpiresAt       int64  `json:"expiresAt"`
+	HostName        string `json:"hostName"`
+	CertFingerprint string `json:"certFingerprint,omitempty"`
+	LANURL          string `json:"lanUrl,omitempty"`
+	failedAttempts  int
 }
+
+const (
+	maxPairingFailedAttempts = 5
+	maxPersistedReceipts     = 500
+)
 
 // DeliveryReceipt tracks one cross-device pushed task/collection item and enables on-demand LAN fetch.
 type DeliveryReceipt struct {
@@ -44,40 +52,147 @@ type DeliveryReceipt struct {
 	Progress   int    `json:"progress"`
 	TotalBytes int64  `json:"totalBytes,omitempty"`
 	SHA256     string `json:"sha256,omitempty"`
-	LocalPath  string `json:"-"` // Never exposed over JSON; only used server-side for authorized fetch
+	LocalPath  string `json:"-"` // Never exposed over HTTP JSON; stored internally for restart-safe LAN fetch
 	FetchReady bool   `json:"fetchReady"`
 	Error      string `json:"error,omitempty"`
 	UpdatedAt  int64  `json:"updatedAt"`
 }
 
-// PairingManager manages device pairing, revocation, delivery idempotency, receipts, and LAN fetch.
-type PairingManager struct {
-	mu        sync.Mutex
-	storePath string
-	devices   map[string]PairedDevice
-	challenge *PairChallenge
-	receipts  map[string]DeliveryReceipt
+type persistedReceipt struct {
+	DeliveryReceipt
+	StoredLocalPath string `json:"localPath,omitempty"`
 }
 
+// PairingManager manages device pairing, revocation, delivery idempotency, persistent receipts,
+// encrypted token storage, and LAN fetch.
+type PairingManager struct {
+	mu              sync.Mutex
+	storePath       string
+	receiptPath     string
+	certFingerprint string
+	lanURL          string
+	encryptFn       func(plain, aad string) (string, error)
+	decryptFn       func(stored, aad string) (string, error)
+	devices         map[string]PairedDevice
+	challenge       *PairChallenge
+	receipts        map[string]DeliveryReceipt
+}
+
+const pairingTokenAAD = "relay:paired_device_token"
+
 func OpenPairingManager(dataDir string) *PairingManager {
+	return OpenPairingManagerWithCipher(dataDir, nil, nil)
+}
+
+// OpenPairingManagerWithCipher opens paired devices & receipts stores with optional at-rest token encryption.
+func OpenPairingManagerWithCipher(
+	dataDir string,
+	encryptFn func(plain, aad string) (string, error),
+	decryptFn func(stored, aad string) (string, error),
+) *PairingManager {
 	pm := &PairingManager{
-		devices:  map[string]PairedDevice{},
-		receipts: map[string]DeliveryReceipt{},
+		encryptFn: encryptFn,
+		decryptFn: decryptFn,
+		devices:   map[string]PairedDevice{},
+		receipts:  map[string]DeliveryReceipt{},
 	}
 	if dataDir != "" {
 		pm.storePath = filepath.Join(dataDir, "paired_devices.json")
-		if raw, err := os.ReadFile(pm.storePath); err == nil && len(raw) > 0 {
-			var list []PairedDevice
-			if json.Unmarshal(raw, &list) == nil {
-				for _, d := range list {
-					if d.ID != "" && d.Token != "" {
-						pm.devices[d.ID] = d
-					}
-				}
-			}
-		}
+		pm.receiptPath = filepath.Join(dataDir, "relay_receipts.json")
+		pm.loadDevicesLocked()
+		pm.loadReceiptsLocked()
 	}
 	return pm
+}
+
+// SetCipher attaches at-rest encryption/decryption hooks and transparently re-encrypts any
+// previously loaded plaintext device tokens.
+func (pm *PairingManager) SetCipher(
+	encryptFn func(plain, aad string) (string, error),
+	decryptFn func(stored, aad string) (string, error),
+) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	pm.encryptFn = encryptFn
+	pm.decryptFn = decryptFn
+	if pm.storePath != "" {
+		// Re-read in case encrypted records were on disk before cipher was attached, then persist encrypted.
+		pm.loadDevicesLocked()
+		if len(pm.devices) > 0 && pm.encryptFn != nil {
+			pm.saveLocked()
+		}
+	}
+}
+
+// SetTLSInfo attaches the LAN HTTPS URL and leaf certificate SHA-256 fingerprint so generated
+// pairing challenges include certificate pinning metadata.
+func (pm *PairingManager) SetTLSInfo(lanURL, certFingerprint string) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	pm.lanURL = strings.TrimSpace(lanURL)
+	pm.certFingerprint = strings.TrimSpace(certFingerprint)
+}
+
+func (pm *PairingManager) loadDevicesLocked() {
+	if pm.storePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(pm.storePath)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var list []PairedDevice
+	if json.Unmarshal(raw, &list) != nil {
+		return
+	}
+	needsReencrypt := false
+	for _, d := range list {
+		if d.ID == "" || d.Token == "" {
+			continue
+		}
+		tok := d.Token
+		if pm.decryptFn != nil && strings.HasPrefix(tok, "ygm:v1:") {
+			dec, derr := pm.decryptFn(tok, pairingTokenAAD+":"+d.ID)
+			if derr != nil || dec == "" {
+				continue
+			}
+			tok = dec
+		} else if pm.encryptFn != nil && !strings.HasPrefix(tok, "ygm:v1:") {
+			needsReencrypt = true
+		}
+		d.Token = tok
+		pm.devices[d.ID] = d
+	}
+	if needsReencrypt && pm.encryptFn != nil {
+		pm.saveLocked()
+	}
+}
+
+func (pm *PairingManager) loadReceiptsLocked() {
+	if pm.receiptPath == "" {
+		return
+	}
+	raw, err := os.ReadFile(pm.receiptPath)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var list []persistedReceipt
+	if json.Unmarshal(raw, &list) != nil {
+		return
+	}
+	for _, pr := range list {
+		if pr.DeliveryID == "" {
+			continue
+		}
+		r := pr.DeliveryReceipt
+		r.LocalPath = pr.StoredLocalPath
+		if r.FetchReady && r.LocalPath != "" {
+			if st, serr := os.Stat(r.LocalPath); serr != nil || st.IsDir() {
+				r.FetchReady = false
+			}
+		}
+		pm.receipts[r.DeliveryID] = r
+	}
 }
 
 func (pm *PairingManager) saveLocked() {
@@ -87,23 +202,69 @@ func (pm *PairingManager) saveLocked() {
 	_ = os.MkdirAll(filepath.Dir(pm.storePath), 0o755)
 	list := make([]PairedDevice, 0, len(pm.devices))
 	for _, d := range pm.devices {
-		list = append(list, d)
+		stored := d
+		if pm.encryptFn != nil && stored.Token != "" && !strings.HasPrefix(stored.Token, "ygm:v1:") {
+			enc, err := pm.encryptFn(stored.Token, pairingTokenAAD+":"+stored.ID)
+			if err != nil || enc == "" {
+				// Fail-closed: never silently downgrade and persist plaintext device tokens to disk.
+				return
+			}
+			stored.Token = enc
+		}
+		list = append(list, stored)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].PairedAt < list[j].PairedAt })
 	raw, _ := json.MarshalIndent(list, "", "  ")
-	_ = os.WriteFile(pm.storePath, raw, 0o600)
+	tmp := fmt.Sprintf("%s.%d.tmp", pm.storePath, time.Now().UnixNano())
+	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
+		if os.Rename(tmp, pm.storePath) != nil {
+			_ = os.WriteFile(pm.storePath, raw, 0o600)
+			_ = os.Remove(tmp)
+		}
+	}
+}
+
+func (pm *PairingManager) saveReceiptsLocked() {
+	if pm.receiptPath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(pm.receiptPath), 0o755)
+	list := make([]persistedReceipt, 0, len(pm.receipts))
+	for _, r := range pm.receipts {
+		list = append(list, persistedReceipt{
+			DeliveryReceipt: r,
+			StoredLocalPath: r.LocalPath,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].UpdatedAt > list[j].UpdatedAt })
+	if len(list) > maxPersistedReceipts {
+		for _, drop := range list[maxPersistedReceipts:] {
+			delete(pm.receipts, drop.DeliveryID)
+		}
+		list = list[:maxPersistedReceipts]
+	}
+	raw, _ := json.MarshalIndent(list, "", "  ")
+	tmp := fmt.Sprintf("%s.%d.tmp", pm.receiptPath, time.Now().UnixNano())
+	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
+		if os.Rename(tmp, pm.receiptPath) != nil {
+			_ = os.WriteFile(pm.receiptPath, raw, 0o600)
+			_ = os.Remove(tmp)
+		}
+	}
 }
 
 func (pm *PairingManager) GenerateChallenge(hostName string) PairChallenge {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	num := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1_000_000
-	ch := PairChallenge{
-		Code:      fmt.Sprintf("%06d", num),
-		ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
-		HostName:  hostName,
-	}
 	pm.mu.Lock()
+	ch := PairChallenge{
+		Code:            fmt.Sprintf("%06d", num),
+		ExpiresAt:       time.Now().Add(5 * time.Minute).Unix(),
+		HostName:        hostName,
+		CertFingerprint: pm.certFingerprint,
+		LANURL:          pm.lanURL,
+	}
 	pm.challenge = &ch
 	pm.mu.Unlock()
 	return ch
@@ -113,9 +274,15 @@ func (pm *PairingManager) CompletePair(code, peerID, peerName string) (PairedDev
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 	if pm.challenge == nil || time.Now().Unix() > pm.challenge.ExpiresAt {
+		pm.challenge = nil
 		return PairedDevice{}, errors.New("pairing challenge expired or missing")
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(code)), []byte(pm.challenge.Code)) != 1 {
+		pm.challenge.failedAttempts++
+		if pm.challenge.failedAttempts >= maxPairingFailedAttempts {
+			pm.challenge = nil
+			return PairedDevice{}, errors.New("too many failed pairing attempts; challenge invalidated")
+		}
 		return PairedDevice{}, errors.New("invalid pairing code")
 	}
 	if strings.TrimSpace(peerID) == "" {
@@ -210,6 +377,7 @@ func (pm *PairingManager) RegisterDelivery(deliveryID, deviceID, title, fileName
 		Status:     "queued",
 		UpdatedAt:  time.Now().Unix(),
 	}
+	pm.saveReceiptsLocked()
 	return false
 }
 
@@ -238,6 +406,7 @@ func (pm *PairingManager) UpdateReceipt(deliveryID, status string, progress int,
 	}
 	r.UpdatedAt = time.Now().Unix()
 	pm.receipts[deliveryID] = r
+	pm.saveReceiptsLocked()
 }
 
 func (pm *PairingManager) GetReceipt(deliveryID string) (DeliveryReceipt, bool) {
@@ -250,7 +419,7 @@ func (pm *PairingManager) GetReceipt(deliveryID string) (DeliveryReceipt, bool) 
 func (pm *PairingManager) ListReceipts(deviceID string) []DeliveryReceipt {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
-	var out []DeliveryReceipt
+	out := make([]DeliveryReceipt, 0, len(pm.receipts))
 	for _, r := range pm.receipts {
 		if deviceID == "" || r.DeviceID == deviceID {
 			out = append(out, r)
@@ -274,8 +443,8 @@ func (pm *PairingManager) ServeFetch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "file not ready for fetch", http.StatusNotFound)
 		return
 	}
-	if rec.DeviceID != "" && rec.DeviceID != dev.ID {
-		http.Error(w, "delivery owned by another device", http.StatusForbidden)
+	if rec.DeviceID == "" || rec.DeviceID != dev.ID {
+		http.Error(w, "delivery not owned by this device", http.StatusForbidden)
 		return
 	}
 	if rec.SHA256 != "" {

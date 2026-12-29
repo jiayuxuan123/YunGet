@@ -308,7 +308,7 @@ func (a *App) renderMobileDriveTab(c *ui.Context, s M3Scheme, cfg store.Settings
 
 // renderMobileDriveBrowserPage 全屏推入的个人网盘文件浏览器（对应 CloudDriveScreen.kt）。
 func (a *App) renderMobileDriveBrowserPage(c *ui.Context, p Palette, dark bool) {
-	kind := FindDriveKind(a.selectedDrive)
+	kind := a.findDriveKindOrPluginLocked(a.selectedDrive)
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, kind.DisplayName, func() {
 			if len(a.driveBreadcrumbs) > 0 {

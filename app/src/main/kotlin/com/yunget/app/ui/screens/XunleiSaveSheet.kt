@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -57,8 +56,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import com.yunget.app.ui.resolve.BackToParentItem
 import com.yunget.app.ui.resolve.CrumbBar
 import com.yunget.app.ui.resolve.ShareFileRow
@@ -103,9 +102,6 @@ fun XunleiSaveSheet(
         }
     }
 
-    // ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主
-    val snackbarHostState = rememberGlobalSnackbarHostState()
-
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -113,6 +109,7 @@ fun XunleiSaveSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -268,9 +265,7 @@ fun XunleiSaveSheet(
                     Text("转存到此目录（$currentDirName）")
                 }
             }
-
-            // 转存结果提示（ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主）
-            SnackbarHost(hostState = snackbarHostState)
+        }
         }
     }
 }

@@ -549,30 +549,69 @@ private fun Step(n: Int, body: String) {
  * 所以改这里就顺手改文档（反之亦然）。
  */
 private val SAMPLE_PLUGIN = """
-// 一个最小可用的插件：把 example:// 链接解析成一条 https 下载请求。
-// 它不是真实协议（example.com 是 IANA 的文档域名），存在的意义是"能跑通"。
-plugin.requires({ permissions: ['http', 'crypto'], abiMajor: 1 });
+// YunGet ABI v2 示例插件：同时演示解析器、网盘 Provider 与原生 YunUI 声明式面板。
+// 将 example:// 链接解析为演示请求（example.com 是 IANA 文档域名，不会触发真实网盘请求）。
+plugin.requires({ permissions: ['http', 'crypto', 'storage', 'ui'], abiMajor: 2 });
 
-plugin.defineMeta({ id: 'parser.example', name: '示例解析器', version: '1.0.0' });
+plugin.defineMeta({
+  id: 'provider.example',
+  name: '示例 ABI v2 插件',
+  version: '1.0.0',
+  author: 'you'
+});
 
-plugin.registerParser({
-  parse: function (input) {
-    var prefix = 'example://';
-    if (input.slice(0, prefix.length).toLowerCase() !== prefix) {
-      return null;   // 不是我的链接，交给别的插件
-    }
-    var rest = input.slice(prefix.length);
+plugin.registerCloudProvider({
+  id: 'example',
+  displayName: '示例网盘',
+  match: function (url) {
+    return /^example:\/\//i.test(String(url || ''));
+  },
+  parseShare: function (url) {
+    var rest = String(url || '').replace(/^example:\/\//i, '');
     if (!rest) return null;
-
-    // 文件名来自链接，属于不可信输入：去掉路径分隔符与控制字符，只留一个文件名
     var name = rest.split('?')[0].split('/').pop() || 'file.bin';
     name = name.replace(/[\\\/<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80) || 'file.bin';
+    return { title: name, files: [{ id: rest, name: name, size: 0, isDir: false }] };
+  },
+  resolveDownload: function (file) {
+    return { url: 'https://example.com/' + (file && file.id ? file.id : 'demo.bin') };
+  }
+});
 
-    return [{ url: 'https://example.com/' + rest, fileName: name }];
+plugin.registerUiPanel({
+  id: 'example.settings',
+  slot: 'plugin.detail',
+  title: '示例面板配置',
+  render: function (state) {
+    var enabled = Boolean(state && state.autoTrim);
+    var note = state && state.note ? String(state.note) : '';
+    return JSON.stringify([
+      {
+        type: 'toggle',
+        key: 'autoTrim',
+        props: { label: '自动去除链接首尾空白', fieldId: 'autoTrim', checked: enabled }
+      },
+      {
+        type: 'input',
+        key: 'note',
+        props: { label: '备注', fieldId: 'note', value: note }
+      },
+      {
+        type: 'button',
+        key: 'reset',
+        props: { label: '重置面板状态', actionId: 'reset' }
+      }
+    ]);
+  },
+  onAction: function (evt) {
+    if (evt && evt.actionId === 'reset') return { reset: true };
+    if (evt && evt.fieldId === 'autoTrim') return { autoTrim: Boolean(evt.checked) };
+    if (evt && evt.fieldId === 'note') return { note: String(evt.value || '') };
+    return {};
   }
 });
 """.trimIndent()
 
-/** 只追加权限声明时用的小片段。 */
+/** 只追加权限声明时用的小片段（ABI v2）。 */
 private val PERMISSIONS_SNIPPET =
-    "plugin.requires({ permissions: ['http', 'crypto', 'log', 'time'], abiMajor: 1 });"
+    "plugin.requires({ permissions: ['http', 'crypto', 'log', 'time', 'storage', 'ui'], abiMajor: 2 });"

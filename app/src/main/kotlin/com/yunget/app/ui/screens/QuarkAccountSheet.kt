@@ -45,7 +45,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,8 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunget.app.data.db.QuarkAccountEntity
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -159,8 +158,6 @@ fun QuarkAccountSheet(
 
 
     // 打开即完全展开，跳过半折叠状态
-    // ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主
-    val snackbarHostState = rememberGlobalSnackbarHostState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // 内容滚动到底后继续上滑的滚动量直接消费，避免传给 Sheet 造成上下抽动
@@ -186,6 +183,7 @@ fun QuarkAccountSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -393,9 +391,7 @@ fun QuarkAccountSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("退出登录")
             }
-
-            // 复制提示（ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主）
-            SnackbarHost(hostState = snackbarHostState)
+        }
         }
     }
 

@@ -2,17 +2,13 @@ package uiapp
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/enginehub"
 	"github.com/jiayuxuan123/yunget-mygo/internal/modmgr"
-	"github.com/jiayuxuan123/yunget-mygo/internal/modpack"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
@@ -76,8 +72,16 @@ func syncInstalledToModMgr(prepo *plugin.Repository, mgr *modmgr.Manager) {
 		return
 	}
 	installed := prepo.ListInstalled()
+	installedIDs := make(map[string]bool, len(installed))
+	for _, rec := range installed {
+		installedIDs[rec.ID] = true
+	}
 	existing := map[string]modmgr.ModEntry{}
 	for _, m := range mgr.ListMods() {
+		if !installedIDs[m.ID] {
+			_ = mgr.RemoveMod(m.ID)
+			continue
+		}
 		existing[m.ID] = m
 	}
 	for _, rec := range installed {
@@ -244,6 +248,7 @@ func (a *App) renderDownloadEnginesCard(c *ui.Context, p Palette, _ store.Settin
 							} else {
 								a.engineStatusText = "已切换至：" + name
 							}
+							a.setToastLocked(a.engineStatusText)
 							a.mu.Unlock()
 							a.invalidate()
 						}()
@@ -258,6 +263,7 @@ func (a *App) renderDownloadEnginesCard(c *ui.Context, p Palette, _ store.Settin
 							a.seedEngineStatusesLocked()
 							a.refreshEngineStatusesAsyncLocked()
 						}
+						a.setToastLocked(a.engineStatusText)
 					}
 				}
 			})
@@ -338,6 +344,7 @@ func (a *App) renderDownloadEnginesCard(c *ui.Context, p Palette, _ store.Settin
 					a.seedEngineStatusesLocked()
 					a.refreshEngineStatusesAsyncLocked()
 				}
+				a.setToastLocked(a.engineStatusText)
 			}
 		})
 	})
@@ -377,6 +384,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 				a.modStatusText = "已关闭安全模式：已按序恢复插件"
 			}
 		}
+		a.setToastLocked(a.modStatusText)
 	}
 
 	HDivider(c, p)
@@ -384,7 +392,8 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 	// 配置方案
 	activeProfile := a.modMgr.ActiveProfile()
 	profiles := a.modMgr.ListProfiles()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	profBox := ui.Column(c.Key("mod-prof-box")).FillWidth().Padding(4).Radius(10).Gap(8)
+	a.highlightSettingBorder(profBox, p, "plugins_modmgr", "mod_profiles").Children(func() {
 		ui.Text(c, "配置方案").FontSize(13).Bold().TextColor(p.OnSurface)
 		ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			for i, prof := range profiles {
@@ -399,14 +408,24 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 							a.reloadPluginsLocked()
 							a.modStatusText = "已切换配置方案并热重载：" + pr.Name
 						}
+						a.setToastLocked(a.modStatusText)
 					}
 					if !isActive {
-						if OutlinedBtn(c.Key(fmt.Sprintf("mod-prof-del-%d", i)), p, "删").Padding(5, 8).Clicked() {
-							if err := a.modMgr.DeleteProfile(pr.Name); err != nil {
-								a.modStatusText = "删除方案失败：" + err.Error()
-							} else {
-								a.modStatusText = "已删除方案：" + pr.Name
+						if a.confirmDeleteProfile == pr.Name {
+							if DangerBtn(c.Key(fmt.Sprintf("mod-prof-del-ok-%d", i)), p, "确认删").Padding(5, 8).Clicked() {
+								a.confirmDeleteProfile = ""
+								if err := a.modMgr.DeleteProfile(pr.Name); err != nil {
+									a.modStatusText = "删除方案失败：" + err.Error()
+								} else {
+									a.modStatusText = "已删除方案：" + pr.Name
+								}
+								a.setToastLocked(a.modStatusText)
 							}
+							if OutlinedBtn(c.Key(fmt.Sprintf("mod-prof-del-no-%d", i)), p, "取消").Padding(5, 8).Clicked() {
+								a.confirmDeleteProfile = ""
+							}
+						} else if OutlinedBtn(c.Key(fmt.Sprintf("mod-prof-del-%d", i)), p, "删").Padding(5, 8).Clicked() {
+							a.confirmDeleteProfile = pr.Name
 						}
 					}
 				})
@@ -422,6 +441,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 					a.modProfileNameInput = ""
 					a.modStatusText = "已保存配置方案：" + name
 				}
+				a.setToastLocked(a.modStatusText)
 			}
 			if OutlinedBtn(c.Key("mod-prof-rename"), p, "重命名当前").Disabled(strings.TrimSpace(a.modProfileNameInput) == "").Clicked() {
 				newName := strings.TrimSpace(a.modProfileNameInput)
@@ -431,6 +451,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 					a.modProfileNameInput = ""
 					a.modStatusText = "已重命名为：" + newName
 				}
+				a.setToastLocked(a.modStatusText)
 			}
 		})
 	})
@@ -482,6 +503,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 				a.reloadPluginsLocked()
 				a.modStatusText = "已按依赖关系排序并热重载"
 			}
+			a.setToastLocked(a.modStatusText)
 		}
 	})
 
@@ -490,7 +512,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 		return
 	}
 
-	ui.Scroll(c.Key("mod-order-scroll")).FillWidth().Height(170).Children(func() {
+	ui.Scroll(c.Key("mod-order-scroll")).FillWidth().Height(220).Children(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			for i, mod := range mods {
 				m := mod
@@ -503,24 +525,40 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 						})
 						if m.Quarantined {
 							DesktopPillColors(c, "已隔离", p.ErrorContainer, p.OnErrorContainer)
-						} else if m.Enabled {
-							DesktopPillColors(c, "已启用", p.TertiaryContainer, p.OnTertiaryContainer)
 						} else {
-							DesktopPillColors(c, "已停用", p.SurfaceContainerHigh, p.OnSurfaceVariant)
+							enabled := m.Enabled
+							if ui.Switch(c.Key("mod-en-"+m.ID), &enabled).Label("启用 " + m.Name).Changed() {
+								if err := a.modMgr.SetEnabled(m.ID, enabled); err != nil {
+									a.modStatusText = "切换失败：" + err.Error()
+								} else {
+									a.syncProfileEnabledToPluginRepoLocked()
+									a.reloadPluginsLocked()
+									if enabled {
+										a.modStatusText = "已启用插件：" + m.Name
+									} else {
+										a.modStatusText = "已停用插件：" + m.Name
+									}
+								}
+								a.setToastLocked(a.modStatusText)
+							}
 						}
 						if OutlinedBtn(c.Key("mod-up-"+m.ID), p, "↑").Padding(5, 9).Disabled(i == 0).Clicked() {
 							if err := a.modMgr.MoveOrder(m.ID, -1); err != nil {
 								a.modStatusText = "调整顺序失败：" + err.Error()
 							} else {
 								a.reloadPluginsLocked()
+								a.modStatusText = "已上移：" + m.Name
 							}
+							a.setToastLocked(a.modStatusText)
 						}
 						if OutlinedBtn(c.Key("mod-dn-"+m.ID), p, "↓").Padding(5, 9).Disabled(i == len(mods)-1).Clicked() {
 							if err := a.modMgr.MoveOrder(m.ID, 1); err != nil {
 								a.modStatusText = "调整顺序失败：" + err.Error()
 							} else {
 								a.reloadPluginsLocked()
+								a.modStatusText = "已下移：" + m.Name
 							}
+							a.setToastLocked(a.modStatusText)
 						}
 					})
 					if m.Quarantined {
@@ -537,132 +575,11 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 									a.reloadPluginsLocked()
 									a.modStatusText = "已解除隔离并重载：" + m.Name
 								}
+								a.setToastLocked(a.modStatusText)
 							}
 						})
 					}
 				})
-			}
-		})
-	})
-}
-
-func (a *App) renderModpackPanelLocked(c *ui.Context, p Palette) {
-	if a.modpackStatusText != "" {
-		ui.Text(c, a.modpackStatusText).FontSize(12).TextColor(p.Primary)
-	}
-	if strings.TrimSpace(a.modpackPathInput) == "" && a.store != nil {
-		a.modpackPathInput = filepath.Join(a.store.DataDir(), "modpacks", "yunget-pack.ygpack")
-	}
-
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "整合包 (.ygpack)").FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
-			DesktopPillColors(c, "不含账号凭证与 Cookie", p.SurfaceContainerHigh, p.OnSurfaceVariant)
-		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.TextInput(c.Key("mp-path-in"), &a.modpackPathInput).Placeholder("选择或输入 .ygpack 文件路径").Grow(1)
-			if OutlinedBtn(c.Key("mp-pick-file"), p, "选择文件…").Clicked() {
-				go func() {
-					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-						Parent: a.win,
-						Title:  "选择 .ygpack 整合包",
-					})
-					if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
-						a.mu.Lock()
-						a.modpackPathInput = paths[0]
-						a.mu.Unlock()
-						a.invalidate()
-					}
-				}()
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-			if PrimaryBtn(c.Key("mp-export"), p, "导出整合包").Clicked() {
-				destPath := strings.TrimSpace(a.modpackPathInput)
-				if destPath == "" {
-					a.modpackStatusText = "请先填写导出路径"
-					return
-				}
-				installed := a.pluginRepo.ListInstalled()
-				plugins := make([]modpack.ExportPlugin, 0, len(installed))
-				for _, rec := range installed {
-					raw, err := os.ReadFile(rec.ScriptPath)
-					if err != nil || len(raw) == 0 {
-						continue
-					}
-					plugins = append(plugins, modpack.ExportPlugin{
-						ID:           rec.ID,
-						Version:      rec.Version,
-						Platforms:    []string{"windows", "android"},
-						Capabilities: rec.Permissions,
-						Content:      raw,
-					})
-				}
-				cfg := a.store.Settings()
-				rawCfg := map[string]any{
-					"uiStyle":        cfg.UIStyle,
-					"themeMode":      string(cfg.ThemeMode),
-					"themeColor":     cfg.ThemeColor,
-					"yunuiThemeId":   cfg.YunUIThemeID,
-					"maxActiveTasks": cfg.MaxConcurrentTasks,
-					"globalThreads":  cfg.GlobalThreads,
-				}
-				err := modpack.Export(destPath, modpack.ExportInput{
-					Manifest: modpack.Manifest{
-						ID:          "yunget.local.pack",
-						Name:        "云取整合包",
-						Version:     "1.0.0",
-						Author:      "local",
-						Description: "不含账号凭证与 Cookie",
-						TrustTier:   modpack.TrustCommunity,
-						Platforms:   []string{"windows", "android"},
-					},
-					Plugins:   plugins,
-					RawConfig: rawCfg,
-				})
-				if err != nil {
-					a.modpackStatusText = "导出失败：" + err.Error()
-				} else {
-					a.modpackStatusText = fmt.Sprintf("已导出 %d 个插件（不含凭证与 Cookie）：%s", len(plugins), destPath)
-				}
-			}
-			if TonalButton(c.Key("mp-import"), p, "导入并校验 SHA-256").Clicked() {
-				packPath := strings.TrimSpace(a.modpackPathInput)
-				if packPath == "" {
-					a.modpackStatusText = "请先选择 .ygpack 文件"
-					return
-				}
-				targetDir := filepath.Join(a.store.DataDir(), "modpacks", "staged")
-				res, err := modpack.VerifyAndInstall(packPath, targetDir, "windows", nil, false)
-				if err != nil {
-					a.modpackStatusText = "导入失败：" + err.Error()
-					return
-				}
-				a.modpackLastRollbackDir = res.RollbackDir
-				loaded := 0
-				for _, id := range res.InstalledIDs {
-					raw, rerr := os.ReadFile(filepath.Join(targetDir, safeModpackFileName(id)+".js"))
-					if rerr != nil || len(raw) == 0 {
-						continue
-					}
-					if _, ierr := a.pluginRepo.InstallScript(
-						id, id, res.Manifest.Version, string(raw),
-						"modpack", packPath, string(res.Manifest.TrustTier), nil,
-					); ierr == nil {
-						loaded++
-					}
-				}
-				syncInstalledToModMgr(a.pluginRepo, a.modMgr)
-				a.modpackStatusText = fmt.Sprintf("SHA-256 校验通过：已安装 %d 项，跳过 %d 项", loaded, len(res.SkippedIDs))
-			}
-			if OutlinedBtn(c.Key("mp-rollback"), p, "回滚上次导入").Disabled(strings.TrimSpace(a.modpackLastRollbackDir) == "").Clicked() {
-				targetDir := filepath.Join(a.store.DataDir(), "modpacks", "staged")
-				if err := modpack.Rollback(a.modpackLastRollbackDir, targetDir); err != nil {
-					a.modpackStatusText = "回滚失败：" + err.Error()
-				} else {
-					a.modpackLastRollbackDir = ""
-					a.modpackStatusText = "已回滚上次导入"
-				}
 			}
 		})
 	})

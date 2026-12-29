@@ -208,10 +208,10 @@ func (a *App) submitNewDownloadLocked() {
 }
 
 func (a *App) openAccountDialogLocked(key string) {
-	a.accountDialogKey = key
+	kind := a.findDriveKindOrPluginLocked(key)
+	a.accountDialogKey = kind.Key
 	a.accErr = ""
-	kind := FindDriveKind(key)
-	accs := a.store.AccountsOf(key)
+	accs := a.store.AccountsOf(kind.Key)
 	a.accAddAsNew = len(accs) > 0
 	if kind.SupportsPasswordLogin {
 		a.accMode = 2
@@ -230,7 +230,7 @@ func (a *App) openAccountDialogLocked(key string) {
 	a.accSmsChallenge = nil
 	a.cdpBusy = false
 	a.cdpStatus = ""
-	if nick, sec, ok := a.store.AccountSecret(key); ok {
+	if nick, sec, ok := a.accountSecretByAliases(kind.Key); ok {
 		a.accNickInput = nick
 		a.accCredInput = sec
 	} else {
@@ -374,7 +374,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 
 	// 3. 多账号管理与登录弹窗（1:1 对齐 DesktopAccountDialog）
 	if a.accountDialogKey != "" {
-		kind := FindDriveKind(a.accountDialogKey)
+		kind := a.findDriveKindOrPluginLocked(a.accountDialogKey)
 		accs := a.store.AccountsOf(kind.Key)
 		a.renderModalShell(c, p, "acc-"+kind.Key, 600, "账号管理："+kind.DisplayName, func() { a.accountDialogKey = "" }, func() {
 			if len(accs) > 0 {
@@ -413,8 +413,10 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 				if FilterChip(c.Key("am-man"), p, "手动凭证", a.accMode == 0).Clicked() {
 					a.accMode = 0
 				}
-				if FilterChip(c.Key("am-web"), p, "网页登录", a.accMode == 1).Clicked() {
-					a.accMode = 1
+				if strings.TrimSpace(kind.WebLoginURL) != "" {
+					if FilterChip(c.Key("am-web"), p, "网页登录", a.accMode == 1).Clicked() {
+						a.accMode = 1
+					}
 				}
 				if kind.SupportsPasswordLogin {
 					if FilterChip(c.Key("am-pwd"), p, "账号密码登录", a.accMode == 2).Clicked() {
@@ -510,8 +512,14 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 									}
 									a.accCredInput = ck
 									_ = a.store.SaveAccountEx(k.Key, nick, rem, ck, -1, -1, addNew)
+									a.saveAccountToPluginVault(k.Key, nick, ck)
 									a.cdpStatus = ""
 									a.accountDialogKey = ""
+									if sameDriveAlias(a.selectedDrive, k.Key) {
+										a.driveBreadcrumbs = nil
+										a.driveFiles = nil
+										a.loadDriveFilesLocked()
+									}
 									reloginID := a.reloginAccountID
 									a.reloginAccountID = ""
 									if resumed := a.autoResumeTasksForReloggedAccountLocked(k.Key, reloginID); resumed == 0 {
@@ -591,7 +599,7 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 										if resumed := a.autoResumeTasksForReloggedAccountLocked(drvKey, reloginID); resumed == 0 {
 											a.setToastLocked(dispName + "（插件校验通过）账号已隔离加密保存")
 										}
-										if a.selectedDrive == drvKey {
+										if sameDriveAlias(a.selectedDrive, drvKey) {
 											a.driveBreadcrumbs = nil
 											a.driveFiles = nil
 											a.loadDriveFilesLocked()
@@ -621,6 +629,11 @@ func (a *App) renderModals(c *ui.Context, p Palette, cfg store.Settings) {
 								a.accountDialogKey = ""
 								if resumed := a.autoResumeTasksForReloggedAccountLocked(kind.Key, reloginID); resumed == 0 {
 									a.setToastLocked(kind.DisplayName + " 账号已加密保存")
+								}
+								if sameDriveAlias(a.selectedDrive, kind.Key) {
+									a.driveBreadcrumbs = nil
+									a.driveFiles = nil
+									a.loadDriveFilesLocked()
 								}
 							}
 						}

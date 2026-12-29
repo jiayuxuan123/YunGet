@@ -384,6 +384,9 @@ class PluginRuntime(private val context: Context) {
                 // Loader 持有宿主总上限；每个插件在 loadJsLocked 中严格按 PluginGrantStore
                 // 收缩到 (MINIMAL_GRANTS ∪ userApproved(pluginId))，默认绝不开放 storage/timer 等敏感能力。
                 permissions = PluginGrantStore.HOST_CEILING,
+                // 允许插件按单次请求显式启用重定向跟随（如 1drv.ms / 蓝奏 / 天翼 / 移动 139 等 302 跳转），
+                // SSRF 护栏仍由 JsRequestPolicy 在每一跳独立拦截。
+                followRedirects = true,
                 evaluationTimeoutMillis = EVALUATION_TIMEOUT_MS,
                 invocationTimeoutMillis = INVOCATION_TIMEOUT_MS,
                 sandboxRoot = sandboxRoot(),

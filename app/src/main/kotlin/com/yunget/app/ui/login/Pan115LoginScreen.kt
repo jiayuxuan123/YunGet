@@ -122,6 +122,17 @@ fun Pan115LoginScreen(
             settings.loadWithOverviewMode = true
             settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NARROW_COLUMNS
             setInitialScale(0)
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             // 桌面 UA：115 网页版是桌面站点，且接口请求头也用同一 UA，避免风控
             settings.userAgentString = Pan115Constants.WEB_UA
             // ★ 本项目未移植上游 DiagnosticWebViewClient / suppressRequestedWithHeader：
@@ -151,7 +162,7 @@ fun Pan115LoginScreen(
                     // 强制覆盖页面 viewport：适配屏幕宽度 + 允许双指缩放（桌面版页面无 viewport 或限制缩放时生效）
                     view?.evaluateJavascript(
                         "(function(){var m=document.querySelector('meta[name=\"viewport\"]');" +
-                            "var c='width=device-width,initial-scale=1.0,maximum-scale=5.0,user-scalable=yes';" +
+                            "var c='width=device-width,minimum-scale=0.25,maximum-scale=3.0,user-scalable=yes';" +
                             "if(m){m.setAttribute('content',c);}else{var n=document.createElement('meta');n.name='viewport';n.content=c;document.head.appendChild(n);}" +
                             "window.dispatchEvent(new Event('resize'));})()",
                         null

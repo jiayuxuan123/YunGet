@@ -45,7 +45,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -67,8 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunget.app.data.db.LanzouAccountEntity
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,7 +104,6 @@ fun LanzouAccountSheet(
     // 账号可能是手机号/邮箱等敏感信息，展示时脱敏（与其它网盘一致，不明文列出账号）
     val displayName = maskAccount(account.nickname).ifBlank { "蓝奏云用户" }
 
-    val snackbarHostState = rememberGlobalSnackbarHostState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
     val sheetNestedScroll = remember(scrollState) {
@@ -123,6 +121,7 @@ fun LanzouAccountSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -285,8 +284,7 @@ fun LanzouAccountSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("退出登录")
             }
-
-            SnackbarHost(hostState = snackbarHostState)
+        }
         }
     }
 

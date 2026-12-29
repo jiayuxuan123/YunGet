@@ -15,6 +15,8 @@
   <url><loc>https://yunget.yunl.us.ci/docs/build/index.html</loc><priority>0.6</priority></url>
   <url><loc>https://yunget.yunl.us.ci/docs/engines/index.html</loc><priority>0.6</priority></url>
   <url><loc>https://yunget.yunl.us.ci/docs/custom-ui/index.html</loc><priority>0.6</priority></url>
+  <url><loc>https://yunget.yunl.us.ci/docs/modpack/index.html</loc><priority>0.6</priority></url>
+  <url><loc>https://yunget.yunl.us.ci/docs/cli-mcp/index.html</loc><priority>0.6</priority></url>
   <url><loc>https://yunget.yunl.us.ci/docs/plugin-dev/index.html</loc><priority>0.6</priority></url>
   <url><loc>https://yunget.yunl.us.ci/docs/plugin-api/index.html</loc><priority>0.6</priority></url>
   <url><loc>https://yunget.yunl.us.ci/docs/plugin-publish/index.html</loc><priority>0.6</priority></url>

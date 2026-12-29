@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
 // reloadPluginsLocked 统一按 modMgr 安全模式、加载顺序、隔离状态与分项授权重载 Goja 运行态插件，
@@ -65,9 +65,11 @@ func (a *App) reloadPluginsLocked() {
 
 	loadedCount := 0
 	for _, id := range orderedIDs {
-		rec := installedMap[id]
-		raw, err := os.ReadFile(rec.ScriptPath)
+		raw, rec, err := a.pluginRepo.ReadVerifiedScript(id)
 		if err != nil || len(raw) == 0 {
+			if a.store != nil && err != nil {
+				a.store.AddLog("ERROR", "plugin", fmt.Sprintf("跳过未通过完整性校验的插件 [%s]: %v", id, err))
+			}
 			continue
 		}
 		grants := append([]string{"http", "crypto", "log", "time"}, rec.ApprovedGrants...)
@@ -117,8 +119,12 @@ func canonicalDriveAliases(raw string) []string {
 		"tianyi":     {"189", "provider.tianyi"},
 		"ali":        {"aliyun", "provider.aliyun"},
 		"aliyun":     {"ali", "provider.aliyun"},
-		"ilanzou":    {"lanzou", "provider.lanzou"},
-		"lanzou":     {"ilanzou", "provider.lanzou"},
+		"ilanzou":    {"provider.ilanzou"},
+		"lanzou":     {"provider.lanzou"},
+		"feijipan":   {"provider.feijipan"},
+		"weiyun":     {"provider.weiyun"},
+		"wopan":      {"provider.wopan"},
+		"ctfile":     {"provider.ctfile"},
 		"google":     {"gdrive", "provider.gdrive"},
 		"gdrive":     {"google", "provider.gdrive"},
 		"jianguo":    {"jianguoyun", "provider.jianguoyun"},
@@ -209,6 +215,101 @@ func (a *App) saveAccountToPluginVault(platformOrID, nickname, secret string) {
 		"updated":  time.Now().Unix(),
 	}
 	_ = a.isolatedVault.SaveAccount(spec.PluginID, "default", meta, secrets)
+}
+
+// accountsOfByAliases 按规范别名聚合去重返回全部已保存账号，避免 pan123/123、c139/mobile139 切换列表漏项。
+func (a *App) accountsOfByAliases(platformOrID string) []store.Account {
+	if a.store == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []store.Account
+	addList := func(list []store.Account) {
+		for _, ac := range list {
+			if seen[ac.ID] {
+				continue
+			}
+			seen[ac.ID] = true
+			out = append(out, ac)
+		}
+	}
+	addList(a.store.AccountsOf(platformOrID))
+	for _, al := range canonicalDriveAliases(platformOrID) {
+		addList(a.store.AccountsOf(al))
+	}
+	return out
+}
+
+// primaryAccountByAliases 按规范别名查找已登录的主账号（解决 pan123/123、c139/mobile139 等别名展示不一致）。
+func (a *App) primaryAccountByAliases(platformOrID string) (store.Account, bool) {
+	if a.store == nil {
+		return store.Account{}, false
+	}
+	if acc, ok := a.store.PrimaryAccount(platformOrID); ok {
+		return acc, true
+	}
+	for _, al := range canonicalDriveAliases(platformOrID) {
+		if acc, ok := a.store.PrimaryAccount(al); ok {
+			return acc, true
+		}
+	}
+	return store.Account{}, false
+}
+
+// resolveDriveSecretWithPlugin 统一按规范别名与插件隔离凭证库获取网盘密钥。
+func (a *App) resolveDriveSecretWithPlugin(drv string) (string, bool) {
+	_, sec, ok := a.accountSecretByAliases(drv)
+	if spec, found := a.findCloudProviderSpec(drv); found {
+		if vsec := a.resolvePluginSecret(spec.PluginID, sec); vsec != "" {
+			return vsec, true
+		}
+	}
+	return strings.TrimSpace(sec), ok && strings.TrimSpace(sec) != ""
+}
+
+// listShareDirViaPlugin 尝试通过已安装的 JS CloudProvider 插件展开分享子目录。
+func (a *App) listShareDirViaPlugin(ctx context.Context, dir parser.ResolvedItem) ([]parser.ResolvedItem, bool, error) {
+	spec, ok := a.findCloudProviderSpec(dir.Platform)
+	if !ok {
+		return nil, false, nil
+	}
+	method := ""
+	if a.plugins.CloudProviderHasMethod(spec.ID, "listShareDir") {
+		method = "listShareDir"
+	} else if a.plugins.CloudProviderHasMethod(spec.ID, "resolveShare") && strings.TrimSpace(dir.ShareID) != "" {
+		method = "resolveShare"
+	}
+	if method == "" {
+		return nil, false, nil
+	}
+	sec, _ := a.resolveDriveSecretWithPlugin(spec.ID)
+	payload := map[string]any{
+		"url":        dir.URL,
+		"input":      dir.URL,
+		"dirId":      dir.ID,
+		"parentId":   dir.ID,
+		"fid":        dir.ID,
+		"path":       dir.Path,
+		"shareId":    dir.ShareID,
+		"shareToken": dir.ShareToken,
+		"fidToken":   dir.FIDToken,
+		"userId":     dir.UserID,
+		"cookie":     sec,
+		"token":      sec,
+		"secret":     sec,
+	}
+	var raw json.RawMessage
+	var err error
+	if method == "listShareDir" {
+		raw, err = a.plugins.CallCloudProvider(ctx, spec.ID, "listShareDir", payload)
+	} else {
+		raw, err = a.plugins.CloudResolveShare(ctx, spec.ID, payload)
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	items, _, decErr := decodePluginResolvedItems(raw, spec.ID)
+	return items, true, decErr
 }
 
 // availableDriveEntriesLocked 返回「我的网盘」侧栏显示的网盘列表：

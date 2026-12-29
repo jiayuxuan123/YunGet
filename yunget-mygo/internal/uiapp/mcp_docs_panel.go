@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
@@ -48,9 +49,19 @@ func buildAIDevPrompt(cliPath string) string {
 5. 如需打包分享，调用 yunget_modpack_export 导出不含任何账号凭证与 Cookie 的 .ygpack 整合包，并用 yunget_modpack_inspect 校验。`, cliPath)
 }
 
+func (a *App) cachedCLIStatusLocked() (string, bool) {
+	if a.cachedCLIPath == "" || time.Since(a.cachedCLIAt) > 5*time.Second {
+		cliPath := resolveYunGetCLIPath()
+		_, err := os.Stat(cliPath)
+		a.cachedCLIPath = cliPath
+		a.cachedCLIExists = err == nil
+		a.cachedCLIAt = time.Now()
+	}
+	return a.cachedCLIPath, a.cachedCLIExists
+}
+
 func (a *App) renderMCPAndDocsPanelLocked(c *ui.Context, p Palette, cfg store.Settings) {
-	cliPath := resolveYunGetCLIPath()
-	_, cliExists := os.Stat(cliPath)
+	cliPath, cliExists := a.cachedCLIStatusLocked()
 	mcpJSON := buildMCPConfigJSON(cliPath)
 	aiPrompt := buildAIDevPrompt(cliPath)
 
@@ -80,7 +91,7 @@ func (a *App) renderMCPAndDocsPanelLocked(c *ui.Context, p Palette, cfg store.Se
 			} else {
 				DesktopPillColors(c, "MCP 未开启（需先打开右侧开关）", p.SurfaceContainerHighest, p.OnSurfaceVariant)
 			}
-			if cliExists == nil {
+			if cliExists {
 				DesktopPillColors(c, "yunget-cli.exe 就绪", p.TertiaryContainer, p.OnTertiaryContainer)
 			} else {
 				DesktopPillColors(c, "未检测到同目录 yunget-cli.exe", p.ErrorContainer, p.OnErrorContainer)
@@ -154,7 +165,7 @@ func builtinDevDocContent(tab int) string {
 
 3. 跨端智能子集：
    - Windows 专属插件（如 engine.aria2-bridge / engine.ytdlp-bridge）在 platforms 中声明 ["windows"]；
-   - 安卓端导入同一份官方全量整合包时会自动跳过仅限电脑端项，一键装齐全部 17 家网盘与手机端增强插件。
+   - 安卓端导入同一份官方全量整合包时会自动跳过仅限电脑端项，一键装齐全部 22 家官方网盘与手机端增强插件。
 
 4. 制作方式：
    - 图形界面：在「插件与模组 → 整合包 → 制作与导出整合包」勾选插件一键导出；
@@ -165,7 +176,7 @@ func builtinDevDocContent(tab int) string {
 
 1. 常用 CLI 命令：
    - yunget-cli.exe plugin list                   查看已安装插件与授权状态
-   - yunget-cli.exe plugin test-all               检查 17 家网盘插件方法覆盖与登录状态
+   - yunget-cli.exe plugin test-all               检查全部 22 家官方网盘插件方法覆盖与登录状态
    - yunget-cli.exe plugin scaffold provider provider.demo ./demo   生成插件工程模板
    - yunget-cli.exe plugin validate ./demo.js     沙盒加载与 ABI v2 校验
    - yunget-cli.exe plugin install ./demo.js      安装到本地插件库
@@ -175,11 +186,11 @@ func builtinDevDocContent(tab int) string {
    - yunget-cli.exe plugin resolve <shareUrl> [pwd]    实测分享链接解析
    - yunget-cli.exe modpack inspect/import/export      整合包验签预览、导入与导出
 
-2. MCP Server 内置 9 项工具（yunget-cli.exe mcp）：
-   - yunget_plugin_list / yunget_plugin_validate / yunget_plugin_install
+2. MCP Server 内置 11 项工具（yunget-cli.exe mcp）：
+   - yunget_plugin_list / yunget_plugin_validate / yunget_plugin_install / yunget_plugin_toggle
    - yunget_plugin_verify_account / yunget_plugin_list_dir / yunget_plugin_get_download_url
    - yunget_plugin_resolve_share
-   - yunget_modpack_inspect / yunget_modpack_export
+   - yunget_modpack_inspect / yunget_modpack_import / yunget_modpack_export
 
 3. 接入方式：
    打开上方「启用 MCP」开关，点击「复制 mcp_config.json」粘贴至支持 MCP 的 AI 客户端即可。`)

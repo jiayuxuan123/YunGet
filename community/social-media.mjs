@@ -142,9 +142,9 @@ export function createMedia({fail, secureResponse, rate, stamp, uniqueKey}) {
       }
     }
     const row = await env.DB.prepare('SELECT m.owner_id,m.mime,m.digest,m.data,a.post_id,p.hidden,c.hidden AS comment_hidden FROM community_media m LEFT JOIN community_attachments a ON a.media_id=m.id LEFT JOIN community_posts p ON p.id=a.post_id LEFT JOIN community_comments c ON c.id=a.comment_id WHERE m.id=?').bind(imageId).first();
-    if (!row) fail(404, '图片不存在');
+    if (!row) return secureResponse({error: '图片不存在'}, 404, {'Cache-Control': 'public, max-age=60'});
     const isPublic = row.post_id && row.hidden === 0 && (row.comment_hidden === null || row.comment_hidden === 0);
-    if (!isPublic && !admin && row.owner_id !== owner?.id_hash) fail(404, '图片不可见');
+    if (!isPublic && !admin && row.owner_id !== owner?.id_hash) return secureResponse({error: '图片不可见'}, 404, {'Cache-Control': 'private, no-store'});
     const headers = new Headers(secureResponse({}).headers);
     headers.set('Content-Type', row.mime);
     headers.set('Content-Disposition', 'inline; filename="community-image.' + (row.mime === 'image/png' ? 'png' : 'webp') + '"');

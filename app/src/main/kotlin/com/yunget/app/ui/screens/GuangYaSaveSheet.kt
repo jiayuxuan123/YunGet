@@ -42,7 +42,8 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
+import com.yunget.app.ui.ModalSnackbarBox
+import com.yunget.app.ui.SnackbarController
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -53,8 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import com.yunget.app.ui.resolve.BackToParentItem
 import com.yunget.app.ui.resolve.CrumbBar
 import com.yunget.app.ui.resolve.ShareFileRow
@@ -94,8 +93,6 @@ internal fun GuangYaSaveContent(
             resolveViewModel.consumeSaveMessage()
         }
     }
-
-    val snackbarHostState = rememberGlobalSnackbarHostState()
 
     SaveStepScaffold(
         title = "转存到光鸭云盘",
@@ -205,8 +202,6 @@ internal fun GuangYaSaveContent(
                     Text("转存到此目录（$currentDirName）")
                 }
             }
-
-            SnackbarHost(hostState = snackbarHostState)
         }
     }
 }
@@ -231,10 +226,12 @@ fun GuangYaSaveSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        GuangYaSaveContent(
-            resolveViewModel = resolveViewModel,
-            cloudViewModel = cloudViewModel,
-            onBack = onDismiss
-        )
+        ModalSnackbarBox {
+            GuangYaSaveContent(
+                resolveViewModel = resolveViewModel,
+                cloudViewModel = cloudViewModel,
+                onBack = onDismiss
+            )
+        }
     }
 }

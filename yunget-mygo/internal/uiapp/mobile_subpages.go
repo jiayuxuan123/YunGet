@@ -546,7 +546,7 @@ func (a *App) renderMobileAccountLoginPage(c *ui.Context, p Palette, dark bool) 
 		a.popMobilePage()
 		return
 	}
-	kind := FindDriveKind(a.accountDialogKey)
+	kind := a.findDriveKindOrPluginLocked(a.accountDialogKey)
 	accs := a.store.AccountsOf(kind.Key)
 
 	ui.Column(c).Fill().Children(func() {
@@ -823,7 +823,7 @@ func (a *App) renderMobileAccountLoginPage(c *ui.Context, p Palette, dark bool) 
 // =========================================================================
 
 func (a *App) renderMobileInAppWebLoginPage(c *ui.Context, p Palette, dark bool) {
-	kind := FindDriveKind(a.webLoginKind)
+	kind := a.findDriveKindOrPluginLocked(a.webLoginKind)
 	ui.Column(c).Fill().Children(func() {
 		a.renderMobileSubTopBar(c, p, kind.DisplayName+"登录", func() {
 			a.closeInAppWebLoginLocked()
@@ -856,6 +856,7 @@ func (a *App) renderMobileInAppWebLoginPage(c *ui.Context, p Palette, dark bool)
 							nick = kind.DisplayName + "账号"
 						}
 						_ = a.store.SaveAccountEx(kind.Key, nick, rem, ckStr, -1, -1, addNew)
+						a.saveAccountToPluginVault(kind.Key, nick, ckStr)
 						a.accCredInput = ckStr
 						a.accountDialogKey = ""
 						a.closeInAppWebLoginLocked()

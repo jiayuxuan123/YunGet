@@ -21,6 +21,92 @@ type driveCrumb struct {
 
 var driveLastAccMap = map[*App]map[string]string{}
 
+func (a *App) findDriveKindOrPluginLocked(key string) DriveKind {
+	low := strings.ToLower(strings.TrimSpace(key))
+	if low == "" {
+		return FindDriveKind(key)
+	}
+	for _, k := range AllDriveKinds {
+		if strings.EqualFold(k.Key, low) {
+			return k
+		}
+	}
+	for _, al := range canonicalDriveAliases(low) {
+		for _, k := range AllDriveKinds {
+			if strings.EqualFold(k.Key, al) {
+				return k
+			}
+		}
+	}
+	if spec, ok := a.findCloudProviderSpec(low); ok {
+		name := strings.TrimSpace(spec.Name)
+		if name == "" {
+			name = spec.ID
+		}
+		dk := DriveKind{
+			Key:                   spec.ID,
+			DisplayName:           name,
+			CredentialLabel:       "Cookie / Token",
+			CredentialHint:        fmt.Sprintf("粘贴 %s 的 Cookie 或访问令牌（已由插件提供）", name),
+			SupportsPersonalDrive: true,
+		}
+		if ls, ok := spec.LoginSpec.(map[string]any); ok {
+			pickStr := func(keys ...string) string {
+				for _, k := range keys {
+					if v, ok := ls[k].(string); ok && strings.TrimSpace(v) != "" {
+						return strings.TrimSpace(v)
+					}
+				}
+				return ""
+			}
+			hasWebMethod := false
+			if rawMethods, ok := ls["methods"].([]any); ok {
+				for _, rm := range rawMethods {
+					if s, ok := rm.(string); ok && strings.EqualFold(strings.TrimSpace(s), "weblogin") {
+						hasWebMethod = true
+						break
+					}
+				}
+			}
+			if lbl := pickStr("credentialLabel", "placeholder"); lbl != "" {
+				dk.CredentialLabel = lbl
+			}
+			if hint := pickStr("hint", "placeholder"); hint != "" {
+				dk.CredentialHint = hint
+			}
+			if wurl := pickStr("webLoginUrl"); wurl != "" {
+				dk.WebLoginURL = wurl
+			} else if hasWebMethod {
+				if lurl := pickStr("loginUrl", "helpUrl"); lurl != "" {
+					dk.WebLoginURL = lurl
+				}
+			}
+		}
+		return dk
+	}
+	return DriveKind{
+		Key:                   low,
+		DisplayName:           strings.TrimSpace(key),
+		CredentialLabel:       "Cookie / Token",
+		CredentialHint:        fmt.Sprintf("粘贴 %s 的凭证或访问令牌", strings.TrimSpace(key)),
+		SupportsPersonalDrive: true,
+	}
+}
+
+func sameDriveAlias(aKey, bKey string) bool {
+	if strings.EqualFold(strings.TrimSpace(aKey), strings.TrimSpace(bKey)) {
+		return true
+	}
+	for _, al := range canonicalDriveAliases(aKey) {
+		for _, bl := range canonicalDriveAliases(bKey) {
+			if al == bl {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *App) submitCreateFolderLocked(drv string) {
 	name := strings.TrimSpace(a.newFolderInput)
 	if name == "" {
@@ -30,7 +116,7 @@ func (a *App) submitCreateFolderLocked(drv string) {
 	a.showNewFolder = false
 	a.newFolderInput = ""
 	go func() {
-		_, sec, _ := a.store.AccountSecret(drv)
+		sec, _ := a.resolveDriveSecretWithPlugin(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		handled, err := a.createFolderViaPlugin(ctx, drv, sec, parentID, name)
@@ -67,7 +153,7 @@ func (a *App) submitRenameItemLocked(drv string) {
 	}
 	a.renameItemID = ""
 	go func() {
-		_, sec, _ := a.store.AccountSecret(drv)
+		sec, _ := a.resolveDriveSecretWithPlugin(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		handled, err := a.renameItemViaPlugin(ctx, drv, sec, target, newName)
@@ -155,7 +241,7 @@ func (a *App) loadDriveFilesLocked() {
 
 func (a *App) refreshDriveQuotaLocked(drv string) {
 	go func() {
-		_, sec, ok := a.store.AccountSecret(drv)
+		_, sec, ok := a.accountSecretByAliases(drv)
 		if spec, found := a.findCloudProviderSpec(drv); found {
 			if vsec := a.resolvePluginSecret(spec.PluginID, sec); vsec != "" {
 				sec = vsec
@@ -166,7 +252,7 @@ func (a *App) refreshDriveQuotaLocked(drv string) {
 			a.notify("尚未登录该网盘，无法查询容量")
 			return
 		}
-		acc, _ := a.store.PrimaryAccount(drv)
+		acc, _ := a.primaryAccountByAliases(drv)
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		q, handled, err := a.fetchQuotaViaPlugin(ctx, drv, sec)
@@ -195,26 +281,36 @@ func (a *App) refreshDriveQuotaLocked(drv string) {
 
 // renderDriveTab 1:1 复刻 DesktopDriveTab.kt 左右分栏，并在手机竖屏（<760dp）自动切换为顶部网盘切换栏 + 全宽文件区。
 func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
+	entries := a.availableDriveEntriesLocked()
+	if len(entries) > 0 && a.selectedWebDrive == "" {
+		foundCur := false
+		for _, ent := range entries {
+			if strings.EqualFold(ent.ID, a.selectedDrive) {
+				foundCur = true
+				break
+			}
+		}
+		if !foundCur {
+			a.selectedDrive = entries[0].ID
+		}
+	}
 	vw, _ := c.Size()
 	compact := vw < 760
 	if compact {
 		ui.Column(c).Fill().Children(func() {
 			ui.Box(c).FillWidth().Background(p.Surface).Children(func() {
 				ui.ScrollHorizontal(c.Key("mdrv-chips-scroll")).FillWidth().Padding(8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-					for _, k := range AllDriveKinds {
-						kind := k
-						if !kind.SupportsPersonalDrive {
-							continue
-						}
-						_, logged := a.store.PrimaryAccount(kind.Key)
-						selected := a.selectedWebDrive == "" && a.selectedDrive == kind.Key
-						lbl := kind.DisplayName
+					for _, ent := range entries {
+						e := ent
+						_, logged := a.primaryAccountByAliases(e.ID)
+						selected := a.selectedWebDrive == "" && strings.EqualFold(a.selectedDrive, e.ID)
+						lbl := e.Name
 						if logged {
 							lbl += " ✓"
 						}
-						if FilterChip(c.Key("mdrv-"+kind.Key), p, lbl, selected).Clicked() {
+						if FilterChip(c.Key("mdrv-"+e.ID), p, lbl, selected).Clicked() {
 							a.selectedWebDrive = ""
-							a.selectedDrive = kind.Key
+							a.selectedDrive = e.ID
 							a.driveFiles = nil
 							a.driveErr = ""
 							a.driveBreadcrumbs = nil
@@ -224,10 +320,12 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 							}
 						}
 					}
-					for _, w := range OfficialWebDrives {
-						wd := w
-						if FilterChip(c.Key("mwdrv-"+wd.ID), p, wd.DisplayName+"(网页)", a.selectedWebDrive == wd.ID).Clicked() {
-							a.selectedWebDrive = wd.ID
+					if !provider.PureHostBuild {
+						for _, w := range OfficialWebDrives {
+							wd := w
+							if FilterChip(c.Key("mwdrv-"+wd.ID), p, wd.DisplayName+"(网页)", a.selectedWebDrive == wd.ID).Clicked() {
+								a.selectedWebDrive = wd.ID
+							}
 						}
 					}
 				})
@@ -252,21 +350,14 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 			ui.Scroll(c.Key("drv-nav-scroll")).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(0, 0, 12, 0).Gap(4).Children(func() {
 					matchedNative := 0
-					for _, k := range AllDriveKinds {
-						kind := k
-						if !kind.SupportsPersonalDrive {
-							continue
-						}
-						_, hasJSPlugin := a.findCloudProviderSpec(kind.Key)
-						if provider.PureHostBuild && !hasJSPlugin {
-							continue
-						}
-						if term != "" && !strings.Contains(strings.ToLower(kind.DisplayName), term) && !strings.Contains(strings.ToLower(kind.Key), term) {
+					for _, ent := range entries {
+						e := ent
+						if term != "" && !strings.Contains(strings.ToLower(e.Name), term) && !strings.Contains(strings.ToLower(e.ID), term) {
 							continue
 						}
 						matchedNative++
-						acc, logged := a.store.PrimaryAccount(kind.Key)
-						selected := a.selectedWebDrive == "" && a.selectedDrive == kind.Key
+						acc, logged := a.primaryAccountByAliases(e.ID)
+						selected := a.selectedWebDrive == "" && strings.EqualFold(a.selectedDrive, e.ID)
 						bg := ui.Transparent
 						if selected {
 							bg = p.SurfaceContainerHigh
@@ -274,7 +365,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 								bg = p.SurfaceContainerHighest
 							}
 						}
-						card := ui.ButtonBase(c.Key("dside-"+kind.Key)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+						card := ui.ButtonBase(c.Key("dside-"+e.ID)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
 							ui.Column(c).FillWidth().Gap(4).Children(func() {
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 									ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -285,7 +376,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 										if selected {
 											badgeBg, badgeFg = p.PrimaryContainer, p.OnPrimaryContainer
 										}
-										mark := driveShortMark(kind.Key, kind.DisplayName)
+										mark := driveShortMark(e.ID, e.Name)
 										markSize := float32(11)
 										if len([]rune(mark)) >= 3 {
 											markSize = 8.5
@@ -295,11 +386,11 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 										ui.Box(c).Size(22, 22).Radius(6).Background(badgeBg).Shrink(0).Center().Children(func() {
 											ui.Text(c, mark).FontSize(markSize).Bold().TextColor(badgeFg)
 										})
-										t := ui.Text(c, kind.DisplayName).FontSize(14).TextColor(p.OnSurface).MaxLines(1)
+										t := ui.Text(c, e.Name).FontSize(14).TextColor(p.OnSurface).MaxLines(1)
 										if selected {
 											t.Bold()
 										}
-										if hasJSPlugin && !logged {
+										if e.IsPlugin && !logged {
 											ui.Box(c).Shrink(0).Padding(1, 5).Radius(6).Background(p.PrimaryContainer).Children(func() {
 												ui.Text(c, "插件").FontSize(10).Bold().TextColor(p.OnPrimaryContainer).MaxLines(1)
 											})
@@ -312,7 +403,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 								if logged {
 									ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 										ui.Text(c, acc.DisplayLabel()).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).Grow(1)
-										if hasJSPlugin {
+										if e.IsPlugin {
 											ui.Box(c).Shrink(0).Padding(1, 5).Radius(6).Background(p.PrimaryContainer).Children(func() {
 												ui.Text(c, "插件").FontSize(10).Bold().TextColor(p.OnPrimaryContainer).MaxLines(1)
 											})
@@ -326,7 +417,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 										if ratio > 1 {
 											ratio = 1
 										}
-										ui.Progress(c, ratio).Label(kind.DisplayName + "配额")
+										ui.Progress(c, ratio).Label(e.Name + "配额")
 										ui.Textf(c, "%s / %s", FormatBytes(acc.UsedBytes), FormatBytes(acc.TotalBytes)).FontSize(10).TextColor(p.OnSurfaceVariant)
 									}
 								}
@@ -334,7 +425,7 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						})
 						if card.Clicked() {
 							a.selectedWebDrive = ""
-							a.selectedDrive = kind.Key
+							a.selectedDrive = e.ID
 							a.driveFiles = nil
 							a.driveErr = ""
 							a.driveBreadcrumbs = nil
@@ -345,31 +436,33 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 						}
 					}
 
-					// 网页版网盘（6 大官方网页入口）
-					ui.Text(c, "网页版网盘").FontSize(11).Bold().TextColor(p.OnSurfaceVariant).Padding(6, 4, 2, 4)
+					// 网页版网盘（仅非纯净宿主模式展示）
 					matchedWeb := 0
-					for _, w := range OfficialWebDrives {
-						wd := w
-						if term != "" && !strings.Contains(strings.ToLower(wd.DisplayName), term) && !strings.Contains(strings.ToLower(wd.ID), term) {
-							continue
-						}
-						matchedWeb++
-						selected := a.selectedWebDrive == wd.ID
-						bg := ui.Transparent
-						if selected {
-							bg = p.SurfaceContainerHigh
-							if p.Dark {
-								bg = p.SurfaceContainerHighest
+					if !provider.PureHostBuild {
+						ui.Text(c, "网页版网盘").FontSize(11).Bold().TextColor(p.OnSurfaceVariant).Padding(6, 4, 2, 4)
+						for _, w := range OfficialWebDrives {
+							wd := w
+							if term != "" && !strings.Contains(strings.ToLower(wd.DisplayName), term) && !strings.Contains(strings.ToLower(wd.ID), term) {
+								continue
 							}
-						}
-						btn := ui.ButtonBase(c.Key("wside-"+wd.ID)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, wd.DisplayName).FontSize(13).TextColor(p.OnSurface).Grow(1)
-								DesktopPill(c, p, "网页")
+							matchedWeb++
+							selected := a.selectedWebDrive == wd.ID
+							bg := ui.Transparent
+							if selected {
+								bg = p.SurfaceContainerHigh
+								if p.Dark {
+									bg = p.SurfaceContainerHighest
+								}
+							}
+							btn := ui.ButtonBase(c.Key("wside-"+wd.ID)).FillWidth().Padding(8, 10).Radius(8).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+									ui.Text(c, wd.DisplayName).FontSize(13).TextColor(p.OnSurface).Grow(1)
+									DesktopPill(c, p, "网页")
+								})
 							})
-						})
-						if btn.Clicked() {
-							a.selectedWebDrive = wd.ID
+							if btn.Clicked() {
+								a.selectedWebDrive = wd.ID
+							}
 						}
 					}
 					if matchedNative == 0 && provider.PureHostBuild {
@@ -378,11 +471,12 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 							ui.Text(c, "安装网盘插件或导入 .ygpack 整合包后即可在此登录与管理网盘。").FontSize(11).TextColor(p.OnSurfaceVariant)
 							if PrimaryBtn(c.Key("pure-open-pl"), p, "安装网盘插件").FillWidth().Clicked() {
 								a.showPluginMarket = true
-								a.pluginModalTab = 2
+								a.pluginModalTab = 0
+								a.pluginMarketSubTab = 0
 							}
 						})
 					}
-					if matchedNative == 0 && matchedWeb == 0 {
+					if matchedNative == 0 && matchedWeb == 0 && !provider.PureHostBuild {
 						ui.Text(c, "未找到匹配的网盘").FontSize(12).TextColor(p.OnSurfaceVariant).Padding(6)
 					}
 				})
@@ -420,10 +514,23 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 		return
 	}
 	ui.Scroll(c.Key("drv-main-scroll")).Grow(1).Fill().Padding(20).Children(func() {
-
-		kind := FindDriveKind(a.selectedDrive)
-		curAcc, logged := a.store.PrimaryAccount(kind.Key)
-		allAccs := a.store.AccountsOf(kind.Key)
+		if provider.PureHostBuild && len(a.availableDriveEntriesLocked()) == 0 {
+			emptyPanel(
+				c, p, IconCloud,
+				"纯净宿主模式 · 尚未安装网盘插件",
+				"当前构建不包含任何硬编码网盘。前往「插件与模组」一键安装官方全量整合包或单个网盘插件即可使用。",
+				"前往安装网盘插件",
+				func() {
+					a.showPluginMarket = true
+					a.pluginModalTab = 0
+					a.pluginMarketSubTab = 0
+				},
+			)
+			return
+		}
+		kind := a.findDriveKindOrPluginLocked(a.selectedDrive)
+		curAcc, logged := a.primaryAccountByAliases(kind.Key)
+		allAccs := a.accountsOfByAliases(kind.Key)
 		accCache := driveLastAccMap[a]
 		if accCache == nil {
 			accCache = map[string]string{}
@@ -727,7 +834,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 								}
 								drv := kind.Key
 								go func() {
-									_, sec, _ := a.store.AccountSecret(drv)
+									sec, _ := a.resolveDriveSecretWithPlugin(drv)
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
 									handled, err := a.deleteItemsViaPlugin(ctx, drv, sec, targets)
@@ -774,7 +881,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 									a.showMoveBar = false
 									a.setToastLocked(fmt.Sprintf("正在移动 %d 项到 %s…", len(targets), dest))
 									go func() {
-										_, sec, _ := a.store.AccountSecret(drv)
+										sec, _ := a.resolveDriveSecretWithPlugin(drv)
 										ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 										defer cancel()
 										handled, err := a.moveItemsViaPlugin(ctx, drv, sec, targets, dest)
@@ -955,7 +1062,7 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 							m.Separator()
 							m.Item("删除此项").Danger().OnClick(func() {
 								go func() {
-									_, sec, _ := a.store.AccountSecret(drvKey)
+									sec, _ := a.resolveDriveSecretWithPlugin(drvKey)
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 									defer cancel()
 									handled, err := a.deleteItemsViaPlugin(ctx, drvKey, sec, []parser.ResolvedItem{itCopy})

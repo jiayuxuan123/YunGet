@@ -17,6 +17,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/policy"
+	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
 )
@@ -751,18 +752,20 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 
-				// 5. 账号与凭证（17 大网盘 + 视频/GitHub，点击打开多账号管理弹窗）
+				// 5. 账号与凭证（支持动态网盘插件 + 视频/GitHub，点击打开多账号管理弹窗）
 				section("网络与扩展", "账号与凭证", "点击任意平台卡片以登录、管理多账号、导入 Cookie / Token 或退出登录。", func() {
-					ui.Text(c, "网盘账号（17 大网盘）").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
-					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
-						for _, k := range AllDriveKinds {
-							kind := k
-							if kind.IsVideoPlatform || kind.Key == "github" {
-								continue
+					driveEntries := a.availableDriveEntriesLocked()
+					ui.Textf(c, "网盘账号（%d 项）", len(driveEntries)).FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
+					if len(driveEntries) == 0 && provider.PureHostBuild {
+						ui.Text(c, "纯净宿主模式：安装网盘插件或导入官方整合包后将在此显示对应网盘账号入口。").FontSize(12).TextColor(p.OnSurfaceVariant)
+					} else {
+						ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
+							for _, ent := range driveEntries {
+								k := a.findDriveKindOrPluginLocked(ent.ID)
+								a.renderAccountGridCard(c, p, k)
 							}
-							a.renderAccountGridCard(c, p, kind)
-						}
-					})
+						})
+					}
 					HDivider(c, p)
 					ui.Text(c, "视频解析与 GitHub 凭证").FontSize(12).Bold().TextColor(p.OnSurfaceVariant)
 					ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
@@ -861,17 +864,29 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							if len(ips) > 0 {
 								host = ips[0]
 							}
-							endpoint := fmt.Sprintf("http://%s:%d", host, cfg.RelayPort)
-							ui.Text(c, "手机端填写地址："+endpoint).FontSize(12).TextColor(p.OnSurface)
-							ui.Text(c, "配对令牌："+cfg.RelayToken).FontSize(12).TextColor(p.OnSurface)
-							ui.Row(c).Gap(8).Children(func() {
-								if OutlinedBtn(c.Key("lan-cp-ep"), p, "复制地址").Clicked() {
-									mygo.Clipboard.WriteText(endpoint)
-									a.setToastLocked("已复制局域网接收地址")
+							lanPort := cfg.RelayPort + 1
+							if a.relaySrv != nil && a.relaySrv.LANPort() > 0 {
+								lanPort = a.relaySrv.LANPort()
+							}
+							endpoint := fmt.Sprintf("https://%s:%d", host, lanPort)
+							ui.Text(c, "手机端局域网加密地址（TLS 1.2+）："+endpoint).FontSize(12).TextColor(p.OnSurface)
+							if a.relaySrv != nil {
+								if fp := a.relaySrv.CertFingerprint(); fp != "" {
+									shortFP := fp
+									if len(shortFP) > 28 {
+										shortFP = shortFP[:28] + "…"
+									}
+									ui.Text(c, "证书 SHA-256 指纹："+shortFP).FontSize(11).TextColor(p.OnSurfaceVariant)
 								}
-								if OutlinedBtn(c.Key("lan-cp-tk"), p, "复制令牌").Clicked() {
+							}
+							ui.Row(c).Gap(8).Wrap().Children(func() {
+								if OutlinedBtn(c.Key("lan-cp-ep"), p, "复制加密地址").Clicked() {
+									mygo.Clipboard.WriteText(endpoint)
+									a.setToastLocked("已复制局域网 TLS 加密地址")
+								}
+								if OutlinedBtn(c.Key("lan-cp-tk"), p, "复制旧版令牌").Clicked() {
 									mygo.Clipboard.WriteText(cfg.RelayToken)
-									a.setToastLocked("已复制配对令牌")
+									a.setToastLocked("已复制令牌（推荐使用下方 6 位配对码进行固定指纹 TLS 配对）")
 								}
 							})
 						}
@@ -914,8 +929,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					})
 				})
 
-				// 9. 2.8.15 升级自检、无凭证快照与低打扰更新控制
-				section("备份与迁移", "升级自检、历史核对与本地快照（2.8.15）", "大版本升级前一键核对目录与任务历史，导出严格排除登录凭证的版本化快照，失败自动回退。", func() {
+				// 9. 升级自检、无凭证快照与低打扰更新控制
+				section("备份与迁移", "升级自检、历史核对与本地快照", "大版本升级前一键核对目录与任务历史，导出严格排除登录凭证的版本化快照，失败自动回退。", func() {
 					if a.migrationReport == nil {
 						rep := a.store.RunUpgradeSelfCheck(version.Current)
 						a.migrationReport = &rep
@@ -1107,7 +1122,8 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						})
 					}
 					HDivider(c, p)
-					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+					diagRow := ui.Row(c).FillWidth().Padding(4).Radius(10).Gap(8).Wrap()
+					a.highlightSettingBorder(diagRow, p, "diag_log").Children(func() {
 						if TonalButton(c.Key("cfg-exp"), p, "导出配置备份").Clicked() {
 							raw, err := a.store.ExportConfigJSON()
 							if err != nil {
@@ -1163,7 +1179,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 52)
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
 							ui.Text(c, "云取 YunGet v"+version.Current).FontSize(16).Bold().TextColor(p.OnSurface)
-							ui.Text(c, "聚合 17 大主流网盘解析、影音直链提取与高速多线程下载").FontSize(12).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "可扩展的跨平台多网盘解析、插件生态与高速多线程下载客户端").FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
 						if PrimaryBtn(c.Key("about-whatsnew"), p, "更新内容").Clicked() {
 							a.showWhatsNew = true
@@ -1192,6 +1208,10 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					HDivider(c, p)
 					a.renderAboutOpenSourceSection(c, p)
 					HDivider(c, p)
+					if a.cachedBrowserAt.IsZero() || time.Since(a.cachedBrowserAt) > 30*time.Second {
+						a.cachedBrowserPath = platform.FindChromiumBrowser()
+						a.cachedBrowserAt = time.Now()
+					}
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 						capItems := []struct {
 							name string
@@ -1205,7 +1225,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							{"BitTorrent", caps["bittorrent"]},
 							{"Metalink", caps["metalink"]},
 							{"SFTP", caps["sftp"]},
-							{"Browser CDP", platform.FindChromiumBrowser() != ""},
+							{"Browser CDP", a.cachedBrowserPath != ""},
 							{"AES-256-GCM 加密存储", true},
 						}
 						for _, ci := range capItems {
@@ -1237,12 +1257,16 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 }
 
 func (a *App) renderAccountGridCard(c *ui.Context, p Palette, kind DriveKind) {
-	acc, logged := a.store.PrimaryAccount(kind.Key)
+	acc, logged := a.primaryAccountByAliases(kind.Key)
 	bg := p.SurfaceContainer
 	if logged {
 		bg = p.PrimaryContainer
 	}
-	card := ui.ButtonBase(c.Key("sacc-" + kind.Key)).Width(190).Padding(12).Radius(10).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+	card := ui.ButtonBase(c.Key("sacc-" + kind.Key)).Width(190).Padding(12).Radius(10).Background(bg).HoverBackground(p.SurfaceContainerHigh)
+	if kind.Key == "github" {
+		a.highlightSettingBorder(card, p, "github_token")
+	}
+	card.Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				StatusDot(c, p, logged)

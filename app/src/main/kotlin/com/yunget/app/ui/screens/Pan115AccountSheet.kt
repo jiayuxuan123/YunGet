@@ -45,7 +45,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,8 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunget.app.data.db.Pan115AccountEntity
 import com.yunget.app.data.network.Pan115Constants
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,7 +110,6 @@ fun Pan115AccountSheet(
 
 
 
-    val snackbarHostState = rememberGlobalSnackbarHostState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val scrollState = rememberScrollState()
@@ -136,6 +134,7 @@ fun Pan115AccountSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -319,9 +318,7 @@ fun Pan115AccountSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("退出登录")
             }
-
-            // 复制提示（ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主）
-            SnackbarHost(hostState = snackbarHostState)
+        }
         }
     }
 

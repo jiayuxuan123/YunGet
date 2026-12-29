@@ -641,23 +641,33 @@ func (a *App) resumeTaskLocked(idx int) {
 }
 
 // retryTaskSingleConnectionLocked 当服务端忽略 Range 返回 HTTP 200（TD_ERROR_RANGE）时，
-// 清理不兼容的半成品分片并自动降级为单连接整文件流重试一次。
+// 安全降级为单连接整文件流重试一次：严禁删除已有非空目标文件或已下载的大文件进度。
 func (a *App) retryTaskSingleConnectionLocked(idx int) {
 	if idx < 0 || idx >= len(a.tasks) {
 		return
 	}
 	rec := &a.tasks[idx]
+	// 若已有实质性已下载数据或目标位置已有非空完整文件，严禁自动删除，改用独立单连接恢复或提示保留
+	if rec.Downloaded > 0 {
+		rec.Connections = 1
+		rec.ErrorMessage = "服务端拒绝 Range 分片，已保留已下载数据并切换为单连接恢复"
+		a.store.AddLog("WARN", "download", fmt.Sprintf("检测到已有进度（%d B），保留断点不删文件并切换单连接恢复：%s", rec.Downloaded, rec.FileName))
+		a.resumeTaskLocked(idx)
+		return
+	}
 	if rec.EngineTaskID > 0 {
+		_ = a.engine.Control(rec.EngineTaskID, turbodl.CmdCancel)
 		_ = a.engine.Forget(rec.EngineTaskID)
 		a.setTaskEngineIDLocked(idx, 0)
 	}
 	if rec.SavePath != "" {
-		_ = os.Remove(rec.SavePath)
-		_ = os.Remove(rec.SavePath + ".part")
-		_ = os.Remove(rec.SavePath + ".turbodl")
-		_ = os.Remove(rec.SavePath + ".turbodl.meta")
-		_ = os.Remove(rec.SavePath + ".part.turbodl")
-		_ = os.Remove(rec.SavePath + ".part.turbodl.meta")
+		// 仅清理 0 字节占位或残余空分片侧车，绝不删除非空目标文件
+		if fi, serr := os.Stat(rec.SavePath); serr == nil && !fi.IsDir() && fi.Size() == 0 {
+			_ = os.Remove(rec.SavePath)
+		}
+		for _, suffix := range []string{".turbodl", ".turbodl.meta", ".part.turbodl", ".part.turbodl.meta"} {
+			_ = os.Remove(rec.SavePath + suffix)
+		}
 	}
 	cfg := a.store.Settings()
 	cg := policy.SourceKey(rec.Platform, rec.URL, rec.SourceLabel)
@@ -667,6 +677,7 @@ func (a *App) retryTaskSingleConnectionLocked(idx int) {
 		rec.ErrorMessage = err.Error()
 		return
 	}
+	rec.Connections = 1
 	rec.Downloaded = 0
 	rec.ErrorMessage = ""
 	a.setTaskEngineIDLocked(idx, newID)
@@ -916,6 +927,11 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		card.Background(p.SurfaceContainer)
 	}
 	cardEl := card.Children(func() {
+		hasFail := row.State == turbodl.StateFailed
+		var failInfo TaskFailureInfo
+		if hasFail {
+			failInfo = ClassifyTaskFailure(row, time.Now())
+		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
 			if a.dlMultiSelect {
 				a.ensureSelectedMapLocked()
@@ -933,10 +949,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 					ui.Text(c, row.FileName).FillWidth().FontSize(14).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 					sub := row.SourceLabel
-					var failInfo TaskFailureInfo
-					hasFail := row.State == turbodl.StateFailed
 					if hasFail {
-						failInfo = ClassifyTaskFailure(row, time.Now())
 						prefix := fmt.Sprintf("[%s·%s·%s] ", failInfo.Label, failInfo.StageLabel, failInfo.Origin)
 						if row.ErrorMessage != "" {
 							sub = prefix + row.ErrorMessage
@@ -975,13 +988,12 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 					if row.TotalBytes > int64(row.Downloaded) {
 						extra = "剩余 " + FormatETA((row.TotalBytes-int64(row.Downloaded))/int64(row.SpeedBytesSec))
 					}
-				} else if row.State == turbodl.StateFailed {
-					fi := ClassifyTaskFailure(row, time.Now())
-					status = fi.Label
-					if fi.RetryAfterSec > 0 {
-						extra = fmt.Sprintf("%d 秒后重试", fi.RetryAfterSec)
+				} else if hasFail {
+					status = failInfo.Label
+					if failInfo.RetryAfterSec > 0 {
+						extra = fmt.Sprintf("%d 秒后重试", failInfo.RetryAfterSec)
 					} else {
-						extra = fi.StageLabel
+						extra = failInfo.StageLabel
 					}
 				}
 				ui.Text(c, status).FontSize(13).Bold().TextColor(color)
@@ -1025,13 +1037,22 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		if compact {
 			taskProgress(c, p, row, color, 0)
 		}
-		if row.State == turbodl.StateFailed {
-			fi := ClassifyTaskFailure(row, time.Now())
+		if hasFail {
+			fi := failInfo
 			ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fi.ActionHint).FontSize(12).TextColor(p.OnSurfaceVariant)
 				if fi.Category == FailStorageSpace || fi.Category == FailStoragePerm {
-					if hint, _ := FormatDiskFreeHint(filepath.Dir(row.SavePath), row.TotalBytes); hint != "" {
-						ui.Text(c, "· "+hint).FontSize(12).TextColor(p.Error)
+					dir := filepath.Dir(row.SavePath)
+					if dir != a.cachedDiskFreeDir || row.TotalBytes != a.cachedDiskFreeReqBytes || time.Since(a.cachedDiskFreeAt) > 5*time.Second {
+						hint, low := FormatDiskFreeHint(dir, row.TotalBytes)
+						a.cachedDiskFreeDir = dir
+						a.cachedDiskFreeReqBytes = row.TotalBytes
+						a.cachedDiskFreeHint = hint
+						a.cachedDiskFreeLow = low
+						a.cachedDiskFreeAt = time.Now()
+					}
+					if a.cachedDiskFreeHint != "" {
+						ui.Text(c, "· "+a.cachedDiskFreeHint).FontSize(12).TextColor(p.Error)
 					}
 				}
 				ui.Box(c).Grow(1)

@@ -12,9 +12,9 @@ class SettingsSearchIndexTest {
             "token" to "net_github_token",
             "整合包" to "plugin_modpack",
             "ygpack" to "plugin_modpack",
-            "aria2" to "dl_engine",
+            "gopeed" to "dl_engine",
             "yunui" to "ui_theme",
-            "zhbdrydc" to "plugin_modpack",
+            "zhbdryaz" to "plugin_modpack",
             "追更" to "collection_watch",
         )
         for ((q, want) in cases) {

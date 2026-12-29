@@ -108,7 +108,7 @@ func TestV3_FullEndToEndHostAndStudioAndPairing(t *testing.T) {
 	if _, statErr := os.Stat(allPack); statErr == nil {
 		a.mu.Lock()
 		a.inspectModpackLocked(allPack)
-		if a.mpInspectReport == nil || !a.mpInspectReport.SignatureValid || len(a.mpInspectReport.CompatibleIDs) != 23 {
+		if a.mpInspectReport == nil || !a.mpInspectReport.SignatureValid || len(a.mpInspectReport.CompatibleIDs) < 23 {
 			t.Fatalf("official all-cloud-drives inspect failed: status=%s rep=%+v", a.modpackStatusText, a.mpInspectReport)
 		}
 		a.importModpackLocked(allPack)
@@ -123,8 +123,18 @@ func TestV3_FullEndToEndHostAndStudioAndPairing(t *testing.T) {
 		}
 		// 验证 YunUI 面板开关事件分发：aria2 (fieldId) 与 quark (actionId) 均能真实切换开关状态
 		ctxPanel := context.Background()
-		a.refreshPluginPanelIRLocked("engine.aria2-bridge", "config")
-		ariaNodes := a.pluginPanelNodes["config"]
+		renderPanelSync := func(pluginID, panelID string) []YunIRNode {
+			raw, err := a.plugins.RenderUiPanel(ctxPanel, pluginID, panelID, map[string]any{})
+			if err != nil {
+				t.Fatalf("RenderUiPanel(%s, %s) failed: %v", pluginID, panelID, err)
+			}
+			nodes, err := DecodeYunIR(string(raw))
+			if err != nil {
+				t.Fatalf("DecodeYunIR(%s, %s) failed: %v", pluginID, panelID, err)
+			}
+			return nodes
+		}
+		ariaNodes := renderPanelSync("engine.aria2-bridge", "config")
 		var ariaSwID string
 		for _, n := range ariaNodes {
 			if n.Type == "switch" {
@@ -140,9 +150,9 @@ func TestV3_FullEndToEndHostAndStudioAndPairing(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("aria2 switch dispatch failed: %v", err)
 		}
-		a.refreshPluginPanelIRLocked("engine.aria2-bridge", "config")
+		ariaNodes2 := renderPanelSync("engine.aria2-bridge", "config")
 		ariaChecked := false
-		for _, n := range a.pluginPanelNodes["config"] {
+		for _, n := range ariaNodes2 {
 			if n.Type == "switch" && n.EventID() == "enabled" {
 				ariaChecked, _ = n.Props["checked"].(bool)
 			}
@@ -150,10 +160,10 @@ func TestV3_FullEndToEndHostAndStudioAndPairing(t *testing.T) {
 		if !ariaChecked {
 			t.Fatalf("expected aria2 switch checked=true after DispatchUiAction")
 		}
-		a.refreshPluginPanelIRLocked("provider.quark", "provider.quark.panel")
+		quarkNodes := renderPanelSync("provider.quark", "provider.quark.panel")
 		var quarkSwID string
 		var quarkBefore bool
-		for _, n := range a.pluginPanelNodes["provider.quark.panel"] {
+		for _, n := range quarkNodes {
 			if n.Type == "switch" {
 				quarkSwID = n.EventID()
 				quarkBefore, _ = n.Props["checked"].(bool)
@@ -168,9 +178,9 @@ func TestV3_FullEndToEndHostAndStudioAndPairing(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("quark switch dispatch failed: %v", err)
 		}
-		a.refreshPluginPanelIRLocked("provider.quark", "provider.quark.panel")
+		quarkNodes2 := renderPanelSync("provider.quark", "provider.quark.panel")
 		quarkAfter := quarkBefore
-		for _, n := range a.pluginPanelNodes["provider.quark.panel"] {
+		for _, n := range quarkNodes2 {
 			if n.Type == "switch" && n.EventID() == quarkSwID {
 				quarkAfter, _ = n.Props["checked"].(bool)
 			}

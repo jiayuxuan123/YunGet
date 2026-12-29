@@ -98,31 +98,36 @@ func (a *App) inspectModpackLocked(packPath string) {
 	a.setToastLocked(a.modpackStatusText)
 }
 
-func (a *App) importModpackLocked(packPath string) {
+func (a *App) importModpackLocked(packPath string) bool {
 	packPath = strings.TrimSpace(packPath)
 	if packPath == "" {
 		a.modpackStatusText = "请先选择 .ygpack 文件"
 		a.setToastLocked(a.modpackStatusText)
-		return
+		return false
 	}
 	targetDir := filepath.Join(a.store.DataDir(), "modpacks", "staged")
 	res, err := modpack.VerifyAndInstall(packPath, targetDir, "windows", officialModpackPublicKey(), false)
 	if err != nil {
 		a.modpackStatusText = "导入失败：" + err.Error()
 		a.setToastLocked(a.modpackStatusText)
-		return
+		return false
 	}
 	// 记录导入前已安装集合，以便回滚时能完整撤销新增与覆盖的插件并热重载
 	existingBefore := map[string]bool{}
 	for _, rec := range a.pluginRepo.ListInstalled() {
 		existingBefore[rec.ID] = true
 	}
-	// 从整合包锁定表读取每个插件声明的能力，供用户确认导入后按单插件授权初始化
+	// 从整合包锁定表读取每个插件声明的能力，按最小权限初始化（绝不无条件硬塞 account/ui）
 	capsByID := map[string][]string{}
 	if rep, ierr := modpack.Inspect(packPath, "windows", officialModpackPublicKey()); ierr == nil && rep != nil {
 		for _, e := range rep.Lock.Entries {
 			capsByID[e.ID] = e.Capabilities
 		}
+	}
+	allowedModpackCaps := map[string]bool{
+		"http": true, "crypto": true, "log": true, "time": true,
+		"storage": true, "account": true, "secrets": true,
+		"ui": true, "strategy": true, "webview": true,
 	}
 	var addedIDs, updatedIDs []string
 	loaded := 0
@@ -133,7 +138,18 @@ func (a *App) importModpackLocked(packPath string) {
 		}
 		// 从脚本读取真实名称与版本号，避免全用 pack 版本号覆盖
 		pName, pVer := extractPluginMetaFromJS(string(raw), id, res.Manifest.Version)
-		caps := append([]string{"http", "crypto", "log", "time", "ui", "account"}, capsByID[id]...)
+		caps := []string{"http", "crypto", "log", "time"}
+		// 仅官方验签整合包允许自动继承白名单内扩展能力；未签名整合包严格限制为最小基础权限，敏感能力由用户后续显式授权
+		if res.SignatureValid && res.Manifest.TrustTier == modpack.TrustOfficial {
+			seen := map[string]bool{"http": true, "crypto": true, "log": true, "time": true}
+			for _, c := range capsByID[id] {
+				c = strings.ToLower(strings.TrimSpace(c))
+				if allowedModpackCaps[c] && !seen[c] {
+					seen[c] = true
+					caps = append(caps, c)
+				}
+			}
+		}
 		if _, ierr := a.pluginRepo.InstallScript(
 			id, pName, pVer, string(raw),
 			"modpack", packPath, string(res.Manifest.TrustTier), caps,
@@ -159,6 +175,7 @@ func (a *App) importModpackLocked(packPath string) {
 	}
 	a.modpackStatusText = fmt.Sprintf("%s：已安装并热加载 %d 个插件（跳过 %d 个跨平台项）", sigTxt, loaded, len(res.SkippedIDs))
 	a.setToastLocked(a.modpackStatusText)
+	return loaded > 0 || len(res.InstalledIDs) == 0
 }
 
 func (a *App) rollbackModpackLocked() {
@@ -314,16 +331,24 @@ func (a *App) renderModpackBuilderAndImporterLocked(c *ui.Context, p Palette) {
 					ui.Textf(c, "包 ID：%s · 作者：%s · 体积：%s · 可装 %d 项 / 跳过 %d 项",
 						rep.Manifest.ID, rep.Manifest.Author, FormatBytes(rep.TotalBytes), len(rep.CompatibleIDs), len(rep.SkippedIDs)).
 						FontSize(11.5).TextColor(p.OnSurfaceVariant)
-					for _, e := range rep.Lock.Entries {
-						shaShort := e.SHA256
-						if len(shaShort) > 12 {
-							shaShort = shaShort[:12]
-						}
-						ui.Row(c).FillWidth().Padding(4, 6).Radius(6).Background(p.Surface).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Textf(c, "%s v%s", e.ID, e.Version).FontSize(12).Bold().TextColor(p.OnSurface).Grow(1)
-							ui.Text(c, "SHA-256 "+shaShort).FontSize(10.5).TextColor(p.OnSurfaceVariant)
+					ui.Scroll(c.Key("mp-inspect-entries")).FillWidth().MaxHeight(180).Children(func() {
+						ui.Column(c).FillWidth().Gap(4).Children(func() {
+							for _, e := range rep.Lock.Entries {
+								shaShort := e.SHA256
+								if len(shaShort) > 12 {
+									shaShort = shaShort[:12]
+								}
+								label := e.ID
+								if strings.TrimSpace(e.Name) != "" && e.Name != e.ID {
+									label = e.Name + " (" + e.ID + ")"
+								}
+								ui.Row(c).FillWidth().Padding(4, 6).Radius(6).Background(p.Surface).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Textf(c, "%s v%s", label, e.Version).FontSize(12).Bold().TextColor(p.OnSurface).Grow(1)
+									ui.Text(c, "SHA-256 "+shaShort).FontSize(10.5).TextColor(p.OnSurfaceVariant)
+								})
+							}
 						})
-					}
+					})
 				})
 			}
 			return
@@ -424,6 +449,7 @@ func (a *App) exportCustomModpackLocked() {
 	destPath := strings.TrimSpace(a.modpackPathInput)
 	if destPath == "" {
 		a.modpackStatusText = "请填写导出 .ygpack 目标路径"
+		a.setToastLocked(a.modpackStatusText)
 		return
 	}
 	if !strings.HasSuffix(strings.ToLower(destPath), ".ygpack") {
@@ -453,6 +479,7 @@ func (a *App) exportCustomModpackLocked() {
 		}
 		plugins = append(plugins, modpack.ExportPlugin{
 			ID:           rec.ID,
+			Name:         rec.Name,
 			Version:      rec.Version,
 			Platforms:    plats,
 			Capabilities: rec.Permissions,
@@ -461,6 +488,7 @@ func (a *App) exportCustomModpackLocked() {
 	}
 	if len(plugins) == 0 {
 		a.modpackStatusText = "请至少勾选 1 个已安装插件后再生成整合包"
+		a.setToastLocked(a.modpackStatusText)
 		return
 	}
 
@@ -502,6 +530,7 @@ func (a *App) exportCustomModpackLocked() {
 	})
 	if err != nil {
 		a.modpackStatusText = "生成整合包失败：" + err.Error()
+		a.setToastLocked(a.modpackStatusText)
 		return
 	}
 	fi, _ := os.Stat(destPath)
@@ -510,6 +539,7 @@ func (a *App) exportCustomModpackLocked() {
 		sz = fi.Size()
 	}
 	a.modpackStatusText = fmt.Sprintf("整合包已生成：%s（含 %d 个插件，%s，已剥离全部账号凭证）", destPath, len(plugins), FormatBytes(sz))
+	a.setToastLocked("整合包已生成：" + filepath.Base(destPath))
 }
 
 // =========================================================================
@@ -582,7 +612,7 @@ func generateAuthorTemplateJS(kind, id, name, ver, author string, perms []string
       ]
     };
   },
-  getDownloadUrl: function(args) {
+  getDownloadLink: function(args) {
     return { url: "https://example.com/demo.zip", headers: { "User-Agent": "YunGet/3.0" } };
   },
   createFolder: function(args) { return { ok: true, id: "dir-new", name: args.name }; },
@@ -692,7 +722,7 @@ func (a *App) ensureAuthorDefaultsLocked() {
 }
 
 func (a *App) authorPermListLocked() []string {
-	order := []string{"http", "crypto", "account", "strategy", "ui", "webview", "storage", "fs"}
+	order := []string{"http", "crypto", "account", "strategy", "ui", "webview", "storage", "fs", "timer"}
 	var out []string
 	for _, k := range order {
 		if a.authorPerms[k] {
@@ -804,7 +834,7 @@ func (a *App) renderModAuthorStudioLocked(c *ui.Context, p Palette) {
 
 		ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "最小权限声明：").FontSize(12).TextColor(p.OnSurfaceVariant)
-			for _, perm := range []string{"http", "crypto", "account", "strategy", "ui", "webview", "storage", "fs"} {
+			for _, perm := range []string{"http", "crypto", "account", "strategy", "ui", "webview", "storage", "fs", "timer"} {
 				pm := perm
 				on := a.authorPerms[pm]
 				if FilterChip(c.Key("auth-perm-"+pm), p, pm, on).Clicked() {
@@ -913,13 +943,12 @@ func (a *App) renderModAuthorStudioLocked(c *ui.Context, p Palette) {
 			}
 		})
 
-		if a.authorStatus != "" {
-			ui.Text(c, a.authorStatus).FontSize(12).TextColor(p.Primary)
-		}
 		if a.authorTestOut != "" {
-			ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+			ui.Column(c).FillWidth().Padding(8, 10).Gap(4).Radius(8).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
 				ui.Text(c, "沙盒试跑输出：").FontSize(11.5).Bold().TextColor(p.OnSurfaceVariant)
-				ui.Text(c, a.authorTestOut).FontSize(11).TextColor(p.OnSurface)
+				ui.Scroll(c.Key("auth-test-out-scroll")).FillWidth().MaxHeight(180).Children(func() {
+					ui.Text(c, a.authorTestOut).FontSize(11).TextColor(p.OnSurface)
+				})
 			})
 		}
 	})

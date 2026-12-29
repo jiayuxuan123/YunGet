@@ -36,11 +36,12 @@ func DefaultEntries() []Entry {
 		{ID: "plugin_load_order", Title: "加载顺序、配置方案与安全模式", Section: "插件与扩展", Route: "modal:plugins:mod", TargetKey: "plugins_modmgr", Keywords: []string{"加载顺序", "配置方案", "安全模式", "模组", "mod", "依赖", "冲突", "profile"}, PinyinInitials: "jzsxpzfaaqms", TourID: "tour_v3_plugins"},
 		{ID: "plugin_modpack", Title: "整合包制作、验签导入与回滚 (.ygpack)", Section: "插件与扩展", Route: "modal:plugins:pack", TargetKey: "modpack", Keywords: []string{"整合包", "ygpack", "modpack", "打包", "制作整合包", "导入", "导出", "回滚"}, PinyinInitials: "zhbdrydc", TourID: "tour_v3_plugins"},
 		{ID: "plugin_author", Title: "插件与模组制作工坊（模板 / 沙盒试跑 / 导出）", Section: "插件与扩展", Route: "modal:plugins:author", TargetKey: "plugins_author", Keywords: []string{"制作插件", "制作模组", "开发插件", "写插件", "mod制作", "模板", "沙盒试跑", "工坊"}, PinyinInitials: "zzcjzzmzgf", TourID: "tour_v3_plugins"},
+		{ID: "plugin_mcp", Title: "本机 AI / MCP Server 开关与开发文档", Section: "插件与扩展", Route: "modal:plugins:mcp", TargetKey: "plugins_mcp", Keywords: []string{"mcp", "ai", "cli", "claude", "cursor", "文档", "开发文档"}, PinyinInitials: "bjaimcpfwkg"},
 		{ID: "collection_home", Title: "云取清单与检查补齐", Section: "清单与追更", Route: "tab:collections", TargetKey: "collections", Keywords: []string{"清单", "追更", "补齐", "整理", "索引", "collection", "课程"}, PinyinInitials: "yqqdyjcbq", TourID: "tour_v3_collections"},
 		{ID: "device_relay", Title: "跨设备配对与手机推送", Section: "跨设备协作", Route: "settings:高级与协作", TargetKey: "relay_pairing", Keywords: []string{"配对", "跨设备", "推送", "扫码", "手机", "回执", "取回", "relay"}, PinyinInitials: "ksbpdyts"},
 		{ID: "ui_theme", Title: "外观主题与 YunUI 工作室", Section: "外观与界面", Route: "settings:外观与界面", TargetKey: "theme", Keywords: []string{"主题", "深色", "浅色", "外观", "配色", "yunui", "工作室", "旧界面"}, PinyinInitials: "wgztyyunuigzs", TourID: "tour_yunui_studio"},
 		{ID: "help_tours", Title: "功能引导与更新亮点", Section: "关于与帮助", Route: "modal:whatsnew", TargetKey: "whats_new", Keywords: []string{"引导", "教程", "帮助", "更新日志", "关于", "guide", "tour"}, PinyinInitials: "gnydygxld"},
-		{ID: "diag_logs", Title: "诊断日志与问题排查", Section: "关于与帮助", Route: "settings:关于与诊断", TargetKey: "diag_log", Keywords: []string{"日志", "诊断", "报错", "黑匣子", "log"}, PinyinInitials: "zdrzywtpc"},
+		{ID: "diag_logs", Title: "诊断日志与问题排查", Section: "关于与帮助", Route: "settings:备份与迁移", TargetKey: "diag_log", Keywords: []string{"日志", "诊断", "报错", "黑匣子", "log"}, PinyinInitials: "zdrzywtpc"},
 	}
 }
 

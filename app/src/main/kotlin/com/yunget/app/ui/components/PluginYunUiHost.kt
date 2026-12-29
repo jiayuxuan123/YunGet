@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.yunget.app.ui.SnackbarController
 import com.yunget.ui.render.YunAndroidHardwareProbe
 import com.yunget.ui.render.YunGenUISurface
 import com.yunget.ui.render.YunIRNode
@@ -108,21 +109,31 @@ fun PluginYunUiPanelHost(
                                     put("checked", payload)
                                 }
                             }
-                            val reply = withContext(Dispatchers.IO) {
+                            val result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     panel.onAction(eventPayload)
-                                }.getOrNull()
+                                }
                             }
-                            if (reply != null) {
-                                if (reply["reset"] == true) {
+                            result.onSuccess { reply ->
+                                errorText = null
+                                if (reply != null && reply["reset"] == true) {
                                     stateMap = emptyMap()
                                 } else {
                                     val next = LinkedHashMap(stateMap)
-                                    next.putAll(reply)
+                                    if (payload is Boolean || payload is String || payload is Number) {
+                                        next[effectiveId] = payload
+                                    }
+                                    if (reply != null) {
+                                        next.putAll(reply)
+                                    }
                                     stateMap = next
                                 }
+                                refreshTick++
+                            }.onFailure { err ->
+                                val msg = "面板操作失败：${err.message ?: err.javaClass.simpleName}"
+                                errorText = msg
+                                SnackbarController.show(msg)
                             }
-                            refreshTick++
                         }
                     },
                 )

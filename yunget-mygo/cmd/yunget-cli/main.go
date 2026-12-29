@@ -9,11 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -53,30 +56,169 @@ type runtimeEnv struct {
 	vault   *provider.IsolatedAccountVault
 }
 
-func openEnv(dataDir string) (*runtimeEnv, error) {
+type isolatedVaultBridge struct {
+	v *provider.IsolatedAccountVault
+}
+
+func (b *isolatedVaultBridge) toRecord(sum provider.AccountSummary, secretKeys []string) plugin.AccountRecord {
+	meta := map[string]any{
+		"displayName": sum.DisplayName,
+		"status":      sum.Status,
+		"providerId":  sum.ProviderID,
+	}
+	for k, v := range sum.Extra {
+		var decoded any
+		if json.Unmarshal([]byte(v), &decoded) == nil {
+			meta[k] = decoded
+		} else {
+			meta[k] = v
+		}
+	}
+	sort.Strings(secretKeys)
+	return plugin.AccountRecord{
+		ID:         sum.AccountID,
+		Meta:       meta,
+		Active:     sum.IsDefault,
+		Updated:    sum.UpdatedAtUnix,
+		SecretKeys: secretKeys,
+	}
+}
+
+func (b *isolatedVaultBridge) List(pluginID string) ([]plugin.AccountRecord, error) {
+	summaries, err := b.v.ListAccounts(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plugin.AccountRecord, 0, len(summaries))
+	for _, s := range summaries {
+		var keys []string
+		if acc, gerr := b.v.GetAccount(pluginID, s.AccountID); gerr == nil {
+			for k := range acc.Credentials {
+				keys = append(keys, k)
+			}
+		}
+		out = append(out, b.toRecord(s, keys))
+	}
+	return out, nil
+}
+
+func (b *isolatedVaultBridge) GetActive(pluginID string) (*plugin.AccountRecord, error) {
+	list, err := b.List(pluginID)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	rec := list[0]
+	return &rec, nil
+}
+
+func (b *isolatedVaultBridge) GetSecret(pluginID, accountID, key string) (string, bool, error) {
+	val, ok, err := b.v.GetCredential(pluginID, accountID, key)
+	if errors.Is(err, provider.ErrAccountNotFound) {
+		return "", false, nil
+	}
+	return val, ok, err
+}
+
+func (b *isolatedVaultBridge) SaveAccount(pluginID, accountID string, meta map[string]any, secrets map[string]string) error {
+	existing, _ := b.v.ListAccounts(pluginID)
+	sum := provider.AccountSummary{
+		AccountID:     accountID,
+		ProviderID:    pluginID,
+		UpdatedAtUnix: time.Now().UnixMilli(),
+		Extra:         map[string]string{},
+	}
+	isActive := len(existing) == 0
+	for k, v := range meta {
+		switch k {
+		case "displayName":
+			if s, ok := v.(string); ok {
+				sum.DisplayName = s
+			}
+		case "status":
+			if s, ok := v.(string); ok {
+				sum.Status = s
+			}
+		case "active":
+			if bv, ok := v.(bool); ok {
+				isActive = bv
+			}
+		default:
+			if s, ok := v.(string); ok {
+				sum.Extra[k] = s
+			} else if raw, err := json.Marshal(v); err == nil {
+				sum.Extra[k] = string(raw)
+			}
+		}
+	}
+	sum.IsDefault = isActive
+	creds := make(map[string]string, len(secrets))
+	for k, v := range secrets {
+		if strings.TrimSpace(k) != "" {
+			creds[k] = v
+		}
+	}
+	return b.v.PutAccount(pluginID, provider.VaultAccount{Summary: sum, Credentials: creds})
+}
+
+func (b *isolatedVaultBridge) RemoveAccount(pluginID, accountID string) (bool, error) {
+	err := b.v.DeleteAccount(pluginID, accountID)
+	if errors.Is(err, provider.ErrAccountNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// notifyRunningGUI best-effort notifies a running YunGet.exe desktop instance over its authenticated
+// loopback endpoint so CLI/MCP plugin & modpack mutations reflect in the live UI within ~50ms.
+func notifyRunningGUI(env *runtimeEnv, reason string) bool {
+	if env == nil || env.st == nil {
+		return false
+	}
+	cfg := env.st.Settings()
+	if !cfg.RelayEnabled || cfg.RelayPort < 1024 || cfg.RelayPort > 65535 {
+		return false
+	}
+	body, _ := json.Marshal(map[string]string{"reason": reason})
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/internal/sync", cfg.RelayPort), strings.NewReader(string(body)))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tok := strings.TrimSpace(cfg.RelayToken); tok != "" {
+		req.Header.Set("X-YunGet-Token", tok)
+	}
+	cl := &http.Client{Timeout: 350 * time.Millisecond}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func openEnv(dataDir string, bootPlugins bool) (*runtimeEnv, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		if envDir := strings.TrimSpace(os.Getenv("YUNGET_DATA_DIR")); envDir != "" {
 			dataDir = envDir
-		} else if appData := os.Getenv("APPDATA"); appData != "" {
-			dataDir = filepath.Join(appData, "YunGet")
 		}
+		// Leave empty so store.Open("") performs identical portable-mode detection as GUI!
 	}
 	st, err := store.Open(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	pm := plugin.NewManagerMinimal()
-	for _, g := range []string{"account", "strategy", "ui", "webview", "storage", "fs", "timer"} {
-		pm.SetGrant(g, true)
-	}
 	var isoVault *provider.IsolatedAccountVault
 	if mk, err := os.ReadFile(filepath.Join(st.DataDir(), ".master.key")); err == nil && len(mk) > 0 {
 		h := sha256.Sum256(append([]byte("yunget-isolated-vault-v1:"), mk...))
 		if iv, verr := provider.NewIsolatedAccountVault(filepath.Join(st.DataDir(), "accounts_isolated"), h[:]); verr == nil {
 			isoVault = iv
+			pm.SetAccountVault(&isolatedVaultBridge{v: iv})
 		}
 	}
-	repo, err := plugin.OpenRepository(st.DataDir(), pm)
+	// Never execute JS scripts during metadata load; honor SafeMode and MCPEnabled gates first!
+	repo, err := plugin.OpenRepositoryMetadataOnly(st.DataDir(), pm)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +234,9 @@ func openEnv(dataDir string) (*runtimeEnv, error) {
 		mm:      mm,
 		vault:   isoVault,
 	}
-	e.reloadPlugins()
+	if bootPlugins {
+		e.reloadPlugins()
+	}
 	return e, nil
 }
 
@@ -123,8 +267,7 @@ func (e *runtimeEnv) reloadPlugins() {
 		}
 	}
 	for _, id := range order {
-		rec := instMap[id]
-		raw, err := os.ReadFile(rec.ScriptPath)
+		raw, rec, err := e.repo.ReadVerifiedScript(id)
 		if err != nil {
 			continue
 		}
@@ -147,7 +290,9 @@ func driveAliases(raw string) []string {
 		"c139": {"mobile139", "provider.mobile139"}, "mobile139": {"c139", "provider.mobile139"},
 		"189": {"tianyi", "provider.tianyi"}, "tianyi": {"189", "provider.tianyi"},
 		"ali": {"aliyun", "provider.aliyun"}, "aliyun": {"ali", "provider.aliyun"},
-		"ilanzou": {"lanzou", "provider.lanzou"}, "lanzou": {"ilanzou", "provider.lanzou"},
+		"ilanzou": {"provider.ilanzou"}, "lanzou": {"provider.lanzou"},
+		"feijipan": {"provider.feijipan"}, "weiyun": {"provider.weiyun"},
+		"wopan": {"provider.wopan"}, "ctfile": {"provider.ctfile"},
 	}
 	if extra, ok := aliasMap[base]; ok {
 		out = append(out, extra...)
@@ -226,7 +371,16 @@ func main() {
 		return
 	}
 
-	env, err := openEnv(dataDir)
+	// Metadata-only commands (safe-mode, modpack inspect/export, engine list, plugin enable/disable/uninstall/scaffold/validate)
+	// MUST NOT execute installed JS scripts first.
+	needsRuntime := false
+	if args[0] == "plugin" && len(args) >= 2 {
+		switch args[1] {
+		case "list", "verify", "drive-list", "drive-dl", "resolve", "test-all":
+			needsRuntime = true
+		}
+	}
+	env, err := openEnv(dataDir, needsRuntime)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "初始化失败: %v\n", err)
 		os.Exit(1)
@@ -252,6 +406,244 @@ func main() {
 		printUsage()
 		os.Exit(2)
 	}
+}
+
+var supportedAllGrants = []string{"http", "crypto", "log", "time", "account", "strategy", "ui", "webview", "storage", "fs", "timer"}
+
+func resolveScriptOrPath(raw string) (script string, source string, inferredID string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", "", fmt.Errorf("脚本内容或路径为空")
+	}
+	// If single-line path pointing to an existing local .js file, read it directly.
+	if !strings.ContainsAny(trimmed, "\r\n;(){}") && strings.HasSuffix(strings.ToLower(trimmed), ".js") {
+		if fi, serr := os.Stat(trimmed); serr == nil && !fi.IsDir() {
+			b, rerr := os.ReadFile(trimmed)
+			if rerr != nil {
+				return "", "", "", rerr
+			}
+			base := strings.TrimSuffix(filepath.Base(trimmed), ".js")
+			return string(b), trimmed, base, nil
+		}
+	}
+	return raw, "inline", "", nil
+}
+
+func validateInSandbox(id, source, script string) (*plugin.LoadedPlugin, error) {
+	sb := plugin.NewManagerMinimal()
+	for _, g := range supportedAllGrants {
+		sb.SetGrant(g, true)
+	}
+	return sb.LoadScriptWithGrants(id, source, script, supportedAllGrants)
+}
+
+func declaredGrantsFromSandbox(lp *plugin.LoadedPlugin) []string {
+	allowed := make(map[string]bool, len(supportedAllGrants))
+	for _, g := range supportedAllGrants {
+		allowed[g] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range []string{"http", "crypto", "log", "time"} {
+		seen[g] = true
+		out = append(out, g)
+	}
+	if lp != nil {
+		for _, p := range lp.Permissions {
+			p = strings.ToLower(strings.TrimSpace(p))
+			if allowed[p] && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func inferPluginPlatforms(id string) []string {
+	low := strings.ToLower(strings.TrimSpace(id))
+	if strings.HasPrefix(low, "engine.") || strings.Contains(low, "aria2") || strings.Contains(low, "ytdlp") || strings.Contains(low, "gopeed") {
+		return []string{"windows"}
+	}
+	return []string{"windows", "android"}
+}
+
+func exportModpack(env *runtimeEnv, outPath, pluginIDsArg string) (map[string]any, error) {
+	if strings.TrimSpace(outPath) == "" {
+		return nil, fmt.Errorf("缺少输出路径 outPath")
+	}
+	want := map[string]bool{}
+	var requested []string
+	for _, s := range strings.Split(pluginIDsArg, ",") {
+		if t := strings.TrimSpace(s); t != "" {
+			want[t] = true
+			requested = append(requested, t)
+		}
+	}
+	if len(want) == 0 {
+		return nil, fmt.Errorf("请指定要导出的插件 ID（逗号分隔）或 all")
+	}
+	installed := env.repo.ListInstalled()
+	matchedSet := map[string]bool{}
+	var plugs []modpack.ExportPlugin
+	for _, rec := range installed {
+		if !want[rec.ID] && !want["all"] {
+			continue
+		}
+		raw, err := os.ReadFile(rec.ScriptPath)
+		if err != nil {
+			continue
+		}
+		matchedSet[rec.ID] = true
+		caps := rec.Permissions
+		if len(caps) == 0 {
+			caps = rec.ApprovedGrants
+		}
+		plugs = append(plugs, modpack.ExportPlugin{
+			ID:           rec.ID,
+			Name:         rec.Name,
+			Version:      rec.Version,
+			Platforms:    inferPluginPlatforms(rec.ID),
+			Capabilities: caps,
+			Content:      raw,
+		})
+	}
+	var missing []string
+	if !want["all"] {
+		for _, id := range requested {
+			if !matchedSet[id] {
+				missing = append(missing, id)
+			}
+		}
+	}
+	if len(plugs) == 0 {
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("未匹配到任何已安装插件（未找到：%s）", strings.Join(missing, ", "))
+		}
+		return nil, fmt.Errorf("当前没有可导出的已安装插件")
+	}
+	platSet := map[string]bool{}
+	for _, p := range plugs {
+		for _, pl := range p.Platforms {
+			platSet[pl] = true
+		}
+	}
+	var packPlats []string
+	for _, pl := range []string{"windows", "android"} {
+		if platSet[pl] {
+			packPlats = append(packPlats, pl)
+		}
+	}
+	if len(packPlats) == 0 {
+		packPlats = []string{"windows", "android"}
+	}
+	err := modpack.Export(outPath, modpack.ExportInput{
+		Manifest: modpack.Manifest{
+			ID:          "yunget.cli.pack",
+			Name:        "YunGet CLI 整合包",
+			Version:     "1.0.0",
+			Author:      "cli",
+			Description: "通过 yunget-cli 导出（不含任何账号凭证与 Cookie）",
+			TrustTier:   modpack.TrustCommunity,
+			Platforms:   packPlats,
+		},
+		Plugins: plugs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{
+		"ok":       true,
+		"outPath":  outPath,
+		"count":    len(plugs),
+		"exported": len(plugs),
+	}
+	if len(missing) > 0 {
+		res["missingIds"] = missing
+	}
+	return res, nil
+}
+
+func importModpack(env *runtimeEnv, packPath string) (map[string]any, error) {
+	if strings.TrimSpace(packPath) == "" {
+		return nil, fmt.Errorf("缺少整合包路径")
+	}
+	rep, err := modpack.Inspect(packPath, "windows", officialPubKey())
+	if err != nil {
+		return nil, err
+	}
+	targetDir := filepath.Join(env.dataDir, "modpacks", "staged")
+	res, err := modpack.VerifyAndInstall(packPath, targetDir, "windows", officialPubKey(), false)
+	if err != nil {
+		return nil, err
+	}
+	capsByID := map[string][]string{}
+	for _, e := range rep.Lock.Entries {
+		capsByID[e.ID] = e.Capabilities
+	}
+	installed := 0
+	for _, id := range res.InstalledIDs {
+		clean := strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
+				return r
+			}
+			return '_'
+		}, id)
+		raw, rerr := os.ReadFile(filepath.Join(targetDir, clean+".js"))
+		if rerr != nil {
+			continue
+		}
+		lp, verr := validateInSandbox(id, packPath, string(raw))
+		if verr != nil {
+			return nil, fmt.Errorf("整合包内插件 %s 沙盒校验失败：%w", id, verr)
+		}
+		allowedGrants := map[string]bool{
+			"http": true, "crypto": true, "log": true, "time": true,
+			"storage": true, "account": true, "secrets": true,
+			"ui": true, "strategy": true, "webview": true,
+		}
+		baseGrants := map[string]bool{"http": true, "crypto": true, "log": true, "time": true}
+		var grants []string
+		seen := map[string]bool{}
+		addGrant := func(g string) {
+			g = strings.ToLower(strings.TrimSpace(g))
+			if g == "" || seen[g] || !allowedGrants[g] {
+				return
+			}
+			// Unsigned modpacks are restricted to minimal non-privileged capabilities;
+			// sensitive capabilities (account/secrets/storage/webview) require signed official packs or explicit user opt-in.
+			if !res.SignatureValid && !baseGrants[g] {
+				return
+			}
+			seen[g] = true
+			grants = append(grants, g)
+		}
+		for _, g := range declaredGrantsFromSandbox(lp) {
+			addGrant(g)
+		}
+		for _, c := range capsByID[id] {
+			addGrant(c)
+		}
+		if rec, ierr := env.repo.InstallScript(id, "", "", string(raw), "modpack", packPath, string(res.Manifest.TrustTier), grants); ierr == nil {
+			_ = env.mm.UpsertMod(modmgr.ModEntry{ID: rec.ID, Name: rec.Name, Version: rec.Version, Category: "provider", Enabled: true, TrustLevel: string(res.Manifest.TrustTier)})
+			installed++
+		}
+	}
+	sigStatus := "unsigned"
+	if res.SignatureValid {
+		sigStatus = "verified_official"
+	} else if rep.HasSignature {
+		sigStatus = "untrusted_key"
+	}
+	return map[string]any{
+		"ok":              true,
+		"signatureValid":  res.SignatureValid,
+		"signatureStatus": sigStatus,
+		"trustTier":       res.Manifest.TrustTier,
+		"installed":       installed,
+		"skipped":         len(res.SkippedIDs),
+		"rollbackDir":     res.RollbackDir,
+	}, nil
 }
 
 func handlePluginCmd(env *runtimeEnv, args []string) error {
@@ -282,12 +674,7 @@ func handlePluginCmd(env *runtimeEnv, args []string) error {
 			return err
 		}
 		id := strings.TrimSuffix(filepath.Base(args[1]), ".js")
-		sb := plugin.NewManagerMinimal()
-		all := []string{"http", "crypto", "log", "time", "account", "strategy", "ui", "webview", "storage", "fs", "timer"}
-		for _, g := range all {
-			sb.SetGrant(g, true)
-		}
-		lp, err := sb.LoadScriptWithGrants(id, args[1], string(raw), all)
+		lp, err := validateInSandbox(id, args[1], string(raw))
 		if err != nil {
 			return err
 		}
@@ -314,13 +701,21 @@ func handlePluginCmd(env *runtimeEnv, args []string) error {
 			return err
 		}
 		id := strings.TrimSuffix(filepath.Base(args[1]), ".js")
-		grants := []string{"http", "crypto", "log", "time", "account", "strategy", "ui", "webview", "storage", "fs"}
+		lp, err := validateInSandbox(id, args[1], string(raw))
+		if err != nil {
+			return fmt.Errorf("沙盒校验失败: %w", err)
+		}
+		if strings.TrimSpace(lp.ID) != "" {
+			id = strings.TrimSpace(lp.ID)
+		}
+		grants := declaredGrantsFromSandbox(lp)
 		rec, err := env.repo.InstallScript(id, "", "", string(raw), "local-studio", args[1], "community", grants)
 		if err != nil {
 			return err
 		}
 		_ = env.mm.UpsertMod(modmgr.ModEntry{ID: rec.ID, Name: rec.Name, Version: rec.Version, Category: "provider", Enabled: true, TrustLevel: "community"})
-		writeJSON(rec)
+		synced := notifyRunningGUI(env, "安装插件 "+rec.Name)
+		writeJSON(map[string]any{"record": rec, "guiSynced": synced})
 		return nil
 
 	case "enable", "disable", "uninstall":
@@ -343,18 +738,28 @@ func handlePluginCmd(env *runtimeEnv, args []string) error {
 			env.repo.Uninstall(id)
 			_ = env.mm.RemoveMod(id)
 		}
-		writeJSON(map[string]any{"ok": true, "action": args[0], "id": id})
+		synced := notifyRunningGUI(env, args[0]+" 插件 "+id)
+		writeJSON(map[string]any{"ok": true, "action": args[0], "id": id, "guiSynced": synced})
 		return nil
 
 	case "safe-mode":
 		if len(args) < 2 {
 			return fmt.Errorf("用法: plugin safe-mode on|off")
 		}
-		on := strings.EqualFold(args[1], "on") || args[1] == "true" || args[1] == "1"
+		var on bool
+		switch strings.ToLower(strings.TrimSpace(args[1])) {
+		case "on", "true", "1":
+			on = true
+		case "off", "false", "0":
+			on = false
+		default:
+			return fmt.Errorf("无效的安全模式参数 %q（仅允许 on 或 off）", args[1])
+		}
 		if err := env.mm.SetSafeMode(on); err != nil {
 			return err
 		}
-		writeJSON(map[string]any{"ok": true, "safeMode": on})
+		synced := notifyRunningGUI(env, fmt.Sprintf("安全模式=%v", on))
+		writeJSON(map[string]any{"ok": true, "safeMode": on, "guiSynced": synced})
 		return nil
 
 	case "verify":
@@ -509,75 +914,22 @@ func handleModpackCmd(env *runtimeEnv, args []string) error {
 		if len(args) < 2 {
 			return fmt.Errorf("用法: modpack import <file.ygpack>")
 		}
-		packPath := args[1]
-		targetDir := filepath.Join(env.dataDir, "modpacks", "staged")
-		res, err := modpack.VerifyAndInstall(packPath, targetDir, "windows", officialPubKey(), false)
+		res, err := importModpack(env, args[1])
 		if err != nil {
 			return err
 		}
-		installed := 0
-		for _, id := range res.InstalledIDs {
-			clean := strings.Map(func(r rune) rune {
-				if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
-					return r
-				}
-				return '_'
-			}, id)
-			raw, err := os.ReadFile(filepath.Join(targetDir, clean+".js"))
-			if err != nil {
-				continue
-			}
-			caps := []string{"http", "crypto", "log", "time", "ui", "account", "strategy", "webview", "fs", "storage"}
-			if rec, err := env.repo.InstallScript(id, "", res.Manifest.Version, string(raw), "modpack", packPath, string(res.Manifest.TrustTier), caps); err == nil {
-				_ = env.mm.UpsertMod(modmgr.ModEntry{ID: rec.ID, Name: rec.Name, Version: rec.Version, Category: "provider", Enabled: true, TrustLevel: string(res.Manifest.TrustTier)})
-				installed++
-			}
-		}
-		writeJSON(map[string]any{"ok": true, "signatureValid": res.SignatureValid, "installed": installed, "skipped": len(res.SkippedIDs)})
+		res["guiSynced"] = notifyRunningGUI(env, "导入整合包 "+filepath.Base(args[1]))
+		writeJSON(res)
 		return nil
 	case "export":
 		if len(args) < 3 {
 			return fmt.Errorf("用法: modpack export <out.ygpack> <id1,id2,...>")
 		}
-		want := map[string]bool{}
-		for _, s := range strings.Split(args[2], ",") {
-			if t := strings.TrimSpace(s); t != "" {
-				want[t] = true
-			}
-		}
-		var plugs []modpack.ExportPlugin
-		for _, rec := range env.repo.ListInstalled() {
-			if !want[rec.ID] && !want["all"] {
-				continue
-			}
-			raw, err := os.ReadFile(rec.ScriptPath)
-			if err != nil {
-				continue
-			}
-			plugs = append(plugs, modpack.ExportPlugin{
-				ID:           rec.ID,
-				Version:      rec.Version,
-				Platforms:    []string{"windows", "android"},
-				Capabilities: rec.ApprovedGrants,
-				Content:      raw,
-			})
-		}
-		err := modpack.Export(args[1], modpack.ExportInput{
-			Manifest: modpack.Manifest{
-				ID:          "yunget.cli.pack",
-				Name:        "YunGet CLI 整合包",
-				Version:     "1.0.0",
-				Author:      "cli",
-				Description: "通过 yunget-cli 导出（不含任何账号凭证与 Cookie）",
-				TrustTier:   modpack.TrustCommunity,
-				Platforms:   []string{"windows", "android"},
-			},
-			Plugins: plugs,
-		})
+		res, err := exportModpack(env, args[1], args[2])
 		if err != nil {
 			return err
 		}
-		writeJSON(map[string]any{"ok": true, "out": args[1], "count": len(plugs)})
+		writeJSON(res)
 		return nil
 	default:
 		return fmt.Errorf("未知 modpack 子命令: %s", args[0])
@@ -585,11 +937,30 @@ func handleModpackCmd(env *runtimeEnv, args []string) error {
 }
 
 func handleEngineCmd(env *runtimeEnv, args []string) error {
+	if len(args) > 0 && args[0] != "list" {
+		return fmt.Errorf("未知 engine 子命令: %s（支持: engine list）", args[0])
+	}
 	opts := turbodl.EngineOptions{CheckpointDir: filepath.Join(env.dataDir, "checkpoints"), MaxActiveTasks: 2}
 	eng, _ := turbodl.Open(opts)
 	hub := enginehub.NewHub(enginehub.NewBuiltinProvider(eng, version.Current), env.dataDir, opts)
 	defer hub.Close()
-	writeJSON(hub.Statuses())
+	statuses := hub.Statuses()
+	// Redact RPC secrets before printing to stdout!
+	sanitized := make([]map[string]any, 0, len(statuses))
+	for _, st := range statuses {
+		desc := st.Descriptor
+		hasCred := strings.TrimSpace(desc.Secret) != ""
+		desc.Secret = ""
+		sanitized = append(sanitized, map[string]any{
+			"descriptor":    desc,
+			"hasCredential": hasCred,
+			"active":        st.Active,
+			"healthy":       st.Healthy,
+			"activeTasks":   st.ActiveTasks,
+			"lastError":     st.LastError,
+		})
+	}
+	writeJSON(sanitized)
 	return nil
 }
 
@@ -628,7 +999,7 @@ plugin.registerCloudProvider({
   fetchQuota: function (args) { return { usedBytes: 0, totalBytes: 0 }; },
   listDir: function (args) { return { items: [] }; },
   resolveShare: function (args) { return { title: 'demo', items: [] }; },
-  getDownloadUrl: function (args) { return { url: 'https://example.com/file.bin', headers: {} }; }
+  getDownloadLink: function (args) { return { url: 'https://example.com/file.bin', headers: {} }; }
 });
 `, id, id, shortID, id)
 	}
@@ -705,18 +1076,26 @@ func runMCPServer(dataDir string) {
 
 func mcpToolsSchema() []map[string]any {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		m := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		if len(req) > 0 {
+			m["required"] = req
+		} else {
+			m["required"] = []string{}
+		}
+		return m
 	}
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
 		{"name": "yunget_plugin_list", "description": "列出 YunGet 已安装与已加载的全部插件、网盘提供者与 UI 面板", "inputSchema": obj(map[string]any{})},
-		{"name": "yunget_plugin_validate", "description": "在独立隔离沙盒校验一段 ABI v2 插件 JS 代码或本地路径", "inputSchema": obj(map[string]any{"id": str("插件 ID"), "script": str("JS 源码")}, "id", "script")},
-		{"name": "yunget_plugin_install", "description": "将校验通过的插件 JS 源码安装进 YunGet 并启用", "inputSchema": obj(map[string]any{"id": str("插件 ID"), "name": str("插件名称"), "version": str("版本号"), "script": str("JS 源码")}, "id", "script")},
+		{"name": "yunget_plugin_validate", "description": "在独立隔离沙盒校验一段 ABI v2 插件 JS 代码或本地 .js 文件路径", "inputSchema": obj(map[string]any{"id": str("插件 ID（传入本地路径时可留空自动推断）"), "script": str("JS 源码或本地 .js 绝对路径")}, "script")},
+		{"name": "yunget_plugin_install", "description": "将校验通过的插件 JS 源码或本地 .js 文件安装进 YunGet 并按最小声明权限启用", "inputSchema": obj(map[string]any{"id": str("插件 ID（可留空自动读取 defineMeta.id）"), "name": str("插件名称（可选，留空自动读取 defineMeta.name）"), "version": str("版本号（可选，留空自动读取 defineMeta.version）"), "script": str("JS 源码或本地 .js 绝对路径")}, "script")},
+		{"name": "yunget_plugin_toggle", "description": "启用、停用或卸载指定插件", "inputSchema": obj(map[string]any{"id": str("插件 ID"), "action": str("enable | disable | uninstall")}, "id", "action")},
 		{"name": "yunget_plugin_verify_account", "description": "调用已安装网盘插件的 verifyAccount 验证本机已保存的账号凭证", "inputSchema": obj(map[string]any{"provider": str("网盘标识，如 quark / mobile139 / baidu / lanzou")}, "provider")},
 		{"name": "yunget_plugin_list_dir", "description": "调用已安装网盘插件的 listDir 列举个人网盘目录", "inputSchema": obj(map[string]any{"provider": str("网盘标识"), "dirId": str("目录 ID，留空列根目录")}, "provider")},
 		{"name": "yunget_plugin_get_download_url", "description": "调用已安装网盘插件的 getDownloadLink 获取文件高速直链", "inputSchema": obj(map[string]any{"provider": str("网盘标识"), "fileId": str("文件 ID")}, "provider", "fileId")},
 		{"name": "yunget_plugin_resolve_share", "description": "调用匹配的网盘插件 resolveShare 解析分享链接", "inputSchema": obj(map[string]any{"url": str("分享链接或文本"), "passcode": str("提取码（可选）")}, "url")},
 		{"name": "yunget_modpack_inspect", "description": "检查并验证 .ygpack 整合包的 Ed25519 签名、SHA-256 与插件列表", "inputSchema": obj(map[string]any{"path": str(".ygpack 文件路径")}, "path")},
+		{"name": "yunget_modpack_import", "description": "验签并导入 .ygpack 整合包到 YunGet（按单插件声明权限初始化）", "inputSchema": obj(map[string]any{"path": str(".ygpack 文件路径")}, "path")},
 		{"name": "yunget_modpack_export", "description": "将指定已安装插件打包导出为不含凭证的 .ygpack 整合包", "inputSchema": obj(map[string]any{"outPath": str("输出 .ygpack 路径"), "pluginIds": str("逗号分隔的插件 ID，或 all")}, "outPath", "pluginIds")},
 	}
 }
@@ -728,12 +1107,17 @@ func dispatchMCPTool(dataDir, name string, args map[string]any) (any, error) {
 		}
 		return ""
 	}
-	env, err := openEnv(dataDir)
+	// Always check MCPEnabled BEFORE loading or executing ANY installed JS plugin!
+	env, err := openEnv(dataDir, false)
 	if err != nil {
 		return nil, err
 	}
 	if !env.st.Settings().MCPEnabled && os.Getenv("YUNGET_MCP_ALLOW") != "1" {
 		return nil, fmt.Errorf("本机 MCP 服务未开启：请先在云取桌面端「插件与模组 → AI 与 MCP」打开「启用 MCP」开关")
+	}
+	switch name {
+	case "yunget_plugin_list", "yunget_plugin_verify_account", "yunget_plugin_list_dir", "yunget_plugin_get_download_url", "yunget_plugin_resolve_share":
+		env.reloadPlugins()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -747,33 +1131,90 @@ func dispatchMCPTool(dataDir, name string, args map[string]any) (any, error) {
 			"uiPanels":       env.pm.UiPanels(""),
 		}, nil
 	case "yunget_plugin_validate":
-		sb := plugin.NewManagerMinimal()
-		all := []string{"http", "crypto", "log", "time", "account", "strategy", "ui", "webview", "storage", "fs", "timer"}
-		for _, g := range all {
-			sb.SetGrant(g, true)
-		}
-		lp, err := sb.LoadScriptWithGrants(strArg("id"), "mcp:validate", strArg("script"), all)
+		script, source, inferredID, err := resolveScriptOrPath(strArg("script"))
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "id": lp.ID, "name": lp.Meta.Name, "version": lp.Meta.Version, "cloudProviders": lp.CloudProviders, "uiPanels": lp.UiPanels}, nil
-	case "yunget_plugin_install":
 		id := strArg("id")
+		if id == "" {
+			id = inferredID
+		}
+		if id == "" {
+			id = "plugin.validate"
+		}
+		lp, err := validateInSandbox(id, "mcp:"+source, script)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"ok":             true,
+			"id":             lp.ID,
+			"name":           lp.Meta.Name,
+			"version":        lp.Meta.Version,
+			"permissions":    lp.Permissions,
+			"cloudProviders": lp.CloudProviders,
+			"parsers":        lp.Parsers,
+			"strategyHooks":  lp.StrategyHooks,
+			"webViewScripts": lp.WebViewScripts,
+			"uiPanels":       lp.UiPanels,
+		}, nil
+	case "yunget_plugin_install":
+		script, source, inferredID, err := resolveScriptOrPath(strArg("script"))
+		if err != nil {
+			return nil, err
+		}
+		id := strArg("id")
+		if id == "" {
+			id = inferredID
+		}
+		lp, err := validateInSandbox(id, "mcp:"+source, script)
+		if err != nil {
+			return nil, fmt.Errorf("沙盒校验失败: %w", err)
+		}
+		if id == "" {
+			id = strings.TrimSpace(lp.ID)
+		}
+		if id == "" {
+			id = strings.TrimSpace(lp.Meta.ID)
+		}
+		if id == "" {
+			return nil, fmt.Errorf("缺少插件 id，请在参数或 plugin.defineMeta 中指定")
+		}
 		pName := strArg("name")
-		if pName == "" {
-			pName = id
-		}
 		ver := strArg("version")
-		if ver == "" {
-			ver = "1.0.0"
-		}
-		grants := []string{"http", "crypto", "log", "time", "account", "strategy", "ui", "webview", "storage", "fs"}
-		rec, err := env.repo.InstallScript(id, pName, ver, strArg("script"), "local-studio", "mcp://install", "community", grants)
+		grants := declaredGrantsFromSandbox(lp)
+		rec, err := env.repo.InstallScript(id, pName, ver, script, "local-studio", "mcp://install", "community", grants)
 		if err != nil {
 			return nil, err
 		}
 		_ = env.mm.UpsertMod(modmgr.ModEntry{ID: rec.ID, Name: rec.Name, Version: rec.Version, Category: "provider", Enabled: true, TrustLevel: "community"})
-		return rec, nil
+		synced := notifyRunningGUI(env, "MCP 安装插件 "+rec.Name)
+		return map[string]any{"record": rec, "guiSynced": synced}, nil
+	case "yunget_plugin_toggle":
+		id := strArg("id")
+		act := strings.ToLower(strArg("action"))
+		if id == "" {
+			return nil, fmt.Errorf("缺少插件 id")
+		}
+		switch act {
+		case "enable":
+			if err := env.repo.SetEnabled(id, true); err != nil {
+				return nil, err
+			}
+			_ = env.mm.SetEnabled(id, true)
+		case "disable":
+			if err := env.repo.SetEnabled(id, false); err != nil {
+				return nil, err
+			}
+			_ = env.mm.SetEnabled(id, false)
+		case "uninstall":
+			env.repo.Uninstall(id)
+			_ = env.mm.RemoveMod(id)
+		default:
+			return nil, fmt.Errorf("不支持的操作 %q（可选 enable / disable / uninstall）", act)
+		}
+		synced := notifyRunningGUI(env, "MCP "+act+" 插件 "+id)
+		return map[string]any{"ok": true, "action": act, "id": id, "guiSynced": synced}, nil
 	case "yunget_plugin_verify_account":
 		prov := strArg("provider")
 		spec, ok := env.findProvider(prov)
@@ -835,12 +1276,15 @@ func dispatchMCPTool(dataDir, name string, args map[string]any) (any, error) {
 		return out, nil
 	case "yunget_modpack_inspect":
 		return modpack.Inspect(strArg("path"), "windows", officialPubKey())
-	case "yunget_modpack_export":
-		outPath := strArg("outPath")
-		if err := handleModpackCmd(env, []string{"export", outPath, strArg("pluginIds")}); err != nil {
+	case "yunget_modpack_import":
+		res, err := importModpack(env, strArg("path"))
+		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "outPath": outPath}, nil
+		res["guiSynced"] = notifyRunningGUI(env, "MCP 导入整合包 "+filepath.Base(strArg("path")))
+		return res, nil
+	case "yunget_modpack_export":
+		return exportModpack(env, strArg("outPath"), strArg("pluginIds"))
 	default:
 		return nil, fmt.Errorf("未知 MCP 工具: %s", name)
 	}

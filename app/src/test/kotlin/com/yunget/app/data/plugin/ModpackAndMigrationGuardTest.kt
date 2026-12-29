@@ -32,7 +32,7 @@ class ModpackAndMigrationGuardTest {
             put("name", "云取推荐整合包")
             put("version", "26.12.28")
             put("author", "YunGet")
-            put("trustTier", "official")
+            put("trustTier", "community")
         }
         val lock = JSONObject().apply {
             put("lockVersion", 1)
@@ -67,6 +67,16 @@ class ModpackAndMigrationGuardTest {
         assertEquals(1, preview.compatiblePlugins.size)
         assertEquals("provider.quark", preview.compatiblePlugins[0].id)
         assertEquals(listOf("engine.aria2-bridge"), preview.skippedWindowsOnly)
+
+        // Unsigned pack claiming trustTier=official (including trailing space) MUST be rejected
+        val spoofedOfficial = JSONObject(manifest.toString()).apply { put("trustTier", "official ") }
+        val spoofedZip = buildZip(
+            "manifest.json" to spoofedOfficial.toString().toByteArray(Charsets.UTF_8),
+            "lock.json" to lock.toString().toByteArray(Charsets.UTF_8),
+            "plugins/provider.quark.js" to quarkJs.toByteArray(Charsets.UTF_8),
+            "plugins/engine.aria2-bridge.js" to winJs.toByteArray(Charsets.UTF_8),
+        )
+        assertTrue(ModpackManager.inspectArchive(ByteArrayInputStream(spoofedZip)).isFailure)
 
         val tamperedZip = buildZip(
             "manifest.json" to manifest.toString().toByteArray(Charsets.UTF_8),

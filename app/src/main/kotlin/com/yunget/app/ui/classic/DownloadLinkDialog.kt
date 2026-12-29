@@ -190,7 +190,8 @@ fun DownloadLinkDialog(
                         modifier = Modifier
                             .padding(12.dp)
                             .combinedClickable(
-                                onClick = {},
+                                onClick = copyLink,
+                                onClickLabel = "复制下载链接",
                                 onLongClick = copyLink,
                                 onLongClickLabel = "复制下载链接",
                             ),

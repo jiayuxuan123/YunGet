@@ -66,6 +66,9 @@ function hostMatches(host, base) {
   return host === base || host.endsWith(`.${base}`);
 }
 
+const LANZOU_HOST_RE = /(?:^|\.)(?:lan[zs]o[ux][a-z0-9]*|lanzn|ilanzou|woozooo)\.(?:com|cn|net|org|vip|pro)$/i;
+const DESKTOP_TIMEOUT_MS = 1500;
+
 function providerFor(rawUrl) {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
@@ -73,6 +76,9 @@ function providerFor(rawUrl) {
       if (hosts.some((base) => hostMatches(host, base))) {
         return `${name} · ${host}`;
       }
+    }
+    if (LANZOU_HOST_RE.test(host)) {
+      return `蓝奏云 · ${host}`;
     }
     return `普通网页 · ${host}`;
   } catch {
@@ -149,13 +155,23 @@ function showHandBackCandidate(item) {
   handBackBtn.hidden = false;
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = DESKTOP_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function checkPcOnline() {
   const port = getPort();
   try {
-    const resp = await fetch(`http://127.0.0.1:${port}/ping`, {
+    const resp = await fetchWithTimeout(`http://127.0.0.1:${port}/ping`, {
       method: "GET",
       headers: { "X-YunGet-Ext-Version": EXT_PROTOCOL_VERSION }
-    });
+    }, DESKTOP_TIMEOUT_MS);
     if (resp.ok) {
       pcStateNode.textContent = "桌面端已在线";
       pcStateNode.className = "badge-status online";
@@ -164,8 +180,8 @@ async function checkPcOnline() {
     pcStateNode.textContent = `桌面端异常 (HTTP ${resp.status})`;
     pcStateNode.className = "badge-status offline";
     return false;
-  } catch {
-    pcStateNode.textContent = "桌面端未连接";
+  } catch (err) {
+    pcStateNode.textContent = err?.name === "AbortError" ? "桌面端连接超时" : "桌面端未连接";
     pcStateNode.className = "badge-status offline";
     return false;
   }
@@ -209,11 +225,12 @@ function scanPageDomResources() {
   const CLOUD_HOSTS = [
     "pan.quark.cn", "drive.uc.cn", "pan.xunlei.com", "pan.baidu.com",
     "caiyun.139.com", "yun.139.com", "123pan.com", "123684.com", "123865.com",
-    "115.com", "115cdn.com", "woozooo.com", "ilanzou.com", "lanzou", "guangyapan.com",
+    "115.com", "115cdn.com", "guangyapan.com",
     "feijipan.com", "feijix.com", "ctfile.com",
     "alipan.com", "aliyundrive.com", "cloud.189.cn", "weiyun.com", "pan.wo.cn",
     "mypikpak.com", "pikpak.com", "drive.google.com", "mega.nz", "1drv.ms"
   ];
+  const DOM_LANZOU_HOST_RE = /(?:^|\.)(?:lan[zs]o[ux][a-z0-9]*|lanzn|ilanzou|woozooo)\.(?:com|cn|net|org|vip|pro)$/i;
   const seen = new Set();
   const found = [];
   const pageUrl = location.href;
@@ -294,7 +311,7 @@ function scanPageDomResources() {
       pushItem(href, nameOf(href, a.getAttribute("download"), a.textContent), DOWNLOAD_EXTS[ext], "download");
     } else if (hasDownloadAttr || isReleaseAsset) {
       pushItem(href, nameOf(href, a.getAttribute("download"), a.textContent), "直链", "download");
-    } else if (CLOUD_HOSTS.some((base) => host === base || host.endsWith(`.${base}`) || (base === "lanzou" && host.includes("lanzou")))) {
+    } else if (CLOUD_HOSTS.some((base) => host === base || host.endsWith(`.${base}`)) || DOM_LANZOU_HOST_RE.test(host)) {
       // 跳过首页/登录页，保留分享链接或带路径的资源链接
       try {
         const p = new URL(href).pathname;

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -122,6 +123,7 @@ func (a *App) createCollectionFromTemplateLocked(templateKey, customName, target
 	}
 	a.colOrganizePrefix = col.OrganizeRule.Prefix
 	a.colStatusText = "已创建清单：" + col.Name
+	a.setToastLocked(a.colStatusText)
 	return col, nil
 }
 
@@ -142,6 +144,7 @@ func (a *App) runCollectionCheckLocked(colID string) (*collection.CheckAndComple
 	}
 	a.colCheckPlan = plan
 	a.colStatusText = fmt.Sprintf("检查完成：可复用 %d，需下载 %d，需确认 %d", len(plan.Reusable), len(plan.ToDownload), len(plan.NeedsConfirmation))
+	a.setToastLocked(a.colStatusText)
 	return plan, nil
 }
 
@@ -175,10 +178,12 @@ func (a *App) completeMissingCollectionItemsLocked(colID string) int {
 	}
 	if enqueued > 0 {
 		a.colStatusText = fmt.Sprintf("已将 %d 个缺失项加入下载队列", enqueued)
+		a.setToastLocked(a.colStatusText)
 		a.currentTab = TabDownload
 		a.dlFilter = DlFilterAll
 	} else {
 		a.colStatusText = "没有可加入下载队列的缺失项"
+		a.setToastLocked(a.colStatusText)
 	}
 	return enqueued
 }
@@ -199,9 +204,10 @@ func (a *App) previewCollectionOrganizeLocked(colID string) (*collection.Organiz
 	}
 	col.OrganizeRule = rule
 	_ = a.collections.Upsert(col)
-	preview := collection.PlanOrganize(col.TargetDir, col.Items, rule)
+	preview := collection.PlanOrganizeAuthorized(col.TargetDir, a.collectionAuthorizedDirsLocked(col), col.Items, rule)
 	a.colOrganizePreview = preview
 	a.colStatusText = fmt.Sprintf("整理预览：%d 项待移动，%d 项冲突", len(preview.Moves), len(preview.Conflicts))
+	a.setToastLocked(a.colStatusText)
 	return preview, nil
 }
 
@@ -213,6 +219,7 @@ func (a *App) executeCollectionOrganizeLocked(colID string) error {
 	journal, err := collection.ExecuteOrganize(a.colOrganizePreview)
 	if err != nil {
 		a.colStatusText = "整理失败：" + err.Error()
+		a.setToastLocked(a.colStatusText)
 		return err
 	}
 	a.colLastUndo = journal
@@ -231,6 +238,7 @@ func (a *App) executeCollectionOrganizeLocked(colID string) error {
 	}
 	a.colOrganizePreview = nil
 	a.colStatusText = fmt.Sprintf("已完成整理，移动 %d 个文件（可撤销）", len(journal.Completed))
+	a.setToastLocked(a.colStatusText)
 	return nil
 }
 
@@ -242,6 +250,7 @@ func (a *App) undoCollectionOrganizeLocked(colID string) error {
 	journal := a.colLastUndo
 	if err := collection.UndoOrganize(journal); err != nil {
 		a.colStatusText = "撤销整理失败：" + err.Error()
+		a.setToastLocked(a.colStatusText)
 		return err
 	}
 	if col, ok := a.collections.Get(colID); ok {
@@ -258,6 +267,7 @@ func (a *App) undoCollectionOrganizeLocked(colID string) error {
 	}
 	a.colLastUndo = nil
 	a.colStatusText = fmt.Sprintf("已撤销上次整理，恢复 %d 个文件路径", len(journal.Completed))
+	a.setToastLocked(a.colStatusText)
 	return nil
 }
 
@@ -281,6 +291,7 @@ func (a *App) findCollectionDuplicatesLocked(colID string) [][]string {
 	} else {
 		a.colStatusText = fmt.Sprintf("发现 %d 组重复副本", len(groups))
 	}
+	a.setToastLocked(a.colStatusText)
 	return groups
 }
 
@@ -292,6 +303,7 @@ func (a *App) importCollectionManifestBytesLocked(raw []byte) (*collection.Colle
 	col, added, err := a.collections.ImportManifestJSON(raw)
 	if err != nil {
 		a.colStatusText = "导入清单失败：" + err.Error()
+		a.setToastLocked(a.colStatusText)
 		return nil, 0, err
 	}
 	a.selectedCollectionID = col.ID
@@ -299,6 +311,7 @@ func (a *App) importCollectionManifestBytesLocked(raw []byte) (*collection.Colle
 	a.colOrganizePreview = nil
 	a.colDuplicates = nil
 	a.colStatusText = fmt.Sprintf("已导入清单「%s」（新增 %d 项）", col.Name, added)
+	a.setToastLocked(a.colStatusText)
 	return col, added, nil
 }
 
@@ -383,6 +396,7 @@ func (a *App) renderCollectionsTab(c *ui.Context, p Palette, cfg store.Settings)
 						} else {
 							a.colStatusText = "已导出清单（已移除敏感参数）：" + outPath
 						}
+						a.setToastLocked(a.colStatusText)
 					}
 				}
 			}
@@ -480,7 +494,8 @@ func (a *App) renderCollectionsTab(c *ui.Context, p Palette, cfg store.Settings)
 
 			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 28, 0).Children(func() {
 				// 清单头与主操作栏
-				CardSurface(c, p, 16, func() {
+				hdrBox := ui.Column(c.Key("col-hdr-"+col.ID)).FillWidth().Padding(16).Gap(12).Radius(14).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant)
+				a.highlightSettingBorder(hdrBox, p, "collections", "collection_check_btn").Children(func() {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -489,15 +504,24 @@ func (a *App) renderCollectionsTab(c *ui.Context, p Palette, cfg store.Settings)
 							})
 							ui.Text(c, "目标目录："+col.TargetDir).FontSize(12).TextColor(p.OnSurfaceVariant)
 						})
-						if DangerBtn(c.Key("col-del-"+col.ID), p, "删除清单").Padding(6, 12).Clicked() {
-							_ = a.collections.Delete(col.ID)
-							a.selectedCollectionID = ""
-							a.colCheckPlan = nil
-							a.colOrganizePreview = nil
-							a.colLastUndo = nil
-							a.colDuplicates = nil
-							a.colStatusText = "已删除清单：" + col.Name
-							return
+						if a.confirmDeleteCollectionID == col.ID {
+							if DangerBtn(c.Key("col-del-ok-"+col.ID), p, "确认删除").Padding(6, 12).Clicked() {
+								_ = a.collections.Delete(col.ID)
+								a.confirmDeleteCollectionID = ""
+								a.selectedCollectionID = ""
+								a.colCheckPlan = nil
+								a.colOrganizePreview = nil
+								a.colLastUndo = nil
+								a.colDuplicates = nil
+								a.colStatusText = "已删除清单：" + col.Name
+								a.setToastLocked(a.colStatusText)
+								return
+							}
+							if OutlinedBtn(c.Key("col-del-cancel-"+col.ID), p, "取消").Padding(6, 10).Clicked() {
+								a.confirmDeleteCollectionID = ""
+							}
+						} else if DangerBtn(c.Key("col-del-"+col.ID), p, "删除清单").Padding(6, 12).Clicked() {
+							a.confirmDeleteCollectionID = col.ID
 						}
 					})
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
@@ -548,7 +572,7 @@ func (a *App) renderCollectionsTab(c *ui.Context, p Palette, cfg store.Settings)
 
 				// 整理预览与撤销
 				CardSurface(c, p, 16, func() {
-					ui.Text(c, "整理预览").FontSize(15).Bold().TextColor(p.OnSurface)
+					ui.Text(c, "文件整理与撤销").FontSize(15).Bold().TextColor(p.OnSurface)
 					SegmentedControl(c, p, []SegmentOption{
 						{Key: "org-keep", Label: "保留原目录", Selected: a.colOrganizeMode == collection.OrganizeKeepOriginal, OnSelect: func() { a.colOrganizeMode = collection.OrganizeKeepOriginal }},
 						{Key: "org-type", Label: "按类型", Selected: a.colOrganizeMode == collection.OrganizeByType, OnSelect: func() { a.colOrganizeMode = collection.OrganizeByType }},
@@ -644,11 +668,13 @@ func (a *App) renderCollectionsTab(c *ui.Context, p Palette, cfg store.Settings)
 								_ = a.collections.Upsert(col)
 							}},
 						})
-						if ToggleRow(c, p, "col-watch-wifi-"+col.ID, "仅在 Wi-Fi 下追更", "", &policy.WifiOnly) {
-							dirty = true
-						}
-						if ToggleRow(c, p, "col-watch-chg-"+col.ID, "仅在充电时追更", "", &policy.ChargingOnly) {
-							dirty = true
+						if runtime.GOOS != "windows" {
+							if ToggleRow(c, p, "col-watch-wifi-"+col.ID, "仅在 Wi-Fi 下追更", "", &policy.WifiOnly) {
+								dirty = true
+							}
+							if ToggleRow(c, p, "col-watch-chg-"+col.ID, "仅在充电时追更", "", &policy.ChargingOnly) {
+								dirty = true
+							}
 						}
 					}
 					if dirty {

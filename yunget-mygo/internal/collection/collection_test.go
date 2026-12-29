@@ -83,6 +83,11 @@ func TestCollection12FileRoadmapEndToEnd(t *testing.T) {
 		}
 	}
 	loaded, _ := store.Get("course-01")
+	if loaded.TargetDir != "" {
+		t.Fatalf("imported manifest must strip untrusted device TargetDir, got %q", loaded.TargetDir)
+	}
+	// Bind local user's authorized directory after safe manifest import
+	loaded.TargetDir = authDir
 	if loaded.Items[0].SourceURL != "https://pan.example.com/s/course?file=01" {
 		t.Fatalf("sensitive query params were not stripped: %s", loaded.Items[0].SourceURL)
 	}

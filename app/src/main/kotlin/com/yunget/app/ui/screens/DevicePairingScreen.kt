@@ -57,26 +57,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yunget.app.data.download.LanTlsPinning
 import com.yunget.app.data.security.AndroidKeystoreCredentialCipher
 import com.yunget.app.ui.SnackbarController
+import com.yunget.app.ui.scanner.rememberQrScanLauncher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.Proxy
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 private const val PAIRING_CIPHER_PURPOSE = "device_pairing"
 
@@ -86,6 +87,7 @@ private data class PairedHost(
     val deviceName: String,
     val pcName: String,
     val deviceToken: String,
+    val certFingerprint: String = "",
     val pairedAt: Long,
 )
 
@@ -104,6 +106,7 @@ private data class DeliveryReceiptItem(
 
 private object PairedHostStore {
     private fun file(context: Context): File = File(context.applicationContext.filesDir, "paired_host.json")
+    private fun receiptsFile(context: Context): File = File(context.applicationContext.filesDir, "paired_receipts.json")
 
     fun load(context: Context): PairedHost? {
         val f = file(context)
@@ -126,6 +129,7 @@ private object PairedHostStore {
                 deviceName = obj.optString("deviceName"),
                 pcName = obj.optString("pcName"),
                 deviceToken = token,
+                certFingerprint = LanTlsPinning.normalizeFingerprint(obj.optString("certFingerprint")),
                 pairedAt = obj.optLong("pairedAt", 0L),
             )
         }.getOrNull()
@@ -142,6 +146,7 @@ private object PairedHostStore {
             .put("deviceName", host.deviceName)
             .put("pcName", host.pcName)
             .put("deviceToken", encryptedToken)
+            .put("certFingerprint", LanTlsPinning.normalizeFingerprint(host.certFingerprint))
             .put("pairedAt", host.pairedAt)
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, "${f.name}.tmp")
@@ -152,30 +157,108 @@ private object PairedHostStore {
         }
     }
 
+    fun loadReceipts(context: Context): List<DeliveryReceiptItem> {
+        val f = receiptsFile(context)
+        if (!f.isFile) return emptyList()
+        return runCatching { parseReceipts(f.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+    }
+
+    fun saveReceipts(context: Context, items: List<DeliveryReceiptItem>) {
+        val f = receiptsFile(context)
+        val arr = JSONArray()
+        items.take(200).forEach { r ->
+            arr.put(
+                JSONObject()
+                    .put("deliveryId", r.deliveryId)
+                    .put("title", r.title)
+                    .put("fileName", r.fileName)
+                    .put("status", r.status)
+                    .put("progress", r.progress)
+                    .put("totalBytes", r.totalBytes)
+                    .put("sha256", r.sha256)
+                    .put("fetchReady", r.fetchReady)
+                    .put("error", r.error)
+                    .put("updatedAt", r.updatedAt)
+            )
+        }
+        runCatching {
+            f.parentFile?.mkdirs()
+            val tmp = File(f.parentFile, "${f.name}.tmp")
+            tmp.writeText(arr.toString(2), Charsets.UTF_8)
+            if (!tmp.renameTo(f)) {
+                f.delete()
+                tmp.renameTo(f)
+            }
+        }
+    }
+
     fun clear(context: Context) {
         runCatching { file(context).delete() }
+        runCatching { receiptsFile(context).delete() }
     }
 }
 
-private val lanClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build()
+private data class ParsedPairingPayload(
+    val url: String = "",
+    val code: String = "",
+    val certFingerprint: String = "",
+)
+
+private fun parsePairingQrOrText(raw: String): ParsedPairingPayload? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("{")) {
+        val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val url = obj.optString("endpoint")
+            .ifBlank { obj.optString("lanUrl") }
+            .ifBlank { obj.optString("url") }
+            .trim()
+        val code = obj.optString("code").filter(Char::isDigit).take(6)
+        val fp = LanTlsPinning.normalizeFingerprint(
+            obj.optString("certFingerprint").ifBlank { obj.optString("fp") }
+        )
+        if (url.isNotEmpty() || code.isNotEmpty()) {
+            return ParsedPairingPayload(url = url, code = code, certFingerprint = fp)
+        }
+        return null
+    }
+    if (trimmed.startsWith("yunget-pair://", ignoreCase = true)) {
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val params = mutableMapOf<String, String>()
+        uri.rawQuery.orEmpty().split("&").forEach { seg ->
+            val idx = seg.indexOf('=')
+            if (idx > 0) {
+                val k = runCatching { URLDecoder.decode(seg.substring(0, idx), "UTF-8") }.getOrNull()
+                val v = runCatching { URLDecoder.decode(seg.substring(idx + 1), "UTF-8") }.getOrNull()
+                if (!k.isNullOrEmpty() && v != null) {
+                    params[k] = v
+                }
+            }
+        }
+        val url = params["endpoint"].orEmpty()
+            .ifBlank { params["lanUrl"].orEmpty() }
+            .ifBlank { params["url"].orEmpty() }
+            .trim()
+        val code = params["code"].orEmpty().filter(Char::isDigit).take(6)
+        val fp = LanTlsPinning.normalizeFingerprint(params["fp"].orEmpty().ifBlank { params["certFingerprint"].orEmpty() })
+        if (url.isNotEmpty() || code.isNotEmpty()) {
+            return ParsedPairingPayload(url = url, code = code, certFingerprint = fp)
+        }
+    }
+    return null
 }
 
-private fun normalizeLanBaseUrl(raw: String): String {
+private fun normalizeLanBaseUrl(raw: String, hasTlsPin: Boolean): String {
     val trimmed = raw.trim().trimEnd('/')
     require(trimmed.isNotEmpty()) { "请输入电脑端局域网地址" }
-    val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-        trimmed
-    } else {
-        "http://$trimmed"
+    val withScheme = when {
+        trimmed.startsWith("https://", true) -> trimmed
+        trimmed.startsWith("http://", true) -> trimmed
+        hasTlsPin -> "https://$trimmed"
+        else -> "https://$trimmed"
     }
     val parsed = requireNotNull(withScheme.toHttpUrlOrNull()) {
-        "地址格式无效，例如 http://192.168.1.10:17890"
+        "地址格式无效，例如 https://192.168.1.10:17891"
     }
     require(parsed.scheme == "http" || parsed.scheme == "https") { "仅支持 http 或 https 地址" }
     return withScheme
@@ -188,21 +271,51 @@ private fun normalizeLanBaseUrl(raw: String): String {
 @Composable
 fun DevicePairingScreen(
     onBack: () -> Unit,
-    onFetchFile: (url: String, fileName: String, headers: Map<String, String>, size: Long, expectedSha256: String?) -> Unit = { _, _, _, _, _ -> },
+    onFetchFile: (url: String, fileName: String, headers: Map<String, String>, size: Long, expectedSha256: String?, certFingerprint: String) -> Unit = { _, _, _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var pairedHost by remember { mutableStateOf(PairedHostStore.load(context)) }
-    var hostInput by remember { mutableStateOf(pairedHost?.baseUrl ?: "") }
+    var pairedHost by remember { mutableStateOf<PairedHost?>(null) }
+    var hostInput by remember { mutableStateOf("") }
     var codeInput by remember { mutableStateOf("") }
+    var certFingerprintInput by remember { mutableStateOf("") }
     var deviceNameInput by remember { mutableStateOf(Build.MODEL.ifBlank { "Android 手机" }) }
     var pairing by remember { mutableStateOf(false) }
     var loadingReceipts by remember { mutableStateOf(false) }
     var receipts by remember { mutableStateOf<List<DeliveryReceiptItem>>(emptyList()) }
     var statusError by remember { mutableStateOf<String?>(null) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val (loadedHost, loadedReceipts) = withContext(Dispatchers.IO) {
+            PairedHostStore.load(context) to PairedHostStore.loadReceipts(context)
+        }
+        pairedHost = loadedHost
+        if (loadedHost != null) {
+            hostInput = loadedHost.baseUrl
+            certFingerprintInput = loadedHost.certFingerprint
+            receipts = loadedReceipts
+        }
+    }
+
+    val launchQrScan = rememberQrScanLauncher { scanned ->
+        val parsed = parsePairingQrOrText(scanned)
+        if (parsed != null) {
+            if (parsed.url.isNotEmpty()) hostInput = parsed.url
+            if (parsed.code.isNotEmpty()) codeInput = parsed.code
+            if (parsed.certFingerprint.isNotEmpty()) certFingerprintInput = parsed.certFingerprint
+            statusError = null
+            if (parsed.url.isEmpty()) {
+                SnackbarController.show("已识别配对码，但未包含电脑局域网地址，请确认电脑端已开启局域网协作")
+            } else {
+                SnackbarController.show("已识别电脑端配对信息与 TLS 证书指纹")
+            }
+        } else {
+            SnackbarController.show("未识别到有效的云取配对二维码")
+        }
+    }
 
     fun refreshReceipts(host: PairedHost) {
         if (loadingReceipts) return
@@ -216,7 +329,8 @@ fun DevicePairingScreen(
                         .header("X-YunGet-Token", host.deviceToken)
                         .get()
                         .build()
-                    lanClient.newCall(req).execute().use { resp ->
+                    val client = LanTlsPinning.clientFor(host.certFingerprint)
+                    client.newCall(req).execute().use { resp ->
                         if (resp.code == 401) error("配对已失效，请重新配对")
                         check(resp.isSuccessful) { "电脑端返回 HTTP ${resp.code}" }
                         val body = resp.body?.string().orEmpty()
@@ -225,8 +339,11 @@ fun DevicePairingScreen(
                 }
             }
             loadingReceipts = false
+            // Guard against concurrent unpair while request was in flight
+            if (pairedHost?.deviceToken != host.deviceToken) return@launch
             res.onSuccess { list ->
                 receipts = list
+                withContext(Dispatchers.IO) { PairedHostStore.saveReceipts(context, list) }
             }.onFailure { e ->
                 statusError = e.message ?: "刷新回执失败"
             }
@@ -289,17 +406,33 @@ fun DevicePairingScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Text("连接电脑端", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "连接电脑端",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    FilledTonalButton(onClick = launchQrScan, enabled = !pairing) {
+                                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("扫码填入")
+                                    }
                                 }
+                                Text(
+                                    text = "在电脑端「设置 → 网络与扩展 → 跨设备配对」开启局域网协作后点击「生成 6 位配对码」，支持 HTTPS TLS 证书指纹加密连接。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 OutlinedTextField(
                                     value = hostInput,
                                     onValueChange = { hostInput = it; statusError = null },
-                                    label = { Text("电脑局域网地址") },
-                                    placeholder = { Text("http://192.168.1.10:17890") },
+                                    label = { Text("电脑局域网 HTTPS 地址") },
+                                    placeholder = { Text("https://192.168.1.10:17891") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -308,6 +441,14 @@ fun DevicePairingScreen(
                                     onValueChange = { codeInput = it.filter(Char::isDigit).take(6); statusError = null },
                                     label = { Text("6 位配对码") },
                                     placeholder = { Text("在电脑端查看配对码") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = certFingerprintInput,
+                                    onValueChange = { certFingerprintInput = it; statusError = null },
+                                    label = { Text("TLS 证书指纹（SHA-256，防中间人）") },
+                                    placeholder = { Text("从电脑端复制配对信息或扫码自动填入") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -330,7 +471,20 @@ fun DevicePairingScreen(
                                             statusError = null
                                             val result = withContext(Dispatchers.IO) {
                                                 runCatching {
-                                                    val base = normalizeLanBaseUrl(hostInput)
+                                                    val normFp = LanTlsPinning.normalizeFingerprint(certFingerprintInput)
+                                                    val base = normalizeLanBaseUrl(hostInput, normFp.isNotEmpty())
+                                                    if (base.startsWith("https://", true)) {
+                                                        require(normFp.isNotEmpty()) {
+                                                            "HTTPS 局域网自签证书需要填写电脑端 TLS 证书指纹（请扫码或从电脑端「复制配对信息」粘贴）"
+                                                        }
+                                                        require(LanTlsPinning.isValidFingerprint(normFp)) {
+                                                            "TLS 证书指纹格式无效（应为 64 位 SHA-256 十六进制字符串）"
+                                                        }
+                                                    } else if (normFp.isNotEmpty()) {
+                                                        require(LanTlsPinning.isValidFingerprint(normFp)) {
+                                                            "TLS 证书指纹格式无效（应为 64 位 SHA-256 十六进制字符串）"
+                                                        }
+                                                    }
                                                     val deviceId = "android-${UUID.randomUUID().toString().take(8)}"
                                                     val devName = deviceNameInput.trim().ifBlank { Build.MODEL.ifBlank { "Android 手机" } }
                                                     val payload = JSONObject()
@@ -341,8 +495,9 @@ fun DevicePairingScreen(
                                                         .url("$base/api/v1/pair/complete")
                                                         .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                                                         .build()
-                                                    lanClient.newCall(req).execute().use { resp ->
-                                                        if (resp.code == 401) error("配对码无效或已过期")
+                                                    val client = LanTlsPinning.clientFor(normFp)
+                                                    client.newCall(req).execute().use { resp ->
+                                                        if (resp.code == 401) error("配对码无效、已过期或错误次数过多已锁定")
                                                         check(resp.isSuccessful) { "配对失败：HTTP ${resp.code}" }
                                                         val obj = JSONObject(resp.body?.string().orEmpty())
                                                         val token = obj.optString("token")
@@ -353,6 +508,7 @@ fun DevicePairingScreen(
                                                             deviceName = obj.optString("name").ifBlank { devName },
                                                             pcName = base.removePrefix("http://").removePrefix("https://"),
                                                             deviceToken = token,
+                                                            certFingerprint = normFp,
                                                             pairedAt = obj.optLong("pairedAt", System.currentTimeMillis() / 1000L),
                                                         )
                                                         PairedHostStore.save(context, paired)
@@ -364,7 +520,7 @@ fun DevicePairingScreen(
                                             result.onSuccess { paired ->
                                                 pairedHost = paired
                                                 codeInput = ""
-                                                SnackbarController.show("已完成与电脑端配对")
+                                                SnackbarController.show("已完成加密配对")
                                             }.onFailure { e ->
                                                 statusError = e.message ?: "配对失败"
                                             }
@@ -406,7 +562,8 @@ fun DevicePairingScreen(
                                     if (ms > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ms)) else ""
                                 }
                                 Text(
-                                    text = "设备：${host.deviceName}${if (pairedTimeText.isNotEmpty()) " · $pairedTimeText" else ""}",
+                                    text = "设备：${host.deviceName}${if (pairedTimeText.isNotEmpty()) " · $pairedTimeText" else ""}" +
+                                        if (host.certFingerprint.isNotEmpty()) " · TLS 已钉扎 (${host.certFingerprint.take(12)}…)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -478,8 +635,9 @@ fun DevicePairingScreen(
                                         mapOf("X-YunGet-Token" to host.deviceToken),
                                         if (rec.totalBytes > 0L) rec.totalBytes else -1L,
                                         rec.sha256.ifBlank { null },
+                                        host.certFingerprint,
                                     )
-                                    SnackbarController.show("已加入取回队列：$fileName")
+                                    SnackbarController.show("已开始取回文件：$fileName")
                                 },
                             )
                         }
@@ -496,11 +654,11 @@ fun DevicePairingScreen(
             text = { Text("确定断开与当前电脑端的配对记录？") },
             confirmButton = {
                 TextButton(onClick = {
-                    PairedHostStore.clear(context)
                     pairedHost = null
                     receipts = emptyList()
                     statusError = null
                     showUnpairConfirm = false
+                    scope.launch(Dispatchers.IO) { PairedHostStore.clear(context) }
                     SnackbarController.show("已解除配对")
                 }) {
                     Text("解除", color = MaterialTheme.colorScheme.error)
@@ -601,7 +759,7 @@ private fun ReceiptCard(
 
 private fun parseReceipts(raw: String): List<DeliveryReceiptItem> {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return emptyList()
     val arr = if (trimmed.startsWith("[")) {
         JSONArray(trimmed)
     } else {

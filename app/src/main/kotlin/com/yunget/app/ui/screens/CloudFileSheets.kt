@@ -104,6 +104,7 @@ import com.yunget.app.data.network.model.ShareExpire
 import com.yunget.app.data.network.model.ShareFile
 import com.yunget.app.data.upload.UploadPhase
 import com.yunget.app.data.upload.UploadProgress
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.components.OperationSheet
 import com.yunget.app.ui.components.LocalFileOperationBusy
@@ -180,6 +181,7 @@ internal fun FileActionSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(modifier = Modifier.weight(1f, fill = false)) {
             // 步骤切换统一带过渡（六平台一致）
             AnimatedContent(
@@ -248,7 +250,7 @@ internal fun FileActionSheet(
                 }
             }
         }
-        SnackbarHost(hostState = rememberGlobalSnackbarHostState())
+        }
     }
 }
 
@@ -957,6 +959,7 @@ internal fun ConfirmDeleteSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         ConfirmDeleteContent(
             target = target,
             operating = operating,
@@ -966,6 +969,7 @@ internal fun ConfirmDeleteSheet(
                 onDismiss()
             }
         )
+        }
     }
 }
 
@@ -1178,6 +1182,7 @@ internal fun BatchActionSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ModalSnackbarBox {
         Column(modifier = Modifier.weight(1f, fill = false)) {
             // 步骤切换带过渡：与单文件弹窗一致
             AnimatedContent(
@@ -1216,7 +1221,7 @@ internal fun BatchActionSheet(
                 }
             }
         }
-        SnackbarHost(hostState = rememberGlobalSnackbarHostState())
+        }
     }
 }
 

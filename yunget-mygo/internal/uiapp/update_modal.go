@@ -332,13 +332,7 @@ func (a *App) renderUpdateModal(c *ui.Context, p Palette, cfg store.Settings) bo
 						ui.Text(c, FormatSpeed(uint64(pr.SpeedBps))).FontSize(12).TextColor(p.OnSurfaceVariant)
 					}
 				})
-				ui.Box(c).FillWidth().Height(8).Radius(4).Background(p.SurfaceContainerHighest).Clip().Children(func() {
-					fillW := pct * 540
-					if fillW < 6 && pct > 0 {
-						fillW = 6
-					}
-					ui.Box(c).Width(fillW).Height(8).Radius(4).Background(p.Primary)
-				})
+				YunUIProgressBar(c, p, float64(pct), p.Primary, 8)
 				if pr.Total > 0 {
 					ui.Textf(c, "已下载 %s / %s (%.1f%%)", FormatBytes(pr.Downloaded), FormatBytes(pr.Total), pct*100).FontSize(11).TextColor(p.OnSurfaceVariant)
 				} else if pr.Downloaded > 0 {

@@ -140,6 +140,17 @@ fun Pan123LoginScreen(
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             setInitialScale(0)
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             runCatching { android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) }
             // 桌面 UA：yun.123pan.cn 个人盘是桌面 SPA；移动 UA 会跳到不完整的移动版页面
             settings.userAgentString = Pan123Constants.WEB_UA
@@ -165,7 +176,7 @@ fun Pan123LoginScreen(
                     // 强制覆盖页面 viewport：适配屏幕宽度 + 允许双指缩放（桌面版页面无 viewport 或限制缩放时生效）
                     view?.evaluateJavascript(
                         "(function(){var m=document.querySelector('meta[name=\"viewport\"]');" +
-                            "var c='width=device-width,initial-scale=1.0,maximum-scale=5.0,user-scalable=yes';" +
+                            "var c='width=device-width,minimum-scale=0.25,maximum-scale=3.0,user-scalable=yes';" +
                             "if(m){m.setAttribute('content',c);}else{var n=document.createElement('meta');n.name='viewport';n.content=c;document.head.appendChild(n);}" +
                             "window.dispatchEvent(new Event('resize'));" +
                             "var txt=(document.body&&document.body.innerText)?document.body.innerText.trim():'';" +

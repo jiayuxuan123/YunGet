@@ -243,13 +243,73 @@ async function enforceClientVersionPolicy(request, env, path, isAdmin) {
   }, 426, {'Cache-Control': 'no-store'});
 }
 
+const MIRROR_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range, If-None-Match, If-Modified-Since',
+  'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Range, Accept-Ranges, X-YunGet-Mirror, X-YunGet-Mirror-Upstream',
+  'Access-Control-Max-Age': '86400',
+};
+
+function mirrorErrorResponse(message, status) {
+  return secureResponse({error: message}, status, {
+    'Cache-Control': status === 404 ? 'public, max-age=60' : 'no-store',
+    ...MIRROR_CORS_HEADERS,
+  });
+}
+
+async function fetchMirrorWithTimeout(fetchFn, url, headers, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(url, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+      cf: {cacheTtlByStatus: {'200-299': 300, '304': 300, '404': 5, '500-599': 0}, cacheEverything: true},
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVerifier()} = {}) {
+  const analyticsRateBuckets = new Map();
+  const ANALYTICS_RATE_LIMIT = 60;
+  const ANALYTICS_RATE_WINDOW_SEC = 60;
+
+  function checkAnalyticsRateLimit(request, env) {
+    const rawLimit = Number(env.ANALYTICS_RATE_LIMIT);
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? rawLimit : ANALYTICS_RATE_LIMIT;
+    const nowBucket = Math.floor(stamp() / ANALYTICS_RATE_WINDOW_SEC);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const key = `${ip}:${nowBucket}`;
+    if (analyticsRateBuckets.size >= 2048) {
+      for (const [k, entry] of analyticsRateBuckets.entries()) {
+        if (entry.bucket < nowBucket) analyticsRateBuckets.delete(k);
+      }
+      // Hard cap to prevent unbounded same-window memory growth under IP floods.
+      while (analyticsRateBuckets.size >= 2048) {
+        const oldestKey = analyticsRateBuckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        analyticsRateBuckets.delete(oldestKey);
+      }
+    }
+    const prev = analyticsRateBuckets.get(key);
+    const hits = (prev ? prev.hits : 0) + 1;
+    analyticsRateBuckets.set(key, {bucket: nowBucket, hits});
+    if (hits > limit) fail(429, '统计上报过于频繁，请稍后再试');
+  }
+
   return async function handle(request, env, ctx = null) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const isAdmin = path === '/admin' || path.startsWith('/admin/');
     try {
       if (!env.PUBLIC_ORIGIN || !env.DB) fail(503, '服务正在配置');
+      if (path.startsWith('/plugins-mirror/') && request.method === 'OPTIONS') {
+        return new Response(null, {status: 204, headers: MIRROR_CORS_HEADERS});
+      }
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         const analyticsPost = path === '/api/analytics' && request.method === 'POST';
         if (analyticsPost) {
@@ -271,7 +331,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       if (request.method === 'GET' && path === '/app.js') return secureResponse(script, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path === '/analytics.css') return secureResponse(analyticsStyle, 200, {'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path === '/analytics.js') return secureResponse(analyticsScript, 200, {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public,max-age=3600'});
-      if (request.method === 'GET' && path.startsWith('/plugins-mirror/')) {
+      if ((request.method === 'GET' || request.method === 'HEAD') && path.startsWith('/plugins-mirror/')) {
         // 0 D1 消耗、Cloudflare Edge 缓存的官方插件与整合包国内镜像分发通道（校验由客户端本地 Ed25519+SHA-256 强制执行）
         const rel = path.slice('/plugins-mirror/'.length);
         const allowed =
@@ -279,13 +339,34 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
           /^keys\/[A-Za-z0-9._-]+\.pub$/.test(rel) ||
           /^packs\/[A-Za-z0-9._-]+\.ygpack$/.test(rel) ||
           /^plugins\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.(?:js|json)$/.test(rel);
-        if (!allowed || rel.includes('..')) fail(404, '未找到镜像资源');
-        const upstream = `https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/${rel}`;
-        const res = await fetch(upstream, {
-          headers: {'User-Agent': 'YunGet-Plugins-Mirror/3.0'},
-          cf: {cacheTtlByStatus: {'200-299': 300, '404': 5, '500-599': 0}, cacheEverything: true},
-        });
-        if (!res.ok) return secureResponse({error: `上游插件仓返回 HTTP ${res.status}`}, res.status, {'Cache-Control': 'no-store'});
+        if (!allowed || rel.includes('..')) return mirrorErrorResponse('未找到镜像资源', 404);
+        const upstreamHeaders = {'User-Agent': 'YunGet-Plugins-Mirror/3.0'};
+        for (const hName of ['Range', 'If-None-Match', 'If-Modified-Since']) {
+          const val = request.headers.get(hName);
+          if (val) upstreamHeaders[hName] = val;
+        }
+        const upstreams = [
+          {name: 'github-raw', url: `https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/${rel}`},
+          {name: 'jsdelivr', url: `https://cdn.jsdelivr.net/gh/jiayuxuan123/YunGet-Plugins@main/${rel}`},
+        ];
+        let res = null;
+        let usedUpstream = '';
+        let lastStatus = 502;
+        for (const candidate of upstreams) {
+          try {
+            const attempt = await fetchMirrorWithTimeout(fetchRemote, candidate.url, upstreamHeaders);
+            if (attempt.status === 200 || attempt.status === 206 || attempt.status === 304 || attempt.status === 416) {
+              res = attempt;
+              usedUpstream = candidate.name;
+              break;
+            }
+            lastStatus = attempt.status;
+            await attempt.body?.cancel?.();
+          } catch {
+            lastStatus = 502;
+          }
+        }
+        if (!res) return mirrorErrorResponse(`上游插件仓返回 HTTP ${lastStatus}`, lastStatus);
         const contentType = rel.endsWith('.json')
           ? 'application/json; charset=utf-8'
           : rel.endsWith('.js')
@@ -293,17 +374,36 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
             : rel.endsWith('.ygpack')
               ? 'application/zip'
               : 'text/plain; charset=utf-8';
+        const respHeaders = new Headers({
+          ...MIRROR_CORS_HEADERS,
+          'Content-Type': contentType,
+          'X-Content-Type-Options': 'nosniff',
+          'Accept-Ranges': res.headers.get('Accept-Ranges') || 'bytes',
+          'Cache-Control': res.headers.get('Cache-Control') || 'public, max-age=300, s-maxage=300',
+          'X-YunGet-Mirror': 'cloudflare-edge',
+          'X-YunGet-Mirror-Upstream': usedUpstream,
+        });
+        for (const pass of ['ETag', 'Last-Modified', 'Content-Length', 'Content-Range']) {
+          const val = res.headers.get(pass);
+          if (val) respHeaders.set(pass, val);
+        }
+        if (res.status === 304) {
+          return new Response(null, {status: 304, headers: respHeaders});
+        }
+        if (res.status === 416) {
+          await res.body?.cancel?.();
+          return mirrorErrorResponse('请求范围无效', 416);
+        }
+        if (request.method === 'HEAD') {
+          await res.body?.cancel?.();
+          return new Response(null, {status: res.status, headers: respHeaders});
+        }
         return new Response(res.body, {
-          status: 200,
-          headers: {
-            'Content-Type': contentType,
-            'Cache-Control': 'public, max-age=300, s-maxage=300',
-            'Access-Control-Allow-Origin': '*',
-            'X-YunGet-Mirror': 'cloudflare-edge',
-          },
+          status: res.status,
+          headers: respHeaders,
         });
       }
-      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: '2.7.52', nativeApi: true}, 200, {'Cache-Control': 'public,max-age=3600'});
+      if (request.method === 'GET' && path === '/api/config') return secureResponse({verification: verificationConfig, version: env.LATEST_VERSION || '26.12.29', nativeApi: true}, 200, {'Cache-Control': 'public,max-age=3600'});
       if (request.method === 'GET' && path.startsWith('/verification/')) {
         if (!env.ASSETS) fail(503, '验证资源暂不可用');
         const resource = await env.ASSETS.fetch(request);
@@ -338,6 +438,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         return secureResponse(verdict, 200, {'Cache-Control': 'no-store'});
       }
       if (request.method === 'POST' && path === '/api/analytics') {
+        checkAnalyticsRateLimit(request, env);
         const body = await readJson(request);
         const installId = typeof body?.install_id === 'string' ? body.install_id.trim() : '';
         if (!installId || installId.length > 128) fail(422, '安装标识无效');
@@ -442,7 +543,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         const rawDays = Number(url.searchParams.get('days') || 7);
         if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > ANALYTICS_MAX_DAYS) fail(422, '统计周期无效');
         const version = url.searchParams.get('version') || undefined;
-        if (version && !/^\d+(?:\.\d+){2,3}(?:-[A-Za-z0-9.]+)?$/.test(version)) fail(422, '版本筛选无效');
+        if (version && !/^\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9._-]+)?(?:\+[A-Za-z0-9._-]+)?$/.test(version)) fail(422, '版本筛选无效');
         const includeNoise = url.searchParams.get('include_noise') === '1';
         const cacheKey = `admin-analytics?d=${rawDays}&v=${encodeURIComponent(version || '')}&n=${includeNoise ? '1' : '0'}`;
         const cached = await readCachedJson(env, cacheKey);
@@ -513,13 +614,16 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       const socialResponse = await social.handle(request, env, {owner, admin});
       if (socialResponse) return socialResponse;
       if (request.method === 'GET' && (path === '/api/feedback' || path === '/admin/api/feedback')) {
-        const page = Math.max(0, Math.min(10000, Number(url.searchParams.get('page')) || 0));
+        const rawPage = Number(url.searchParams.get('page'));
+        const page = Number.isFinite(rawPage) ? Math.max(0, Math.min(100, Math.trunc(rawPage))) : 0;
+        const rawLimit = Number(url.searchParams.get('limit'));
+        const pageSize = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(50, Math.trunc(rawLimit))) : 30;
         const status = url.searchParams.get('status');
         if (status && !statuses.has(status)) fail(422, '状态无效');
         const mine = url.searchParams.get('mine') === '1';
         if (mine && !owner && !admin) fail(401, '请先设置昵称');
         const feedbackCacheKey = (!owner && !admin && !mine)
-          ? `feedback-list?p=${page}&s=${status || ''}`
+          ? `feedback-list?p=${page}&s=${status || ''}${pageSize !== 30 ? `&l=${pageSize}` : ''}`
           : null;
         if (feedbackCacheKey) {
           const cached = await readCachedJson(env, feedbackCacheKey);
@@ -529,8 +633,8 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         const params = admin ? [] : [owner?.id_hash || ''];
         if (mine) {conditions.push('author_id=?'); params.push(owner?.id_hash || '');}
         if (status) {conditions.push('status=?'); params.push(status);}
-        const {results} = await env.DB.prepare(`SELECT ${feedbackFields},author_id,hidden FROM feedback WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC,id DESC LIMIT 31 OFFSET ?`).bind(...params, page * 30).all();
-        const payload = {items: results.slice(0, 30).map(row => ({...publicFeedback(row, owner), ...(admin ? {hidden: Boolean(row.hidden)} : {})})), more: results.length > 30};
+        const {results} = await env.DB.prepare(`SELECT ${feedbackFields},author_id,hidden FROM feedback WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?`).bind(...params, pageSize + 1, page * pageSize).all();
+        const payload = {items: results.slice(0, pageSize).map(row => ({...publicFeedback(row, owner), ...(admin ? {hidden: Boolean(row.hidden)} : {})})), more: results.length > pageSize};
         if (feedbackCacheKey) await writeCachedJson(env, feedbackCacheKey, payload, 30);
         return secureResponse(payload);
       }

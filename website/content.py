@@ -90,7 +90,7 @@ def _read_turbodl_version() -> str:
             return m.group(1)
     except OSError:
         pass
-    return "0.8.3-beta.1"
+    return "0.8.3"
 
 
 def _load_whatsnew() -> dict | None:
@@ -240,6 +240,20 @@ DOC_PAGES = [
         "title": "自定义 UI 与主题",
         "blurb": "YunUI 0.7.0 主题 JSON 规范、首页 RenderIR 卡片组件白名单、交互动作与完整示例。",
         "src": "docs/CUSTOM_UI.md",
+    },
+    {
+        "key": "doc-modpack",
+        "slug": "modpack",
+        "title": "整合包规范（.ygpack）",
+        "blurb": ".ygpack 清单与锁定格式、Ed25519 + SHA-256 验签、四级信任、凭证剥离与事务回滚。",
+        "src": "docs/MODPACK.md",
+    },
+    {
+        "key": "doc-cli-mcp",
+        "slug": "cli-mcp",
+        "title": "CLI 与 MCP 服务",
+        "blurb": "yunget-cli 全命令参考、stdio MCP Server、AI 客户端配置与 22 家官方网盘插件映射表。",
+        "src": "docs/CLI-MCP.md",
     },
     # ---- 插件四篇（`/developers` 上那张卡片墙就是这四个入口）----
     {
@@ -600,6 +614,8 @@ SITE = {
                         ("插件 ABI 参考", "@doc-plugin-api"),
                         ("打包与发布", "@doc-plugin-publish"),
                         ("插件安全模型", "@doc-plugin-security"),
+                        ("整合包规范", "@doc-modpack"),
+                        ("CLI 与 MCP", "@doc-cli-mcp"),
                     ],
                 ),
                 (

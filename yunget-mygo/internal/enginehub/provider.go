@@ -153,21 +153,35 @@ type persistedHubConfig struct {
 	Engines      []Descriptor `json:"engines"`
 }
 
+type taskBinding struct {
+	engineID  string
+	backendID uint64
+}
+
+type backendTaskKey struct {
+	engineID  string
+	backendID uint64
+}
+
 // Hub is the complete Windows Engine Replacement Hub. It implements turbodl.Engine directly so the
-// application can use Hub transparently anywhere a turbodl.Engine is expected, while routing each
-// task to its owning engine, persisting custom engines, and failing over cleanly when an external
-// engine becomes unreachable.
+// application can use Hub transparently anywhere a turbodl.Engine is expected, while assigning
+// globally unique host task handles mapped bi-directionally to (engineID, backendTaskID), protecting
+// active tasks on engine removal, and buffering overflow events so terminal states are never dropped.
 type Hub struct {
-	mu           sync.RWMutex
-	configPath   string
-	engineOpts   turbodl.EngineOptions
-	providers    map[string]Provider
-	order        []string
-	activeID     string
-	builtinID    string
-	autoFailover bool
-	lastErrors   map[string]string
-	taskOwner    map[uint64]string
+	mu            sync.RWMutex
+	configPath    string
+	engineOpts    turbodl.EngineOptions
+	providers     map[string]Provider
+	order         []string
+	activeID      string
+	builtinID     string
+	autoFailover  bool
+	lastErrors    map[string]string
+	nextHostID    uint64
+	taskOwner     map[uint64]string
+	taskBindings  map[uint64]taskBinding
+	reverseBind   map[backendTaskKey]uint64
+	pendingEvents []turbodl.Event
 }
 
 var _ turbodl.Engine = (*Hub)(nil)
@@ -178,7 +192,10 @@ func NewHub(builtin Provider, dataDir string, opts turbodl.EngineOptions) *Hub {
 		providers:    map[string]Provider{},
 		autoFailover: true,
 		lastErrors:   map[string]string{},
+		nextHostID:   1,
 		taskOwner:    map[uint64]string{},
+		taskBindings: map[uint64]taskBinding{},
+		reverseBind:  map[backendTaskKey]uint64{},
 	}
 	if dataDir != "" {
 		h.configPath = filepath.Join(dataDir, "engines.json")
@@ -309,7 +326,13 @@ func (h *Hub) Register(p Provider) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if id == h.builtinID {
+		return errors.New("enginehub: cannot overwrite built-in engine")
+	}
 	if prev, exists := h.providers[id]; exists && prev != p && !prev.Descriptor().BuiltIn {
+		if h.countEngineTasksLocked(id) > 0 {
+			return fmt.Errorf("enginehub: cannot replace provider %q while tasks are still bound to it", id)
+		}
 		_ = prev.Close()
 	} else if !exists {
 		h.order = append(h.order, id)
@@ -317,6 +340,29 @@ func (h *Hub) Register(p Provider) error {
 	h.providers[id] = p
 	delete(h.lastErrors, id)
 	return nil
+}
+
+func (h *Hub) countEngineTasksLocked(engineID string) int {
+	n := 0
+	for _, b := range h.taskBindings {
+		if b.engineID == engineID {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *Hub) bindTaskLocked(engineID string, backendID uint64) uint64 {
+	key := backendTaskKey{engineID: engineID, backendID: backendID}
+	if existing, ok := h.reverseBind[key]; ok {
+		return existing
+	}
+	hostID := h.nextHostID
+	h.nextHostID++
+	h.taskOwner[hostID] = engineID
+	h.taskBindings[hostID] = taskBinding{engineID: engineID, backendID: backendID}
+	h.reverseBind[key] = hostID
+	return hostID
 }
 
 func (h *Hub) Remove(id string) error {
@@ -328,6 +374,9 @@ func (h *Hub) Remove(id string) error {
 	p, ok := h.providers[id]
 	if !ok {
 		return fmt.Errorf("enginehub: unknown provider %q", id)
+	}
+	if activeCnt := h.countEngineTasksLocked(id); activeCnt > 0 {
+		return fmt.Errorf("enginehub: 引擎 %q 仍有 %d 个关联任务，请先暂停/完成或移除任务后再删除引擎", id, activeCnt)
 	}
 	_ = p.Close()
 	delete(h.providers, id)
@@ -445,21 +494,21 @@ func (h *Hub) ActiveProvider() (Provider, error) {
 	return nil, &UnifiedError{EngineID: activeID, Code: "ENGINE_UNAVAILABLE", Message: "no healthy download engine available"}
 }
 
-func (h *Hub) providerForTask(taskID uint64) (Provider, error) {
+func (h *Hub) resolveTaskBinding(hostTaskID uint64) (Provider, uint64, error) {
 	h.mu.RLock()
-	owner := h.taskOwner[taskID]
-	if owner == "" {
-		owner = h.activeID
-	}
-	p := h.providers[owner]
-	if p == nil {
-		p = h.providers[h.builtinID]
+	bind, bound := h.taskBindings[hostTaskID]
+	var p Provider
+	if bound {
+		p = h.providers[bind.engineID]
 	}
 	h.mu.RUnlock()
-	if p == nil || p.Engine() == nil {
-		return nil, &UnifiedError{EngineID: owner, Code: "ENGINE_UNAVAILABLE", Message: "task engine unavailable"}
+	if !bound {
+		return nil, 0, &UnifiedError{EngineID: "", Code: "TASK_BINDING_MISSING", Message: fmt.Sprintf("task handle %d is not bound to any active engine", hostTaskID)}
 	}
-	return p, nil
+	if p == nil || p.Engine() == nil {
+		return nil, 0, &UnifiedError{EngineID: bind.engineID, Code: "ENGINE_REMOVED", Message: fmt.Sprintf("owning engine %q is no longer available", bind.engineID)}
+	}
+	return p, bind.backendID, nil
 }
 
 // --- Full turbodl.Engine implementation on Hub ---
@@ -498,7 +547,7 @@ func (h *Hub) SubmitWithOwner(ctx context.Context, opts turbodl.TaskOptions) (ui
 	if err != nil {
 		return 0, "", err
 	}
-	taskID, err := p.Engine().Submit(ctx, opts)
+	backendID, err := p.Engine().Submit(ctx, opts)
 	if err != nil {
 		h.mu.Lock()
 		h.lastErrors[p.Descriptor().ID] = err.Error()
@@ -506,21 +555,21 @@ func (h *Hub) SubmitWithOwner(ctx context.Context, opts turbodl.TaskOptions) (ui
 		bp := h.providers[h.builtinID]
 		h.mu.Unlock()
 		if failover && p.Descriptor().ID != h.builtinID && bp != nil && bp.Healthy() {
-			fallbackID, ferr := bp.Engine().Submit(ctx, opts)
+			fallbackBackendID, ferr := bp.Engine().Submit(ctx, opts)
 			if ferr == nil {
 				h.mu.Lock()
-				h.taskOwner[fallbackID] = bp.Descriptor().ID
+				hostID := h.bindTaskLocked(bp.Descriptor().ID, fallbackBackendID)
 				h.mu.Unlock()
-				return fallbackID, bp.Descriptor().ID, nil
+				return hostID, bp.Descriptor().ID, nil
 			}
 		}
 		return 0, p.Descriptor().ID, NormalizeError(p.Descriptor().ID, err)
 	}
 	h.mu.Lock()
-	h.taskOwner[taskID] = p.Descriptor().ID
+	hostID := h.bindTaskLocked(p.Descriptor().ID, backendID)
 	delete(h.lastErrors, p.Descriptor().ID)
 	h.mu.Unlock()
-	return taskID, p.Descriptor().ID, nil
+	return hostID, p.Descriptor().ID, nil
 }
 
 func (h *Hub) SubmitMedia(ctx context.Context, opts turbodl.TaskOptions, protocol uint32, parallelSegments uint32) (uint64, error) {
@@ -528,7 +577,7 @@ func (h *Hub) SubmitMedia(ctx context.Context, opts turbodl.TaskOptions, protoco
 	if err != nil {
 		return 0, err
 	}
-	taskID, err := p.Engine().SubmitMedia(ctx, opts, protocol, parallelSegments)
+	backendID, err := p.Engine().SubmitMedia(ctx, opts, protocol, parallelSegments)
 	if err != nil {
 		h.mu.RLock()
 		failover := h.autoFailover
@@ -538,17 +587,17 @@ func (h *Hub) SubmitMedia(ctx context.Context, opts turbodl.TaskOptions, protoco
 			fid, ferr := bp.Engine().SubmitMedia(ctx, opts, protocol, parallelSegments)
 			if ferr == nil {
 				h.mu.Lock()
-				h.taskOwner[fid] = bp.Descriptor().ID
+				hostID := h.bindTaskLocked(bp.Descriptor().ID, fid)
 				h.mu.Unlock()
-				return fid, nil
+				return hostID, nil
 			}
 		}
 		return 0, NormalizeError(p.Descriptor().ID, err)
 	}
 	h.mu.Lock()
-	h.taskOwner[taskID] = p.Descriptor().ID
+	hostID := h.bindTaskLocked(p.Descriptor().ID, backendID)
 	h.mu.Unlock()
-	return taskID, nil
+	return hostID, nil
 }
 
 func (h *Hub) SubmitTorrent(ctx context.Context, torrentOrMagnet, destDir, stableKey string, peerLimit uint32) (uint64, error) {
@@ -556,72 +605,84 @@ func (h *Hub) SubmitTorrent(ctx context.Context, torrentOrMagnet, destDir, stabl
 	if err != nil {
 		return 0, err
 	}
-	taskID, err := p.Engine().SubmitTorrent(ctx, torrentOrMagnet, destDir, stableKey, peerLimit)
+	backendID, err := p.Engine().SubmitTorrent(ctx, torrentOrMagnet, destDir, stableKey, peerLimit)
 	if err != nil {
 		return 0, NormalizeError(p.Descriptor().ID, err)
 	}
 	h.mu.Lock()
-	h.taskOwner[taskID] = p.Descriptor().ID
+	hostID := h.bindTaskLocked(p.Descriptor().ID, backendID)
 	h.mu.Unlock()
-	return taskID, nil
+	return hostID, nil
 }
 
 func (h *Hub) ReplaceSource(taskID uint64, newURL string, headers map[string]string) error {
-	p, err := h.providerForTask(taskID)
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return err
 	}
-	return p.Engine().ReplaceSource(taskID, newURL, headers)
+	return p.Engine().ReplaceSource(backendID, newURL, headers)
 }
 
 func (h *Hub) Control(taskID uint64, command uint32) error {
-	p, err := h.providerForTask(taskID)
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return err
 	}
-	if err := p.Engine().Control(taskID, command); err != nil {
+	if err := p.Engine().Control(backendID, command); err != nil {
 		return NormalizeError(p.Descriptor().ID, err)
 	}
 	return nil
 }
 
 func (h *Hub) Forget(taskID uint64) error {
-	p, err := h.providerForTask(taskID)
-	h.mu.Lock()
-	delete(h.taskOwner, taskID)
-	h.mu.Unlock()
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return err
 	}
-	return p.Engine().Forget(taskID)
+	ferr := p.Engine().Forget(backendID)
+	if ferr == nil {
+		h.mu.Lock()
+		if bind, ok := h.taskBindings[taskID]; ok {
+			delete(h.reverseBind, backendTaskKey{engineID: bind.engineID, backendID: bind.backendID})
+			delete(h.taskBindings, taskID)
+		}
+		delete(h.taskOwner, taskID)
+		h.mu.Unlock()
+	}
+	return ferr
 }
 
 func (h *Hub) Query(taskID uint64) (turbodl.Snapshot, error) {
-	p, err := h.providerForTask(taskID)
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return turbodl.Snapshot{}, err
 	}
-	snap, err := p.Engine().Query(taskID)
+	snap, err := p.Engine().Query(backendID)
 	if err != nil {
 		return turbodl.Snapshot{}, NormalizeError(p.Descriptor().ID, err)
 	}
+	snap.TaskID = taskID
 	return snap, nil
 }
 
 func (h *Hub) QueryTransferStats(taskID uint64) (turbodl.TransferStats, error) {
-	p, err := h.providerForTask(taskID)
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return turbodl.TransferStats{}, err
 	}
-	return p.Engine().QueryTransferStats(taskID)
+	return p.Engine().QueryTransferStats(backendID)
 }
 
 func (h *Hub) QueryHTTPMetrics(taskID uint64) (turbodl.HTTPMetrics, error) {
-	p, err := h.providerForTask(taskID)
+	p, backendID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return turbodl.HTTPMetrics{}, err
 	}
-	return p.Engine().QueryHTTPMetrics(taskID)
+	return p.Engine().QueryHTTPMetrics(backendID)
+}
+
+func isTerminalEventState(st uint32) bool {
+	return st == turbodl.StateCompleted || st == turbodl.StateFailed || st == turbodl.StateCancelled
 }
 
 func (h *Hub) Poll(maxEvents int) ([]turbodl.Event, error) {
@@ -634,20 +695,88 @@ func (h *Hub) Poll(maxEvents int) ([]turbodl.Event, error) {
 	}
 	h.mu.RUnlock()
 
-	var all []turbodl.Event
+	var polled []turbodl.Event
 	for _, p := range providers {
 		if p.Engine() == nil {
 			continue
 		}
+		engID := p.Descriptor().ID
 		evs, err := p.Engine().Poll(maxEvents)
-		if err == nil && len(evs) > 0 {
-			all = append(all, evs...)
+		if err != nil {
+			h.mu.Lock()
+			h.lastErrors[engID] = err.Error()
+			h.mu.Unlock()
+			continue
+		}
+		if len(evs) > 0 {
+			h.mu.RLock()
+			for _, ev := range evs {
+				if hostID, ok := h.reverseBind[backendTaskKey{engineID: engID, backendID: ev.Snapshot.TaskID}]; ok {
+					ev.Snapshot.TaskID = hostID
+					polled = append(polled, ev)
+				}
+			}
+			h.mu.RUnlock()
 		}
 	}
-	if maxEvents > 0 && len(all) > maxEvents {
-		all = all[:maxEvents]
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(polled) > 0 {
+		h.pendingEvents = append(h.pendingEvents, polled...)
 	}
-	return all, nil
+	if len(h.pendingEvents) == 0 {
+		return nil, nil
+	}
+	// Keep chronological per-task order and prevent stale progress from rolling back a terminal event.
+	hasTerminalForTask := make(map[uint64]bool)
+	for _, ev := range h.pendingEvents {
+		if isTerminalEventState(ev.Snapshot.State) {
+			hasTerminalForTask[ev.Snapshot.TaskID] = true
+		}
+	}
+	var terminalEvs, progressEvs []turbodl.Event
+	seenTerminal := make(map[uint64]bool)
+	for _, ev := range h.pendingEvents {
+		if isTerminalEventState(ev.Snapshot.State) {
+			// Deduplicate repeated identical terminal events for the same task within one batch.
+			if !seenTerminal[ev.Snapshot.TaskID] {
+				seenTerminal[ev.Snapshot.TaskID] = true
+				terminalEvs = append(terminalEvs, ev)
+			}
+		} else if !hasTerminalForTask[ev.Snapshot.TaskID] {
+			progressEvs = append(progressEvs, ev)
+		}
+	}
+	// Emit progress for non-terminal tasks and guaranteed terminal events (never progress after terminal for same task).
+	ordered := append(terminalEvs, progressEvs...)
+	if maxEvents > 0 && len(ordered) > maxEvents {
+		batch := append([]turbodl.Event(nil), ordered[:maxEvents]...)
+		h.pendingEvents = append([]turbodl.Event(nil), ordered[maxEvents:]...)
+		// Cap backlog of stale non-terminal events so memory stays bounded without duplicating terminal events.
+		if len(h.pendingEvents) > 1024 {
+			var kept []turbodl.Event
+			var nonTerminal []turbodl.Event
+			for _, ev := range h.pendingEvents {
+				if isTerminalEventState(ev.Snapshot.State) {
+					kept = append(kept, ev)
+				} else {
+					nonTerminal = append(nonTerminal, ev)
+				}
+			}
+			if len(kept) < 512 && len(nonTerminal) > 0 {
+				want := 512 - len(kept)
+				if want > len(nonTerminal) {
+					want = len(nonTerminal)
+				}
+				kept = append(kept, nonTerminal[len(nonTerminal)-want:]...)
+			}
+			h.pendingEvents = kept
+		}
+		return batch, nil
+	}
+	h.pendingEvents = nil
+	return ordered, nil
 }
 
 func (h *Hub) SetSpeedLimit(bytesPerSec uint64) error {
@@ -665,19 +794,19 @@ func (h *Hub) SetSpeedLimit(bytesPerSec uint64) error {
 }
 
 func (h *Hub) SetTaskSpeedLimit(taskID uint64, bytesPerSec uint64) error {
-	p, err := h.providerForTask(taskID)
+	p, engID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return err
 	}
-	return p.Engine().SetTaskSpeedLimit(taskID, bytesPerSec)
+	return p.Engine().SetTaskSpeedLimit(engID, bytesPerSec)
 }
 
 func (h *Hub) ApplyTaskPolicy(taskID uint64, update turbodl.TaskPolicyUpdate) error {
-	p, err := h.providerForTask(taskID)
+	p, engID, err := h.resolveTaskBinding(taskID)
 	if err != nil {
 		return err
 	}
-	return p.Engine().ApplyTaskPolicy(taskID, update)
+	return p.Engine().ApplyTaskPolicy(engID, update)
 }
 
 func (h *Hub) SetMaxActiveTasks(maxTasks uint32) error {

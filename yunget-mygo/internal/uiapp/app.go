@@ -417,6 +417,23 @@ type App struct {
 	pluginPanelNodes   map[string][]YunIRNode
 	pluginPanelState   map[string]map[string]string
 	pluginPanelErr     map[string]string
+	pluginPanelBusy    map[string]bool
+	pluginPanelEpoch   uint64
+
+	// 界面二次确认与轻量缓存（避免每帧磁盘 I/O）
+	confirmDeleteProfile      string
+	confirmDeleteCollectionID string
+	confirmRevokeDeviceID     string
+	cachedCLIPath             string
+	cachedCLIExists           bool
+	cachedCLIAt               time.Time
+	cachedBrowserPath         string
+	cachedBrowserAt           time.Time
+	cachedDiskFreeDir         string
+	cachedDiskFreeReqBytes    int64
+	cachedDiskFreeHint        string
+	cachedDiskFreeLow         bool
+	cachedDiskFreeAt          time.Time
 
 	// 下载引擎切换与外部引擎表单状态
 	engineKindInput     string
@@ -578,20 +595,149 @@ func NewApp() *App {
 	}
 	eng, _ := turbodl.Open(engineOpts)
 	hub := enginehub.NewHub(enginehub.NewBuiltinProvider(eng, version.Current), st.DataDir(), engineOpts)
-	// 3.0 启动事务性数据迁移守护（只读保留旧 state.json 备份 + 核对条目数 + 幂等回执）
+	// 3.0 -> 3.1 启动事务性无损数据迁移（只读保留旧 state.json 备份 + 将旧任务与书签去重转换为默认清单「历史任务迁移清单」 + 核对条目数 + 幂等回执）
 	migReceipt, migErr := migration.RunTransactional(migration.TxPlan{
 		DataDir:     st.DataDir(),
 		FromSchema:  "v2.8",
-		ToSchema:    "v3.0",
-		LegacyFiles: []string{"state.json"},
+		ToSchema:    "v3.1",
+		LegacyFiles: []string{"state.json", filepath.Join("collections", "collections.json")},
 		Execute: func(dataDir, stagingDir string) (map[string]int, error) {
+			legacyTasks := st.Tasks()
+			legacyBookmarks := st.Bookmarks()
 			counts := map[string]int{
-				"tasks":    len(st.Tasks()),
-				"accounts": len(st.AllAccounts()),
-				"history":  len(st.History()),
+				"tasks":     len(legacyTasks),
+				"accounts":  len(st.AllAccounts()),
+				"history":   len(st.History()),
+				"bookmarks": len(legacyBookmarks),
+			}
+			// 读取已有清单并与旧任务/书签按 (source, id/url) 去重合并到「历史任务迁移清单」
+			colFile := filepath.Join(dataDir, "collections", "collections.json")
+			var existingCols []*collection.Collection
+			if rawCols, rerr := os.ReadFile(colFile); rerr == nil && len(rawCols) > 0 {
+				if uerr := json.Unmarshal(rawCols, &existingCols); uerr != nil {
+					return nil, fmt.Errorf("existing collections.json is corrupted and cannot be safely merged: %w", uerr)
+				}
+			}
+			const migColID = "legacy-migrated-collection"
+			var targetCol *collection.Collection
+			for _, c := range existingCols {
+				if c != nil && c.ID == migColID {
+					targetCol = c
+					break
+				}
+			}
+			nowUnix := time.Now().Unix()
+			if targetCol == nil {
+				targetCol = &collection.Collection{
+					SchemaVersion: 1,
+					ID:            migColID,
+					Name:          "历史任务迁移清单",
+					Template:      "archive",
+					TargetDir:     cfg.DownloadDir,
+					Items:         []collection.CollectionItem{},
+					CreatedAt:     nowUnix,
+					UpdatedAt:     nowUnix,
+				}
+			}
+			dedup := map[string]bool{}
+			for _, it := range targetCol.Items {
+				k := strings.ToLower(strings.TrimSpace(it.ProviderID) + "|" + strings.TrimSpace(it.SourceURL) + "|" + strings.TrimSpace(it.FileName))
+				dedup[k] = true
+			}
+			migratedItems := 0
+			for _, t := range legacyTasks {
+				u := strings.TrimSpace(t.URL)
+				name := strings.TrimSpace(t.FileName)
+				if u == "" && name == "" {
+					continue
+				}
+				plat := strings.TrimSpace(t.Platform)
+				k := strings.ToLower(plat + "|" + u + "|" + name)
+				if dedup[k] {
+					continue
+				}
+				dedup[k] = true
+				localState := collection.StateMissing
+				if t.SavePath != "" {
+					if fi, serr := os.Stat(t.SavePath); serr == nil && !fi.IsDir() {
+						localState = collection.StateSaved
+					}
+				}
+				addedAt := t.CreatedAt
+				if addedAt == 0 {
+					addedAt = nowUnix
+				}
+				targetCol.Items = append(targetCol.Items, collection.CollectionItem{
+					ID:           "mig_task_" + strings.TrimSpace(t.ID),
+					SourceURL:    u,
+					ProviderID:   plat,
+					FileName:     name,
+					ExpectedSize: t.TotalBytes,
+					LocalState:   localState,
+					LocalPath:    t.SavePath,
+					AddedAt:      addedAt,
+				})
+				migratedItems++
+			}
+			for _, bm := range legacyBookmarks {
+				u := strings.TrimSpace(bm.Link)
+				if u == "" {
+					continue
+				}
+				name := strings.TrimSpace(bm.Title)
+				if name == "" {
+					name = u
+				}
+				plat := strings.TrimSpace(bm.Platform)
+				k := strings.ToLower(plat + "|" + u + "|" + name)
+				if dedup[k] {
+					continue
+				}
+				dedup[k] = true
+				addedAt := bm.CreatedAt
+				if addedAt == 0 {
+					addedAt = nowUnix
+				}
+				targetCol.Items = append(targetCol.Items, collection.CollectionItem{
+					ID:           "mig_bm_" + strings.TrimSpace(bm.ID),
+					SourceURL:    u,
+					ProviderID:   plat,
+					FileName:     name,
+					ExpectedSize: -1,
+					LocalState:   collection.StateUnknown,
+					AddedAt:      addedAt,
+				})
+				migratedItems++
+			}
+			counts["migratedCollectionItems"] = len(targetCol.Items)
+			counts["newlyMigratedItems"] = migratedItems
+			if len(targetCol.Items) > 0 {
+				targetCol.UpdatedAt = nowUnix
+				found := false
+				for i, c := range existingCols {
+					if c != nil && c.ID == migColID {
+						existingCols[i] = targetCol
+						found = true
+						break
+					}
+				}
+				if !found {
+					existingCols = append([]*collection.Collection{targetCol}, existingCols...)
+				}
+				stagedColDir := filepath.Join(stagingDir, "collections")
+				if err := os.MkdirAll(stagedColDir, 0o755); err != nil {
+					return nil, err
+				}
+				colJSON, err := json.MarshalIndent(existingCols, "", "  ")
+				if err != nil {
+					return nil, err
+				}
+				if err := os.WriteFile(filepath.Join(stagedColDir, "collections.json"), colJSON, 0o644); err != nil {
+					return nil, err
+				}
 			}
 			marker, _ := json.MarshalIndent(map[string]any{
-				"schema": "3.0",
+				"schema": "3.1",
 				"counts": counts,
 				"at":     time.Now().UTC().Format(time.RFC3339),
 			}, "", "  ")
@@ -608,14 +754,35 @@ func NewApp() *App {
 			if counts["tasks"] != len(st.Tasks()) || counts["accounts"] != len(st.AllAccounts()) {
 				return fmt.Errorf("reconciliation mismatch")
 			}
+			if counts["migratedCollectionItems"] > 0 {
+				rawCols, cerr := os.ReadFile(filepath.Join(stagingDir, "collections", "collections.json"))
+				if cerr != nil {
+					return fmt.Errorf("missing staged migrated collections.json: %w", cerr)
+				}
+				var cols []*collection.Collection
+				if uerr := json.Unmarshal(rawCols, &cols); uerr != nil {
+					return fmt.Errorf("invalid staged collections.json: %w", uerr)
+				}
+				verifiedCount := -1
+				for _, c := range cols {
+					if c != nil && c.ID == "legacy-migrated-collection" {
+						verifiedCount = len(c.Items)
+						break
+					}
+				}
+				if verifiedCount != counts["migratedCollectionItems"] {
+					return fmt.Errorf("migrated collection count mismatch: got %d want %d", verifiedCount, counts["migratedCollectionItems"])
+				}
+			}
 			return nil
 		},
 	})
 	if migErr != nil {
 		st.AddLog("WARN", "migration", "3.0 数据迁移守护告警（已保留旧数据）："+migErr.Error())
 	} else if migReceipt != nil {
-		st.AddLog("INFO", "migration", fmt.Sprintf("3.0 数据迁移已核验（任务 %d，账号 %d，旧备份：%s）",
-			migReceipt.ReconciledCounts["tasks"], migReceipt.ReconciledCounts["accounts"], migReceipt.LegacyBackupDir))
+		st.AddLog("INFO", "migration", fmt.Sprintf("3.0 无损数据迁移已核验（任务 %d，书签 %d，清单归档 %d，旧备份：%s）",
+			migReceipt.ReconciledCounts["tasks"], migReceipt.ReconciledCounts["bookmarks"],
+			migReceipt.ReconciledCounts["migratedCollectionItems"], migReceipt.LegacyBackupDir))
 	}
 
 	pm := plugin.NewManagerMinimal()
@@ -628,11 +795,11 @@ func NewApp() *App {
 			st.AddLog("WARN", "plugin", "隔离账号凭证库初始化失败："+verr.Error())
 		}
 	}
-	prepo, _ := plugin.OpenRepository(st.DataDir(), pm)
+	prepo, _ := plugin.OpenRepositoryMetadataOnly(st.DataDir(), pm)
 	modMgr, _ := modmgr.Open(st.DataDir())
 	syncInstalledToModMgr(prepo, modMgr)
 	colStore, _ := collection.OpenStore(st.DataDir())
-	pairMgr := relay.OpenPairingManager(st.DataDir())
+	pairMgr := relay.OpenPairingManagerWithCipher(st.DataDir(), st.Encrypt, st.Decrypt)
 	tourCtrl := tour.OpenController(st.DataDir())
 	anCl := analytics.NewClient(cfg.InstallID, version.Current, cfg.AnonymousAnalyticsEnabled)
 	if cfg.AnonymousAnalyticsEnabled {
@@ -878,57 +1045,66 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 		return
 	}
 	a.relaySrv = relay.NewServerWithLAN(cfg.RelayPort, cfg.RelayAllowLan, cfg.RelayToken, func(in relay.IncomingLink) {
-		a.mu.Lock()
-		srcTitle := "浏览器扩展"
-		if strings.Contains(strings.ToLower(in.Source), "android") || strings.Contains(strings.ToLower(in.Source), "mobile") {
-			srcTitle = "手机端云取"
-		}
-		isDirectDownload := strings.EqualFold(strings.TrimSpace(in.Mode), "download") && strings.TrimSpace(in.URL) != ""
-		if isDirectDownload {
-			name := strings.TrimSpace(in.FileName)
-			if name == "" {
-				name = strings.TrimSpace(in.Title)
+		// Dispatch asynchronously so relaySrv.Stop() called under a.mu never blocks waiting on in-flight onLink.
+		go func(in relay.IncomingLink) {
+			a.mu.Lock()
+			srcTitle := "浏览器扩展"
+			if strings.Contains(strings.ToLower(in.Source), "android") || strings.Contains(strings.ToLower(in.Source), "mobile") {
+				srcTitle = "手机端云取"
 			}
-			a.currentTab = TabDownload
-			prevLen := len(a.tasks)
-			a.enqueueItemWithSHALocked(parser.ResolvedItem{
-				Name:     name,
-				URL:      strings.TrimSpace(in.URL),
-				Platform: "direct",
-				Headers:  in.Headers,
-			}, "")
-			if in.DeliveryID != "" && len(a.tasks) > prevLen {
-				if a.taskDeliveryIDs == nil {
-					a.taskDeliveryIDs = map[string]string{}
+			isDirectDownload := strings.EqualFold(strings.TrimSpace(in.Mode), "download") && strings.TrimSpace(in.URL) != ""
+			if isDirectDownload {
+				name := strings.TrimSpace(in.FileName)
+				if name == "" {
+					name = strings.TrimSpace(in.Title)
 				}
-				a.taskDeliveryIDs[a.tasks[0].ID] = in.DeliveryID
-				if a.pairingMgr != nil {
-					a.pairingMgr.UpdateReceipt(in.DeliveryID, "downloading", 0, int64(a.tasks[0].TotalBytes), "", "")
+				a.currentTab = TabDownload
+				prevLen := len(a.tasks)
+				a.enqueueItemWithSHALocked(parser.ResolvedItem{
+					Name:     name,
+					URL:      strings.TrimSpace(in.URL),
+					Platform: "direct",
+					Headers:  in.Headers,
+				}, "")
+				if in.DeliveryID != "" && len(a.tasks) > prevLen {
+					if a.taskDeliveryIDs == nil {
+						a.taskDeliveryIDs = map[string]string{}
+					}
+					a.taskDeliveryIDs[a.tasks[0].ID] = in.DeliveryID
+					if a.pairingMgr != nil {
+						a.pairingMgr.UpdateReceipt(in.DeliveryID, "downloading", 0, int64(a.tasks[0].TotalBytes), "", "")
+					}
 				}
+				a.setToastLocked("已接收来自" + srcTitle + "的直链并加入下载队列")
+				a.mu.Unlock()
+				a.store.AddLog("INFO", "relay", "收到推送直链并入队："+in.URL)
+			} else {
+				a.rawInput = in.URL
+				if strings.TrimSpace(in.Passcode) != "" {
+					a.passcode = strings.TrimSpace(in.Passcode)
+				}
+				a.currentTab = TabResolve
+				a.setToastLocked("已接收来自" + srcTitle + "的链接，正在解析…")
+				a.mu.Unlock()
+				a.store.AddLog("INFO", "relay", "收到推送链接："+in.URL)
+				a.startResolve(in.URL)
 			}
-			a.setToastLocked("已接收来自" + srcTitle + "的直链并加入下载队列")
-			a.mu.Unlock()
-			a.store.AddLog("INFO", "relay", "收到推送直链并入队："+in.URL)
-		} else {
-			a.rawInput = in.URL
-			if strings.TrimSpace(in.Passcode) != "" {
-				a.passcode = strings.TrimSpace(in.Passcode)
+			if a.win != nil {
+				a.win.Show()
+				a.win.Focus()
 			}
-			a.currentTab = TabResolve
-			a.setToastLocked("已接收来自" + srcTitle + "的链接，正在解析…")
-			a.mu.Unlock()
-			a.store.AddLog("INFO", "relay", "收到推送链接："+in.URL)
-			a.startResolve(in.URL)
-		}
-		if a.win != nil {
-			a.win.Show()
-			a.win.Focus()
-		}
-		a.invalidate()
+			a.invalidate()
+		}(in)
 	})
+	if a.store != nil {
+		a.relaySrv.SetTLSDataDir(a.store.DataDir())
+	}
 	if a.pairingMgr != nil {
 		a.relaySrv.SetPairingManager(a.pairingMgr)
 	}
+	a.relaySrv.SetOnExternalSync(func(reason string) {
+		go a.syncExternalChanges(reason, true)
+	})
 	if err := a.relaySrv.Start(); err != nil {
 		a.store.AddLog("ERROR", "relay", fmt.Sprintf("中继服务启动失败（端口 %d）：%v", cfg.RelayPort, err))
 		a.notify(fmt.Sprintf("扩展/手机推送监听端口 %d 启动失败：%v", cfg.RelayPort, err))
@@ -990,6 +1166,35 @@ func removeLocalFileWithRetry(path string) {
 	}(path)
 }
 
+// syncExternalChanges 统一同步来自 yunget-cli / MCP 等外部进程对 state.json / installed.json / mod_manager.json 的修改，
+// 立刻热重载 Goja 运行态、清空旧 RenderIR 面板缓存、触发 Toast 提示并刷新 UI。
+func (a *App) syncExternalChanges(reason string, fromPush bool) bool {
+	extStateChanged := a.store != nil && a.store.ReloadIfChanged()
+	extPlugChanged := a.pluginRepo != nil && a.pluginRepo.ReloadIfChanged()
+	extModChanged := a.modMgr != nil && a.modMgr.ReloadIfChanged()
+	if !extStateChanged && !extPlugChanged && !extModChanged && !fromPush {
+		return false
+	}
+	a.mu.Lock()
+	if extPlugChanged || extModChanged || fromPush {
+		syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+		a.reloadPluginsLocked()
+		a.pluginPanelEpoch++
+		a.pluginPanelNodes = map[string][]YunIRNode{}
+		a.pluginPanelErr = map[string]string{}
+		a.pluginPanelBusy = map[string]bool{}
+		msg := "已自动热同步外部 CLI / MCP 的插件与配置变更"
+		if strings.TrimSpace(reason) != "" {
+			msg = "已同步 CLI / MCP 变更：" + strings.TrimSpace(reason)
+		}
+		a.marketStatus = msg
+		a.setToastLocked(msg)
+	}
+	a.mu.Unlock()
+	a.invalidate()
+	return true
+}
+
 func (a *App) pollLoop() {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
@@ -1000,6 +1205,7 @@ func (a *App) pollLoop() {
 	var lastFGUpdate time.Time
 	var lastScheduleCheck time.Time
 	var lastWatchdogCheck time.Time
+	var lastExternalSync time.Time
 	var fgNotif *mygo.Notification
 	for {
 		var now time.Time
@@ -1007,6 +1213,11 @@ func (a *App) pollLoop() {
 		case <-a.stopCh:
 			return
 		case now = <-ticker.C:
+		}
+		// 跨进程热同步兜底（1 秒检查一次字节哈希；若开启本地中继则 CLI/MCP 还会 50ms 内主动直推）
+		if now.Sub(lastExternalSync) >= 1*time.Second {
+			lastExternalSync = now
+			a.syncExternalChanges("", false)
 		}
 		if a.engine == nil {
 			continue

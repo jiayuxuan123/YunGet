@@ -1,10 +1,12 @@
 package uiapp
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
@@ -114,6 +116,9 @@ func (a *App) navigateToRouteLocked(route string) {
 	case "modal:plugins:author":
 		a.showPluginMarket = true
 		a.pluginModalTab = 3
+	case "modal:plugins:mcp":
+		a.showPluginMarket = true
+		a.pluginModalTab = 4
 	case "modal:whatsnew":
 		a.showWhatsNew = true
 	}
@@ -229,7 +234,12 @@ func (a *App) renderTourBannerOrOverlay(c *ui.Context, p Palette, cfg store.Sett
 	if idx+1 >= total {
 		nextLabel = "完成"
 	}
-	card := ui.Column(c.Key("tour-banner")).Absolute().Top(16).Right(24).Width(360).Padding(16).Gap(10).Radius(14).Background(p.Surface).Border(2, p.Primary)
+	vw, _ := c.Size()
+	bannerW := float32(360)
+	if vw > 0 && vw-32 < bannerW {
+		bannerW = max(240, vw-32)
+	}
+	card := ui.Column(c.Key("tour-banner")).Absolute().Top(16).Right(16).Width(bannerW).Padding(16).Gap(10).Radius(14).Background(p.Surface).Border(2, p.Primary)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			DesktopPillColors(c, tourTitle, p.PrimaryContainer, p.OnPrimaryContainer)
@@ -238,14 +248,15 @@ func (a *App) renderTourBannerOrOverlay(c *ui.Context, p Palette, cfg store.Sett
 		})
 		ui.Text(c, step.Title).FontSize(15).Bold().TextColor(p.OnSurface)
 		ui.Text(c, step.Description).FontSize(12.5).TextColor(p.OnSurfaceVariant)
-		// 实操引导：在装插件关键步骤直接提供「立即一键安装官方全量整合包」行动按钮，点一下直接把插件装好并进入下一步
+		// 实操引导：在装插件关键步骤直接提供「立即一键安装官方全量整合包」行动按钮，安装成功后自动进入下一步
 		if step.AnchorID == "plugins_add_source" && a.pluginRepo != nil {
-			if PrimaryBtn(c.Key("tour-act-install-pack"), p, "立即一键安装官方全量整合包（17 家网盘）").FillWidth().Padding(8, 12).Disabled(a.marketBusy).Clicked() {
+			if PrimaryBtn(c.Key("tour-act-install-pack"), p, "立即一键安装官方全量整合包（全部网盘）").FillWidth().Padding(8, 12).Disabled(a.marketBusy).Clicked() {
 				a.showPluginMarket = true
 				a.pluginModalTab = 0
 				a.pluginMarketSubTab = 0
-				a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix)
-				a.advanceTourLocked()
+				a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, func() {
+					a.advanceTourLocked()
+				})
 			}
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
@@ -267,8 +278,17 @@ func (a *App) generatePairingChallengeLocked() relay.PairChallenge {
 		hostName = "云取桌面端"
 	}
 	ch := a.pairingMgr.GenerateChallenge(hostName)
+	if a.relaySrv != nil {
+		if fp := a.relaySrv.CertFingerprint(); fp != "" {
+			ch.CertFingerprint = fp
+		}
+		if u := a.relaySrv.LANURL(); u != "" && ch.CertFingerprint != "" {
+			ch.LANURL = u
+		}
+	}
 	a.pairActiveChallenge = &ch
-	a.pairStatusText = "已生成 6 位配对码（5 分钟内有效，单次使用）"
+	a.pairStatusText = "已生成 6 位配对码（5 分钟内有效，单次使用 · TLS 加密通道）"
+	a.setToastLocked(a.pairStatusText)
 	return ch
 }
 
@@ -276,9 +296,11 @@ func (a *App) revokePairedDeviceLocked(deviceID string) error {
 	a.ensurePairingMgrLocked()
 	if err := a.pairingMgr.RevokeDevice(deviceID); err != nil {
 		a.pairStatusText = "撤销失败：" + err.Error()
+		a.setToastLocked(a.pairStatusText)
 		return err
 	}
 	a.pairStatusText = "已撤销设备授权"
+	a.setToastLocked(a.pairStatusText)
 	return nil
 }
 
@@ -316,12 +338,35 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 			if remSec <= 0 {
 				a.pairActiveChallenge = nil
 			} else {
-				ui.Row(c).FillWidth().Padding(10, 14).Radius(10).Background(p.PrimaryContainer).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, ch.Code).FontSize(22).Bold().TextColor(p.OnPrimaryContainer)
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, ch.HostName).FontSize(12).Bold().TextColor(p.OnPrimaryContainer)
-						ui.Textf(c, "剩余 %d 分 %02d 秒有效", remSec/60, remSec%60).FontSize(11).TextColor(p.OnPrimaryContainer)
+				ui.Column(c).FillWidth().Padding(10, 14).Gap(8).Radius(10).Background(p.PrimaryContainer).Children(func() {
+					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, ch.Code).FontSize(22).Bold().TextColor(p.OnPrimaryContainer)
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, ch.HostName).FontSize(12).Bold().TextColor(p.OnPrimaryContainer)
+							ui.Textf(c, "剩余 %d 分 %02d 秒有效", remSec/60, remSec%60).FontSize(11).TextColor(p.OnPrimaryContainer)
+						})
+						if OutlinedBtn(c.Key("pair-copy-json"), p, "复制配对信息").Padding(5, 10).Clicked() {
+							payload, _ := json.Marshal(map[string]string{
+								"endpoint":        ch.LANURL,
+								"lanUrl":          ch.LANURL,
+								"code":            ch.Code,
+								"certFingerprint": ch.CertFingerprint,
+								"hostName":        ch.HostName,
+							})
+							mygo.Clipboard.WriteText(string(payload))
+							a.setToastLocked("已复制局域网 TLS 配对信息（手机端可直接粘贴或扫码配对）")
+						}
 					})
+					if ch.LANURL != "" {
+						ui.Text(c, "局域网 TLS 地址："+ch.LANURL).FontSize(11).TextColor(p.OnPrimaryContainer)
+					}
+					if ch.CertFingerprint != "" {
+						shortFP := ch.CertFingerprint
+						if len(shortFP) > 24 {
+							shortFP = shortFP[:24] + "…"
+						}
+						ui.Text(c, "证书指纹 (SHA-256)："+shortFP).FontSize(10.5).TextColor(p.OnPrimaryContainer)
+					}
 				})
 			}
 		}
@@ -341,8 +386,16 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 						seen := time.Unix(d.LastSeenAt, 0).Format("01-02 15:04")
 						ui.Text(c, "最近在线："+seen).FontSize(11).TextColor(p.OnSurfaceVariant)
 					})
-					if DangerBtn(c.Key("pair-revoke-"+d.ID), p, "撤销授权").Padding(5, 10).Clicked() {
-						_ = a.revokePairedDeviceLocked(d.ID)
+					if a.confirmRevokeDeviceID == d.ID {
+						if DangerBtn(c.Key("pair-revoke-ok-"+d.ID), p, "确认撤销").Padding(5, 10).Clicked() {
+							a.confirmRevokeDeviceID = ""
+							_ = a.revokePairedDeviceLocked(d.ID)
+						}
+						if OutlinedBtn(c.Key("pair-revoke-no-"+d.ID), p, "取消").Padding(5, 8).Clicked() {
+							a.confirmRevokeDeviceID = ""
+						}
+					} else if DangerBtn(c.Key("pair-revoke-"+d.ID), p, "撤销授权").Padding(5, 10).Clicked() {
+						a.confirmRevokeDeviceID = d.ID
 					}
 				})
 			}

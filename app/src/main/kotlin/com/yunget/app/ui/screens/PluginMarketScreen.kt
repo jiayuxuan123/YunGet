@@ -98,6 +98,7 @@ import com.yunget.app.data.db.PluginSourceEntity
 import com.yunget.app.data.plugin.InstalledPlugin
 import com.yunget.app.data.plugin.MarketClient
 import com.yunget.app.data.plugin.MarketIndex
+import com.yunget.app.data.plugin.PluginGrantStore
 import com.yunget.app.data.plugin.PluginMirror
 import com.yunget.app.data.plugin.PluginLevel
 import com.yunget.app.data.plugin.MarketPlugin
@@ -271,10 +272,26 @@ fun PluginMarketScreen(
         }
     }
 
-    LaunchedEffect(tourController?.currentStep?.anchorId) {
+    LaunchedEffect(tourController?.currentStep?.anchorId, sources, report) {
         when (tourController?.currentStep?.anchorId) {
             "market_quick_guide" -> listState.animateScrollToItem(0)
-            "market_batch_bar" -> listState.animateScrollToItem(3)
+            "market_batch_bar" -> {
+                val uniqueSourcesCount = sources.distinctBy { it.id }.size
+                val currentReport = report
+                val updatesCount = currentReport?.updates.orEmpty().distinctBy { it.installedId }.size
+                val batchBarIndex = 1 + // official:quick_guide
+                    1 + // sources:label
+                    (if (sources.isEmpty()) 1 else 0) +
+                    uniqueSourcesCount +
+                    1 + // sources:add
+                    1 + // updates:label
+                    1 + // updates:action
+                    updatesCount +
+                    (if (currentReport != null && updatesCount == 0 && currentReport.sourceErrors.isEmpty()) 1 else 0) +
+                    (if (currentReport != null && currentReport.sourceErrors.isNotEmpty()) 1 else 0) +
+                    1 // catalog:label
+                listState.animateScrollToItem(batchBarIndex)
+            }
         }
     }
 
@@ -493,7 +510,7 @@ fun PluginMarketScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "一键下载官方 .ygpack 整合包即可一次性装齐全部 17 家网盘与手机端增强插件（自动跳过仅限电脑端项，国内优先走 Cloudflare Edge 镜像并本地 Ed25519 + SHA-256 验签）。",
+                            text = "一键下载官方 .ygpack 整合包即可一次性装齐全部官方网盘与手机端增强插件（自动跳过仅限电脑端项，国内优先走 Cloudflare Edge 镜像并本地 Ed25519 + SHA-256 验签）。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -516,7 +533,7 @@ fun PluginMarketScreen(
                             modifier = Modifier.fillMaxWidth().height(44.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("一键安装官方全量整合包（17 家网盘 + 增强）")
+                            Text("一键安装官方全量整合包（全部官方网盘 + 增强）")
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -938,7 +955,7 @@ fun PluginMarketScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Text("将自动安装并热加载 ${pack.compatiblePlugins.size} 个手机端兼容插件（含全部 17 家网盘）。")
+                    Text("将自动安装并热加载 ${pack.compatiblePlugins.size} 个手机端兼容插件（含全部官方网盘）。")
                     if (pack.skippedWindowsOnly.isNotEmpty()) {
                         Text(
                             text = "已自动跳过 ${pack.skippedWindowsOnly.size} 个仅限电脑端引擎项：${pack.skippedWindowsOnly.joinToString("、")}",
@@ -1869,7 +1886,9 @@ private fun MarketVersionBlock(version: MarketPlugin.Version, isNewest: Boolean)
             )
         }
         Text(
-            text = "能力：" + version.permissions.joinToString("、").ifBlank { "无额外声明" },
+            text = "能力：" + version.permissions.joinToString("、") { raw ->
+                PluginGrantStore.parseCapability(raw)?.let { PluginGrantStore.capabilityLabel(it) } ?: raw
+            }.ifBlank { "无额外声明" },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2019,10 +2038,24 @@ private fun InstallConfirmDialog(
                     )
                 } else {
                     target.version.permissions.forEach { permission ->
-                        Text(
-                            text = "· $permission",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                        )
+                        val cap = PluginGrantStore.parseCapability(permission)
+                        val label = cap?.let { PluginGrantStore.capabilityLabel(it) }
+                        val desc = marketCapabilityDescription(permission)
+                        Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                            Text(
+                                text = if (label != null) "· $label（$permission）" else "· $permission",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (desc != null) {
+                                Text(
+                                    text = "  $desc",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                     // 凭据权限要单独说清它意味着什么（P2）。只列一个 `secrets` 用户看不懂，
                     // 而这是**这一版里最敏感的权限** —— 它能让插件把登录态存在应用里。
@@ -2237,4 +2270,26 @@ private fun formatInlineMarkdown(text: String, codeBg: Color) = buildAnnotatedSt
         last = m.range.last + 1
     }
     if (last < text.length) append(text.substring(last))
+}
+
+private fun marketCapabilityDescription(raw: String): String? {
+    val parsed = PluginGrantStore.parseCapability(raw)
+    if (parsed != null) {
+        return when (parsed) {
+            dev.turbodl.plugin.js.JsCapability.HTTP -> "向外部接口发起网络请求（受主机与协议校验约束）。"
+            dev.turbodl.plugin.js.JsCapability.CRYPTO -> "执行摘要、签名与加解密计算。"
+            dev.turbodl.plugin.js.JsCapability.LOG -> "向插件诊断面板输出调试日志。"
+            dev.turbodl.plugin.js.JsCapability.TIME -> "读取当前时间与耗时。"
+            dev.turbodl.plugin.js.JsCapability.STORAGE -> "保存该插件私有的键值配置数据。"
+            dev.turbodl.plugin.js.JsCapability.TIMER -> "在运行时注册延迟或周期回调。"
+            dev.turbodl.plugin.js.JsCapability.SECRETS -> "读写由系统密钥库加密的独立凭据。"
+            dev.turbodl.plugin.js.JsCapability.ACCOUNT -> "访问该插件独立的网盘账号存储。"
+            dev.turbodl.plugin.js.JsCapability.FS -> "读写分配给该插件的隔离沙箱文件。"
+            dev.turbodl.plugin.js.JsCapability.WEBVIEW -> "在受控网页视图中协助登录或提取信息。"
+            dev.turbodl.plugin.js.JsCapability.UI -> "在插件页渲染声明式设置与操作面板。"
+            dev.turbodl.plugin.js.JsCapability.STRATEGY -> "向下载引擎提供分片或并发调优建议。"
+            dev.turbodl.plugin.js.JsCapability.ENV -> "读取受白名单约束的宿主环境信息。"
+        }
+    }
+    return null
 }

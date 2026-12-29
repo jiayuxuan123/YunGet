@@ -1,9 +1,9 @@
 {
-  "version": "26.12.28",
-  "versionCode": 132,
+  "version": "26.12.29",
+  "versionCode": 133,
   "engineVersion": "0.8.3",
-  "date": "2026-12-28",
-  "headline": "云取 3.0 架构版（日期版本号）：全 17 家网盘跨端插件化与国内镜像源、完整整合包与模组工坊、CLI & MCP AI 自动化、极速切盘与交互引导",
+  "date": "2026-12-29",
+  "headline": "云取 3.0 精修正式版：22 家官方网盘跨端插件化与签名双整合包、CLI/MCP ↔ 桌面端瞬时热同步、局域网 TLS 证书钉扎加密与全端体验打磨",
   "items": [
     {
       "id": "support",
@@ -20,21 +20,10 @@
     {
       "id": "v3-plugin-ecosystem",
       "icon": "tune",
-      "title": "17 家网盘跨端插件化 + 国内 CF 镜像源与极速网络",
-      "description": "全部 17 家网盘支持跨端 JS 插件（一份插件双端通用），支持按插件逐项授权、独立加密账号隔离仓与下载任务硬解耦（插件异常不影响正在下载的大文件）；内置官方国内 Cloudflare Edge 加速通道与公共镜像回退（全通道本地 Ed25519 + SHA-256 验签），插件网络层升级 Happy Eyeballs 双栈竞速消除 IPv6 卡顿。",
+      "title": "22 家官方网盘跨端插件化 + 官方全量整合包与国内 CF 镜像",
+      "description": "新增小飞机网盘、蓝奏优享、联通沃盘、腾讯微云、城通网盘 5 款跨端插件，官方插件库扩展至 30 款（覆盖全 22 家网盘 + 跨端工具 + 桌面引擎桥接）并同步提供 Ed25519 签名官方全量整合包（all-cloud-drives.ygpack）与起步整合包；内置中国 Cloudflare Edge 镜像通道（HEAD/Range/ETag 与本地 Ed25519+SHA-256 强制验签），并补齐 Android/QuickJS 全跳 SSRF 防护与动态网盘登录路由。",
       "platforms": [
         "android",
-        "windows"
-      ],
-      "action": "plugins",
-      "tourId": "tour_v3_plugins"
-    },
-    {
-      "id": "v3-modpack-and-studio",
-      "icon": "tune",
-      "title": "全新「插件与模组」一级入口、完整整合包与模组工坊",
-      "description": "桌面端左侧导航栏新增独立「插件与模组」入口，支持分类筛选、搜索、全部启停与可交互 YunUI 配置面板；内置 .ygpack 签名整合包预览/制作/导出（自动剥离全部账号凭证）与一键回滚，以及含 6 套 ABI v2 模板的模组工坊（支持载入本地脚本调试与导出完整插件工程）。",
-      "platforms": [
         "windows"
       ],
       "action": "plugins",
@@ -43,46 +32,47 @@
     {
       "id": "v3-cli-and-mcp",
       "icon": "memory",
-      "title": "AI 时代开发与自动化：yunget-cli 命令行与 Stdio MCP Server",
-      "description": "随桌面端附带 yunget-cli.exe 与标准 Stdio MCP Server（yunget-cli.exe mcp），AI 助手可直接调用 9 项工具完成插件脚手架生成、校验、安装、真实网盘目录/直链测试及整合包打包导入，并配套《插件开发》《整合包》《CLI 与 MCP》三份完整开发文档。",
+      "title": "AI 自动化升级：11 项 MCP 工具 + CLI/MCP ↔ 桌面端瞬时热同步",
+      "description": "yunget-cli.exe 与 Stdio MCP Server 扩展至 11 项工具，支持整合包验签导入、全量插件管理与网盘实测；CLI/MCP 发起的任何插件/模组/设置变更均会通过认证回环通道瞬时热同步至正在运行的 YunGet 桌面端（同时保留跨进程文件锁与字节级变更监听兜底）。",
       "platforms": [
         "windows"
       ],
       "action": "plugins"
     },
     {
-      "id": "v3-batch-and-collections",
-      "icon": "bolt",
-      "title": "混合批量一次确认 + 云取清单与检查补齐",
-      "description": "粘贴多条混排链接时自动配对提取码、去重、同名异源防覆盖并评估磁盘空间，单链接保持原有极速短路径；全新云取清单支持授权目录索引、保存前整理预览与安全撤销、一键检查并补齐（自动找回移动文件）及按条件定期追更；浏览器扩展同步升至 v2.3。",
+      "id": "v3-lan-tls-and-migration",
+      "icon": "shield",
+      "title": "跨设备局域网 TLS 1.2+ 证书指纹钉扎加密与 3.1 无损清单迁移",
+      "description": "电脑端局域网协作全面升级为独立 HTTPS TLS 1.2+ 监听与持久化 ECDSA P-256 自签证书，配对码防爆破锁定（5 次失效）、令牌加密落盘、回执持久化；手机端扫码/粘贴配对自动校验 64 位 SHA-256 证书指纹并支持 TLS 钉扎安全取回文件；双端新增事务性 3.1 历史任务与书签无损迁移至云取清单。",
       "platforms": [
         "android",
         "windows"
       ],
-      "action": "collections",
-      "tourId": "tour_v3_collections"
+      "action": "about"
     },
     {
       "id": "v3-win-engine-mods",
       "icon": "memory",
-      "title": "Windows 下载引擎替换、加载顺序与配置方案",
-      "description": "内置 TurboDL 升级至 0.8.3 正式版并开放低频策略热调接口；电脑端支持在设置中切换同 ABI 外部 DLL 以及本机 aria2 / Gopeed / yt-dlp 引擎（离线自动回切内置引擎），新增插件加载顺序、依赖排布、冲突一键消解、多套配置方案与安全模式。",
+      "title": "TurboDL 0.8.3 正式版引擎、Mod 依赖排序与安全边界加固",
+      "description": "内置 TurboDL 升级至 0.8.3 正式版（Windows DLL 与 Android 四架构 16 KiB 对齐原生 SO 同源发布），消除策略热调竞态；桌面端支持 optionalDependencies / loadAfter 依赖排布、安全模式与崩溃隔离；所有插件面板接入跨端 host.storage / host.secrets 持久化。",
       "platforms": [
+        "android",
         "windows"
       ],
       "action": "engine",
       "tourId": "tour_win_engines"
     },
     {
-      "id": "v3-search-tour-pairing",
-      "icon": "shield",
-      "title": "3.0 装插件交互引导、设置全局搜索、跨设备配对与近期修复",
-      "description": "新增可跳过的 4 步装插件实景高亮引导与设置关键词/拼音首字母全局搜索；局域网跨设备支持 6 位配对码、投递防重回执与已完成文件按需取回；同步修复蓝奏云空目录（#31）、夸克免保存直链优先（#30）、扫码相册导入与 GitHub 限流一键配令牌（#28）。",
+      "id": "v3-ui-and-issue-fixes",
+      "icon": "bolt",
+      "title": "全端交互精修与近期社区 Issue 修复",
+      "description": "修复天翼云盘应用内网页登录缩放与横滑截断（#32）、蓝奏云空目录与风控验证提示（#31）、夸克免保存直链优先与 30 分钟惰性临时清理（#30）；优化双端弹窗 Snackbar 遮挡、引导定位自动滚动、浏览器扩展 v2.3 嗅探与整页刷新清理，以及官网 3.0 开发文档体系。",
       "platforms": [
         "android",
         "windows"
       ],
-      "action": "about"
+      "action": "collections",
+      "tourId": "tour_v3_collections"
     }
   ]
 }

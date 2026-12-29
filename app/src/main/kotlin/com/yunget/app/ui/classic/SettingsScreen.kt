@@ -66,6 +66,9 @@ import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -188,6 +191,9 @@ fun SettingsScreen(
     onPluginsClick: (() -> Unit)? = null,
     onMarketClick: (() -> Unit)? = null,
     onManageAccountsClick: (() -> Unit)? = null,
+    onWhatsNewClick: () -> Unit = {},
+    onCollectionsClick: (() -> Unit)? = null,
+    onDevicePairingClick: (() -> Unit)? = null,
     engineChoiceRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -953,6 +959,34 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         SectionLabel("关于")
+        SettingsItem(
+            icon = Icons.Outlined.Checklist,
+            title = "云取清单",
+            description = "模板清单、检查并补齐、整理预览撤销与定期追更",
+            onClick = { onCollectionsClick?.invoke() ?: SnackbarController.show("请在主界面打开云取清单") },
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsItem(
+            icon = Icons.Outlined.Link,
+            title = "跨设备配对",
+            description = "配对局域网电脑端，查看回执并按需取回文件",
+            onClick = { onDevicePairingClick?.invoke() ?: SnackbarController.show("请在主界面打开跨设备配对") },
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsItem(
+            icon = Icons.Outlined.Search,
+            title = "设置搜索提示",
+            description = "切换至新版外观后，可在设置页顶部使用关键词与拼音首字母直达搜索",
+            onClick = onThemeClick,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsItem(
+            icon = Icons.Outlined.Campaign,
+            title = "本版更新内容",
+            description = "查看 3.0 更新亮点、插件化说明与修复清单",
+            onClick = onWhatsNewClick,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         SettingsItem(
             icon = Icons.Outlined.Analytics,
             title = "匿名使用统计",

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunget.app.data.batch.MixedBatchSession
+import com.yunget.app.ui.ModalSnackbarBox
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +99,7 @@ fun MixedBatchConfirmSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
+        ModalSnackbarBox {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -400,6 +402,7 @@ fun MixedBatchConfirmSheet(
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 )
             }
+        }
         }
     }
 }

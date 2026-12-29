@@ -19,7 +19,10 @@ class CollectionRepository(private val baseDir: File) {
 
     private val storeFile: File = File(baseDir, "collections.json")
     private val journalFile: File = File(baseDir, "undo_journals.json")
-    private val lock = Any()
+
+    companion object {
+        private val lock = Any()
+    }
 
     fun list(): List<CollectionEngine.Collection> = synchronized(lock) {
         readCollectionsLocked()
@@ -219,7 +222,7 @@ class CollectionRepository(private val baseDir: File) {
 
     private fun atomicWrite(target: File, content: String) {
         target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
+        val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
         FileOutputStream(tmp).use { fos ->
             fos.write(content.toByteArray(Charsets.UTF_8))
             fos.flush()

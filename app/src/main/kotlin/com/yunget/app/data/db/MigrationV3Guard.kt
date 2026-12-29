@@ -23,6 +23,24 @@ class MigrationV3Guard(private val baseDir: File) {
         val reconciledCounts: Map<String, Int>,
     )
 
+    fun isCompleted(toSchema: String): Boolean {
+        val receiptFile = File(baseDir, "receipt_$toSchema.json")
+        if (!receiptFile.isFile) return false
+        return runCatching {
+            JSONObject(receiptFile.readText(Charsets.UTF_8)).optString("toSchema") == toSchema
+        }.getOrDefault(false)
+    }
+
+    private fun atomicWriteBytes(target: File, data: ByteArray) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
+        tmp.writeBytes(data)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            check(tmp.renameTo(target)) { "原子写入失败：${target.name}" }
+        }
+    }
+
     fun runTransactional(
         fromSchema: String,
         toSchema: String,
@@ -68,11 +86,11 @@ class MigrationV3Guard(private val baseDir: File) {
                 put("checksums", checksums)
                 put("counts", JSONObject(counts))
             }
-            receiptFile.writeText(receiptJson.toString(2), Charsets.UTF_8)
+            atomicWriteBytes(receiptFile, receiptJson.toString(2).toByteArray(Charsets.UTF_8))
             MigrationReceipt(fromSchema, toSchema, backupDir, counts)
         } catch (t: Throwable) {
             for ((orig, snap) in backedUp) {
-                runCatching { orig.writeBytes(snap.readBytes()) }
+                runCatching { atomicWriteBytes(orig, snap.readBytes()) }
             }
             throw t
         }

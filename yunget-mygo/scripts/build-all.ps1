@@ -2,9 +2,10 @@
     [switch]$SkipWindows,
     [switch]$IncludeFrontend,
     [switch]$IncludeMyGoAndroid,
-    [string]$Version = "2.8.1",
+    [switch]$PureHostCheck,
+    [string]$Version = "",
     [string[]]$AndroidAbis = @("arm64-v8a", "armeabi-v7a", "x86_64"),
-    [string]$GoExe = "D:\env\go1.27.4\bin\go.exe",
+    [string]$GoExe = "",
     [string]$NdkBinDir = "D:\Android\sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin",
     [string]$JavaHome = "D:\env\jdk-21.0.12+8",
     [string]$WinNativeDir = "C:\tdl-070-work\install-full\bin",
@@ -15,6 +16,48 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+
+# 自动从 ../../gradle.properties 读取版本号（优先 yungetVersionName，兼容当前仓库使用的 yungetVersion）
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $gradleProps = Join-Path $Root "..\gradle.properties"
+    if (Test-Path $gradleProps) {
+        $propContent = Get-Content -Path $gradleProps -Encoding UTF8
+        foreach ($key in @("yungetVersionName", "yungetVersion")) {
+            $matchLine = $propContent | Where-Object { $_ -match "^\s*$key\s*=\s*(.+?)\s*$" } | Select-Object -First 1
+            if ($matchLine -and ($matchLine -match "^\s*$key\s*=\s*(.+?)\s*$")) {
+                $Version = $Matches[1].Trim()
+                break
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "Failed to resolve default version from $gradleProps (expected yungetVersionName or yungetVersion). Pass -Version explicitly."
+    }
+}
+Write-Host "==> Target Version: $Version"
+
+# 自动探测 go.exe：显式参数 -> PATH -> D:\env\go\bin\go.exe -> D:\env\go*\bin\go.exe
+if ([string]::IsNullOrWhiteSpace($GoExe)) {
+    $goCmd = Get-Command go.exe -ErrorAction SilentlyContinue
+    if ($goCmd) {
+        $GoExe = $goCmd.Source
+    } elseif (Test-Path "D:\env\go\bin\go.exe") {
+        $GoExe = "D:\env\go\bin\go.exe"
+    } else {
+        $foundGo = Get-ChildItem -Path "D:\env" -Directory -Filter "go*" -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "bin\go.exe" } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+        if ($foundGo) {
+            $GoExe = $foundGo
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($GoExe) -or -not (Test-Path $GoExe)) {
+    throw "go.exe not found in PATH or D:\env\go\bin\go.exe. Pass -GoExe explicitly."
+}
+Write-Host "==> Using Go: $GoExe"
 
 # 同步单一数据源更新日志（changelog/whatsnew.json -> Windows embed + RELEASE_NOTES.md）
 $syncChangelog = Join-Path (Split-Path -Parent $Root) "scripts\sync_changelog.py"
@@ -45,6 +88,21 @@ Write-Host "==> [1/5] Running Go unit tests..."
 $env:CGO_ENABLED = "0"
 & $GoExe test -count=1 ./...
 if ($LASTEXITCODE -ne 0) { throw "go test failed" }
+
+if ($PureHostCheck) {
+    Write-Host "==> [1b/5] Verifying PureHost build (-tags purehost)..."
+    $pureTmp = Join-Path ([System.IO.Path]::GetTempPath()) "yunget-purehost-check.exe"
+    $env:GOOS = "windows"
+    $env:GOARCH = "amd64"
+    $env:CGO_ENABLED = "0"
+    try {
+        & $GoExe build -tags purehost -o $pureTmp .
+        if ($LASTEXITCODE -ne 0) { throw "purehost go build failed" }
+        Write-Host "    PureHost build verified OK"
+    } finally {
+        Remove-Item -Force -ErrorAction SilentlyContinue $pureTmp
+    }
+}
 
 if (-not $SkipWindows) {
     Write-Host "==> [2/5] Building Windows x64 binary (MyGo Native UI + TurboDL), portable zip & NSIS installer..."
@@ -216,11 +274,15 @@ SetCompressor /SOLID lzma
 Section "主程序与高速引擎" SecMain
   SectionIn RO
   SetOverwrite on
-  DetailPrint "正在检查并关闭运行中的 云取 YunGet..."
+  DetailPrint "正在检查并关闭运行中的 云取 YunGet 与 yunget-cli..."
   nsExec::Exec 'taskkill /IM YunGet.exe'
+  Pop `$0
+  nsExec::Exec 'taskkill /IM yunget-cli.exe'
   Pop `$0
   Sleep 500
   nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
+  Pop `$0
+  nsExec::Exec 'taskkill /F /IM yunget-cli.exe /T'
   Pop `$0
 
   ; 轮询等待旧版 YunGet.exe 句柄释放（最多 ~4 秒），彻底避免文件占用导致升级覆盖失败
@@ -244,6 +306,27 @@ Section "主程序与高速引擎" SecMain
     ; 若仍有外部句柄（如安全软件扫描）短暂锁定，重命名旧文件并安排重启清理，确保新程序立即写入
     Rename "`$INSTDIR\YunGet.exe" "`$INSTDIR\YunGet.exe.old"
     Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
+  `${EndIf}
+  ; 同样处理运行中或被 MCP 客户端占用的 yunget-cli.exe
+  Delete "`$INSTDIR\yunget-cli.exe.old"
+  StrCpy `$1 0
+  `${DoWhile} `$1 < 16
+    `${IfNot} `${FileExists} "`$INSTDIR\yunget-cli.exe"
+      `${ExitDo}
+    `${EndIf}
+    ClearErrors
+    Delete "`$INSTDIR\yunget-cli.exe"
+    `${IfNot} `${FileExists} "`$INSTDIR\yunget-cli.exe"
+      `${ExitDo}
+    `${EndIf}
+    nsExec::Exec 'taskkill /F /IM yunget-cli.exe /T'
+    Pop `$0
+    Sleep 250
+    IntOp `$1 `$1 + 1
+  `${Loop}
+  `${If} `${FileExists} "`$INSTDIR\yunget-cli.exe"
+    Rename "`$INSTDIR\yunget-cli.exe" "`$INSTDIR\yunget-cli.exe.old"
+    Delete /REBOOTOK "`$INSTDIR\yunget-cli.exe.old"
   `${EndIf}
 $dllLockCleanupNsi
 
@@ -281,11 +364,15 @@ $dllLockCleanupNsi
 SectionEnd
 
 Section "Uninstall"
-  DetailPrint "正在关闭运行中的 云取 YunGet..."
+  DetailPrint "正在关闭运行中的 云取 YunGet 与 yunget-cli..."
   nsExec::Exec 'taskkill /IM YunGet.exe'
+  Pop `$0
+  nsExec::Exec 'taskkill /IM yunget-cli.exe'
   Pop `$0
   Sleep 800
   nsExec::Exec 'taskkill /F /IM YunGet.exe /T'
+  Pop `$0
+  nsExec::Exec 'taskkill /F /IM yunget-cli.exe /T'
   Pop `$0
   Sleep 600
 
@@ -306,6 +393,7 @@ Section "Uninstall"
   Delete /REBOOTOK "`$INSTDIR\YunGet.exe"
   Delete /REBOOTOK "`$INSTDIR\YunGet.exe.old"
   Delete /REBOOTOK "`$INSTDIR\yunget-cli.exe"
+  Delete /REBOOTOK "`$INSTDIR\yunget-cli.exe.old"
   Delete "`$INSTDIR\uninstall.exe"
   RMDir "`$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YunGet"
@@ -382,7 +470,9 @@ if ($IncludeMyGoAndroid) {
     }
 
     $env:JAVA_HOME = $JavaHome
-    $env:ANDROID_HOME = "D:\Android\sdk"
+    if ([string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) {
+        $env:ANDROID_HOME = "D:\Android\sdk"
+    }
     $abiCsv = ($AndroidAbis -join ",")
     Push-Location $androidProj
     try {

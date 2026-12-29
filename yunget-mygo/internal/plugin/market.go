@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
 const SupportedMarketSchema = 2
@@ -403,13 +405,19 @@ type RollbackSnapshot struct {
 }
 
 type Repository struct {
-	mu            sync.Mutex
-	rootDir       string
-	manager       *Manager
-	installed     map[string]InstalledRecord
-	sources       []PluginSource
-	sourceKeys    map[string]string
-	managedGrants map[string]bool
+	mu               sync.Mutex
+	rootDir          string
+	manager          *Manager
+	installed        map[string]InstalledRecord
+	sources          []PluginSource
+	sourceKeys       map[string]string
+	managedGrants    map[string]bool
+	installedModTime time.Time
+	sourcesModTime   time.Time
+	installedHash    [32]byte
+	hasInstalledHash bool
+	sourcesHash      [32]byte
+	hasSourcesHash   bool
 }
 
 var minimalDefaultGrants = []string{"http", "network", "crypto", "log", "time"}
@@ -479,6 +487,17 @@ func sanitizeIDForFile(id string) string {
 }
 
 func OpenRepository(dataDir string, mgr *Manager) (*Repository, error) {
+	repo, err := OpenRepositoryMetadataOnly(dataDir, mgr)
+	if err != nil {
+		return nil, err
+	}
+	repo.bootEnabledPlugins()
+	return repo, nil
+}
+
+// OpenRepositoryMetadataOnly loads installed.json / sources.json WITHOUT executing any JS plugin code.
+// Callers (GUI, CLI, MCP) MUST check SafeMode / MCPEnabled before activating scripts via ReadVerifiedScript.
+func OpenRepositoryMetadataOnly(dataDir string, mgr *Manager) (*Repository, error) {
 	root := filepath.Join(dataDir, "plugins")
 	for _, sub := range []string{"scripts", "sources", "rollback"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
@@ -493,8 +512,32 @@ func OpenRepository(dataDir string, mgr *Manager) (*Repository, error) {
 		managedGrants: map[string]bool{},
 	}
 	repo.loadState()
-	repo.bootEnabledPlugins()
 	return repo, nil
+}
+
+// ReadVerifiedScript reads an installed plugin's script from the controlled scripts directory
+// and verifies its SHA-256 digest matches the persisted installation record before execution.
+func (r *Repository) ReadVerifiedScript(id string) ([]byte, InstalledRecord, error) {
+	r.mu.Lock()
+	rec, ok := r.installed[id]
+	scriptsDir := filepath.Clean(filepath.Join(r.rootDir, "scripts"))
+	r.mu.Unlock()
+	if !ok {
+		return nil, InstalledRecord{}, fmt.Errorf("插件 %q 未安装", id)
+	}
+	cleanPath := filepath.Clean(rec.ScriptPath)
+	rel, err := filepath.Rel(scriptsDir, cleanPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return nil, rec, fmt.Errorf("插件 %q 脚本路径越界：%s", id, rec.ScriptPath)
+	}
+	raw, err := os.ReadFile(cleanPath)
+	if err != nil {
+		return nil, rec, err
+	}
+	if err := verifyScriptSHA256(raw, rec.ScriptSHA256); err != nil {
+		return nil, rec, fmt.Errorf("插件 %q 脚本完整性校验失败：%w", id, err)
+	}
+	return raw, rec, nil
 }
 
 const (
@@ -503,16 +546,31 @@ const (
 )
 
 func (r *Repository) loadState() {
-	if b, err := os.ReadFile(filepath.Join(r.rootDir, "installed.json")); err == nil {
+	instPath := filepath.Join(r.rootDir, "installed.json")
+	if fi, serr := os.Stat(instPath); serr == nil {
+		r.installedModTime = fi.ModTime()
+	}
+	if b, err := os.ReadFile(instPath); err == nil {
 		var list []InstalledRecord
 		if json.Unmarshal(b, &list) == nil {
+			next := make(map[string]InstalledRecord, len(list))
 			for _, rec := range list {
-				r.installed[rec.ID] = rec
+				next[rec.ID] = rec
 			}
+			r.installed = next
+			r.installedHash = sha256.Sum256(b)
+			r.hasInstalledHash = true
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(r.rootDir, "sources.json")); err == nil {
-		_ = json.Unmarshal(b, &r.sources)
+	srcPath := filepath.Join(r.rootDir, "sources.json")
+	if fi, serr := os.Stat(srcPath); serr == nil {
+		r.sourcesModTime = fi.ModTime()
+	}
+	if b, err := os.ReadFile(srcPath); err == nil {
+		if json.Unmarshal(b, &r.sources) == nil {
+			r.sourcesHash = sha256.Sum256(b)
+			r.hasSourcesHash = true
+		}
 	}
 	if len(r.sources) == 0 {
 		r.sources = []PluginSource{
@@ -567,18 +625,93 @@ func (r *Repository) bootEnabledPlugins() {
 	}
 }
 
+// ReloadIfChanged reloads installed.json / sources.json when updated externally by yunget-cli or MCP.
+// Compares content SHA-256 so same-tick Windows NTFS rewrites are never missed.
+func (r *Repository) ReloadIfChanged() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	instPath := filepath.Join(r.rootDir, "installed.json")
+	if b, rerr := os.ReadFile(instPath); rerr == nil && len(b) > 0 {
+		sum := sha256.Sum256(b)
+		if !r.hasInstalledHash || sum != r.installedHash {
+			var list []InstalledRecord
+			if json.Unmarshal(b, &list) == nil {
+				next := make(map[string]InstalledRecord, len(list))
+				for _, rec := range list {
+					next[rec.ID] = rec
+				}
+				r.installed = next
+				r.installedHash = sum
+				r.hasInstalledHash = true
+				if fi, err := os.Stat(instPath); err == nil {
+					r.installedModTime = fi.ModTime()
+				}
+				changed = true
+			}
+		}
+	}
+	srcPath := filepath.Join(r.rootDir, "sources.json")
+	if b, rerr := os.ReadFile(srcPath); rerr == nil && len(b) > 0 {
+		sum := sha256.Sum256(b)
+		if !r.hasSourcesHash || sum != r.sourcesHash {
+			var list []PluginSource
+			if json.Unmarshal(b, &list) == nil {
+				r.sources = list
+				r.sourcesHash = sum
+				r.hasSourcesHash = true
+				if fi, err := os.Stat(srcPath); err == nil {
+					r.sourcesModTime = fi.ModTime()
+				}
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
 func (r *Repository) saveInstalledLocked() {
 	list := make([]InstalledRecord, 0, len(r.installed))
 	for _, rec := range r.installed {
 		list = append(list, rec)
 	}
 	b, _ := json.MarshalIndent(list, "", "  ")
-	_ = os.WriteFile(filepath.Join(r.rootDir, "installed.json"), b, 0o644)
+	dst := filepath.Join(r.rootDir, "installed.json")
+	_ = store.WithFileLock(dst, func() error {
+		tmp := fmt.Sprintf("%s.%d.tmp", dst, time.Now().UnixNano())
+		if err := os.WriteFile(tmp, b, 0o644); err == nil {
+			if os.Rename(tmp, dst) != nil {
+				_ = os.WriteFile(dst, b, 0o644)
+				_ = os.Remove(tmp)
+			}
+		}
+		return nil
+	})
+	r.installedHash = sha256.Sum256(b)
+	r.hasInstalledHash = true
+	if fi, serr := os.Stat(dst); serr == nil {
+		r.installedModTime = fi.ModTime()
+	}
 }
 
 func (r *Repository) saveSourcesLocked() {
 	b, _ := json.MarshalIndent(r.sources, "", "  ")
-	_ = os.WriteFile(filepath.Join(r.rootDir, "sources.json"), b, 0o644)
+	dst := filepath.Join(r.rootDir, "sources.json")
+	_ = store.WithFileLock(dst, func() error {
+		tmp := fmt.Sprintf("%s.%d.tmp", dst, time.Now().UnixNano())
+		if err := os.WriteFile(tmp, b, 0o644); err == nil {
+			if os.Rename(tmp, dst) != nil {
+				_ = os.WriteFile(dst, b, 0o644)
+				_ = os.Remove(tmp)
+			}
+		}
+		return nil
+	})
+	r.sourcesHash = sha256.Sum256(b)
+	r.hasSourcesHash = true
+	if fi, serr := os.Stat(dst); serr == nil {
+		r.sourcesModTime = fi.ModTime()
+	}
 }
 
 func (r *Repository) ListInstalled() []InstalledRecord {

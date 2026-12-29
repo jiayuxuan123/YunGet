@@ -33,8 +33,10 @@ type OrganizeMove struct {
 }
 
 type OrganizePreview struct {
-	Moves     []OrganizeMove `json:"moves"`
-	Conflicts []string       `json:"conflicts"`
+	TargetRoot      string         `json:"targetRoot,omitempty"`
+	AuthorizedRoots []string       `json:"authorizedRoots,omitempty"`
+	Moves           []OrganizeMove `json:"moves"`
+	Conflicts       []string       `json:"conflicts"`
 }
 
 type OrganizeUndoJournal struct {
@@ -42,9 +44,57 @@ type OrganizeUndoJournal struct {
 	Completed []OrganizeMove `json:"completed"`
 }
 
-// PlanOrganize computes a preview of target paths & checks for collisions BEFORE moving any file.
+func isWithinDirectory(root, candidate string) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	absRoot, err1 := filepath.Abs(filepath.Clean(root))
+	absCand, err2 := filepath.Abs(filepath.Clean(candidate))
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absCand)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func isWithinAnyDirectory(roots []string, candidate string) bool {
+	for _, r := range roots {
+		if isWithinDirectory(r, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// PlanOrganize computes a preview of target paths & checks for collisions and directory boundaries BEFORE moving any file.
 func PlanOrganize(targetRoot string, items []CollectionItem, rule OrganizeRule) *OrganizePreview {
-	preview := &OrganizePreview{}
+	return PlanOrganizeAuthorized(targetRoot, nil, items, rule)
+}
+
+// PlanOrganizeAuthorized computes an organize preview enforcing that every destination stays strictly
+// inside targetRoot and every source file stays inside authorizedRoots (when provided).
+func PlanOrganizeAuthorized(targetRoot string, authorizedRoots []string, items []CollectionItem, rule OrganizeRule) *OrganizePreview {
+	cleanRoot := filepath.Clean(strings.TrimSpace(targetRoot))
+	if cleanRoot == "." {
+		cleanRoot = ""
+	}
+	roots := make([]string, 0, len(authorizedRoots)+1)
+	if cleanRoot != "" {
+		roots = append(roots, cleanRoot)
+	}
+	for _, r := range authorizedRoots {
+		if t := strings.TrimSpace(r); t != "" {
+			roots = append(roots, filepath.Clean(t))
+		}
+	}
+	preview := &OrganizePreview{TargetRoot: cleanRoot, AuthorizedRoots: roots}
+	if cleanRoot == "" {
+		preview.Conflicts = append(preview.Conflicts, "未设置有效的整理目标目录")
+		return preview
+	}
 	seenDest := map[string]string{}
 	dateFolder := time.Now().Format("2006-01")
 
@@ -52,7 +102,12 @@ func PlanOrganize(targetRoot string, items []CollectionItem, rule OrganizeRule) 
 		if it.LocalPath == "" {
 			continue
 		}
-		if _, err := os.Stat(it.LocalPath); err != nil {
+		src := filepath.Clean(it.LocalPath)
+		if _, err := os.Stat(src); err != nil {
+			continue
+		}
+		if len(authorizedRoots) > 0 && !isWithinAnyDirectory(roots, src) {
+			preview.Conflicts = append(preview.Conflicts, fmt.Sprintf("%s: 源文件不在已授权目录内，已拒绝移动", src))
 			continue
 		}
 		subDir := ""
@@ -67,24 +122,31 @@ func PlanOrganize(targetRoot string, items []CollectionItem, rule OrganizeRule) 
 				subDir = "直链"
 			}
 		default:
-			subDir = it.RelativeDir
+			subDir = sanitizeManifestRelDir(it.RelativeDir)
 		}
 
-		ext := filepath.Ext(it.FileName)
-		stem := strings.TrimSuffix(it.FileName, ext)
+		safeBase := sanitizeManifestFileName(it.FileName)
+		if safeBase == "" {
+			safeBase = filepath.Base(src)
+		}
+		ext := filepath.Ext(safeBase)
+		stem := strings.TrimSuffix(safeBase, ext)
 		name := stem
 		if rule.Prefix != "" {
-			name = rule.Prefix + name
+			name = sanitizeDirName(rule.Prefix) + name
 		}
 		if rule.NumberingPrefix {
 			name = fmt.Sprintf("%02d_%s", idx+1, name)
 		}
 		if rule.Suffix != "" {
-			name = name + rule.Suffix
+			name = name + sanitizeDirName(rule.Suffix)
 		}
-		finalName := name + ext
-		dst := filepath.Clean(filepath.Join(targetRoot, subDir, finalName))
-		src := filepath.Clean(it.LocalPath)
+		finalName := sanitizeManifestFileName(name + ext)
+		dst := filepath.Clean(filepath.Join(cleanRoot, subDir, finalName))
+		if !isWithinDirectory(cleanRoot, dst) {
+			preview.Conflicts = append(preview.Conflicts, fmt.Sprintf("%s -> %s: 目标路径越界，已拒绝", src, dst))
+			continue
+		}
 		if strings.EqualFold(src, dst) {
 			continue
 		}
@@ -104,7 +166,7 @@ func PlanOrganize(targetRoot string, items []CollectionItem, rule OrganizeRule) 
 	return preview
 }
 
-// ExecuteOrganize executes a conflict-free OrganizePreview and returns an undo journal.
+// ExecuteOrganize executes a conflict-free OrganizePreview with strict boundary re-verification and returns an undo journal.
 func ExecuteOrganize(preview *OrganizePreview) (*OrganizeUndoJournal, error) {
 	if preview == nil {
 		return nil, errors.New("organize: nil preview")
@@ -114,6 +176,14 @@ func ExecuteOrganize(preview *OrganizePreview) (*OrganizeUndoJournal, error) {
 	}
 	journal := &OrganizeUndoJournal{CreatedAt: time.Now().Unix()}
 	for _, m := range preview.Moves {
+		if preview.TargetRoot != "" && !isWithinDirectory(preview.TargetRoot, m.ToPath) {
+			_ = UndoOrganize(journal)
+			return nil, fmt.Errorf("organize: destination %q escapes target root %q", m.ToPath, preview.TargetRoot)
+		}
+		if len(preview.AuthorizedRoots) > 0 && !isWithinAnyDirectory(preview.AuthorizedRoots, m.FromPath) {
+			_ = UndoOrganize(journal)
+			return nil, fmt.Errorf("organize: source %q is outside authorized roots", m.FromPath)
+		}
 		if err := os.MkdirAll(filepath.Dir(m.ToPath), 0o755); err != nil {
 			_ = UndoOrganize(journal)
 			return nil, err

@@ -48,14 +48,50 @@ class PluginMarketLogicTest {
         -----END PUBLIC KEY-----
     """.trimIndent()
 
-    /** 示例插件脚本的**摘要**（真实值，见 YunGet-Plugins/plugins.json）。 */
-    private val sampleSha256 = "f9cf6a06218e77caffaa6c1f888e889d0e07634f416b7630a7cbf7c13b409350"
+    private data class RepoSampleEntry(
+        val version: String,
+        val sha256: String,
+        val signature: String,
+    )
 
-    private val sampleSignature =
-        "HW55GQTCwj1i/es1pJ0CmeR8R64Ix1aYJtNiiZ4Jx8wXnem1S2zGr16v85ZmZxa1OsA2IdLs/t/ZjJc8+q9uDg=="
+    private val repoSampleEntry: RepoSampleEntry by lazy { readRepoSampleEntry() }
+
+    /** 示例插件脚本的**摘要**（直接读取 YunGet-Plugins/plugins.json 最新条目，与官方内置公钥做真仓库端到端验签）。 */
+    private val sampleSha256: String get() = repoSampleEntry.sha256
+
+    private val sampleSignature: String get() = repoSampleEntry.signature
+
+    private val sampleVersion: String get() = repoSampleEntry.version
 
     /** 真实脚本的**字节**：验签必须对原始字节做，所以这里按 SHA-256 反推不可行 —— 直接用内容。 */
     private val sampleScript: ByteArray by lazy { readSampleScriptBytes() }
+
+    private fun readRepoSampleEntry(): RepoSampleEntry {
+        val candidates = listOf(
+            java.io.File("../YunGet-Plugins/plugins.json"),
+            java.io.File("../../YunGet-Plugins/plugins.json"),
+        )
+        val file = candidates.firstOrNull { it.isFile }
+            ?: return RepoSampleEntry(
+                version = "1.0.0",
+                sha256 = "f9cf6a06218e77caffaa6c1f888e889d0e07634f416b7630a7cbf7c13b409350",
+                signature = "HW55GQTCwj1i/es1pJ0CmeR8R64Ix1aYJtNiiZ4Jx8wXnem1S2zGr16v85ZmZxa1OsA2IdLs/t/ZjJc8+q9uDg==",
+            )
+        val root = org.json.JSONObject(file.readText(Charsets.UTF_8))
+        val plugins = root.getJSONArray("plugins")
+        for (i in 0 until plugins.length()) {
+            val p = plugins.getJSONObject(i)
+            if (p.optString("id") == "parser.example-cloud") {
+                val latest = p.getJSONArray("versions").getJSONObject(0)
+                return RepoSampleEntry(
+                    version = latest.getString("version"),
+                    sha256 = latest.getString("sha256"),
+                    signature = latest.getString("signature"),
+                )
+            }
+        }
+        error("parser.example-cloud missing in plugins.json")
+    }
 
     /**
      * 从仓库里读示例脚本。
@@ -358,7 +394,7 @@ class PluginMarketLogicTest {
         assumeSample()
         val meta = PluginIds.readSelfReportedMeta(sampleScript.toString(Charsets.UTF_8))
         assertEquals("parser.example-cloud", meta.id)
-        assertEquals("1.0.0", meta.version)
+        assertEquals(sampleVersion, meta.version)
     }
 
     @Test

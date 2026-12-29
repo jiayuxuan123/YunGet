@@ -125,8 +125,17 @@ func (m *Manager) hasAccountPermission(lp *LoadedPlugin) bool {
 	if lp == nil {
 		return false
 	}
-	return m.isEffectiveGrant(lp, "account") || m.isEffectiveGrant(lp, "secrets")
+	return m.hasPermission(lp, "account")
 }
+
+func (m *Manager) hasSecretsPermission(lp *LoadedPlugin) bool {
+	if lp == nil {
+		return false
+	}
+	return m.hasPermission(lp, "secrets")
+}
+
+const internalSecretsSlotID = "__plugin_secrets__"
 
 // HostCapabilities 返回宿主能力快照（不限定单个插件）。
 func (m *Manager) HostCapabilities() map[string]any {
@@ -349,10 +358,12 @@ func (v *memoryAccountVault) SaveAccount(pluginID, accountID string, meta map[st
 		secrets: secCopy,
 		updated: time.Now().UnixMilli(),
 	}
-	if activeFlag, ok := metaCopy["active"].(bool); ok && activeFlag {
-		v.active[pluginID] = accountID
-	} else if v.active[pluginID] == "" {
-		v.active[pluginID] = accountID
+	if accountID != internalSecretsSlotID {
+		if activeFlag, ok := metaCopy["active"].(bool); ok && activeFlag {
+			v.active[pluginID] = accountID
+		} else if v.active[pluginID] == "" || v.active[pluginID] == internalSecretsSlotID {
+			v.active[pluginID] = accountID
+		}
 	}
 	return nil
 }
@@ -1190,27 +1201,37 @@ func (m *Manager) handleHostCallV2(lp *LoadedPlugin, path, payload string) (stri
 
 	case "account.list":
 		if !m.hasAccountPermission(lp) {
-			return envelopeErr("permission", "permission denied: plugin must declare and be granted account or secrets permission"), true
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
 		}
 		list, err := m.getAccountVault().List(lp.ID)
 		if err != nil {
 			return envelopeErr("internal", err.Error()), true
 		}
-		return envelopeOK(list), true
+		filtered := make([]AccountRecord, 0, len(list))
+		for _, rec := range list {
+			if rec.ID == internalSecretsSlotID {
+				continue
+			}
+			filtered = append(filtered, rec)
+		}
+		return envelopeOK(filtered), true
 
 	case "account.getActive":
 		if !m.hasAccountPermission(lp) {
-			return envelopeErr("permission", "permission denied: plugin must declare and be granted account or secrets permission"), true
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
 		}
 		rec, err := m.getAccountVault().GetActive(lp.ID)
 		if err != nil {
 			return envelopeErr("internal", err.Error()), true
 		}
+		if rec != nil && rec.ID == internalSecretsSlotID {
+			return envelopeOK(nil), true
+		}
 		return envelopeOK(rec), true
 
 	case "account.getSecret":
 		if !m.hasAccountPermission(lp) {
-			return envelopeErr("permission", "permission denied: plugin must declare and be granted account or secrets permission"), true
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
 		}
 		var p struct {
 			AccountID string `json:"accountId"`
@@ -1219,7 +1240,7 @@ func (m *Manager) handleHostCallV2(lp *LoadedPlugin, path, payload string) (stri
 		if err := json.Unmarshal([]byte(payload), &p); err != nil {
 			return envelopeErr("validation", err.Error()), true
 		}
-		if strings.TrimSpace(p.AccountID) == "" || strings.TrimSpace(p.Key) == "" {
+		if strings.TrimSpace(p.AccountID) == "" || strings.TrimSpace(p.AccountID) == internalSecretsSlotID || strings.TrimSpace(p.Key) == "" {
 			return envelopeErr("validation", "accountId and key are required"), true
 		}
 		val, found, err := m.getAccountVault().GetSecret(lp.ID, p.AccountID, p.Key)
@@ -1233,24 +1254,34 @@ func (m *Manager) handleHostCallV2(lp *LoadedPlugin, path, payload string) (stri
 
 	case "account.saveAccount":
 		if !m.hasAccountPermission(lp) {
-			return envelopeErr("permission", "permission denied: plugin must declare and be granted account or secrets permission"), true
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
 		}
 		var p struct {
 			AccountID string            `json:"accountId"`
 			Meta      map[string]any    `json:"meta"`
 			Secrets   map[string]string `json:"secrets"`
+			SetActive *bool             `json:"setActive"`
 		}
 		if err := json.Unmarshal([]byte(payload), &p); err != nil {
 			return envelopeErr("validation", err.Error()), true
+		}
+		if strings.TrimSpace(p.AccountID) == internalSecretsSlotID {
+			return envelopeErr("validation", "reserved accountId"), true
+		}
+		if p.SetActive != nil && *p.SetActive {
+			if p.Meta == nil {
+				p.Meta = map[string]any{}
+			}
+			p.Meta["active"] = true
 		}
 		if err := m.getAccountVault().SaveAccount(lp.ID, p.AccountID, p.Meta, p.Secrets); err != nil {
 			return envelopeErr("validation", err.Error()), true
 		}
 		return envelopeOK(map[string]any{"ok": true, "accountId": strings.TrimSpace(p.AccountID)}), true
 
-	case "account.removeAccount":
+	case "account.setActive":
 		if !m.hasAccountPermission(lp) {
-			return envelopeErr("permission", "permission denied: plugin must declare and be granted account or secrets permission"), true
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
 		}
 		var p struct {
 			AccountID string `json:"accountId"`
@@ -1258,11 +1289,165 @@ func (m *Manager) handleHostCallV2(lp *LoadedPlugin, path, payload string) (stri
 		if err := json.Unmarshal([]byte(payload), &p); err != nil {
 			return envelopeErr("validation", err.Error()), true
 		}
+		accID := strings.TrimSpace(p.AccountID)
+		if accID == "" || accID == internalSecretsSlotID {
+			return envelopeErr("validation", "accountId is required"), true
+		}
+		list, err := m.getAccountVault().List(lp.ID)
+		if err != nil {
+			return envelopeErr("internal", err.Error()), true
+		}
+		var found *AccountRecord
+		for i := range list {
+			if list[i].ID == accID {
+				found = &list[i]
+				break
+			}
+		}
+		if found == nil {
+			return envelopeOK(false), true
+		}
+		meta := cloneMetaMap(found.Meta)
+		meta["active"] = true
+		secs := make(map[string]string, len(found.SecretKeys))
+		for _, k := range found.SecretKeys {
+			if v, ok, gerr := m.getAccountVault().GetSecret(lp.ID, accID, k); gerr == nil && ok {
+				secs[k] = v
+			}
+		}
+		if err := m.getAccountVault().SaveAccount(lp.ID, accID, meta, secs); err != nil {
+			return envelopeErr("internal", err.Error()), true
+		}
+		return envelopeOK(true), true
+
+	case "account.removeAccount":
+		if !m.hasAccountPermission(lp) {
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted account permission"), true
+		}
+		var p struct {
+			AccountID string `json:"accountId"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			return envelopeErr("validation", err.Error()), true
+		}
+		if strings.TrimSpace(p.AccountID) == internalSecretsSlotID {
+			return envelopeErr("validation", "reserved accountId"), true
+		}
 		removed, err := m.getAccountVault().RemoveAccount(lp.ID, strings.TrimSpace(p.AccountID))
 		if err != nil {
 			return envelopeErr("internal", err.Error()), true
 		}
 		return envelopeOK(map[string]any{"removed": removed}), true
+
+	case "secrets.get":
+		if !m.hasSecretsPermission(lp) {
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted secrets permission"), true
+		}
+		var p struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			return envelopeErr("validation", err.Error()), true
+		}
+		k := strings.TrimSpace(p.Key)
+		if k == "" {
+			return envelopeErr("validation", "key is required"), true
+		}
+		val, found, err := m.getAccountVault().GetSecret(lp.ID, internalSecretsSlotID, k)
+		if err != nil {
+			return envelopeErr("internal", err.Error()), true
+		}
+		if !found {
+			return envelopeOK(nil), true
+		}
+		return envelopeOK(val), true
+
+	case "secrets.set":
+		if !m.hasSecretsPermission(lp) {
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted secrets permission"), true
+		}
+		var p struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			return envelopeErr("validation", err.Error()), true
+		}
+		k := strings.TrimSpace(p.Key)
+		if k == "" || len(k) > 128 {
+			return envelopeErr("validation", "secret key must be 1..128 chars"), true
+		}
+		secs := map[string]string{}
+		if list, lerr := m.getAccountVault().List(lp.ID); lerr == nil {
+			for _, rec := range list {
+				if rec.ID == internalSecretsSlotID {
+					for _, ek := range rec.SecretKeys {
+						if ev, ok, _ := m.getAccountVault().GetSecret(lp.ID, internalSecretsSlotID, ek); ok {
+							secs[ek] = ev
+						}
+					}
+					break
+				}
+			}
+		}
+		secs[k] = p.Value
+		if err := m.getAccountVault().SaveAccount(lp.ID, internalSecretsSlotID, map[string]any{"internal": true}, secs); err != nil {
+			return envelopeErr("internal", err.Error()), true
+		}
+		return envelopeOK(true), true
+
+	case "secrets.delete":
+		if !m.hasSecretsPermission(lp) {
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted secrets permission"), true
+		}
+		var p struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			return envelopeErr("validation", err.Error()), true
+		}
+		k := strings.TrimSpace(p.Key)
+		if k == "" {
+			return envelopeOK(false), true
+		}
+		secs := map[string]string{}
+		existed := false
+		if list, lerr := m.getAccountVault().List(lp.ID); lerr == nil {
+			for _, rec := range list {
+				if rec.ID == internalSecretsSlotID {
+					for _, ek := range rec.SecretKeys {
+						if ek == k {
+							existed = true
+							continue
+						}
+						if ev, ok, _ := m.getAccountVault().GetSecret(lp.ID, internalSecretsSlotID, ek); ok {
+							secs[ek] = ev
+						}
+					}
+					break
+				}
+			}
+		}
+		if existed {
+			_ = m.getAccountVault().SaveAccount(lp.ID, internalSecretsSlotID, map[string]any{"internal": true}, secs)
+		}
+		return envelopeOK(existed), true
+
+	case "secrets.keys":
+		if !m.hasSecretsPermission(lp) {
+			return envelopeErr("permission", "permission denied: plugin must declare and be granted secrets permission"), true
+		}
+		keys := []string{}
+		if list, lerr := m.getAccountVault().List(lp.ID); lerr == nil {
+			for _, rec := range list {
+				if rec.ID == internalSecretsSlotID {
+					keys = append(keys, rec.SecretKeys...)
+					break
+				}
+			}
+		}
+		sort.Strings(keys)
+		return envelopeOK(keys), true
 	}
 	return "", false
 }

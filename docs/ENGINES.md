@@ -1,40 +1,95 @@
-# 下载引擎
+# 下载引擎与 EngineHub（3.0）
 
-云取 Android 与 Windows 双端默认均运行同一套 **TurboDL {{引擎版本}} 原生统一引擎**（C++20 核心：`libturbodl_engine.so` / `turbodl_engine.dll`）。Android 端同时保留可选的 **Gopeed** 内核，方便需要对照排查或习惯 Gopeed 行为的用户手动导入切换。
+云取 3.0 在 Android 与 Windows 双端默认运行同一套 **TurboDL {{引擎版本}} C++20 原生统一引擎**（`libturbodl_engine.so` / `turbodl_engine.dll`）。Windows 端进一步引入 **EngineHub 统一引擎替换中心**，将 TurboDL、同 ABI 外部 DLL、aria2、Gopeed 与 yt-dlp 统一抽象到相同的任务状态、进度、暂停/恢复、错误码与诊断接口下。
 
-## 引擎一览
+---
 
-| 引擎 | 平台 | 实现 | 说明 |
-|---|---|---|---|
-| **TurboDL 原生引擎（默认）** | Android / Windows | C++20 统一原生内核（TurboCore v2）+ 宿主调度层 | 默认选择，覆盖 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH 与 BT/磁力 |
-| **Gopeed（可选）** | Android | 跑在应用进程内的 Go 内核（gomobile 编译） | 按需导入，作为可选备用内核 |
+## 一、EngineHub 支持的引擎类型
 
-> 早期版本曾提供的「内置兼容引擎（Legacy）」与独立 `aria2` 可选内核包已从运行时移除，不再维护。
+| 引擎 | `kind` 标识 | 平台 | 实现方式 | 说明 |
+| --- | --- | --- | --- | --- |
+| **TurboDL 原生引擎（默认）** | `builtin-turbodl` | Android / Windows | C++20 统一原生内核（TurboCore v2） | 默认内置，覆盖 HTTP/1.1/2/3、FTP/SFTP、HLS/DASH 与 BT/磁力 |
+| **同 ABI 外部 DLL** | `same-abi-dll` | Windows | 热加载兼容 C-ABI 的 `turbodl_engine.dll` | 支持可选 SHA-256 校验，便于灰度升级或自定义构建替换 |
+| **aria2（JSON-RPC）** | `aria2-jsonrpc` | Windows | 连接本机/受控 aria2 JSON-RPC 端点 | 适合重度 aria2 用户复用既有配置 |
+| **Gopeed** | `gopeed-rest` / gomobile | Windows / Android | Windows 连接 Gopeed REST；Android 可选导入 `libgojni.so` | 按需启用，作为备用下载内核 |
+| **yt-dlp** | `ytdlp-cli` | Windows | 调用外部 `yt-dlp` 可执行文件 | 支持 `formatPreset` 格式预设，面向视频站点下载 |
 
-## TurboDL 原生引擎
+> **安全边界**：外部引擎 RPC 密钥（`secret`）仅保存在本地，在 `yunget-cli engine list` 输出与 `.ygpack` 整合包导出时均会被强制脱敏/剥离。
 
-Android 四大架构（arm64-v8a、armeabi-v7a、x86_64、x86）与 Windows x64 使用同一份 TurboDL {{引擎版本}} 原生核心，主要能力包括：
+---
 
-- **TurboCore v2 极速传输与低内存模型**：采用零分配异步写盘通道、Slab 复用缓冲与分层连接内存预算，高并发场景仍保持极低常驻内存，并消除 99% 合并等待。
-- **零屏障 `.tdj` 断点续传**：持续记录已落盘分片状态，暂停、强杀进程、被系统回收或设备重启后可从真实已写字节快速恢复，大幅压低崩溃重传量。
-- **多协议原生承载**：除普通 HTTP/HTTPS 与网盘直链外，原生核心直接承载 HTTP/2、HTTP/3 (QUIC)、FTP/SFTP、HLS/DASH（含 AES-128 解密与字节范围）、BT/磁力与 Metalink。
-- **重构版自适应并发与背压收敛**：支持将「慢启动」与「吞吐自适应」解耦独立配置；遇到 429/503 按冷却时间与成功请求平滑恢复并发，避免高并发吞吐反转或持续触发风控。
-- **完整性校验与局部修复**：下载完成后核验总大小与可选 SHA-256；带可信摘要时支持仅重下损坏区块完成精准修复。
+## 二、统一接口与任务映射
 
-## 分网盘安全并发策略
+EngineHub 直接实现 `turbodl.Engine` 接口，应用程序与 UI 无需关心底层是哪家引擎：
 
-为了防止用户将全局线程数拉高（最高 512，适合直链/GitHub）后在限流严格的网盘上频繁触发 403/412/429/503，双端默认启用了**分网盘安全并发上限**：
+- **全局唯一任务句柄**：双向映射宿主任务 ID 与 `(engineID, backendTaskID)`，确保多引擎并存时暂停、恢复、取消、查询状态不会串号。
+- **活跃任务保护**：移除某个外部引擎时检查是否仍有活跃任务，避免运行中任务句柄丢失。
+- **事件缓冲**：对溢出事件进行缓存，确保任务完成/失败等终态事件不丢失。
+- **自动故障转移（可选）**：支持通过 `autoFailover` 控制新任务在默认引擎不可用时的回退策略。
+- **统一错误码（`UnifiedError`）**：
 
-- 百度网盘默认 4、迅雷/阿里云盘/PikPak/城通默认 8、115/UC 默认 16（115 还会自动遵守直链 URL 中的 `c=<N>` 上限）、夸克/123/139/蓝奏等默认 32，普通直链与 GitHub 不额外封顶。
-- 以上限额仅作为默认安全兜底，你可以在设置页「分网盘并发策略」中随时为单个网盘调高/调低、设为「跟随全局」，或关闭全局安全封顶。
-- 强风控来源遇到 429/503 时会先快速收敛到安全上限，再按失败轮次逐级退让，同时支持对过期直链（含 401/403/410、迅雷 400、夸克/UC 412）自动换链续传。
+| 错误码 | 含义 |
+| --- | --- |
+| `NETWORK` | 网络连接、超时或传输中断 |
+| `HTTP_403` | 拒绝访问或直链鉴权失效（触发换链逻辑） |
+| `HTTP_404` | 资源不存在 |
+| `HTTP_429` | 请求过于频繁（触发冷却与并发退避） |
+| `DISK_FULL` | 磁盘空间不足 |
+| `ENGINE_UNAVAILABLE` | 外部引擎未启动、RPC 不可达或 DLL 加载失败 |
+| `UNKNOWN` | 其他未归类错误 |
 
-## Android 端切换与管理 Gopeed 内核
+---
 
-在 Android 端的「设置 → 下载引擎」中，可以查看当前内置 TurboDL 原生内核版本，也可按需导入或移除可选的 Gopeed 内核：
+## 三、TurboDL 原生引擎核心特性
 
-1. **导入来源**：来自上游公开构建仓库 `CYQawa/yunx_gopeed_build` 的 Release，按本机 ABI 匹配对应的 `libgopeed-<abi>.aar`。
-2. **校验边界**：走 GitHub 通道时核对 Release 资产的 SHA-256；若走网盘通道，只能核对文件大小，没有签名校验。
-3. **存储与运行**：解开后放在应用私有目录 `filesDir/gopeed/lib/libgojni.so`，不监听 TCP 端口（`apiEnable` 关闭）。
-4. **移除内核**：可在引擎页直接移除 Gopeed 内核，不会清空账号、下载记录或已保存文件；已加载进内存的模块在重启应用后释放。
-5. **切换生效**：切换引擎后需重启应用对后续新建任务生效；已选定引擎新建任务失败时直接报错，不会悄悄回退到别的引擎掩盖问题。
+Android 四大架构（`arm64-v8a`、`armeabi-v7a`、`x86_64`、`x86`）与 Windows x64 共享同一份 TurboDL {{引擎版本}} 原生核心：
+
+- **TurboCore v2 极速传输与低内存模型**：零分配异步写盘通道、Slab 复用缓冲与分层连接内存预算，高并发仍保持低常驻内存，消除合并等待。
+- **零屏障 `.tdj` 断点续传**：持续记录已落盘分片状态，暂停、强杀进程或重启后快速恢复。
+- **多协议原生承载**：HTTP/1.1/2/3 (QUIC)、FTP/SFTP、HLS/DASH（含 AES-128 解密）、BT/磁力与 Metalink。
+- **自适应并发与背压收敛**：慢启动与吞吐自适应独立可配；遇到 429/503 平滑降级并逐步恢复。
+- **完整性校验与局部修复**：支持总大小核验与 SHA-256 校验，带可信摘要时支持坏块精准重下。
+
+---
+
+## 四、四层插件扩展与 EngineHub 的协作
+
+在 3.0 / ABI v2 架构下，下载任务会依次经过插件的四层扩展管线，再交给 EngineHub 执行实际字节传输：
+
+1. **`Resolver` 层**（`plugin.registerResolverLayer`）：识别分享链接或自定义协议，产出候选下载源。
+2. **`Request` 层**（`plugin.registerRequestLayer`）：改写请求头、注入签名、补充 Cookie 或 Referer。
+3. **`Strategy` 层**（`plugin.registerStrategyLayer`）：按域名、网络状态或风控响应动态决定并发数、退避或引擎选择。
+4. **`PostProcess` 层**（`plugin.registerPostProcessLayer`）：任务完成后执行校验、归档提示或临时转存清理。
+
+---
+
+## 五、分网盘安全并发策略
+
+为避免全局高线程数在限流严格的网盘上触发 403/412/429/503，双端默认启用分网盘安全并发上限：
+
+- 百度网盘默认 4；迅雷 / 阿里云盘 / PikPak / 城通默认 8；115 / UC 默认 16（115 自动遵守 URL 中的 `c=<N>`）；夸克 / 123 / 139 / 蓝奏等默认 32；直链与 GitHub 不额外封顶。
+- 可在设置页「分网盘并发策略」中按网盘单独调整、设为「跟随全局」或关闭封顶。
+
+---
+
+## 六、查看引擎状态与 Android 可选 Gopeed
+
+### Windows 端命令行诊断
+
+```powershell
+yunget-cli engine list
+```
+
+输出各已配置引擎的 `descriptor`、`hasCredential`、`active`、`healthy`、`activeTasks` 与 `lastError`。
+
+### Android 端管理可选 Gopeed 内核
+
+在「设置 → 下载引擎」中可查看内置 TurboDL 版本，并按需导入或移除 Gopeed 内核（来自 `CYQawa/yunx_gopeed_build`，按本机 ABI 匹配 `libgopeed-<abi>.aar`，存于 `filesDir/gopeed/lib/libgojni.so`，不监听 TCP 端口）。切换后需重启应用对后续新建任务生效。
+
+---
+
+## 相关文档
+
+- [插件 ABI v2 参考](PLUGIN-API.md)
+- [CLI 与 MCP 服务](CLI-MCP.md)
+- [插件安全模型](PLUGIN-SECURITY.md)

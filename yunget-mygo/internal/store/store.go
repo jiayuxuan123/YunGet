@@ -280,6 +280,7 @@ type Store struct {
 	lastSavedHash [32]byte
 	hasSavedHash  bool
 	lastDiskBytes []byte
+	lastModTime   time.Time
 }
 
 func detectPortableDataDir(exeDir string) (string, bool) {
@@ -428,15 +429,45 @@ func defaultSettings(dataDir string) Settings {
 }
 
 func loadOrCreateKey(path string) ([]byte, error) {
-	if b, err := os.ReadFile(path); err == nil && len(b) == 32 {
-		return b, nil
+	b, err := os.ReadFile(path)
+	if err == nil {
+		if len(b) == 32 {
+			return b, nil
+		}
+		return nil, fmt.Errorf("master key at %s has invalid length %d (refusing to overwrite existing key)", path, len(b))
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read master key at %s: %w (refusing to overwrite)", path, err)
 	}
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
+	if _, rerr := rand.Read(key); rerr != nil {
+		return nil, rerr
 	}
-	if err := os.WriteFile(path, key, 0o600); err != nil {
-		return nil, err
+	// Use O_CREATE|O_EXCL so concurrent first-start processes cannot race and overwrite each other's master key.
+	f, ferr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if ferr != nil {
+		if errors.Is(ferr, os.ErrExist) {
+			for attempt := 0; attempt < 6; attempt++ {
+				existing, rerr := os.ReadFile(path)
+				if rerr == nil && len(existing) == 32 {
+					return existing, nil
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		return nil, ferr
+	}
+	if _, werr := f.Write(key); werr != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, werr
+	}
+	if serr := f.Sync(); serr != nil {
+		_ = f.Close()
+		return nil, serr
+	}
+	if cerr := f.Close(); cerr != nil {
+		return nil, cerr
 	}
 	return key, nil
 }
@@ -2371,7 +2402,16 @@ func (s *Store) load() error {
 	statePath := filepath.Join(s.dir, "state.json")
 	bakPath := filepath.Join(s.dir, "state.json.bak")
 
-	b, err := os.ReadFile(statePath)
+	var b []byte
+	var err error
+	var modTime time.Time
+	_ = WithFileLock(statePath, func() error {
+		if fi, serr := os.Stat(statePath); serr == nil {
+			modTime = fi.ModTime()
+		}
+		b, err = os.ReadFile(statePath)
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if bakBytes, berr := os.ReadFile(bakPath); berr == nil {
@@ -2412,60 +2452,71 @@ func (s *Store) load() error {
 	needsMigrate := s.decryptSettingsSecrets(&loaded.Settings)
 	s.normalizeLoadedState(&loaded)
 	s.state = loaded
+	s.lastDiskBytes = b
+	s.lastModTime = modTime
 	if needsMigrate {
+		s.hasSavedHash = false
 		_ = s.saveLocked()
+	} else if rawPlain, perr := json.Marshal(s.state); perr == nil {
+		s.lastSavedHash = sha256.Sum256(rawPlain)
+		s.hasSavedHash = true
 	}
 	return nil
 }
 
+// ReloadIfChanged checks if state.json was modified externally (e.g. by yunget-cli / MCP) and
+// refreshes in-memory settings/accounts/bookmarks without clobbering concurrent changes.
+func (s *Store) ReloadIfChanged() bool {
+	statePath := filepath.Join(s.dir, "state.json")
+	fi, err := os.Stat(statePath)
+	if err != nil {
+		return false
+	}
+	// Fast lock-free pre-check: avoid taking an OS exclusive lock every second when disk bytes match.
+	probe, perr := os.ReadFile(statePath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if perr == nil && len(probe) > 0 && bytes.Equal(probe, s.lastDiskBytes) {
+		s.lastModTime = fi.ModTime()
+		return false
+	}
+	var b []byte
+	var rerr error
+	if lerr := WithFileLock(statePath, func() error {
+		b, rerr = os.ReadFile(statePath)
+		return nil
+	}); lerr != nil {
+		return false
+	}
+	if rerr != nil || len(b) == 0 || bytes.Equal(b, s.lastDiskBytes) {
+		s.lastModTime = fi.ModTime()
+		return false
+	}
+	var loaded StateFile
+	if json.Unmarshal(b, &loaded) != nil {
+		return false
+	}
+	_ = s.decryptSettingsSecrets(&loaded.Settings)
+	s.normalizeLoadedState(&loaded)
+	s.state = loaded
+	s.lastDiskBytes = b
+	s.lastModTime = fi.ModTime()
+	if rawPlain, perr := json.Marshal(s.state); perr == nil {
+		s.lastSavedHash = sha256.Sum256(rawPlain)
+		s.hasSavedHash = true
+	}
+	return true
+}
+
 func (s *Store) saveLocked() error {
 	// 按明文逻辑状态做 SHA-256 脏检查：未发生实质变更时直接跳过随机 nonce 重加密与双次 fsync
-	if rawPlain, perr := json.Marshal(s.state); perr == nil {
-		h := sha256.Sum256(rawPlain)
-		if s.hasSavedHash && h == s.lastSavedHash {
+	rawPlain, perr := json.Marshal(s.state)
+	var plainHash [32]byte
+	if perr == nil {
+		plainHash = sha256.Sum256(rawPlain)
+		if s.hasSavedHash && plainHash == s.lastSavedHash {
 			return nil
 		}
-		defer func(sum [32]byte) {
-			// 仅在真正成功写盘后记录哈希（在返回 nil 前赋值）
-			_ = sum
-		}(h)
-		diskState := s.state
-		diskState.Settings = s.state.Settings
-		if err := s.encryptSettingsSecrets(&diskState.Settings); err != nil {
-			return err
-		}
-		b, err := json.MarshalIndent(diskState, "", "  ")
-		if err != nil {
-			return err
-		}
-		statePath := filepath.Join(s.dir, "state.json")
-		bakPath := filepath.Join(s.dir, "state.json.bak")
-		tmpPath := filepath.Join(s.dir, "state.json.tmp")
-		if err := writeFileSync(tmpPath, b, 0o600); err != nil {
-			return err
-		}
-		// 优先复用内存中的上一份有效磁盘字节刷新 .bak（免去每次 os.ReadFile 回读），保障任意时刻容灾备份都指向最新一版合法状态
-		prev := s.lastDiskBytes
-		if len(prev) == 0 {
-			if diskPrev, rerr := os.ReadFile(statePath); rerr == nil && json.Valid(diskPrev) {
-				prev = diskPrev
-			}
-		}
-		bakPayload := prev
-		if len(bakPayload) == 0 {
-			bakPayload = b
-		}
-		bakTmp := filepath.Join(s.dir, "state.json.bak.tmp")
-		if werr := writeFileSync(bakTmp, bakPayload, 0o600); werr == nil {
-			_ = os.Rename(bakTmp, bakPath)
-		}
-		if err := os.Rename(tmpPath, statePath); err != nil {
-			return err
-		}
-		s.lastSavedHash = h
-		s.hasSavedHash = true
-		s.lastDiskBytes = b
-		return nil
 	}
 	diskState := s.state
 	diskState.Settings = s.state.Settings
@@ -2477,9 +2528,42 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	statePath := filepath.Join(s.dir, "state.json")
-	tmpPath := filepath.Join(s.dir, "state.json.tmp")
-	if err := writeFileSync(tmpPath, b, 0o600); err != nil {
+	bakPath := filepath.Join(s.dir, "state.json.bak")
+	err = WithFileLock(statePath, func() error {
+		tmpPath := fmt.Sprintf("%s.%d.tmp", statePath, time.Now().UnixNano())
+		if werr := writeFileSync(tmpPath, b, 0o600); werr != nil {
+			return werr
+		}
+		prev := s.lastDiskBytes
+		if len(prev) == 0 {
+			if diskPrev, rerr := os.ReadFile(statePath); rerr == nil && json.Valid(diskPrev) {
+				prev = diskPrev
+			}
+		}
+		bakPayload := prev
+		if len(bakPayload) == 0 {
+			bakPayload = b
+		}
+		bakTmp := fmt.Sprintf("%s.%d.tmp", bakPath, time.Now().UnixNano())
+		if werr := writeFileSync(bakTmp, bakPayload, 0o600); werr == nil {
+			_ = os.Rename(bakTmp, bakPath)
+		}
+		if rerr := os.Rename(tmpPath, statePath); rerr != nil {
+			_ = os.Remove(tmpPath)
+			return rerr
+		}
+		if fi, serr := os.Stat(statePath); serr == nil {
+			s.lastModTime = fi.ModTime()
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, statePath)
+	if perr == nil {
+		s.lastSavedHash = plainHash
+		s.hasSavedHash = true
+	}
+	s.lastDiskBytes = b
+	return nil
 }

@@ -44,8 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunget.app.data.db.UCAccountEntity
+import com.yunget.app.ui.ModalSnackbarBox
 import com.yunget.app.ui.SnackbarController
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,10 +78,6 @@ fun UCAccountSheet(
 
     }
 
-    // ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主
-
-    val snackbarHostState = rememberGlobalSnackbarHostState()
-
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val scrollState = rememberScrollState()
@@ -107,6 +103,7 @@ fun UCAccountSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surface) {
 
+        ModalSnackbarBox {
         Column(
 
             modifier = Modifier.fillMaxWidth()
@@ -221,11 +218,7 @@ fun UCAccountSheet(
 
             }
 
-
-
-            // 复制提示（ModalBottomSheet 为独立窗口，需自带 Snackbar 宿主）
-
-            SnackbarHost(hostState = snackbarHostState)
+        }
 
         }
 

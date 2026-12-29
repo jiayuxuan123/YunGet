@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -142,7 +143,10 @@ fun ModalSnackbarBox(
         Column(modifier = Modifier.fillMaxWidth(), content = content)
         SnackbarHost(
             hostState = hostState,
-            modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .zIndex(2f),
         )
     }
 }

@@ -220,8 +220,19 @@ async function pingDesktop(port, timeoutMs = 800) {
   }
 }
 
-async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode = "download" }) {
-  const safeHeaders = { ...headers };
+function stripSensitiveHeaders(headers) {
+  const cleaned = {};
+  if (!headers || typeof headers !== "object") return cleaned;
+  for (const [k, v] of Object.entries(headers)) {
+    const low = k.toLowerCase();
+    if (low === "authorization" || low === "proxy-authorization") continue;
+    cleaned[k] = v;
+  }
+  return cleaned;
+}
+
+async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode = "download", timeoutMs = 1500 }) {
+  const safeHeaders = stripSensitiveHeaders(headers);
   if (!safeHeaders["User-Agent"] && !safeHeaders["user-agent"]) {
     safeHeaders["User-Agent"] = navigator.userAgent;
   }
@@ -230,7 +241,7 @@ async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode =
     if (cookie) safeHeaders["Cookie"] = cookie;
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(`http://127.0.0.1:${port}/enqueue`, {
       method: "POST",
@@ -262,18 +273,29 @@ async function enqueueToDesktop({ port, url, fileName = "", headers = {}, mode =
 }
 
 async function enqueueBatchToDesktop({ port, items }) {
-  const list = Array.isArray(items) ? items : [];
+  const list = (Array.isArray(items) ? items : []).filter((item) => item?.url);
+  if (!list.length) {
+    return { ok: false, succeeded: 0, failed: 0, errors: ["没有可发送的有效链接"] };
+  }
+  const online = await pingDesktop(port, 1200);
+  if (!online) {
+    return {
+      ok: false,
+      succeeded: 0,
+      failed: list.length,
+      errors: [`未连接到云取 PC（端口 ${port}），请先启动云取 Windows 桌面端`]
+    };
+  }
   let succeeded = 0;
   let failed = 0;
   const errors = [];
   for (const item of list) {
-    if (!item?.url) continue;
     try {
       await enqueueToDesktop({
         port,
         url: item.url,
         fileName: item.fileName || item.name || "",
-        headers: item.headers || {},
+        headers: stripSensitiveHeaders(item.headers || {}),
         mode: item.mode || "download"
       });
       await saveRecentHistory(item.url);
@@ -539,7 +561,6 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       if (k === "referer") captured["Referer"] = h.value || "";
       else if (k === "origin") captured["Origin"] = h.value || "";
       else if (k === "user-agent") captured["User-Agent"] = h.value || "";
-      else if (k === "authorization") captured["Authorization"] = h.value || "";
     }
     if (Object.keys(captured).length > 0) {
       inflightHeaders.set(details.requestId, captured);
@@ -590,7 +611,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         name: classified.name,
         kind: classified.kind,
         size: classified.size,
-        headers: reqHeaders,
+        headers: stripSensitiveHeaders(reqHeaders),
         at: Date.now()
       };
       const next = [entry, ...list].slice(0, MAX_SNIFFED_PER_TAB);
@@ -602,51 +623,44 @@ chrome.webRequest.onHeadersReceived.addListener(
   ["responseHeaders"]
 );
 
-const tabOrigins = new Map();
+const tabLocations = new Map();
 
-function originKey(tabId) {
-  return `origin_tab_${tabId}`;
+function locationKey(tabId) {
+  return `loc_tab_${tabId}`;
 }
 
-function getOrigin(rawUrl) {
+function getLocationKey(rawUrl) {
   try {
-    return new URL(rawUrl).origin;
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return `${u.origin}${u.pathname}`;
   } catch {
     return "";
   }
 }
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  tabOrigins.delete(tabId);
-  await chrome.storage.session.remove([sniffKey(tabId), originKey(tabId)]);
+  tabLocations.delete(tabId);
+  await chrome.storage.session.remove([sniffKey(tabId), locationKey(tabId)]);
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const nextUrl = changeInfo.url || tab?.url || "";
-  const nextOrigin = nextUrl ? getOrigin(nextUrl) : "";
+  const nextLoc = nextUrl ? getLocationKey(nextUrl) : "";
 
-  if (changeInfo.status === "loading") {
-    if (nextOrigin) {
-      tabOrigins.set(tabId, nextOrigin);
-      await chrome.storage.session.set({ [originKey(tabId)]: nextOrigin });
+  if (changeInfo.status === "loading" || changeInfo.url) {
+    let prevLoc = tabLocations.get(tabId) || "";
+    if (!prevLoc) {
+      const stored = await chrome.storage.session.get(locationKey(tabId));
+      prevLoc = stored[locationKey(tabId)] || "";
     }
-    await chrome.storage.session.remove(sniffKey(tabId));
-    await updateTabBadge(tabId, 0);
-    return;
-  }
-
-  if (changeInfo.url) {
-    let prevOrigin = tabOrigins.get(tabId) || "";
-    if (!prevOrigin) {
-      const stored = await chrome.storage.session.get(originKey(tabId));
-      prevOrigin = stored[originKey(tabId)] || "";
+    if (nextLoc) {
+      tabLocations.set(tabId, nextLoc);
+      await chrome.storage.session.set({ [locationKey(tabId)]: nextLoc });
     }
-    if (nextOrigin) {
-      tabOrigins.set(tabId, nextOrigin);
-      await chrome.storage.session.set({ [originKey(tabId)]: nextOrigin });
-    }
-    // 同源 SPA pushState/replaceState 不清空当前标签页已嗅探到的媒体资源
-    if (prevOrigin && nextOrigin && prevOrigin !== nextOrigin) {
+    // 跨路径导航或整页刷新（status=loading 且无新 SPA URL）清空过期嗅探列表；同路径 SPA hash/query 更新保留
+    const isFullReload = changeInfo.status === "loading" && !changeInfo.url && Boolean(prevLoc && nextLoc && prevLoc === nextLoc);
+    if ((prevLoc && nextLoc && prevLoc !== nextLoc) || isFullReload) {
       await chrome.storage.session.remove(sniffKey(tabId));
       await updateTabBadge(tabId, 0);
     }

@@ -73,6 +73,7 @@ type ExportInput struct {
 
 type ExportPlugin struct {
 	ID           string
+	Name         string
 	Version      string
 	Platforms    []string
 	Capabilities []string
@@ -151,6 +152,7 @@ func Export(destPath string, in ExportInput) error {
 		}
 		lock.Entries = append(lock.Entries, LockEntry{
 			ID:           p.ID,
+			Name:         strings.TrimSpace(p.Name),
 			Version:      p.Version,
 			EntryFile:    "plugins/" + safeFileName(p.ID) + ".js",
 			SHA256:       hex.EncodeToString(sum[:]),
@@ -213,47 +215,71 @@ func Export(destPath string, in ExportInput) error {
 	return os.Rename(tmp, destPath)
 }
 
+const (
+	maxModpackEntryBytes = 8 << 20
+	maxModpackTotalBytes = 64 << 20
+	maxModpackEntries    = 512
+)
+
 // InspectReport describes the verified contents of a .ygpack archive prior to installation.
 type InspectReport struct {
-	Manifest       Manifest
-	Lock           Lockfile
-	CompatibleIDs  []string
-	SkippedIDs     []string
-	ConfigKeys     []string
-	SignatureValid bool
-	HasSignature   bool
-	TotalBytes     int64
+	Manifest       Manifest `json:"manifest"`
+	Lock           Lockfile `json:"lock"`
+	CompatibleIDs  []string `json:"compatibleIds"`
+	SkippedIDs     []string `json:"skippedIds"`
+	ConfigKeys     []string `json:"configKeys,omitempty"`
+	SignatureValid bool     `json:"signatureValid"`
+	HasSignature   bool     `json:"hasSignature"`
+	TotalBytes     int64    `json:"totalBytes"`
+}
+
+func readModpackZip(packPath string) (map[string][]byte, int64, error) {
+	zr, err := zip.OpenReader(packPath)
+	if err != nil {
+		return nil, 0, fmt.Errorf("modpack: open zip: %w", err)
+	}
+	defer zr.Close()
+
+	if len(zr.File) > maxModpackEntries {
+		return nil, 0, fmt.Errorf("modpack: archive contains too many entries (%d > %d)", len(zr.File), maxModpackEntries)
+	}
+
+	files := make(map[string][]byte, len(zr.File))
+	var totalBytes int64
+	for _, zf := range zr.File {
+		if strings.Contains(zf.Name, "..") || strings.HasPrefix(zf.Name, "/") || strings.HasPrefix(zf.Name, "\\") {
+			return nil, 0, fmt.Errorf("modpack: unsafe zip entry %q", zf.Name)
+		}
+		if zf.UncompressedSize64 > maxModpackEntryBytes {
+			return nil, 0, fmt.Errorf("modpack: zip entry %q exceeds 8MiB limit", zf.Name)
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return nil, 0, err
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, maxModpackEntryBytes+1))
+		_ = rc.Close()
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(data) > maxModpackEntryBytes {
+			return nil, 0, fmt.Errorf("modpack: zip entry %q exceeds 8MiB actual uncompressed limit", zf.Name)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxModpackTotalBytes {
+			return nil, 0, fmt.Errorf("modpack: archive exceeds 64MiB total uncompressed limit")
+		}
+		files[zf.Name] = data
+	}
+	return files, totalBytes, nil
 }
 
 // Inspect opens a .ygpack archive, verifies all lockfile SHA-256 digests and optional Ed25519
 // signature, and returns a read-only preview report without modifying any files on disk.
 func Inspect(packPath, targetPlatform string, pubKey ed25519.PublicKey) (*InspectReport, error) {
-	zr, err := zip.OpenReader(packPath)
+	files, totalBytes, err := readModpackZip(packPath)
 	if err != nil {
-		return nil, fmt.Errorf("modpack: open zip: %w", err)
-	}
-	defer zr.Close()
-
-	files := map[string][]byte{}
-	var totalBytes int64
-	for _, zf := range zr.File {
-		if strings.Contains(zf.Name, "..") || strings.HasPrefix(zf.Name, "/") || strings.HasPrefix(zf.Name, "\\") {
-			return nil, fmt.Errorf("modpack: unsafe zip entry %q", zf.Name)
-		}
-		if zf.UncompressedSize64 > 8<<20 {
-			return nil, fmt.Errorf("modpack: zip entry %q exceeds 8MiB limit", zf.Name)
-		}
-		rc, err := zf.Open()
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(rc, (8<<20)+1))
-		_ = rc.Close()
-		if err != nil {
-			return nil, err
-		}
-		files[zf.Name] = data
-		totalBytes += int64(len(data))
+		return nil, err
 	}
 
 	manifestBytes, ok := files["manifest.json"]
@@ -285,6 +311,13 @@ func Inspect(packPath, targetPlatform string, pubKey ed25519.PublicKey) (*Inspec
 		}
 		sigValid = true
 	}
+	// Prevent unsigned/unverified archives from spoofing official/verified trust tiers.
+	if !sigValid && (manifest.TrustTier == TrustOfficial || manifest.TrustTier == TrustVerified) {
+		if manifest.TrustTier == TrustOfficial {
+			return nil, errors.New("modpack: official trustTier requires a valid Ed25519 signature")
+		}
+		manifest.TrustTier = TrustCommunity
+	}
 
 	var compatible, skipped []string
 	for _, entry := range lock.Entries {
@@ -304,12 +337,22 @@ func Inspect(packPath, targetPlatform string, pubKey ed25519.PublicKey) (*Inspec
 		compatible = append(compatible, entry.ID)
 	}
 
+	cfgKeySet := map[string]bool{}
 	var cfgKeys []string
+	for k := range manifest.Settings {
+		if !cfgKeySet[k] {
+			cfgKeySet[k] = true
+			cfgKeys = append(cfgKeys, k)
+		}
+	}
 	if rawCfg, ok := files["config.json"]; ok && len(rawCfg) > 0 {
 		var m map[string]any
 		if json.Unmarshal(rawCfg, &m) == nil {
 			for k := range m {
-				cfgKeys = append(cfgKeys, k)
+				if !cfgKeySet[k] {
+					cfgKeySet[k] = true
+					cfgKeys = append(cfgKeys, k)
+				}
 			}
 		}
 	}
@@ -329,41 +372,20 @@ func Inspect(packPath, targetPlatform string, pubKey ed25519.PublicKey) (*Inspec
 // InstallResult reports what was installed, skipped (e.g. platform-incompatible), and where the
 // pre-install rollback backup lives.
 type InstallResult struct {
-	Manifest       Manifest
-	InstalledIDs   []string
-	SkippedIDs     []string
-	RollbackDir    string
-	SignatureValid bool
+	Manifest       Manifest `json:"manifest"`
+	InstalledIDs   []string `json:"installedIds"`
+	SkippedIDs     []string `json:"skippedIds"`
+	RollbackDir    string   `json:"rollbackDir"`
+	SignatureValid bool     `json:"signatureValid"`
 }
 
 // VerifyAndInstall validates signature (when pubKey is provided or required), verifies every lockfile
 // SHA-256 pin, takes a pre-install rollback snapshot of targetDir, and atomically installs entries
 // matching targetPlatform. Any failure automatically restores targetDir from the rollback snapshot.
 func VerifyAndInstall(packPath, targetDir, targetPlatform string, pubKey ed25519.PublicKey, requireSignature bool) (*InstallResult, error) {
-	zr, err := zip.OpenReader(packPath)
+	files, _, err := readModpackZip(packPath)
 	if err != nil {
-		return nil, fmt.Errorf("modpack: open zip: %w", err)
-	}
-	defer zr.Close()
-
-	files := map[string][]byte{}
-	for _, zf := range zr.File {
-		if strings.Contains(zf.Name, "..") || strings.HasPrefix(zf.Name, "/") || strings.HasPrefix(zf.Name, "\\") {
-			return nil, fmt.Errorf("modpack: unsafe zip entry %q", zf.Name)
-		}
-		if zf.UncompressedSize64 > 8<<20 {
-			return nil, fmt.Errorf("modpack: zip entry %q exceeds 8MiB limit", zf.Name)
-		}
-		rc, err := zf.Open()
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(rc, (8<<20)+1))
-		_ = rc.Close()
-		if err != nil {
-			return nil, err
-		}
-		files[zf.Name] = data
+		return nil, err
 	}
 
 	manifestBytes, ok := files["manifest.json"]
@@ -388,7 +410,7 @@ func VerifyAndInstall(packPath, targetDir, targetPlatform string, pubKey ed25519
 
 	// Verify Ed25519 signature over lock.json bytes
 	sigValid := false
-	if manifest.Signature != "" && len(pubKey) == ed25519.PublicKeySize {
+	if strings.TrimSpace(manifest.Signature) != "" && len(pubKey) == ed25519.PublicKeySize {
 		sigBytes, err := base64.StdEncoding.DecodeString(manifest.Signature)
 		if err != nil || !ed25519.Verify(pubKey, lockBytes, sigBytes) {
 			return nil, errors.New("modpack: ed25519 signature verification failed")
@@ -396,6 +418,12 @@ func VerifyAndInstall(packPath, targetDir, targetPlatform string, pubKey ed25519
 		sigValid = true
 	} else if requireSignature {
 		return nil, errors.New("modpack: signature required but missing or no trusted public key")
+	}
+	if !sigValid && (manifest.TrustTier == TrustOfficial || manifest.TrustTier == TrustVerified) {
+		if manifest.TrustTier == TrustOfficial && len(pubKey) == ed25519.PublicKeySize {
+			return nil, errors.New("modpack: official trustTier requires a valid Ed25519 signature")
+		}
+		manifest.TrustTier = TrustCommunity
 	}
 
 	// Verify ALL lockfile SHA-256 digests before touching targetDir

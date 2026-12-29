@@ -774,11 +774,11 @@ def docs(facts: dict, href) -> str:
             [("阅读使用说明", href("doc-guide"))],
         )
         + _section("快速上手", "", _doc_rows(facts, ["doc-readme", "doc-guide", "doc-faq"], href), "start")
-        + _section("构建与下载引擎", "", _doc_rows(facts, ["doc-build", "doc-engines"], href), "implementation", alt=True)
+        + _section("构建与下载引擎", "", _doc_rows(facts, ["doc-build", "doc-engines", "doc-custom-ui", "doc-cli-mcp"], href), "implementation", alt=True)
         + _section(
-            "插件开发",
+            "插件开发与整合包",
             "",
-            _doc_rows(facts, ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security"], href),
+            _doc_rows(facts, ["doc-plugin-dev", "doc-plugin-api", "doc-plugin-publish", "doc-plugin-security", "doc-modpack"], href),
             "plugins",
         )
         + _section(

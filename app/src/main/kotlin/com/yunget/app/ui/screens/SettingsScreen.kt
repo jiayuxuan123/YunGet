@@ -2,6 +2,8 @@ package com.yunget.app.ui.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -277,6 +279,9 @@ fun SettingsScreen(
             onPluginsClick = onPluginsClick,
             onMarketClick = onMarketClick,
             onManageAccountsClick = onManageAccountsClick,
+            onWhatsNewClick = onWhatsNewClick,
+            onCollectionsClick = onCollectionsClick,
+            onDevicePairingClick = onDevicePairingClick,
             engineChoiceRevision = engineChoiceRevision,
             modifier = modifier,
         )
@@ -2705,6 +2710,13 @@ private fun SettingsItem(
     modifier: Modifier = Modifier,
 ) {
     val ui = LocalUiMetrics.current
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlight) {
+        if (highlight) {
+            delay(120)
+            runCatching { bringIntoView.bringIntoView() }
+        }
+    }
     val supporting = com.yunget.app.ui.theme.settingSupportingText(
         description, valueText, com.yunget.app.ui.theme.LocalShowSettingDescriptions.current,
     )
@@ -2719,7 +2731,7 @@ private fun SettingsItem(
         animationSpec = motionTween(if (highlight) 260 else 120),
         label = "settingsRowPress",
     )
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
     val showDescriptions = com.yunget.app.ui.theme.LocalShowSettingDescriptions.current
     val inlineValue = !showDescriptions && !valueText.isNullOrBlank() && valueText.length <= 24 &&
         trailing == null && maxWidth >= 340.dp &&
@@ -2852,16 +2864,16 @@ internal fun SettingsPreviewContent() {
         }
         item {
             SettingsGroup("备份、迁移与更新", "大版本升级准备、WebDAV 加密同步与低打扰更新") {
-                SettingsItem(Icons.Outlined.Backup, "升级自检与本地快照 (2.8.15)", "历史核对、目录修复、不含凭证的快照导出与回退", {})
+                SettingsItem(Icons.Outlined.Backup, "升级自检与本地快照 (3.0.0)", "历史核对、目录修复、不含凭证的快照导出与回退", {})
                 SettingsDivider()
                 SettingsItem(Icons.Outlined.Restore, "网盘认证与 WebDAV 加密备份", "使用口令加密备份与跨设备恢复登录态", {})
                 SettingsDivider()
-                SettingsItem(Icons.Outlined.SystemUpdate, "检查更新与低打扰提醒", "支持提醒频率、时段、跳过本版与测试版退出指引", {}, valueText = "v2.8.15")
+                SettingsItem(Icons.Outlined.SystemUpdate, "检查更新与低打扰提醒", "支持提醒频率、时段、跳过本版与测试版退出指引", {}, valueText = "v3.0.0")
             }
         }
         item {
             SettingsGroup("关于云取", "更新内容、赞助与求星标、社区与 AI 协作致谢") {
-                SettingsItem(Icons.Outlined.Campaign, "本版更新内容", "查看 v2.8.15 更新亮点、项目声明与修复清单", {}, valueText = "v2.8.15")
+                SettingsItem(Icons.Outlined.Campaign, "本版更新内容", "查看 v3.0.0 更新亮点、项目声明与修复清单", {}, valueText = "v3.0.0")
                 SettingsDivider()
                 SettingsItem(Icons.Outlined.VolunteerActivism, "支持开发与求星标", "微信 / 支付宝扫码赞赏，或前往 GitHub 点亮 Star", {})
                 SettingsDivider()

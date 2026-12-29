@@ -77,6 +77,9 @@ internal fun parseWhatsNewItemsFromJson(
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
     onStartTour: ((String) -> Unit)? = null,
+    onOpenPlugins: (() -> Unit)? = null,
+    onOpenCollections: (() -> Unit)? = null,
+    onOpenEngine: (() -> Unit)? = null,
 ): List<WhatsNewEntry> {
     val root = JSONObject(rawJson)
     val arr = root.optJSONArray("items") ?: return emptyList()
@@ -98,11 +101,15 @@ internal fun parseWhatsNewItemsFromJson(
         val desc = obj.optString("description").trim()
         if (title.isEmpty()) continue
         val tourId = obj.optString("tourId").trim()
+        val actionKey = obj.optString("action").trim()
         val action: (() -> Unit)? = when {
             tourId.isNotEmpty() && onStartTour != null -> ({ onDismiss(); onStartTour(tourId) })
-            obj.optString("action") == "support" -> ({ onDismiss(); onOpenSupport() })
-            obj.optString("action") == "about" -> ({ onDismiss(); onOpenAbout() })
-            obj.optString("action") == "migration" -> ({ onDismiss(); onOpenMigrationCenter() })
+            actionKey == "support" -> ({ onDismiss(); onOpenSupport() })
+            actionKey == "about" -> ({ onDismiss(); onOpenAbout() })
+            actionKey == "migration" -> ({ onDismiss(); onOpenMigrationCenter() })
+            actionKey == "plugins" && onOpenPlugins != null -> ({ onDismiss(); onOpenPlugins() })
+            actionKey == "collections" && onOpenCollections != null -> ({ onDismiss(); onOpenCollections() })
+            actionKey == "engine" && onOpenEngine != null -> ({ onDismiss(); onOpenEngine() })
             else -> null
         }
         out.add(
@@ -124,6 +131,9 @@ internal fun loadWhatsNewItemsFromAssets(
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
     onStartTour: ((String) -> Unit)? = null,
+    onOpenPlugins: (() -> Unit)? = null,
+    onOpenCollections: (() -> Unit)? = null,
+    onOpenEngine: (() -> Unit)? = null,
 ): List<WhatsNewEntry> {
     if (context != null) {
         val parsed = runCatching {
@@ -136,23 +146,30 @@ internal fun loadWhatsNewItemsFromAssets(
                 onOpenAbout = onOpenAbout,
                 onOpenMigrationCenter = onOpenMigrationCenter,
                 onStartTour = onStartTour,
+                onOpenPlugins = onOpenPlugins,
+                onOpenCollections = onOpenCollections,
+                onOpenEngine = onOpenEngine,
             )
         }.getOrNull()
         if (!parsed.isNullOrEmpty()) return parsed
     }
-    return buildV2815WhatsNewItems(
+    return buildV3WhatsNewItems(
         onDismiss = onDismiss,
         onOpenSupport = onOpenSupport,
         onOpenAbout = onOpenAbout,
         onOpenMigrationCenter = onOpenMigrationCenter,
+        onOpenPlugins = onOpenPlugins,
+        onOpenCollections = onOpenCollections,
     )
 }
 
-internal fun buildV2815WhatsNewItems(
+internal fun buildV3WhatsNewItems(
     onDismiss: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
+    onOpenPlugins: (() -> Unit)? = null,
+    onOpenCollections: (() -> Unit)? = null,
 ): List<WhatsNewEntry> = listOf(
     WhatsNewEntry(
         icon = Icons.Outlined.FavoriteBorder,
@@ -164,19 +181,21 @@ internal fun buildV2815WhatsNewItems(
         },
     ),
     WhatsNewEntry(
+        icon = Icons.Outlined.Tune,
+        title = "云取 3.0 插件化架构与国内 CF 镜像源",
+        description = "全部官方网盘解耦为跨端 JS 插件（ABI v2），支持按插件逐项授权、独立加密账号隔离仓与 .ygpack 签名整合包一键安装；国内优先走 Cloudflare Edge 镜像并本地 Ed25519 + SHA-256 验签。",
+        onClick = onOpenPlugins?.let { open -> { onDismiss(); open() } },
+    ),
+    WhatsNewEntry(
         icon = Icons.Outlined.Bolt,
-        title = "TurboDL 0.8.3-beta.1 原生引擎：满并发直跑与尾段恢复",
-        description = "修复高并发（64~512 路）连接数跑不满与吞吐回退；关闭慢启动和自适应后，HTTPS 下载严格按任务允许的连接数分配首轮分片；改进分片对齐与慢连接尾段接管。",
+        title = "混合批量一次确认 + 云取清单与检查补齐",
+        description = "多条混排链接自动配对提取码、去重并评估磁盘空间；云取清单支持授权目录索引、一键检查补齐与按条件定期追更。",
+        onClick = onOpenCollections?.let { open -> { onDismiss(); open() } },
     ),
     WhatsNewEntry(
-        icon = Icons.Outlined.Palette,
-        title = "正式接入 YunUI 0.7.0 与自定义外观能力",
-        description = "多套内置皮肤与纯中性高对比色板；开放自定义主题 JSON 导入/导出与首页 RenderIR 卡片布局。",
-    ),
-    WhatsNewEntry(
-        icon = Icons.Outlined.SystemUpdate,
-        title = "根治 GitHub 每小时 60 次匿名配额耗尽",
-        description = "检查更新改为镜像与 releases.atom 零配额并行比对；全面接入 ETag 304 缓存并支持设置个人 GitHub Token；支持一键下载源码包。",
+        icon = Icons.Outlined.Memory,
+        title = "TurboDL 0.8.3 正式版原生引擎",
+        description = "高并发下载满路直跑、分片对齐与尾段恢复升级，并与插件运行时硬解耦，插件异常不影响正在进行的大文件下载。",
         onClick = {
             onDismiss()
             onOpenMigrationCenter()
@@ -184,8 +203,8 @@ internal fun buildV2815WhatsNewItems(
     ),
     WhatsNewEntry(
         icon = Icons.Outlined.Shield,
-        title = "关于页焕新与界面减负",
-        description = "实时同步 GitHub 贡献者头像与可搜索离线开源许可浏览器；精简多余提示，支持「显示设置说明」开关。",
+        title = "设置全局搜索、跨设备配对与交互引导",
+        description = "支持关键词与拼音首字母直达设置项、局域网 6 位配对码推送与回执取回，以及可跳过的实景聚光灯引导。",
         onClick = {
             onDismiss()
             onOpenAbout()
@@ -207,6 +226,9 @@ fun YunWhatsNewSheet(
     onOpenAbout: () -> Unit,
     onOpenMigrationCenter: () -> Unit,
     onStartTour: ((String) -> Unit)? = null,
+    onOpenPlugins: (() -> Unit)? = null,
+    onOpenCollections: (() -> Unit)? = null,
+    onOpenEngine: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -218,6 +240,9 @@ fun YunWhatsNewSheet(
             onOpenAbout = onOpenAbout,
             onOpenMigrationCenter = onOpenMigrationCenter,
             onStartTour = onStartTour,
+            onOpenPlugins = onOpenPlugins,
+            onOpenCollections = onOpenCollections,
+            onOpenEngine = onOpenEngine,
         )
     }
 

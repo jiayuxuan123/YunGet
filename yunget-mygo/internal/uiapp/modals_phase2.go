@@ -95,7 +95,7 @@ func (a *App) fetchMarketSourceLocked(src plugin.PluginSource) {
 
 // installRemoteOfficialModpackLocked 通过内置国内 CF Edge 镜像（自动回退公共国内镜像与 GitHub 直连）
 // 一键下载官方 .ygpack 整合包，校验 Ed25519 签名与全部 SHA-256 后批量安装并热加载。
-func (a *App) installRemoteOfficialModpackLocked(packFile, title, globalMirror string) {
+func (a *App) installRemoteOfficialModpackLocked(packFile, title, globalMirror string, onSuccess func()) {
 	if a.marketBusy || a.pluginRepo == nil || a.store == nil {
 		return
 	}
@@ -146,6 +146,7 @@ func (a *App) installRemoteOfficialModpackLocked(packFile, title, globalMirror s
 			} else {
 				a.marketStatus = "下载整合包失败：全部镜像通道不可达"
 			}
+			a.setToastLocked(a.marketStatus)
 			a.mu.Unlock()
 			a.invalidate()
 			return
@@ -155,17 +156,25 @@ func (a *App) installRemoteOfficialModpackLocked(packFile, title, globalMirror s
 			a.mu.Lock()
 			a.marketBusy = false
 			a.marketStatus = "保存整合包失败：" + err.Error()
+			a.setToastLocked(a.marketStatus)
 			a.mu.Unlock()
 			a.invalidate()
 			return
 		}
 		a.mu.Lock()
 		a.modpackPathInput = destPath
-		a.importModpackLocked(destPath)
+		ok := a.importModpackLocked(destPath)
 		a.marketBusy = false
-		a.marketStatus = fmt.Sprintf("「%s」已完成（通道：%s）· %s", title, usedRoute, a.modpackStatusText)
-		a.pluginMarketSubTab = 1
-		a.setToastLocked("已一键安装并启用「" + title + "」")
+		if ok {
+			a.marketStatus = fmt.Sprintf("「%s」已完成（通道：%s）· %s", title, usedRoute, a.modpackStatusText)
+			a.pluginMarketSubTab = 1
+			a.setToastLocked("已一键安装并启用「" + title + "」")
+			if onSuccess != nil {
+				onSuccess()
+			}
+		} else {
+			a.marketStatus = fmt.Sprintf("「%s」导入失败（通道：%s）· %s", title, usedRoute, a.modpackStatusText)
+		}
 		a.mu.Unlock()
 		a.invalidate()
 	}()
@@ -219,7 +228,7 @@ func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []p
 	}()
 }
 
-var optInPluginCaps = []string{"storage", "account", "strategy", "ui", "webview"}
+var optInPluginCaps = []string{"storage", "account", "strategy", "ui", "webview", "fs", "timer"}
 
 func (a *App) addMarketSourceAndFetchLocked() {
 	if a.pluginRepo == nil || strings.TrimSpace(a.marketSrcURLInput) == "" {
@@ -228,6 +237,7 @@ func (a *App) addMarketSourceAndFetchLocked() {
 	prevLen := len(a.pluginRepo.ListSources())
 	if err := a.pluginRepo.AddSource(a.marketSrcNameInput, a.marketSrcURLInput, ""); err != nil {
 		a.marketStatus = "添加失败：" + err.Error()
+		a.setToastLocked(a.marketStatus)
 		return
 	}
 	a.marketSrcNameInput = ""
@@ -236,10 +246,12 @@ func (a *App) addMarketSourceAndFetchLocked() {
 	if len(sources) > prevLen {
 		added := sources[len(sources)-1]
 		a.marketStatus = "已添加插件源：" + added.Name
+		a.setToastLocked(a.marketStatus)
 		a.fetchMarketSourceLocked(added)
 		return
 	}
 	a.marketStatus = "已添加自定义插件源"
+	a.setToastLocked(a.marketStatus)
 }
 
 func pluginOptInCaps(rec plugin.InstalledRecord, livePerms []string) []string {
@@ -293,9 +305,17 @@ func (a *App) ensurePluginPanelMapsLocked() {
 	if a.pluginPanelErr == nil {
 		a.pluginPanelErr = map[string]string{}
 	}
+	if a.pluginPanelBusy == nil {
+		a.pluginPanelBusy = map[string]bool{}
+	}
+}
+
+func pluginPanelCacheKey(pluginID, panelID string) string {
+	return pluginID + ":" + panelID
 }
 
 func (a *App) clearPluginPanelCacheLocked(pluginID string) {
+	a.pluginPanelEpoch++
 	prefix := pluginID + ":"
 	for k := range a.pluginPanelNodes {
 		if k == pluginID || strings.HasPrefix(k, prefix) {
@@ -307,69 +327,98 @@ func (a *App) clearPluginPanelCacheLocked(pluginID string) {
 			delete(a.pluginPanelErr, k)
 		}
 	}
+	for k := range a.pluginPanelBusy {
+		if k == pluginID || strings.HasPrefix(k, prefix) {
+			delete(a.pluginPanelBusy, k)
+		}
+	}
 }
 
-func (a *App) refreshPluginPanelIRLocked(pluginID, panelID string) {
+func (a *App) refreshPluginPanelIRAsyncLocked(pluginID, panelID string) {
 	if a.plugins == nil {
 		return
 	}
 	a.ensurePluginPanelMapsLocked()
-	stStr := a.pluginPanelState[panelID]
-	if stStr == nil {
-		stStr = map[string]string{}
-		a.pluginPanelState[panelID] = stStr
+	cacheKey := pluginPanelCacheKey(pluginID, panelID)
+	if a.pluginPanelBusy[cacheKey] {
+		return
 	}
+	stStr := a.pluginPanelState[cacheKey]
 	stAny := make(map[string]any, len(stStr))
 	for k, v := range stStr {
 		stAny[k] = v
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	raw, err := a.plugins.RenderUiPanel(ctx, pluginID, panelID, stAny)
-	if err != nil {
-		a.pluginPanelErr[panelID] = err.Error()
-		delete(a.pluginPanelNodes, panelID)
-		return
-	}
-	nodes, err := DecodeYunIR(string(raw))
-	if err != nil {
-		a.pluginPanelErr[panelID] = err.Error()
-		delete(a.pluginPanelNodes, panelID)
-		return
-	}
-	delete(a.pluginPanelErr, panelID)
-	a.pluginPanelNodes[panelID] = nodes
+	a.pluginPanelBusy[cacheKey] = true
+	epoch := a.pluginPanelEpoch
+	pm := a.plugins
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		raw, err := pm.RenderUiPanel(ctx, pluginID, panelID, stAny)
+		var nodes []YunIRNode
+		if err == nil {
+			nodes, err = DecodeYunIR(string(raw))
+		}
+		a.mu.Lock()
+		if a.pluginPanelEpoch != epoch {
+			a.mu.Unlock()
+			return
+		}
+		a.ensurePluginPanelMapsLocked()
+		delete(a.pluginPanelBusy, cacheKey)
+		if err != nil {
+			a.pluginPanelErr[cacheKey] = err.Error()
+			delete(a.pluginPanelNodes, cacheKey)
+		} else {
+			delete(a.pluginPanelErr, cacheKey)
+			a.pluginPanelNodes[cacheKey] = nodes
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
 }
 
 func (a *App) renderPluginUIPanelLocked(c *ui.Context, p Palette, pluginID string, panel plugin.UiPanelSpec) {
 	a.ensurePluginPanelMapsLocked()
-	if _, hasNodes := a.pluginPanelNodes[panel.ID]; !hasNodes {
-		if _, hasErr := a.pluginPanelErr[panel.ID]; !hasErr {
-			a.refreshPluginPanelIRLocked(pluginID, panel.ID)
+	cacheKey := pluginPanelCacheKey(pluginID, panel.ID)
+	if _, hasNodes := a.pluginPanelNodes[cacheKey]; !hasNodes {
+		if _, hasErr := a.pluginPanelErr[cacheKey]; !hasErr && !a.pluginPanelBusy[cacheKey] {
+			a.refreshPluginPanelIRAsyncLocked(pluginID, panel.ID)
 		}
 	}
-	st := a.pluginPanelState[panel.ID]
+	st := a.pluginPanelState[cacheKey]
 	if st == nil {
 		st = map[string]string{}
-		a.pluginPanelState[panel.ID] = st
+		a.pluginPanelState[cacheKey] = st
 	}
-	ui.Column(c.Key("plpanel-"+panel.ID)).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
-		nodes := a.pluginPanelNodes[panel.ID]
-		// 若首节点已是 heading/title，不再重复渲染外层标题
+	ui.Column(c.Key("plpanel-"+cacheKey)).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+		nodes := a.pluginPanelNodes[cacheKey]
 		hasLeadingHeading := len(nodes) > 0 && (strings.EqualFold(nodes[0].Type, "heading") || strings.EqualFold(nodes[0].Type, "title"))
 		if !hasLeadingHeading && strings.TrimSpace(panel.Title) != "" {
 			ui.Text(c, panel.Title).FontSize(12).Bold().TextColor(p.OnSurface)
 		}
-		if errMsg := a.pluginPanelErr[panel.ID]; errMsg != "" {
-			ui.Text(c, errMsg).FontSize(11).TextColor(p.Error)
+		if a.pluginPanelBusy[cacheKey] && len(nodes) == 0 {
+			ui.Progress(c, -1).Label("正在加载插件配置面板")
+			return
+		}
+		if errMsg := a.pluginPanelErr[cacheKey]; errMsg != "" {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, errMsg).FontSize(11).TextColor(p.Error).Grow(1)
+				if OutlinedBtn(c.Key("plpanel-retry-"+cacheKey), p, "重试").Padding(4, 10).Clicked() {
+					delete(a.pluginPanelErr, cacheKey)
+					a.refreshPluginPanelIRAsyncLocked(pluginID, panel.ID)
+				}
+			})
 			return
 		}
 		RenderYunIRSurface(c, p, nodes, st, func(eventID, action string, payload any) {
-			if a.plugins == nil {
+			if a.plugins == nil || a.pluginPanelBusy[cacheKey] {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			stSnap := make(map[string]string, len(st))
+			for k, v := range st {
+				stSnap[k] = v
+			}
 			evPayload := map[string]any{
 				"eventId":  eventID,
 				"actionId": eventID,
@@ -377,20 +426,45 @@ func (a *App) renderPluginUIPanelLocked(c *ui.Context, p Palette, pluginID strin
 				"action":   action,
 				"payload":  payload,
 				"value":    payload,
-				"state":    st,
+				"state":    stSnap,
 			}
 			if b, ok := payload.(bool); ok {
 				evPayload["checked"] = b
 			}
-			_, err := a.plugins.DispatchUiAction(ctx, pluginID, panel.ID, evPayload)
-			if err != nil {
-				a.pluginPanelErr[panel.ID] = err.Error()
-				return
-			}
-			delete(a.pluginPanelErr, panel.ID)
-			// 以插件重新渲染后的权威状态为准，清空旧表单覆盖缓存（兼容开关切换与恢复默认）
-			a.pluginPanelState[panel.ID] = map[string]string{}
-			a.refreshPluginPanelIRLocked(pluginID, panel.ID)
+			a.pluginPanelBusy[cacheKey] = true
+			epoch := a.pluginPanelEpoch
+			pm := a.plugins
+			pid := panel.ID
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_, err := pm.DispatchUiAction(ctx, pluginID, pid, evPayload)
+				var raw []byte
+				var nextNodes []YunIRNode
+				if err == nil {
+					raw, err = pm.RenderUiPanel(ctx, pluginID, pid, map[string]any{})
+					if err == nil {
+						nextNodes, err = DecodeYunIR(string(raw))
+					}
+				}
+				a.mu.Lock()
+				if a.pluginPanelEpoch != epoch {
+					a.mu.Unlock()
+					return
+				}
+				a.ensurePluginPanelMapsLocked()
+				delete(a.pluginPanelBusy, cacheKey)
+				if err != nil {
+					a.pluginPanelErr[cacheKey] = err.Error()
+					a.setToastLocked("面板操作失败：" + err.Error())
+				} else {
+					delete(a.pluginPanelErr, cacheKey)
+					a.pluginPanelState[cacheKey] = map[string]string{}
+					a.pluginPanelNodes[cacheKey] = nextNodes
+				}
+				a.mu.Unlock()
+				a.invalidate()
+			}()
 		})
 	})
 }
@@ -668,9 +742,9 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 				{Key: "pl-tab-mcp", Label: "AI 与 MCP", Selected: a.pluginModalTab == 4, OnSelect: func() { a.pluginModalTab = 4 }},
 			})
 			if a.pluginModalTab != 0 {
-				mkH := float32(360)
-				if vh > 0 && vh-260 < mkH {
-					mkH = max(180, vh-260)
+				mkH := float32(460)
+				if vh > 0 {
+					mkH = max(200, min(vh-230, 560))
 				}
 				ui.Scroll(c.Key(fmt.Sprintf("pl-modpack-scroll-%d", a.pluginModalTab))).FillWidth().Height(mkH).Children(func() {
 					ui.Column(c).FillWidth().Gap(12).Children(func() {
@@ -703,15 +777,15 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 				}
 			})
 
-			mkH := float32(340)
-			if vh > 0 && vh-260 < mkH {
-				mkH = max(180, vh-260)
+			mkH := float32(440)
+			if vh > 0 {
+				mkH = max(200, min(vh-250, 540))
 			}
 			ui.Scroll(c.Key(fmt.Sprintf("mk-scroll-%d", a.pluginMarketSubTab))).FillWidth().Height(mkH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					if a.pluginMarketSubTab == 0 {
 						quickGuideCard := ui.Column(c.Key("mk-quick-guide")).FillWidth().Padding(10, 12).Gap(8).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant)
-						a.highlightSettingBorder(quickGuideCard, p, "plugins_add_source").Children(func() {
+						a.highlightSettingBorder(quickGuideCard, p, "plugins_add_source", "plugins_market").Children(func() {
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 								ui.Text(c, "官方一键整合包 · 国内 Cloudflare Edge 镜像加速").FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
 								if len(installed) == 0 {
@@ -720,13 +794,13 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 									DesktopPillColors(c, "Ed25519 + SHA-256 验签", p.TertiaryContainer, p.OnTertiaryContainer)
 								}
 							})
-							ui.Text(c, "直接点下方按钮即可一个包一次性装好全部 17 家网盘与增强插件（支持随时在「整合包」页一键回滚）；国内优先走 community.yunget.yunl.us.ci/plugins-mirror/ 并自动回退公共镜像与直连。").FontSize(11).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "直接点下方按钮即可一个包一次性装好全部官方网盘与增强插件（支持随时在「整合包」页一键回滚）；国内优先走 community.yunget.yunl.us.ci/plugins-mirror/ 并自动回退公共镜像与直连。").FontSize(11).TextColor(p.OnSurfaceVariant)
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-								if PrimaryBtn(c.Key("mk-pack-all"), p, "一键安装官方全量整合包（17 网盘 + 增强）").Padding(7, 12).Disabled(a.marketBusy).Clicked() {
-									a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix)
+								if PrimaryBtn(c.Key("mk-pack-all"), p, "一键安装官方全量整合包（全部网盘 + 增强）").Padding(7, 12).Disabled(a.marketBusy).Clicked() {
+									a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, nil)
 								}
 								if TonalButton(c.Key("mk-pack-starter"), p, "一键安装推荐整合包").Padding(7, 12).Disabled(a.marketBusy).Clicked() {
-									a.installRemoteOfficialModpackLocked("starter-power-pack.ygpack", "官方推荐增强整合包", cfg.GitHubMirrorPrefix)
+									a.installRemoteOfficialModpackLocked("starter-power-pack.ygpack", "官方推荐增强整合包", cfg.GitHubMirrorPrefix, nil)
 								}
 							})
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
@@ -747,6 +821,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 								if OutlinedBtn(c.Key("mk-quick-copy"), p, "复制镜像源地址").Padding(5, 10).Clicked() {
 									mygo.Clipboard.WriteText("https://community.yunget.yunl.us.ci/plugins-mirror/plugins.json")
 									a.marketStatus = "已复制官方国内镜像源地址到剪贴板"
+									a.setToastLocked(a.marketStatus)
 								}
 							})
 							addSource := func() {
@@ -782,6 +857,8 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 									if src.ID != "official-yunget" {
 										if OutlinedBtn(c.Key("mkdel-"+src.ID), p, "移除").Clicked() {
 											a.pluginRepo.RemoveSource(src.ID)
+											a.marketStatus = "已移除插件源：" + src.Name
+											a.setToastLocked(a.marketStatus)
 										}
 									}
 								})
@@ -872,6 +949,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
 							a.reloadPluginsLocked()
 							a.marketStatus = "已启用全部已安装插件"
+							a.setToastLocked(a.marketStatus)
 						}
 						if OutlinedBtn(c.Key("mk-all-disable"), p, "全部停用").Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
 							for _, r := range installed {
@@ -882,6 +960,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
 							a.reloadPluginsLocked()
 							a.marketStatus = "已停用全部已安装插件"
+							a.setToastLocked(a.marketStatus)
 						}
 					})
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
@@ -1058,6 +1137,7 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 											}
 											a.reloadPluginsLocked()
 											a.clearPluginPanelCacheLocked(rec.ID)
+											a.setToastLocked(a.marketStatus)
 										}
 									}
 								})

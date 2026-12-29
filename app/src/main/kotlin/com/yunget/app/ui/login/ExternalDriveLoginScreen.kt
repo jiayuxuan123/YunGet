@@ -226,8 +226,12 @@ private fun configureDriveWebView(
     settings.setSupportZoom(true)
     settings.builtInZoomControls = true
     settings.displayZoomControls = false
+    webView.isHorizontalScrollBarEnabled = true
+    webView.isVerticalScrollBarEnabled = true
+    webView.overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
     if (desktopMode) {
-        // 桌面版网盘登录页（如天翼/阿里）固定宽度较宽，设 initialScale=1 触发整页自适应完整显示
+        // 桌面版网盘登录页（如天翼/阿里）固定宽度较宽，设 initialScale=1 触发整页自适应完整显示，
+        // 同时保留缩放与左右拖动能力以兼容滑块验证码。
         webView.setInitialScale(1)
     }
     CookieManager.getInstance().setAcceptCookie(true)
@@ -707,7 +711,20 @@ fun ExternalDriveLoginScreen(
                                 it.destroy()
                             },
                             factory = { viewContext ->
-                                WebView(viewContext).apply {
+                                object : WebView(viewContext) {
+                                    override fun onTouchEvent(event: android.view.MotionEvent?): Boolean {
+                                        // 禁止外层容器/返回手势抢占 WebView 内部水平拖动（如天翼云登录窗横滑与滑块验证）
+                                        when (event?.actionMasked) {
+                                            android.view.MotionEvent.ACTION_DOWN,
+                                            android.view.MotionEvent.ACTION_MOVE ->
+                                                parent?.requestDisallowInterceptTouchEvent(true)
+                                            android.view.MotionEvent.ACTION_UP,
+                                            android.view.MotionEvent.ACTION_CANCEL ->
+                                                parent?.requestDisallowInterceptTouchEvent(false)
+                                        }
+                                        return super.onTouchEvent(event)
+                                    }
+                                }.apply {
                                     webViewRef = this
                                     val userScriptBridge = WebViewUserScriptBridge(viewContext)
                                     addJavascriptInterface(
@@ -879,25 +896,29 @@ fun ExternalDriveLoginScreen(
                                                 val idleJs = userScriptBridge.buildInjectionBundle(url, "document_idle")
                                                 if (idleJs.isNotEmpty()) view.evaluateJavascript(idleJs, null)
                                             }
-                                            // 天翼云盘登录页为 PC 固定宽双栏布局（右侧为扫码与账密登录框），在手机竖屏下容易截断一半：
-                                            // 注入自适应布局与缩放，确保二维码与账号登录面板完整居中显示，并顺手捕获 browserId。
+                                            // 天翼云盘登录页为 PC 宽栏布局 + 跨域 #udb_login iframe（内含横向滑块验证）：
+                                            // 严禁将 html/body 或 iframe 锁死在 max-width:100vw（否则窄屏直接裁断右侧表单与滑块且无法左右拖动）；
+                                            // 仅隐藏左侧装饰图，按实际屏幕宽度允许横向自由滚动与双指缩放，并给跨域 iframe 保留完整展示宽度。
                                             if (platform == "tianyi" && view != null) {
                                                 val fitTianyiJs = """(function(){try{
                                                     var iframe=document.getElementById('udb_login')||document.querySelector('iframe[src*="browserId"],iframe[src*="e.189.cn"]');
                                                     if(iframe&&iframe.src){var m=iframe.src.match(/[?&]browserId=([^&]+)/i);if(m)window.__yungetTianyiBrowserId=decodeURIComponent(m[1]);}
                                                     var isLogin=/\/login|e\.189\.cn/i.test(location.href)||!!iframe;
                                                     if(!isLogin)return;
+                                                    var sw=Math.max(320,window.screen&&window.screen.width?window.screen.width:360);
+                                                    var targetW=520;
+                                                    var initScale=sw<targetW?Math.max(0.55,Math.min(0.95,(sw-8)/targetW)):1.0;
                                                     var mvp=document.querySelector('meta[name="viewport"]');
-                                                    var vp='width=device-width,initial-scale=1.0,minimum-scale=0.3,maximum-scale=3.0,user-scalable=yes';
+                                                    var vp='width='+targetW+',initial-scale='+initScale.toFixed(2)+',minimum-scale=0.35,maximum-scale=3.0,user-scalable=yes';
                                                     if(mvp){mvp.setAttribute('content',vp);}else if(document.head){var n=document.createElement('meta');n.name='viewport';n.content=vp;document.head.appendChild(n);}
                                                     var styleId='__yunget_tianyi_fit';
                                                     var st=document.getElementById(styleId);
                                                     if(!st&&document.head){st=document.createElement('style');st.id=styleId;document.head.appendChild(st);}
-                                                    if(st){st.textContent='html,body{max-width:100vw!important;overflow-x:auto!important;margin:0!important;padding:0!important;}'
+                                                    if(st){st.textContent='html,body{width:auto!important;min-width:100%!important;max-width:none!important;overflow-x:auto!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch!important;margin:0!important;padding:0!important;touch-action:pan-x pan-y pinch-zoom!important;}'
                                                         +'.login-left,.banner,.ad-box,.left-bg,.cloud-banner,.login-banner{display:none!important;}'
-                                                        +'.login-content,.login-box,.login-wrap,.login-main,.content-box,.main-content{width:100%!important;min-width:0!important;max-width:100vw!important;margin:0 auto!important;padding:8px 0!important;display:flex!important;justify-content:center!important;float:none!important;position:static!important;}'
-                                                        +'#udb_login,iframe[src*="e.189.cn"]{max-width:100vw!important;width:100%!important;min-height:480px!important;margin:0 auto!important;display:block!important;}';}
-                                                    window.scrollTo(0,0);
+                                                        +'.login-content,.login-box,.login-wrap,.login-main,.content-box,.main-content{width:auto!important;min-width:460px!important;max-width:none!important;margin:0 auto!important;padding:8px 12px!important;overflow:visible!important;float:none!important;position:static!important;}'
+                                                        +'#udb_login,iframe[src*="e.189.cn"]{min-width:440px!important;width:100%!important;max-width:none!important;min-height:540px!important;margin:0 auto!important;display:block!important;}';}
+                                                    if(iframe){iframe.setAttribute('scrolling','auto');}
                                                 }catch(e){}})()"""
                                                 view.evaluateJavascript(fitTianyiJs, null)
                                                 view.postDelayed({

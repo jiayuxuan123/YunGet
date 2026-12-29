@@ -451,16 +451,16 @@ globalThis.plugin = {
     })), "plugin.registerCloudProvider");
   },
   registerResolverLayer(impl) {
-    return __registerStrategyHook("resolverLayer", impl, ["resolve", "evaluate", "fn"]);
+    return __registerStrategyHook("resolverLayer", impl, ["resolve", "resolveBatch", "refreshUrl", "evaluate", "fn"]);
   },
   registerRequestLayer(impl) {
-    return __registerStrategyHook("requestLayer", impl, ["prepare", "evaluate", "fn"]);
+    return __registerStrategyHook("requestLayer", impl, ["beforeRequest", "prepare", "evaluate", "fn"]);
   },
   registerStrategyLayer(impl) {
-    return __registerStrategyHook("strategyLayer", impl, ["evaluate", "decide", "fn"]);
+    return __registerStrategyHook("strategyLayer", impl, ["evaluate", "decide", "onInit", "onHttpError", "onSlowTail", "fn"]);
   },
   registerPostProcessLayer(impl) {
-    return __registerStrategyHook("postProcessLayer", impl, ["process", "evaluate", "fn"]);
+    return __registerStrategyHook("postProcessLayer", impl, ["afterDownload", "process", "evaluate", "fn"]);
   },
   registerWebViewScript(spec) {
     if (!spec || typeof spec !== "object") {
@@ -529,12 +529,24 @@ function __registerStrategyHook(kind, impl, methodNames) {
     fn = impl;
   } else if (impl && typeof impl === "object") {
     prio = typeof impl.priority === "number" ? impl.priority : 200;
-    if (Array.isArray(impl.domains)) domains = impl.domains;
+    if (Array.isArray(impl.matchDomains)) domains = impl.matchDomains;
+    else if (Array.isArray(impl.domains)) domains = impl.domains;
+    let defaultFn = null;
     for (let i = 0; i < methodNames.length; i++) {
       if (typeof impl[methodNames[i]] === "function") {
-        fn = (p) => impl[methodNames[i]](p);
+        const m = impl[methodNames[i]];
+        defaultFn = (p) => m.call(impl, p);
         break;
       }
+    }
+    if (defaultFn) {
+      fn = (p) => {
+        if (p && typeof p === "object" && typeof p.op === "string") {
+          if (typeof impl[p.op] === "function") return impl[p.op](p);
+          if (p.op === "resolveBatch") return null;
+        }
+        return defaultFn(p);
+      };
     }
   }
   if (typeof fn !== "function") {
@@ -551,7 +563,34 @@ globalThis.host = {
   },
   http: {
     request(req) { return __unwrap(__turbodlCall("http.request", JSON.stringify(req || {})), "host.http.request"); },
-    get(url, headers) { return __unwrap(__turbodlCall("http.request", JSON.stringify({ method: "GET", url, headers: headers || {} })), "host.http.get"); },
+    get(url, optsOrHeaders) {
+      let req = { method: "GET", url };
+      if (optsOrHeaders && typeof optsOrHeaders === "object" && !Array.isArray(optsOrHeaders)) {
+        if ("headers" in optsOrHeaders || "timeoutMs" in optsOrHeaders || "followRedirects" in optsOrHeaders || "maxBodyBytes" in optsOrHeaders || "responseType" in optsOrHeaders || "body" in optsOrHeaders) {
+          req = Object.assign({ method: "GET", url }, optsOrHeaders);
+        } else {
+          req.headers = optsOrHeaders;
+        }
+      }
+      return __unwrap(__turbodlCall("http.request", JSON.stringify(req)), "host.http.get");
+    },
+    post(url, bodyOrOpts, maybeOpts) {
+      let req = { method: "POST", url };
+      if (maybeOpts !== undefined) {
+        if (maybeOpts && typeof maybeOpts === "object") Object.assign(req, maybeOpts);
+        if (typeof bodyOrOpts === "string") req.body = bodyOrOpts;
+        else if (bodyOrOpts != null) req.body = JSON.stringify(bodyOrOpts);
+      } else if (bodyOrOpts && typeof bodyOrOpts === "object" && !Array.isArray(bodyOrOpts) && ("headers" in bodyOrOpts || "body" in bodyOrOpts || "timeoutMs" in bodyOrOpts || "followRedirects" in bodyOrOpts)) {
+        Object.assign(req, bodyOrOpts);
+      } else if (typeof bodyOrOpts === "string") {
+        req.body = bodyOrOpts;
+      } else if (bodyOrOpts != null) {
+        req.body = JSON.stringify(bodyOrOpts);
+      }
+      req.method = "POST";
+      req.url = url;
+      return __unwrap(__turbodlCall("http.request", JSON.stringify(req)), "host.http.post");
+    },
     batch(requests, maxConcurrency) {
       const payload = { requests: Array.isArray(requests) ? requests : [] };
       if (typeof maxConcurrency === "number") payload.maxConcurrency = maxConcurrency;
@@ -651,17 +690,42 @@ globalThis.host = {
         key: key == null ? "" : String(key)
       })), "host.account.getSecret");
     },
-    saveAccount(accountId, meta, secrets) {
+    saveAccount(accountId, meta, secrets, setActive) {
+      const m = meta && typeof meta === "object" ? Object.assign({}, meta) : {};
+      if (typeof setActive === "boolean") m.active = setActive;
       return __unwrap(__turbodlCall("account.saveAccount", JSON.stringify({
         accountId: accountId == null ? "" : String(accountId),
-        meta: meta && typeof meta === "object" ? meta : {},
-        secrets: secrets && typeof secrets === "object" ? secrets : {}
+        meta: m,
+        secrets: secrets && typeof secrets === "object" ? secrets : {},
+        setActive: typeof setActive === "boolean" ? setActive : undefined
       })), "host.account.saveAccount");
+    },
+    setActive(accountId) {
+      return __unwrap(__turbodlCall("account.setActive", JSON.stringify({
+        accountId: accountId == null ? "" : String(accountId)
+      })), "host.account.setActive");
     },
     removeAccount(accountId) {
       return __unwrap(__turbodlCall("account.removeAccount", JSON.stringify({
         accountId: accountId == null ? "" : String(accountId)
       })), "host.account.removeAccount");
+    },
+  },
+  secrets: {
+    get(key) {
+      return __unwrap(__turbodlCall("secrets.get", JSON.stringify({ key: key == null ? "" : String(key) })), "host.secrets.get");
+    },
+    set(key, value) {
+      return __unwrap(__turbodlCall("secrets.set", JSON.stringify({ key: key == null ? "" : String(key), value: value == null ? "" : String(value) })), "host.secrets.set");
+    },
+    delete(key) {
+      return __unwrap(__turbodlCall("secrets.delete", JSON.stringify({ key: key == null ? "" : String(key) })), "host.secrets.delete");
+    },
+    remove(key) {
+      return __unwrap(__turbodlCall("secrets.delete", JSON.stringify({ key: key == null ? "" : String(key) })), "host.secrets.remove");
+    },
+    keys() {
+      return __unwrap(__turbodlCall("secrets.keys", "{}"), "host.secrets.keys");
     },
   },
   time: {

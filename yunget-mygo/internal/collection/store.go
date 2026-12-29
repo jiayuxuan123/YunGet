@@ -258,8 +258,63 @@ func ExportManifestJSON(c *Collection, stripSensitive bool) ([]byte, error) {
 	return json.MarshalIndent(&out, "", "  ")
 }
 
+func sanitizeManifestFileName(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, "\\", "/")
+	if idx := strings.LastIndexByte(s, '/'); idx >= 0 {
+		s = s[idx+1:]
+	}
+	s = strings.ReplaceAll(s, ":", "_")
+	s = strings.ReplaceAll(s, "..", "_")
+	s = strings.Trim(s, ". ")
+	if s == "" {
+		return ""
+	}
+	base := s
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		s = "_" + s
+	}
+	return s
+}
+
+func sanitizeManifestRelDir(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+	parts := strings.Split(s, "/")
+	var clean []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "." || p == ".." || strings.Contains(p, ":") {
+			continue
+		}
+		clean = append(clean, p)
+	}
+	return filepath.Join(clean...)
+}
+
+func sanitizeImportedItem(it CollectionItem) CollectionItem {
+	// Never trust device-bound local paths or verification states from external manifests!
+	it.LocalPath = ""
+	it.LocalState = StateMissing
+	it.LastVerifiedAt = 0
+	it.LastError = ""
+	it.FileName = sanitizeManifestFileName(it.FileName)
+	it.RelativeDir = sanitizeManifestRelDir(it.RelativeDir)
+	return it
+}
+
 // ImportManifestJSON imports a manifest idempotently into the Store: re-importing the same manifest
 // multiple times merges by stable key (RemoteFileID or SourceURL+FileName) with ZERO duplicate rows.
+// All device-bound paths (TargetDir, LocalPath, LocalState) from untrusted manifests are stripped.
 func (s *Store) ImportManifestJSON(raw []byte) (*Collection, int, error) {
 	var incoming Collection
 	if err := json.Unmarshal(raw, &incoming); err != nil {
@@ -271,6 +326,11 @@ func (s *Store) ImportManifestJSON(raw []byte) (*Collection, int, error) {
 	if incoming.SchemaVersion <= 0 || incoming.SchemaVersion > 1 {
 		return nil, 0, fmt.Errorf("collection: unsupported manifest schemaVersion %d", incoming.SchemaVersion)
 	}
+	// Strip untrusted local directory binding so imports can never redirect file organization outside local dirs.
+	incoming.TargetDir = ""
+	for i := range incoming.Items {
+		incoming.Items[i] = sanitizeImportedItem(incoming.Items[i])
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -279,11 +339,6 @@ func (s *Store) ImportManifestJSON(raw []byte) (*Collection, int, error) {
 		now := time.Now().Unix()
 		incoming.CreatedAt = now
 		incoming.UpdatedAt = now
-		for i := range incoming.Items {
-			if incoming.Items[i].LocalState == "" {
-				incoming.Items[i].LocalState = StateMissing
-			}
-		}
 		s.collections[incoming.ID] = &incoming
 		if err := s.saveLocked(); err != nil {
 			return nil, 0, err
@@ -309,9 +364,6 @@ func (s *Store) ImportManifestJSON(raw []byte) (*Collection, int, error) {
 				existing.Items[pos].ExpectedSize = inc.ExpectedSize
 			}
 			continue
-		}
-		if inc.LocalState == "" {
-			inc.LocalState = StateMissing
 		}
 		seen[key] = len(existing.Items)
 		existing.Items = append(existing.Items, inc)

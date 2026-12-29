@@ -54,6 +54,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -336,12 +338,28 @@ fun PluginsScreen(
 
     // 详情跟着库里那一行走：卸载后记录没了，详情自己就关了
     val detailPlugin = detailId?.let { id -> installed.firstOrNull { it.id == id } }
+    var searchQuery by remember { mutableStateOf("") }
+    val uniqueInstalled = remember(installed) { installed.distinctBy { it.id } }
+    val filteredInstalled = remember(uniqueInstalled, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) uniqueInstalled
+        else uniqueInstalled.filter {
+            it.name.lowercase().contains(q) || it.id.lowercase().contains(q)
+        }
+    }
 
-    LaunchedEffect(tourController?.currentStep?.anchorId, installed.size) {
+    LaunchedEffect(tourController?.currentStep?.anchorId, leakedCount, uniqueInstalled.size, filteredInstalled.size) {
+        val labelIdx = 1 + (if (leakedCount > 0) 1 else 0)
         when (tourController?.currentStep?.anchorId) {
-            "plugins_list" -> listState.animateScrollToItem(1)
-            "plugins_modpack_btn", "plugins_add_source" -> {
-                val targetIdx = (installed.size + 2).coerceAtLeast(1)
+            "plugins_list" -> listState.animateScrollToItem(labelIdx)
+            "plugins_modpack_btn" -> {
+                val searchCount = if (uniqueInstalled.isNotEmpty()) 1 else 0
+                val listRowsCount = when {
+                    uniqueInstalled.isEmpty() -> 1
+                    filteredInstalled.isEmpty() -> 1
+                    else -> filteredInstalled.size
+                }
+                val targetIdx = labelIdx + 1 + searchCount + listRowsCount
                 listState.animateScrollToItem(targetIdx)
             }
         }
@@ -399,7 +417,28 @@ fun PluginsScreen(
                 }
             }
 
-            if (installed.isEmpty()) {
+            if (uniqueInstalled.isNotEmpty()) {
+                item(key = "search") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("搜索插件名称或 ID") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (uniqueInstalled.isEmpty()) {
                 item(key = "empty") {
                     Text(
                         text = "还没装插件。可以从文件导入一个 .js 脚本，或者直接粘贴脚本内容 —— " +
@@ -409,12 +448,20 @@ fun PluginsScreen(
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 }
+            } else if (filteredInstalled.isEmpty()) {
+                item(key = "search_empty") {
+                    Text(
+                        text = "没有找到匹配「${searchQuery.trim()}」的已装插件。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
             }
 
             // 前缀是必须的：插件 id 的合法字符集里有纯小写字母，真出现一个叫 "engine" 或 "label" 的
             // 插件就会和上面的段 key 撞名（LazyColumn 撞 key 是直接抛异常）
-            val uniqueInstalled = installed.distinctBy { it.id }
-            items(uniqueInstalled, key = { "plugin:" + it.id }) { plugin ->
+            items(filteredInstalled, key = { "plugin:" + it.id }) { plugin ->
                 PluginRow(
                     plugin = plugin,
                     live = livePlugins.firstOrNull { it.id == plugin.id },

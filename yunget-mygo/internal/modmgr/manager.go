@@ -1,6 +1,7 @@
 package modmgr
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,24 +11,28 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
 // ModEntry describes an installed plugin/mod managed by the Windows Mod Manager.
 type ModEntry struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Version       string            `json:"version"`
-	Author        string            `json:"author,omitempty"`
-	Category      string            `json:"category"` // provider / strategy / userscript / postprocess / engine / ui
-	Enabled       bool              `json:"enabled"`
-	Order         int               `json:"order"`
-	Dependencies  map[string]string `json:"dependencies,omitempty"` // modID -> SemVer range (>=1.0.0, ^2.0.0, ~2.0.0, or 1.0.0)
-	Conflicts     []string          `json:"conflicts,omitempty"`
-	TrustLevel    string            `json:"trustLevel"`
-	CrashCount    int               `json:"crashCount,omitempty"`
-	Quarantined   bool              `json:"quarantined,omitempty"`
-	QuarantineWhy string            `json:"quarantineWhy,omitempty"`
-	LastCrashAt   int64             `json:"lastCrashAt,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 string            `json:"name"`
+	Version              string            `json:"version"`
+	Author               string            `json:"author,omitempty"`
+	Category             string            `json:"category"` // provider / strategy / userscript / postprocess / engine / ui
+	Enabled              bool              `json:"enabled"`
+	Order                int               `json:"order"`
+	Dependencies         map[string]string `json:"dependencies,omitempty"`         // modID -> SemVer range (>=1.0.0, ^2.0.0, ~2.0.0, or 1.0.0)
+	OptionalDependencies map[string]string `json:"optionalDependencies,omitempty"` // modID -> SemVer range (missing does not fail; enforces order & version if active)
+	LoadAfter            []string          `json:"loadAfter,omitempty"`            // ordering hint: load after these modIDs if installed
+	Conflicts            []string          `json:"conflicts,omitempty"`
+	TrustLevel           string            `json:"trustLevel"`
+	CrashCount           int               `json:"crashCount,omitempty"`
+	Quarantined          bool              `json:"quarantined,omitempty"`
+	QuarantineWhy        string            `json:"quarantineWhy,omitempty"`
+	LastCrashAt          int64             `json:"lastCrashAt,omitempty"`
 }
 
 // DiagnosticIssue represents an actionable dependency/conflict/cycle finding for the UI.
@@ -57,12 +62,15 @@ type persistedState struct {
 const CrashQuarantineThreshold = 2
 
 // Manager provides complete Windows Mod management: SemVer range & conflict resolution,
-// dependency topological sorting, deterministic Load Order, isolated Profiles (create/clone/
-// rename/delete/switch), Crash Circuit-Breaker, and Safe Mode.
+// dependency topological sorting (required + optional + loadAfter), deterministic Load Order,
+// isolated Profiles (create/clone/rename/delete/switch), Crash Circuit-Breaker, and Safe Mode.
 type Manager struct {
-	mu    sync.Mutex
-	path  string
-	state persistedState
+	mu       sync.Mutex
+	path     string
+	modTime  time.Time
+	lastHash [32]byte
+	hasHash  bool
+	state    persistedState
 }
 
 func Open(dataDir string) (*Manager, error) {
@@ -77,25 +85,56 @@ func Open(dataDir string) (*Manager, error) {
 			},
 		},
 	}
-	if raw, err := os.ReadFile(p); err == nil && len(raw) > 0 {
-		var loaded persistedState
-		if err := json.Unmarshal(raw, &loaded); err == nil {
-			if loaded.Mods == nil {
-				loaded.Mods = map[string]ModEntry{}
-			}
-			if loaded.Profiles == nil {
-				loaded.Profiles = map[string]Profile{}
-			}
-			if loaded.ActiveProfile == "" {
-				loaded.ActiveProfile = "默认方案"
-			}
-			if _, ok := loaded.Profiles[loaded.ActiveProfile]; !ok {
-				loaded.Profiles[loaded.ActiveProfile] = Profile{Name: loaded.ActiveProfile, Enabled: map[string]bool{}}
-			}
-			m.state = loaded
-		}
-	}
+	m.loadFromDiskLocked()
 	return m, nil
+}
+
+func (m *Manager) loadFromDiskLocked() bool {
+	fi, err := os.Stat(m.path)
+	if err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(m.path)
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	var loaded persistedState
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return false
+	}
+	if loaded.Mods == nil {
+		loaded.Mods = map[string]ModEntry{}
+	}
+	if loaded.Profiles == nil {
+		loaded.Profiles = map[string]Profile{}
+	}
+	if loaded.ActiveProfile == "" {
+		loaded.ActiveProfile = "默认方案"
+	}
+	if _, ok := loaded.Profiles[loaded.ActiveProfile]; !ok {
+		loaded.Profiles[loaded.ActiveProfile] = Profile{Name: loaded.ActiveProfile, Enabled: map[string]bool{}}
+	}
+	m.state = loaded
+	m.modTime = fi.ModTime()
+	m.lastHash = sha256.Sum256(raw)
+	m.hasHash = true
+	return true
+}
+
+// ReloadIfChanged reloads mod_manager.json if another process (e.g. yunget-cli / MCP) updated it.
+// Compares content SHA-256 so same-tick Windows NTFS rewrites are never missed.
+func (m *Manager) ReloadIfChanged() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	raw, err := os.ReadFile(m.path)
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	sum := sha256.Sum256(raw)
+	if m.hasHash && sum == m.lastHash {
+		return false
+	}
+	return m.loadFromDiskLocked()
 }
 
 func (m *Manager) saveLocked() error {
@@ -106,14 +145,24 @@ func (m *Manager) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := m.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := store.WithFileLock(m.path, func() error {
+		tmp := fmt.Sprintf("%s.%d.tmp", m.path, time.Now().UnixNano())
+		if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, m.path); err != nil {
+			_ = os.WriteFile(m.path, raw, 0o644)
+			_ = os.Remove(tmp)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, m.path); err != nil {
-		_ = os.WriteFile(m.path, raw, 0o644)
-		_ = os.Remove(tmp)
+	if fi, serr := os.Stat(m.path); serr == nil {
+		m.modTime = fi.ModTime()
 	}
+	m.lastHash = sha256.Sum256(raw)
+	m.hasHash = true
 	return nil
 }
 
@@ -338,8 +387,9 @@ func (m *Manager) MoveOrder(modID string, delta int) error {
 	return m.setLoadOrderLocked(order)
 }
 
-// AutoSortByDependencies topologically sorts the active profile so every dependency loads before
-// its dependents, preserving existing relative order among independent mods.
+// AutoSortByDependencies topologically sorts the active profile so every required dependency,
+// present optional dependency, and present loadAfter target loads before its dependents,
+// preserving existing relative order among independent mods.
 func (m *Manager) AutoSortByDependencies() ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -352,11 +402,15 @@ func (m *Manager) AutoSortByDependencies() ([]string, error) {
 			seen[id] = true
 		}
 	}
+	var rest []string
 	for id := range m.state.Mods {
 		if !seen[id] {
-			baseOrder = append(baseOrder, id)
+			rest = append(rest, id)
 		}
 	}
+	sort.Strings(rest)
+	baseOrder = append(baseOrder, rest...)
+
 	rank := map[string]int{}
 	for i, id := range baseOrder {
 		rank[id] = i
@@ -364,16 +418,35 @@ func (m *Manager) AutoSortByDependencies() ([]string, error) {
 
 	inDegree := map[string]int{}
 	dependents := map[string][]string{}
+	edgeSeen := map[string]map[string]bool{}
 	for _, id := range baseOrder {
 		inDegree[id] = 0
+		edgeSeen[id] = map[string]bool{}
+	}
+	addEdge := func(beforeID, afterID string) {
+		if beforeID == afterID {
+			return
+		}
+		if _, ok := m.state.Mods[beforeID]; !ok {
+			return
+		}
+		if edgeSeen[beforeID][afterID] {
+			return
+		}
+		edgeSeen[beforeID][afterID] = true
+		dependents[beforeID] = append(dependents[beforeID], afterID)
+		inDegree[afterID]++
 	}
 	for _, id := range baseOrder {
 		e := m.state.Mods[id]
 		for depID := range e.Dependencies {
-			if _, ok := m.state.Mods[depID]; ok && depID != id {
-				dependents[depID] = append(dependents[depID], id)
-				inDegree[id]++
-			}
+			addEdge(depID, id)
+		}
+		for depID := range e.OptionalDependencies {
+			addEdge(depID, id)
+		}
+		for _, afterTarget := range e.LoadAfter {
+			addEdge(strings.TrimSpace(afterTarget), id)
 		}
 	}
 
@@ -397,12 +470,86 @@ func (m *Manager) AutoSortByDependencies() ([]string, error) {
 		}
 	}
 	if len(sorted) != len(baseOrder) {
+		cycle := findCyclePath(m.state.Mods, baseOrder)
+		if len(cycle) > 0 {
+			return nil, fmt.Errorf("modmgr: circular dependency detected (%s); cannot auto-sort", strings.Join(cycle, " -> "))
+		}
 		return nil, errors.New("modmgr: circular dependency detected; cannot auto-sort")
 	}
 	if err := m.setLoadOrderLocked(sorted); err != nil {
 		return nil, err
 	}
 	return sorted, nil
+}
+
+// findCyclePath returns a deterministic cycle path A -> B -> ... -> A over Dependencies,
+// OptionalDependencies (present), and LoadAfter (present), or nil if acyclic.
+func findCyclePath(mods map[string]ModEntry, order []string) []string {
+	state := map[string]int{} // 0=unvisited, 1=visiting, 2=done
+	stack := make([]string, 0, len(order))
+	stackIdx := map[string]int{}
+	var found []string
+
+	neighborsOf := func(id string) []string {
+		e, ok := mods[id]
+		if !ok {
+			return nil
+		}
+		seen := map[string]bool{}
+		var out []string
+		add := func(dep string) {
+			dep = strings.TrimSpace(dep)
+			if dep == "" || dep == id || seen[dep] {
+				return
+			}
+			if _, ok := mods[dep]; ok {
+				seen[dep] = true
+				out = append(out, dep)
+			}
+		}
+		for depID := range e.Dependencies {
+			add(depID)
+		}
+		for depID := range e.OptionalDependencies {
+			add(depID)
+		}
+		for _, target := range e.LoadAfter {
+			add(target)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	var dfs func(u string) bool
+	dfs = func(u string) bool {
+		state[u] = 1
+		stackIdx[u] = len(stack)
+		stack = append(stack, u)
+		for _, v := range neighborsOf(u) {
+			if state[v] == 1 {
+				start := stackIdx[v]
+				found = append([]string(nil), stack[start:]...)
+				found = append(found, v)
+				return true
+			}
+			if state[v] == 0 && dfs(v) {
+				return true
+			}
+		}
+		stack = stack[:len(stack)-1]
+		delete(stackIdx, u)
+		state[u] = 2
+		return false
+	}
+
+	for _, id := range order {
+		if state[id] == 0 {
+			if dfs(id) {
+				return found
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Manager) SaveProfile(name string) error {
@@ -559,6 +706,21 @@ func (m *Manager) diagnoseLocked() []DiagnosticIssue {
 				})
 			}
 		}
+		for depID, spec := range e.OptionalDependencies {
+			dep, ok := active[depID]
+			if !ok {
+				// Optional dependency missing or disabled is NOT an error.
+				continue
+			}
+			if spec != "" && !SatisfiesRange(dep.Version, spec) {
+				out = append(out, DiagnosticIssue{
+					Kind:      "version_mismatch",
+					ModID:     id,
+					RelatedID: depID,
+					Message:   fmt.Sprintf("%s 的可选依赖 %s 需要满足 %s（当前 %s）", id, depID, spec, dep.Version),
+				})
+			}
+		}
 		for _, conflictID := range e.Conflicts {
 			if _, hit := active[conflictID]; hit {
 				out = append(out, DiagnosticIssue{
@@ -570,6 +732,14 @@ func (m *Manager) diagnoseLocked() []DiagnosticIssue {
 				})
 			}
 		}
+	}
+	if cycle := findCyclePath(active, ids); len(cycle) > 1 {
+		out = append(out, DiagnosticIssue{
+			Kind:      "cycle",
+			ModID:     cycle[0],
+			RelatedID: cycle[1],
+			Message:   fmt.Sprintf("检测到循环依赖：%s", strings.Join(cycle, " -> ")),
+		})
 	}
 	return out
 }

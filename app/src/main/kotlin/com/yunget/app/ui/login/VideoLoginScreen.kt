@@ -271,6 +271,17 @@ fun VideoLoginScreen(
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
+                            setOnTouchListener { v, event ->
+                                when (event.actionMasked) {
+                                    android.view.MotionEvent.ACTION_DOWN,
+                                    android.view.MotionEvent.ACTION_MOVE ->
+                                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    android.view.MotionEvent.ACTION_UP,
+                                    android.view.MotionEvent.ACTION_CANCEL ->
+                                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                                }
+                                false
+                            }
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             settings.userAgentString = platform.loginUserAgent
                             settings.alignClientHintsWith(platform.loginUserAgent)
@@ -294,7 +305,7 @@ fun VideoLoginScreen(
                                         view.evaluateJavascript(
                                             "(function(){var m=document.querySelector('meta[name=viewport]');" +
                                                 "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}" +
-                                                "m.content='width=$vw, initial-scale=0.35, maximum-scale=3.0, user-scalable=yes';})();",
+                                                "m.content='width=$vw, minimum-scale=0.25, maximum-scale=3.0, user-scalable=yes';})();",
                                             null,
                                         )
                                     }

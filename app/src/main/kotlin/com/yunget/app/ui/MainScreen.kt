@@ -11,7 +11,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import androidx.core.content.pm.PackageInfoCompat
+import com.yunget.app.BuildConfig
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -1146,11 +1149,76 @@ fun MainScreen(
                                 "open_bookmarks" -> showBookmarks = true
                                 "open_drive" -> currentTab = MainTab.Drive
                                 "open_collections" -> showCollectionsOverlay = true
+                                "open_plugins" -> showPluginsOverlay = true
+                                "open_market" -> showMarketOverlay = true
+                                "open_pairing" -> showDevicePairingOverlay = true
+                                else -> SnackbarController.show("暂不支持该操作：$actionId")
                             }
                         },
                         tourController = tourController,
                     )
-                    MainTab.Drive -> DriveScreen(
+                    MainTab.Drive -> if (com.yunget.app.BuildConfig.YUNGET_PURE_HOST) {
+                        val pureProviders = com.yunget.app.data.plugin.sharedPluginRuntime(context).providerAdapters()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "纯净宿主模式 · 网盘插件",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (pureProviders.isEmpty()) {
+                                    "当前构建不含内置硬编码网盘。前往「插件市场」一键安装官方全量整合包或所需网盘插件即可使用。"
+                                } else {
+                                    "已加载 ${pureProviders.size} 个网盘插件，可在「插件与模组」中配置账号、权限与选项面板。"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            pureProviders.forEach { adapter ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = adapter.instance.descriptor.name.ifBlank { adapter.instance.descriptor.id },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = adapter.instance.descriptor.id,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        FilledTonalButton(onClick = { showPluginsOverlay = true }) {
+                                            Text("管理")
+                                        }
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { showMarketOverlay = true }) {
+                                    Text("安装网盘整合包 / 插件")
+                                }
+                                OutlinedButton(onClick = { showPluginsOverlay = true }) {
+                                    Text("已安装插件")
+                                }
+                            }
+                        }
+                    } else DriveScreen(
                         scrollBehavior = scrollBehavior,
                         quarkAccount = quarkAccount,
                         ucAccount = ucAccount,
@@ -1537,7 +1605,7 @@ fun MainScreen(
         // 每个平台的账号列表映射成统一的 MultiAccountRow —— 各平台实体字段不同，
         // 但这一页只关心"谁是谁、谁是主账号"，所以在这里收敛。
         com.yunget.app.ui.screens.AccountManagerScreen(
-            platforms = listOf(
+            platforms = if (com.yunget.app.BuildConfig.YUNGET_PURE_HOST) emptyList() else listOf(
                 com.yunget.app.ui.screens.PlatformAccounts(
                     "quark", "夸克网盘",
                     quarkAccounts.map { com.yunget.app.ui.items.MultiAccountRow(it.id, it.remark, it.nickname, it.isPrimary) },
@@ -2279,17 +2347,66 @@ fun MainScreen(
     ) {
         DevicePairingScreen(
             onBack = { showDevicePairingOverlay = false },
-            onFetchFile = { url, fileName, headers, size, expectedSha256 ->
+            onFetchFile = { url, fileName, headers, size, expectedSha256, certFingerprint ->
                 scope.launch {
-                    downloadManager.enqueue(
-                        url = url,
-                        fileName = fileName,
-                        headers = headers,
-                        size = size,
-                        submission = DownloadSubmissionContext(expectedSha256 = expectedSha256),
-                    )
-                    showDevicePairingOverlay = false
-                    openActiveDownloads()
+                    val isPinnedHttps = url.startsWith("https://", ignoreCase = true) &&
+                        com.yunget.app.data.download.LanTlsPinning.isValidFingerprint(certFingerprint)
+                    if (isPinnedHttps) {
+                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val safeName = fileName.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "relay-file" }
+                                val outDir = java.io.File(
+                                    context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                                    "YunGetRelay",
+                                ).apply { mkdirs() }
+                                val target = java.io.File(outDir, safeName)
+                                val tmp = java.io.File(outDir, "$safeName.${System.nanoTime()}.part")
+                                val req = okhttp3.Request.Builder().url(url).apply {
+                                    headers.forEach { (k, v) -> header(k, v) }
+                                }.get().build()
+                                val client = com.yunget.app.data.download.LanTlsPinning.clientFor(certFingerprint)
+                                val md = java.security.MessageDigest.getInstance("SHA-256")
+                                client.newCall(req).execute().use { resp ->
+                                    check(resp.isSuccessful) { "取回失败：HTTP ${resp.code}" }
+                                    val stream = resp.body?.byteStream() ?: error("空响应体")
+                                    tmp.outputStream().use { out ->
+                                        val buf = ByteArray(32 * 1024)
+                                        while (true) {
+                                            val n = stream.read(buf)
+                                            if (n < 0) break
+                                            md.update(buf, 0, n)
+                                            out.write(buf, 0, n)
+                                        }
+                                    }
+                                }
+                                val actualSha = md.digest().joinToString("") { "%02x".format(it) }
+                                if (!expectedSha256.isNullOrBlank() && !actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+                                    tmp.delete()
+                                    error("SHA-256 校验失败，文件可能已损坏")
+                                }
+                                if (!tmp.renameTo(target)) {
+                                    target.delete()
+                                    check(tmp.renameTo(target)) { "保存取回文件失败" }
+                                }
+                                target.absolutePath
+                            }
+                        }
+                        result.onSuccess { path ->
+                            SnackbarController.show("已通过 TLS 加密取回并校验：$fileName（$path）")
+                        }.onFailure { err ->
+                            SnackbarController.show("TLS 取回失败：${err.message ?: "未知错误"}")
+                        }
+                    } else {
+                        downloadManager.enqueue(
+                            url = url,
+                            fileName = fileName,
+                            headers = headers,
+                            size = size,
+                            submission = DownloadSubmissionContext(expectedSha256 = expectedSha256),
+                        )
+                        showDevicePairingOverlay = false
+                        openActiveDownloads()
+                    }
                 }
             },
         )
@@ -2299,7 +2416,7 @@ fun MainScreen(
         controller = tourController,
         onNavigate = handleTourNavigate,
         stepActionLabel = { step ->
-            if (step.anchorId == "market_quick_guide") "立即一键安装官方全量整合包（17 家网盘）" else null
+            if (step.anchorId == "market_quick_guide") "立即一键安装官方全量整合包（全部官方网盘）" else null
         },
         stepActionBusy = tourPackInstalling,
         onStepAction = { step ->
@@ -2340,7 +2457,14 @@ fun MainScreen(
     // 顶层全局 SnackbarHost：置于全部全屏二级页与聚光灯引导浮层之上，绝不被覆盖或静默吞掉
     val hasTopOverlay = showPluginsOverlay || showMarketOverlay || showCollectionsOverlay ||
         showDevicePairingOverlay || showDownloadEngineOverlay || showEngineAdvancedOverlay ||
-        showAbout || showSupport || showTheme || tourController.activeTour != null
+        showAbout || showSupport || showTheme || showAccountManager || showAnnouncement ||
+        showCommunity || showFaq || showLogViewer || showBookmarks || showContributors ||
+        showLicenses || showMigrationPrep || showYunUiStudio ||
+        showQuarkLogin || showUCLogin || showXunleiLogin || showXunleiVerify ||
+        showBaiduLogin || showC139Login || showPan123Login || showPan115Login ||
+        showGuangYaLogin || showILanzouLogin || showLanzouLogin ||
+        externalLoginPlatform != null || videoLoginPlatformKey != null || externalBrowseUrl != null ||
+        tourController.activeTour != null
     SnackbarHost(
         hostState = snackbarHostState,
         modifier = Modifier
@@ -2397,7 +2521,7 @@ fun MainScreen(
             runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
         }
         val verName = pkgInfo?.versionName ?: UpdateChecker.currentVersion(context)
-        val verCode = pkgInfo?.versionCode ?: 125
+        val verCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: BuildConfig.VERSION_CODE
         com.yunget.app.ui.components.YunWhatsNewSheet(
             versionName = verName,
             versionCode = verCode,
@@ -2420,6 +2544,18 @@ fun MainScreen(
             onStartTour = { tourId ->
                 settings.lastSeenWhatsNewVersion = verName
                 tourController.start(tourId) { route -> handleTourNavigate(route) }
+            },
+            onOpenPlugins = {
+                settings.lastSeenWhatsNewVersion = verName
+                showPluginsOverlay = true
+            },
+            onOpenCollections = {
+                settings.lastSeenWhatsNewVersion = verName
+                showCollectionsOverlay = true
+            },
+            onOpenEngine = {
+                settings.lastSeenWhatsNewVersion = verName
+                showDownloadEngineOverlay = true
             },
         )
     }
@@ -3176,7 +3312,7 @@ internal fun MainAppBar(
         Spacer(Modifier.size(12.dp))
     }
     val isFestiveNewYear = com.yunget.app.ui.theme.LocalSeasonalSkin.current == com.yunget.app.ui.theme.SeasonalSkin.NEW_YEAR
-    val isDarkSurface = MaterialTheme.colorScheme.background.red < 0.25f
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
     if (isFestiveNewYear && LocalAppUiStyle.current != AppUiStyle.CLASSIC) {
         com.yunget.app.ui.theme.FestiveNewYearAppBar(
             title = title,

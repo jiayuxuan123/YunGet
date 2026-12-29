@@ -310,6 +310,7 @@ func (a *App) openInAppWebLoginLocked(kind DriveKind) {
 					return
 				}
 				_ = a.store.SaveAccountEx(kind.Key, nick, rem, ckStr, -1, -1, addNew)
+				a.saveAccountToPluginVault(kind.Key, nick, ckStr)
 				a.accCredInput = ckStr
 				a.accountDialogKey = ""
 				a.closeInAppWebLoginLocked()
@@ -341,10 +342,25 @@ func (a *App) renderInAppWebLoginModal(c *ui.Context, p Palette) bool {
 	if a.webLoginKind == "" || a.webLoginView == nil {
 		return false
 	}
-	kind := FindDriveKind(a.webLoginKind)
+	kind := a.findDriveKindOrPluginLocked(a.webLoginKind)
+	vw, vh := c.Size()
+	modalW := float32(1060)
+	if vw > 0 && vw-32 < modalW {
+		modalW = vw - 32
+		if modalW < 420 {
+			modalW = 420
+		}
+	}
+	modalH := float32(760)
+	if vh > 0 && vh-32 < modalH {
+		modalH = vh - 32
+		if modalH < 360 {
+			modalH = 360
+		}
+	}
 	scrim := ui.RGBA(0x01, 0x12, 0x28, 0x77)
-	ui.Box(c.Key("modal-weblogin")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(scrim).Center().Padding(20).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(960).FillHeight().MaxHeight(720).Padding(16).Gap(10).Radius(20).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+	ui.Box(c.Key("modal-weblogin")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(scrim).Center().Padding(16).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(modalW).FillHeight().MaxHeight(modalH).Padding(16).Gap(10).Radius(20).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, kind.DisplayName+" · 应用内嵌网页登录").FontSize(16).Bold().TextColor(p.OnSurface).Grow(1)
 				if OutlinedBtn(c.Key("wl-back"), p, "← 后退").Clicked() {
@@ -352,6 +368,21 @@ func (a *App) renderInAppWebLoginModal(c *ui.Context, p Palette) bool {
 				}
 				if OutlinedBtn(c.Key("wl-reload"), p, "刷新").Clicked() {
 					a.webLoginView.Page().Reload()
+				}
+				if OutlinedBtn(c.Key("wl-zoom-out"), p, "缩小").Clicked() {
+					_, _ = a.webLoginView.Page().Eval(`(function(){var z=parseFloat(document.documentElement.style.zoom||'1')||1;z=Math.max(0.5,+(z-0.1).toFixed(2));document.documentElement.style.zoom=String(z);document.documentElement.style.overflowX='auto';if(document.body)document.body.style.overflowX='auto';})()`)
+				}
+				if OutlinedBtn(c.Key("wl-zoom-reset"), p, "100%").Clicked() {
+					_, _ = a.webLoginView.Page().Eval(`(function(){document.documentElement.style.zoom='1';document.documentElement.style.overflowX='auto';if(document.body)document.body.style.overflowX='auto';})()`)
+				}
+				if OutlinedBtn(c.Key("wl-zoom-in"), p, "放大").Clicked() {
+					_, _ = a.webLoginView.Page().Eval(`(function(){var z=parseFloat(document.documentElement.style.zoom||'1')||1;z=Math.min(1.5,+(z+0.1).toFixed(2));document.documentElement.style.zoom=String(z);document.documentElement.style.overflowX='auto';if(document.body)document.body.style.overflowX='auto';})()`)
+				}
+				if strings.TrimSpace(kind.WebLoginURL) != "" {
+					if OutlinedBtn(c.Key("wl-ext"), p, "外部浏览器").Clicked() {
+						_ = platform.OpenURL(kind.WebLoginURL)
+						a.setToastLocked("已在系统浏览器打开登录页，可登录后复制凭证粘贴")
+					}
 				}
 				if PrimaryBtn(c.Key("wl-extract"), p, "验证并保存登录态").Clicked() {
 					sess := a.webLoginSession
@@ -378,6 +409,7 @@ func (a *App) renderInAppWebLoginModal(c *ui.Context, p Palette) bool {
 								nick = kind.DisplayName + "账号"
 							}
 							_ = a.store.SaveAccountEx(kind.Key, nick, rem, ckStr, -1, -1, addNew)
+							a.saveAccountToPluginVault(kind.Key, nick, ckStr)
 							a.accCredInput = ckStr
 							a.accountDialogKey = ""
 							a.closeInAppWebLoginLocked()

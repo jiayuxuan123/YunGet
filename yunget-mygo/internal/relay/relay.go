@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,23 +55,89 @@ type IncomingLink struct {
 	DeliveryID string            `json:"deliveryId,omitempty"`
 }
 
-// Server 兼容浏览器扩展与移动端的本机/局域网 HTTP 中继服务。
+// Server 提供双通道中继：
+//   - 本机回环 127.0.0.1:<port> 维持 HTTP，100% 兼容浏览器扩展本机接管；
+//   - 开启局域网协作时，在 0.0.0.0:<port+1>（或同端口 TLS）启动 TLS 1.2+ HTTPS 通道并带 ECDSA P-256 证书指纹钉扎，
+//     严禁明文暴露局域网跨设备凭证与传输。
 type Server struct {
-	mu         sync.Mutex
-	srv        *http.Server
-	ln         net.Listener
-	port       int
-	lanEnabled bool
-	lanToken   string
-	running    bool
-	onLink     func(IncomingLink)
-	pairing    *PairingManager
+	mu          sync.Mutex
+	srv         *http.Server
+	ln          net.Listener
+	lanSrv      *http.Server
+	lanLn       net.Listener
+	port        int
+	lanPort     int
+	lanEnabled  bool
+	lanToken    string
+	tlsDataDir  string
+	tlsIdentity *TLSIdentity
+	running        bool
+	onLink         func(IncomingLink)
+	onExternalSync func(reason string)
+	pairing        *PairingManager
+}
+
+// SetOnExternalSync registers a callback invoked when a local authenticated process
+// (e.g. yunget-cli or MCP server) notifies the running desktop app to hot-reload immediately.
+func (s *Server) SetOnExternalSync(fn func(reason string)) {
+	s.mu.Lock()
+	s.onExternalSync = fn
+	s.mu.Unlock()
 }
 
 func (s *Server) SetPairingManager(pm *PairingManager) {
 	s.mu.Lock()
 	s.pairing = pm
+	if pm != nil && s.tlsIdentity != nil && s.lanEnabled {
+		pm.SetTLSInfo(s.lanURLUnlocked(), s.tlsIdentity.Fingerprint)
+	}
 	s.mu.Unlock()
+}
+
+// SetTLSDataDir sets the directory used to persist the self-signed ECDSA P-256 LAN TLS certificate.
+func (s *Server) SetTLSDataDir(dir string) {
+	s.mu.Lock()
+	s.tlsDataDir = strings.TrimSpace(dir)
+	s.mu.Unlock()
+}
+
+// LANPort returns the HTTPS TLS port used for cross-device LAN traffic when LAN relay is enabled.
+func (s *Server) LANPort() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lanPort > 0 {
+		return s.lanPort
+	}
+	return s.port + 1
+}
+
+// CertFingerprint returns the 64-char hex SHA-256 fingerprint of the active LAN TLS certificate.
+func (s *Server) CertFingerprint() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tlsIdentity == nil {
+		return ""
+	}
+	return s.tlsIdentity.Fingerprint
+}
+
+// LANURL returns the HTTPS endpoint URL for LAN clients (e.g. https://192.168.1.10:17891),
+// or empty string when LAN relay is not enabled.
+func (s *Server) LANURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lanEnabled {
+		return ""
+	}
+	return s.lanURLUnlocked()
+}
+
+func (s *Server) lanURLUnlocked() string {
+	p := s.lanPort
+	if p <= 0 {
+		p = s.port + 1
+	}
+	return fmt.Sprintf("https://%s:%d", PrimaryLANIP(), p)
 }
 
 func NewServer(port int, onLink func(IncomingLink)) *Server {
@@ -81,8 +148,13 @@ func NewServerWithLAN(port int, lanEnabled bool, lanToken string, onLink func(In
 	if port <= 0 {
 		port = defaultRelayPort
 	}
+	lanPort := port + 1
+	if lanPort > 65535 {
+		lanPort = port - 1
+	}
 	return &Server{
 		port:       port,
+		lanPort:    lanPort,
 		lanEnabled: lanEnabled,
 		lanToken:   strings.TrimSpace(lanToken),
 		onLink:     onLink,
@@ -270,13 +342,19 @@ func (s *Server) handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(struct {
-			OK      bool   `json:"ok"`
-			App     string `json:"app"`
-			Version string `json:"version"`
+			OK              bool   `json:"ok"`
+			App             string `json:"app"`
+			Version         string `json:"version"`
+			TLS             bool   `json:"tls"`
+			LANPort         int    `json:"lanPort,omitempty"`
+			CertFingerprint string `json:"certFingerprint,omitempty"`
 		}{
-			OK:      true,
-			App:     "YunGet",
-			Version: version.Current,
+			OK:              true,
+			App:             "YunGet",
+			Version:         version.Current,
+			TLS:             r.TLS != nil,
+			LANPort:         s.LANPort(),
+			CertFingerprint: s.CertFingerprint(),
 		})
 	}
 
@@ -419,21 +497,30 @@ func (s *Server) handler() http.Handler {
 			http.Error(w, "receipts unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		loopback := isLoopbackRemote(r.RemoteAddr)
 		dev, ok := s.pairing.Authenticate(extractHeaderToken(r))
-		if !ok && !isLoopbackRemote(r.RemoteAddr) {
+		if !ok && !loopback {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if did := strings.TrimSpace(r.URL.Query().Get("deliveryId")); did != "" {
 			if rec, found := s.pairing.GetReceipt(did); found {
+				if !loopback && (rec.DeviceID == "" || rec.DeviceID != dev.ID) {
+					http.Error(w, "forbidden", http.StatusForbidden)
+					return
+				}
 				_ = json.NewEncoder(w).Encode(rec)
 				return
 			}
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(s.pairing.ListReceipts(dev.ID))
+		filterDevID := dev.ID
+		if !ok && loopback {
+			filterDevID = ""
+		}
+		_ = json.NewEncoder(w).Encode(s.pairing.ListReceipts(filterDevID))
 	})
 	mux.HandleFunc("/api/v1/fetch", func(w http.ResponseWriter, r *http.Request) {
 		if s.pairing == nil {
@@ -441,6 +528,46 @@ func (s *Server) handler() http.Handler {
 			return
 		}
 		s.pairing.ServeFetch(w, r)
+	})
+	mux.HandleFunc("/api/v1/internal/sync", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !isLoopbackRemote(r.RemoteAddr) {
+			http.Error(w, "loopback only", http.StatusForbidden)
+			return
+		}
+		// Reject browser-initiated cross-site CSRF requests to the internal loopback sync endpoint.
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			http.Error(w, "browser origin forbidden", http.StatusForbidden)
+			return
+		}
+		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "none" {
+			http.Error(w, "cross-site forbidden", http.StatusForbidden)
+			return
+		}
+		if ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))); ct != "" && !strings.HasPrefix(ct, "application/json") {
+			http.Error(w, "invalid content-type", http.StatusUnsupportedMediaType)
+			return
+		}
+		tok := extractHeaderToken(r)
+		if s.lanToken == "" || !constantTimeTokenEqual(tok, s.lanToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+		s.mu.Lock()
+		cb := s.onExternalSync
+		s.mu.Unlock()
+		if cb != nil {
+			cb(strings.TrimSpace(req.Reason))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "synced": cb != nil})
 	})
 	return mux
 }
@@ -452,24 +579,71 @@ func (s *Server) Start() error {
 		return nil
 	}
 
-	bindHost := "127.0.0.1"
-	if s.lanEnabled {
-		bindHost = "0.0.0.0"
-	}
-	addr := fmt.Sprintf("%s:%d", bindHost, s.port)
-	ln, err := net.Listen("tcp", addr)
+	// 1. Loopback-only HTTP listener (127.0.0.1:<port>) for browser extension compatibility.
+	loopAddr := fmt.Sprintf("127.0.0.1:%d", s.port)
+	ln, err := net.Listen("tcp", loopAddr)
 	if err != nil {
 		return err
 	}
-
+	h := s.handler()
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           s.handler(),
+		Addr:              loopAddr,
+		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	s.ln = ln
 	s.srv = srv
 	s.running = true
+
+	// 2. When LAN relay is enabled, start a dedicated TLS 1.2+ HTTPS listener on 0.0.0.0:<lanPort>
+	// so cross-device pairing, tokens, push requests, and file fetches are always encrypted in transit.
+	if s.lanEnabled {
+		id, tlsErr := LoadOrCreateTLSIdentity(s.tlsDataDir)
+		if tlsErr != nil {
+			_ = ln.Close()
+			s.ln = nil
+			s.srv = nil
+			s.running = false
+			return tlsErr
+		}
+		s.tlsIdentity = id
+		lanAddr := fmt.Sprintf("0.0.0.0:%d", s.lanPort)
+		rawLanLn, lanErr := net.Listen("tcp", lanAddr)
+		if lanErr != nil {
+			_ = ln.Close()
+			s.ln = nil
+			s.srv = nil
+			s.running = false
+			return lanErr
+		}
+		if tcpAddr, ok := rawLanLn.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			s.lanPort = tcpAddr.Port
+		}
+		tlsCfg := &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{id.Certificate},
+		}
+		lanLn := tls.NewListener(rawLanLn, tlsCfg)
+		lanSrv := &http.Server{
+			Addr:              lanAddr,
+			Handler:           h,
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		s.lanLn = lanLn
+		s.lanSrv = lanSrv
+		if s.pairing != nil {
+			s.pairing.SetTLSInfo(s.lanURLUnlocked(), id.Fingerprint)
+		}
+		go func(server *http.Server, listener net.Listener) {
+			_ = server.Serve(listener)
+			s.mu.Lock()
+			if s.lanSrv == server {
+				s.lanSrv = nil
+				s.lanLn = nil
+			}
+			s.mu.Unlock()
+		}(lanSrv, lanLn)
+	}
 
 	go func(server *http.Server, listener net.Listener) {
 		_ = server.Serve(listener)
@@ -487,13 +661,19 @@ func (s *Server) Start() error {
 func (s *Server) Stop() {
 	s.mu.Lock()
 	srv := s.srv
+	lanSrv := s.lanSrv
 	s.running = false
 	s.srv = nil
 	s.ln = nil
+	s.lanSrv = nil
+	s.lanLn = nil
 	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
 		_ = srv.Shutdown(ctx)
+	}
+	if lanSrv != nil {
+		_ = lanSrv.Shutdown(ctx)
 	}
 }

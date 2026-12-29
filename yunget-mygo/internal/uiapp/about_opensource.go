@@ -70,8 +70,9 @@ var (
 	thirdPartyCatalogOnce sync.Once
 	thirdPartyCatalogList []thirdPartyLibItem
 
-	licenseTextMu    sync.RWMutex
-	licenseTextCache = map[string]string{}
+	licenseTextMu       sync.RWMutex
+	licenseTextCache    = map[string]string{}
+	licenseParagraphMap = map[string][]string{}
 
 	projectLegalDocs = []projectLegalDocItem{
 		{
@@ -132,6 +133,20 @@ func loadEmbeddedLicenseText(rel string) string {
 	licenseTextCache[rel] = txt
 	licenseTextMu.Unlock()
 	return txt
+}
+
+func loadEmbeddedLicenseParagraphs(rel string) []string {
+	licenseTextMu.RLock()
+	if chunks, ok := licenseParagraphMap[rel]; ok {
+		licenseTextMu.RUnlock()
+		return chunks
+	}
+	licenseTextMu.RUnlock()
+	chunks := splitLicenseParagraphs(loadEmbeddedLicenseText(rel))
+	licenseTextMu.Lock()
+	licenseParagraphMap[rel] = chunks
+	licenseTextMu.Unlock()
+	return chunks
 }
 
 func splitLicenseParagraphs(text string) []string {
@@ -757,8 +772,17 @@ func (a *App) renderOpenSourceModal(c *ui.Context, p Palette) {
 		panelBg = p.SurfaceContainer
 	}
 
+	vw, vh := c.Size()
+	modalW := float32(900)
+	if vw > 0 && vw-48 < modalW {
+		modalW = max(360, vw-48)
+	}
+	modalH := float32(620)
+	if vh > 0 && vh-48 < modalH {
+		modalH = max(320, vh-48)
+	}
 	ui.Box(c.Key("oss-scrim")).Absolute().Fill().Background(scrim).Center().Padding(24).Children(func() {
-		ui.Column(c.Key("oss-modal")).Width(900).Height(620).Padding(22).Radius(18).Background(panelBg).Gap(12).Children(func() {
+		ui.Column(c.Key("oss-modal")).Width(modalW).Height(modalH).Padding(22).Radius(18).Background(panelBg).Gap(12).Children(func() {
 			// 顶部标题与模式切换
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Text(c, "开源许可与第三方组件").FontSize(20).Bold().TextColor(p.OnSurface)
@@ -940,7 +964,7 @@ func (a *App) renderOpenSourceModal(c *ui.Context, p Palette) {
 						HDivider(c, p)
 						ui.Scroll(c.Key("oss-reader-"+activeAsset)).FillWidth().Grow(1).Children(func() {
 							ui.Column(c).FillWidth().Gap(6).Children(func() {
-								for i, chunk := range splitLicenseParagraphs(fullText) {
+								for i, chunk := range loadEmbeddedLicenseParagraphs(activeAsset) {
 									ui.Text(c.Key(fmt.Sprintf("oss-p-%s-%d", activeAsset, i)), chunk).FontSize(11).TextColor(p.OnSurface)
 								}
 							})

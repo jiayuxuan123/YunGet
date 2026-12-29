@@ -27,14 +27,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
-import com.yunget.app.ui.rememberGlobalSnackbarHostState
+import com.yunget.app.ui.ModalSnackbarBox
 
 internal val LocalFileOperationBusy = staticCompositionLocalOf { false }
 
@@ -67,9 +66,10 @@ internal fun OperationSheet(
         ),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        CompositionLocalProvider(LocalFileOperationBusy provides busy) {
-            Column(Modifier.weight(1f, fill = false)) { content() }
-            SnackbarHost(rememberGlobalSnackbarHostState())
+        ModalSnackbarBox {
+            CompositionLocalProvider(LocalFileOperationBusy provides busy) {
+                Column(Modifier.weight(1f, fill = false)) { content() }
+            }
         }
     }
 }

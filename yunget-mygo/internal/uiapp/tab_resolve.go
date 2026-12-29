@@ -12,6 +12,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/batch"
 	"github.com/jiayuxuan123/yunget-mygo/internal/export"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
+	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
@@ -98,10 +99,19 @@ func (a *App) copyResolvedItemExportLocked(item parser.ResolvedItem, format link
 	}
 	a.setToastLocked("正在获取「" + item.Name + "」高速直链…")
 	go func(it parser.ResolvedItem) {
-		_, sec, _ := a.store.AccountSecret(it.Platform)
+		sec, _ := a.resolveDriveSecretWithPlugin(it.Platform)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+		var dl string
+		var hdrs map[string]string
+		var err error
+		if _, hasPl := a.findCloudProviderSpec(it.Platform); hasPl {
+			dl, hdrs, err = a.resolveDownloadLinkViaPlugin(ctx, it, sec)
+		} else if provider.PureHostBuild {
+			err = fmt.Errorf("未安装 %s 网盘插件", it.Platform)
+		} else {
+			dl, hdrs, err = a.resolver.ResolveDownloadLink(ctx, sec, it)
+		}
 		a.mu.Lock()
 		if err != nil {
 			a.setToastLocked("取链失败：" + err.Error())
@@ -174,9 +184,18 @@ func (a *App) enqueueItemsAsyncLocked(items []parser.ResolvedItem, switchToDownl
 		var lastErr error
 		didSwitch := alreadySwitched
 		for _, it := range list {
-			_, sec, _ := a.store.AccountSecret(it.Platform)
+			sec, _ := a.resolveDriveSecretWithPlugin(it.Platform)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, it)
+			var dl string
+			var hdrs map[string]string
+			var err error
+			if _, hasPl := a.findCloudProviderSpec(it.Platform); hasPl {
+				dl, hdrs, err = a.resolveDownloadLinkViaPlugin(ctx, it, sec)
+			} else if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 网盘插件", it.Platform)
+			} else {
+				dl, hdrs, err = a.resolver.ResolveDownloadLink(ctx, sec, it)
+			}
 			cancel()
 			a.mu.Lock()
 			if err != nil {
@@ -235,8 +254,15 @@ func (a *App) enterResolveDirLocked(dir parser.ResolvedItem) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		cookies := a.store.AllSecrets()
-		subItems, err := a.resolver.ListShareDir(ctx, dirCopy, cookies)
+		subItems, handled, err := a.listShareDirViaPlugin(ctx, dirCopy)
+		if !handled {
+			if provider.PureHostBuild {
+				err = fmt.Errorf("未安装 %s 网盘插件或插件未实现分享子目录展开", dirCopy.Platform)
+			} else {
+				cookies := a.store.AllSecrets()
+				subItems, err = a.resolver.ListShareDir(ctx, dirCopy, cookies)
+			}
+		}
 		a.mu.Lock()
 		a.resolveBusy = false
 		if err != nil {

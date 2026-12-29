@@ -28,6 +28,7 @@ import com.yunget.app.crash.CrashHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -80,6 +81,8 @@ class YunGetApp : Application() {
         com.yunget.app.data.security.CredentialStore.installRecovery(this)
         // 下载引擎自愈 + 预热（选了 Gopeed 才加载内核，失败只记日志，绝不影响应用启动）
         autoStartGopeedIfSelected(this)
+        // 3.0 -> 3.1 无损数据迁移守护：WAL 安全只读快照旧库并将历史下载任务与收藏去重归档为默认清单「历史任务迁移清单」
+        runV3LegacyMigration(this)
         // 插件健康检查（P4）：把"已启用但加载不起来"的插件在启动时就记回库里。
         // 刻意放后台线程且吞掉异常 —— 插件坏了不该影响应用启动，也不该阻塞首屏。
         healthCheckPlugins(this)
@@ -140,6 +143,117 @@ class YunGetApp : Application() {
  *   详情页会显示"回退到上一版本"入口供他选。
  * - **没有插件时直接返回**：绝大多数用户没装插件，不该为此付任何启动成本。
  */
+private fun runV3LegacyMigration(context: android.content.Context) {
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        runCatching {
+            val guard = com.yunget.app.data.db.MigrationV3Guard(context)
+            // 已完成 v3.1 迁移则直接跳过，避免每次冷启动执行 WAL checkpoint 与全表扫描
+            if (guard.isCompleted("v3.1")) return@launch
+            val db = com.yunget.app.data.db.AppDatabase.get(context)
+            val colRepo = com.yunget.app.data.collection.CollectionRepository(context)
+            // 先把 Room WAL 合并进主库再拍只读备份，避免备份遗漏已提交事务；
+            // 且本次迁移仅读取 Room 并原子写入 collections.json，回滚只作用于 collections.json，绝不覆写运行中 SQLite 库。
+            runCatching {
+                db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").close()
+            }
+            val collectionsFile = File(File(context.applicationContext.filesDir, "collections"), "collections.json")
+            val legacyFiles = listOfNotNull(collectionsFile.takeIf { it.isFile })
+            // 若数据库瞬时读取异常则中止本轮迁移，绝不误落盘已完成回执
+            val tasks = db.downloadTaskDao().getAllSafe()
+            val bookmarks = db.bookmarkDao().observeAll().first()
+
+            guard.runTransactional(
+                fromSchema = "v2.8",
+                toSchema = "v3.1",
+                legacyFiles = legacyFiles,
+                execute = {
+                    val migId = "legacy-migrated-collection"
+                    val existing = colRepo.get(migId)
+                    val dedup = HashSet<String>()
+                    val merged = ArrayList<com.yunget.app.data.collection.CollectionEngine.CollectionItem>()
+                    existing?.items?.forEach { it ->
+                        val key = "${it.providerId.lowercase()}|${it.sourceUrl.trim().lowercase()}|${it.fileName.trim().lowercase()}"
+                        if (dedup.add(key)) merged.add(it)
+                    }
+                    var added = 0
+                    for (t in tasks) {
+                        val url = t.url.trim()
+                        val name = t.fileName.trim()
+                        if (url.isEmpty() && name.isEmpty()) continue
+                        val plat = t.platform.trim()
+                        val key = "${plat.lowercase()}|${url.lowercase()}|${name.lowercase()}"
+                        if (!dedup.add(key)) continue
+                        val saved = t.status == com.yunget.app.data.db.DownloadTaskEntity.STATUS_COMPLETED && t.savePath.isNotBlank()
+                        merged.add(
+                            com.yunget.app.data.collection.CollectionEngine.CollectionItem(
+                                id = "mig_task_${t.id}",
+                                sourceUrl = url,
+                                providerId = plat,
+                                fileName = name.ifBlank { url },
+                                expectedSize = if (t.totalSize > 0L) t.totalSize else -1L,
+                                localState = if (saved) {
+                                    com.yunget.app.data.collection.CollectionEngine.ItemLocalState.SAVED
+                                } else {
+                                    com.yunget.app.data.collection.CollectionEngine.ItemLocalState.MISSING
+                                },
+                                localPath = t.savePath,
+                            )
+                        )
+                        added++
+                    }
+                    for (bm in bookmarks) {
+                        val url = bm.link.trim()
+                        if (url.isEmpty()) continue
+                        val name = bm.title.trim().ifBlank { url }
+                        val plat = bm.platform.trim()
+                        val key = "${plat.lowercase()}|${url.lowercase()}|${name.lowercase()}"
+                        if (!dedup.add(key)) continue
+                        merged.add(
+                            com.yunget.app.data.collection.CollectionEngine.CollectionItem(
+                                id = "mig_bm_${bm.id}",
+                                sourceUrl = url,
+                                providerId = plat,
+                                fileName = name,
+                                expectedSize = -1L,
+                                localState = com.yunget.app.data.collection.CollectionEngine.ItemLocalState.UNKNOWN,
+                            )
+                        )
+                        added++
+                    }
+                    if (merged.isNotEmpty()) {
+                        val col = (existing ?: com.yunget.app.data.collection.CollectionEngine.Collection(
+                            id = migId,
+                            name = "历史任务迁移清单",
+                            template = "archive",
+                        )).copy(items = merged)
+                        colRepo.upsert(col)
+                    }
+                    mapOf(
+                        "tasks" to tasks.size,
+                        "bookmarks" to bookmarks.size,
+                        "migratedCollectionItems" to merged.size,
+                        "newlyMigratedItems" to added,
+                    )
+                },
+                verify = { counts ->
+                    val expected = counts["migratedCollectionItems"] ?: 0
+                    if (expected == 0) true
+                    else (colRepo.get("legacy-migrated-collection")?.items?.size ?: -1) == expected
+                },
+            ).onSuccess { rec ->
+                android.util.Log.i(
+                    "YunGet",
+                    "3.1 无损数据迁移已核验：${rec.reconciledCounts}（备份：${rec.backupDir.name}）"
+                )
+            }.onFailure { err ->
+                android.util.Log.w("YunGet", "3.1 数据迁移告警（已保留旧数据）：${err.message}")
+            }
+        }.onFailure {
+            android.util.Log.w("YunGet", "3.1 数据迁移跳过：${it.message}")
+        }
+    }
+}
+
 private fun healthCheckPlugins(context: android.content.Context) {
     // 用 IO 调度器而不是 Thread：下面三步全是 suspend（读库、装插件、写回错误状态），
     // 裸线程里调 suspend 是编译不过的。各步骤本身已 flowOn/withContext(IO)，
