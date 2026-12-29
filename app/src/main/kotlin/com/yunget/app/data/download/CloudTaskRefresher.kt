@@ -1,8 +1,12 @@
 package com.yunget.app.data.download
 
 import android.content.Context
+import com.yunget.app.BuildConfig
 import com.yunget.app.data.db.AppDatabase
 import com.yunget.app.data.db.DownloadTaskEntity
+import com.yunget.app.data.plugin.CloudProviderRegistry
+import com.yunget.app.data.plugin.sharedPluginRuntime
+import dev.turbodl.plugin.runtime.ext.ProviderAdapter
 import com.yunget.app.data.network.BaiduApi
 import com.yunget.app.data.network.BaiduConstants
 import com.yunget.app.data.network.C139Api
@@ -252,15 +256,82 @@ private class NetworkCloudDriveRefreshAccess(context: Context) : CloudDriveRefre
 internal class CloudTaskRefresher(
     private val quarkShareRefresher: QuarkTaskRefresher,
     private val driveAccess: CloudDriveRefreshAccess,
+    private val pluginLookup: ((platform: String, url: String) -> PluginProviderRefresher?)? = null,
+    private val pureHostMode: Boolean = BuildConfig.YUNGET_PURE_HOST,
 ) {
     constructor(context: Context) : this(
         quarkShareRefresher = QuarkTaskRefresher(context),
         driveAccess = NetworkCloudDriveRefreshAccess(context),
+        pluginLookup = { platform, url ->
+            val appCtx = context.applicationContext
+            val registry = CloudProviderRegistry(appCtx)
+            val resolved = (if (platform.isNotBlank()) registry.findById(platform) else null)
+                ?: registry.matchByUrl(url)
+            val adapter: ProviderAdapter? = resolved?.pluginAdapter
+            if (resolved?.fromPlugin == true && adapter != null) {
+                object : PluginProviderRefresher {
+                    override val providerId: String = resolved.id
+                    override fun isEnabled(): Boolean =
+                        sharedPluginRuntime(appCtx).providerAdapters().any { it.instance.descriptor.id == resolved.id }
+                    override fun invoke(operation: String, payload: Map<String, Any?>): Map<String, Any?>? =
+                        adapter.invokeOperation(operation, payload)
+                }
+            } else {
+                null
+            }
+        },
+        pureHostMode = BuildConfig.YUNGET_PURE_HOST,
     )
 
-    suspend fun refresh(task: DownloadTaskEntity, headers: Map<String, String>): RefreshedTaskSource? {
+    suspend fun refreshOutcome(
+        task: DownloadTaskEntity,
+        headers: Map<String, String>,
+        httpStatus: Int = 0,
+        reason: String = "",
+    ): RefreshOutcome {
         val ref = decodeReference(task.refreshReferenceJson)
-        val expected = ref?.expectedSize?.takeIf { it > 0L } ?: task.totalSize.takeIf { it > 0L } ?: 0L
+        val lookupPlatform = ref?.platform?.ifBlank { task.platform } ?: task.platform
+        val plugin = runCatching { pluginLookup?.invoke(lookupPlatform, task.url) }.getOrNull()
+        if (plugin != null) {
+            return SourceRefreshCoordinator.invokePluginRefresh(
+                plugin = plugin,
+                task = task,
+                ref = ref,
+                previousHeaders = headers,
+                httpStatus = httpStatus,
+                reason = reason,
+            )
+        }
+        if (pureHostMode) {
+            return RefreshOutcome.PluginUnavailable("PureHost 模式下未找到可用网盘插件（$lookupPlatform），断点已保留")
+        }
+        val legacy = refreshLegacy(task, headers, ref)
+            ?: return if (ref == null && !task.platform.equals("baidu", ignoreCase = true)) {
+                RefreshOutcome.MissingContext("缺少刷新上下文（无 TaskRefreshReference），已保留断点")
+            } else {
+                RefreshOutcome.Failed("内置刷链未能返回可用直链")
+            }
+        return RefreshOutcome.Success(
+            url = legacy.link.downloadUrl,
+            headers = legacy.headers,
+            source = "legacy:$lookupPlatform",
+            link = legacy.link,
+        )
+    }
+
+    suspend fun refresh(task: DownloadTaskEntity, headers: Map<String, String>): RefreshedTaskSource? {
+        return when (val out = refreshOutcome(task, headers)) {
+            is RefreshOutcome.Success -> RefreshedTaskSource(out.link, out.headers)
+            else -> null
+        }
+    }
+
+    private suspend fun refreshLegacy(
+        task: DownloadTaskEntity,
+        headers: Map<String, String>,
+        ref: TaskRefreshReference?,
+    ): RefreshedTaskSource? {
+        val expected = ref?.expectedSize?.takeIf { it > 0L } ?: task.totalSize.coerceAtLeast(0L)
         fun sizeMatches(link: DownloadLink): Boolean =
             expected <= 0L || link.size <= 0L || link.size == expected
 

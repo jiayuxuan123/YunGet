@@ -140,8 +140,8 @@ class CloudProviderRegistry(
             "tianyi" to setOf("189", "tianyi", "provider.tianyi"),
             "ali" to setOf("ali", "aliyun", "provider.aliyun"),
             "aliyun" to setOf("ali", "aliyun", "provider.aliyun"),
-            "ilanzou" to setOf("ilanzou", "lanzou", "provider.lanzou"),
-            "lanzou" to setOf("ilanzou", "lanzou", "provider.lanzou"),
+            "ilanzou" to setOf("ilanzou", "provider.ilanzou"),
+            "lanzou" to setOf("lanzou", "provider.lanzou"),
         )
 
         fun canonicalAliases(raw: String): Set<String> {

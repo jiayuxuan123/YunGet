@@ -338,6 +338,7 @@ type App struct {
 	autoRefreshed      map[string]int
 	autoStallRecovered map[string]int
 	rangeFallbackUsed  map[string]bool
+	refreshCoord       *SourceRefreshCoordinator
 	driveAutoInit      bool
 
 	detailTaskID      string
@@ -867,6 +868,7 @@ func NewApp() *App {
 		autoRefreshed:      map[string]int{},
 		autoStallRecovered: map[string]int{},
 		rangeFallbackUsed:  map[string]bool{},
+		refreshCoord:       NewSourceRefreshCoordinator(),
 		dlSelectedIDs:      map[string]bool{},
 		extractedZipIDs:    map[string]bool{},
 		stopCh:             make(chan struct{}),
@@ -1365,7 +1367,8 @@ func (a *App) pollLoop() {
 				if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
 					len(a.tasks[i].SourceMeta) > 0 &&
 					policy.IsExpiredSourceFailureForSource(int(snap.HTTPStatus), snap.Message, srcKey) &&
-					a.autoRefreshed[a.tasks[i].ID] < 2 {
+					!a.ensureRefreshCoord().IsTerminalStopped(a.tasks[i].ID) &&
+					a.ensureRefreshCoord().Attempts(a.tasks[i].ID) < MaxAutoSourceRefreshes {
 					a.autoRefreshed[a.tasks[i].ID]++
 					autoRefreshIdx = append(autoRefreshIdx, i)
 				} else if prevState != turbodl.StateFailed && snap.State == turbodl.StateFailed &&
@@ -1759,6 +1762,9 @@ func (a *App) cancelAndScheduleCleanupLocked(row store.DownloadRecord, deleteLoc
 	delete(a.autoRefreshed, row.ID)
 	delete(a.autoStallRecovered, row.ID)
 	delete(a.rangeFallbackUsed, row.ID)
+	if a.refreshCoord != nil {
+		a.refreshCoord.ClearTask(row.ID)
+	}
 	delete(a.dlSelectedIDs, row.ID)
 	delete(a.extractedZipIDs, row.ID)
 	if row.EngineTaskID == 0 {

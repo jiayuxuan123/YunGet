@@ -11,7 +11,9 @@ internal class NativePreview(
     speedLimit: () -> Long,
     httpVersionPreference: () -> Int,
     sftpConfig: () -> NativeSftpConfig = { NativeSftpConfig() },
+    val sourceRefresher: (suspend (roomTaskId: Long, currentUrl: String, httpStatus: Int, message: String) -> RefreshedNativeSource?)? = null,
 ) : NativePreviewRouting {
+    data class RefreshedNativeSource(val url: String, val headers: Map<String, String>)
     override val available = false
     override fun supportsMedia(kind: String) = false
     override fun supportsTorrent() = false

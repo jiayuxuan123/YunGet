@@ -34,7 +34,9 @@ internal class NativePreview(
     private val speedLimit: () -> Long,
     private val httpVersionPreference: () -> Int,
     private val sftpConfig: () -> NativeSftpConfig = { NativeSftpConfig() },
+    val sourceRefresher: (suspend (roomTaskId: Long, currentUrl: String, httpStatus: Int, message: String) -> RefreshedNativeSource?)? = null,
 ) : NativePreviewRouting {
+    data class RefreshedNativeSource(val url: String, val headers: Map<String, String>)
     private val closed = AtomicBoolean(false)
     private var networkObserver: ConnectivityManager.NetworkCallback? = null
 
@@ -302,6 +304,9 @@ internal class NativePreview(
                     native.setSpeedLimit(cap)
                     var snapshot = native.query(task)
                     var nextFallbackIndex = 0
+                    var activeUrl = request.url
+                    var inPlaceRefreshes = 0
+                    val roomTaskId = request.stableKey?.removePrefix("room-")?.toLongOrNull()
                     while (true) {
                         while (!snapshot.terminal) {
                             if (!context.isActive()) throw CancellationException("Download paused")
@@ -327,6 +332,39 @@ internal class NativePreview(
                             }
                             delay(150)
                             snapshot = native.query(task)
+                        }
+                        // Path A: 原任务仍在内存且因直链过期失败（401/403/410），优先调用宿主单飞刷链后原位 td_task_replace_source + resume。
+                        val canInPlaceRefresh = snapshot.state == NativeTransferClient.FAILED &&
+                            !torrent && !metalink && mediaKind == null &&
+                            snapshot.httpStatus in setOf(401, 403, 410) &&
+                            context.isActive() &&
+                            roomTaskId != null &&
+                            inPlaceRefreshes < SourceRefreshCoordinator.MAX_REFRESHES &&
+                            sourceRefresher != null
+                        if (canInPlaceRefresh) {
+                            inPlaceRefreshes++
+                            val refreshed = runCatching {
+                                sourceRefresher!!.invoke(roomTaskId!!, activeUrl, snapshot.httpStatus, snapshot.message)
+                            }.getOrNull()
+                            if (refreshed != null && context.isActive()) {
+                                val prevGen = snapshot.generation
+                                val replacedOk = runCatching {
+                                    native.replaceSource(task, refreshed.url, refreshed.headers)
+                                    native.resume(task)
+                                    true
+                                }.getOrDefault(false)
+                                if (replacedOk) {
+                                    activeUrl = refreshed.url
+                                    snapshot = native.query(task)
+                                    var waitTicks = 0
+                                    while (snapshot.generation == prevGen && snapshot.terminal && waitTicks < 10 && context.isActive()) {
+                                        delay(30)
+                                        snapshot = native.query(task)
+                                        waitTicks++
+                                    }
+                                    continue
+                                }
+                            }
                         }
                         val canFailover = snapshot.state == NativeTransferClient.FAILED &&
                             snapshot.errorCode !in setOf(3, 4) &&
@@ -369,7 +407,10 @@ internal class NativePreview(
                                 val detail = snapshot.message.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
                                 "无法校验原生断点与下载来源，已保留已下载数据$detail"
                             }
-                            9 -> "服务器限流，请稍后重试"
+                            9 -> {
+                                val detail = snapshot.message.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                                "服务器限流，请稍后重试$detail"
+                            }
                             else -> snapshot.message.ifBlank { "原生下载失败" }
                         })
                     }

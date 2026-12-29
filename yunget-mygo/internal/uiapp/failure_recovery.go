@@ -416,11 +416,14 @@ func (a *App) applyManualReplaceLinkLocked(taskID, newURL string) error {
 	if conflictName, busy := a.hasActivePathConflictLocked(rec.ID, rec.SavePath); busy {
 		return fmt.Errorf("目标文件正被另一任务「%s」写入，请先切换保存位置", conflictName)
 	}
+	sanitized := SanitizeHeadersForOrigin(rec.URL, cleanURL, rec.Headers, nil)
 	// 优先原生 ReplaceSource 热替换，保留断点
 	if rec.EngineTaskID > 0 {
-		if err := a.engine.ReplaceSource(rec.EngineTaskID, cleanURL, rec.Headers); err == nil {
+		if err := a.engine.ReplaceSource(rec.EngineTaskID, cleanURL, sanitized); err == nil {
 			if rerr := a.engine.Control(rec.EngineTaskID, turbodl.CmdResume); rerr == nil {
+				a.ensureRefreshCoord().MarkSourceReplaced(rec.ID)
 				a.tasks[idx].URL = cleanURL
+				a.tasks[idx].Headers = sanitized
 				a.tasks[idx].State = turbodl.StateQueued
 				a.tasks[idx].ErrorMessage = ""
 				a.tasks[idx].FailureHTTP = 0
@@ -436,12 +439,14 @@ func (a *App) applyManualReplaceLinkLocked(taskID, newURL string) error {
 	cfg := a.store.Settings()
 	conns := policy.EffectiveConnections(rec.Platform, cleanURL, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
 	cg := policy.SourceKey(rec.Platform, cleanURL, rec.SourceLabel)
-	newID, err := a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, cleanURL, rec.SavePath, rec.ID, "", cg, rec.Headers, conns))
+	newID, err := a.engine.Submit(context.Background(), buildDownloadTaskOptions(cfg, cleanURL, rec.SavePath, rec.ID, "", cg, sanitized, conns))
 	if err != nil {
 		return err
 	}
+	a.ensureRefreshCoord().MarkSourceReplaced(rec.ID)
 	a.setTaskEngineIDLocked(idx, newID)
 	a.tasks[idx].URL = cleanURL
+	a.tasks[idx].Headers = sanitized
 	a.tasks[idx].Connections = conns
 	a.tasks[idx].State = turbodl.StateQueued
 	a.tasks[idx].ErrorMessage = ""

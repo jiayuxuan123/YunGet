@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -431,38 +432,137 @@ func sanitizeDownloadFileName(raw string) string {
 	return out
 }
 
-// refreshAndResumeTaskLocked 针对失效/过期直链重新向网盘换取新直链并调用 TurboDL td_task_replace_source 热替换续传。
+func (a *App) ensureRefreshCoord() *SourceRefreshCoordinator {
+	if a.refreshCoord == nil {
+		a.refreshCoord = NewSourceRefreshCoordinator()
+	}
+	return a.refreshCoord
+}
+
+type appRefreshPluginAccess struct {
+	app *App
+}
+
+func (p appRefreshPluginAccess) HasProvider(providerID string) bool {
+	if p.app == nil || p.app.plugins == nil {
+		return false
+	}
+	_, ok := p.app.findCloudProviderSpec(providerID)
+	return ok
+}
+
+func (p appRefreshPluginAccess) IsProviderEnabled(providerID string) bool {
+	return p.HasProvider(providerID)
+}
+
+func (p appRefreshPluginAccess) HasMethod(providerID, method string) bool {
+	if p.app == nil || p.app.plugins == nil {
+		return false
+	}
+	spec, ok := p.app.findCloudProviderSpec(providerID)
+	if !ok {
+		return false
+	}
+	return p.app.plugins.CloudProviderHasMethod(spec.ID, method)
+}
+
+func (p appRefreshPluginAccess) CallMethod(ctx context.Context, providerID, method string, payload map[string]any) (json.RawMessage, error) {
+	if p.app == nil || p.app.plugins == nil {
+		return nil, ErrMethodNotImplemented
+	}
+	spec, ok := p.app.findCloudProviderSpec(providerID)
+	if !ok {
+		return nil, fmt.Errorf("插件 %s 未安装或已停用", providerID)
+	}
+	switch method {
+	case "onRefreshDownloadLink":
+		return p.app.plugins.CloudOnRefreshDownloadLink(ctx, spec.ID, payload)
+	case "resolveShare":
+		return p.app.plugins.CloudResolveShare(ctx, spec.ID, payload)
+	case "getDownloadLink":
+		return p.app.plugins.CloudGetDownloadLink(ctx, spec.ID, payload)
+	default:
+		return p.app.plugins.CallCloudProvider(ctx, spec.ID, method, payload)
+	}
+}
+
+// refreshAndResumeTaskLocked 针对失效/过期直链统一经 SourceRefreshCoordinator 单飞刷链，
+// 插件优先（onRefreshDownloadLink 报错绝不吞错回退；仅未实现时重建 getDownloadLink），
+// 并在返回后校验用户暂停/代次防止迟到响应复活任务。
 func (a *App) refreshAndResumeTaskLocked(idx int) {
 	if idx < 0 || idx >= len(a.tasks) {
 		return
 	}
 	rec := a.tasks[idx]
-	if len(rec.SourceMeta) == 0 {
-		_ = a.engine.Control(rec.EngineTaskID, turbodl.CmdResume)
+	coord := a.ensureRefreshCoord()
+	if coord.IsTerminalStopped(rec.ID) {
 		return
 	}
+	if len(rec.SourceMeta) == 0 {
+		a.setToastLocked("缺少刷新上下文，已保留断点：" + rec.FileName)
+		return
+	}
+	if ms := ParseRetryAfterMs(rec.ErrorMessage); ms > 0 {
+		coord.RecordRetryAfter(rec.ID, ms, time.Now().UnixMilli())
+		a.tasks[idx].RetryAfterUnix = time.Now().Unix() + (ms+999)/1000
+		a.saveTasksAsyncLocked()
+		return
+	}
+	capturedGen := coord.CurrentGeneration(rec.ID)
+	httpStatus := rec.FailureHTTP
+	reason := rec.ErrorMessage
 	a.setToastLocked("正在刷新「" + rec.FileName + "」的高速直链…")
-	go func(task store.DownloadRecord) {
-		_, sec, _ := a.store.AccountSecret(task.Platform)
+	go func(task store.DownloadRecord, gen uint64, status int, errMsg string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		dl, hdrs, err := a.resolver.ResolveDownloadLink(ctx, sec, parser.ResolvedItem{
-			ID:         task.SourceMeta["id"],
-			Name:       task.FileName,
-			Platform:   task.Platform,
-			FIDToken:   task.SourceMeta["fidToken"],
-			ShareID:    task.SourceMeta["shareId"],
-			ShareToken: task.SourceMeta["shareToken"],
-			UserID:     task.SourceMeta["userId"],
-			Path:       task.SourceMeta["path"],
+		res := coord.RefreshSingleflight(ctx, task.ID, task.URL, task.Headers, status, errMsg, func(rctx context.Context) RefreshResult {
+			access := appRefreshPluginAccess{app: a}
+			if access.HasProvider(task.Platform) {
+				return InvokePluginRefresh(rctx, access, task.Platform, task, status, errMsg)
+			}
+			if provider.PureHostBuild {
+				return RefreshResult{
+					Status: RefreshPluginDisabled,
+					Reason: fmt.Sprintf("PureHost 模式下未找到可用网盘插件（%s），断点已保留", task.Platform),
+				}
+			}
+			_, sec, _ := a.store.AccountSecret(task.Platform)
+			dl, hdrs, err := a.resolver.ResolveDownloadLink(rctx, sec, parser.ResolvedItem{
+				ID:         task.SourceMeta["id"],
+				Name:       task.FileName,
+				Platform:   task.Platform,
+				FIDToken:   task.SourceMeta["fidToken"],
+				ShareID:    task.SourceMeta["shareId"],
+				ShareToken: task.SourceMeta["shareToken"],
+				UserID:     task.SourceMeta["userId"],
+				Path:       task.SourceMeta["path"],
+			})
+			if err != nil {
+				return classifyRefreshErr(err)
+			}
+			return RefreshResult{Status: RefreshOK, URL: dl, Headers: hdrs, Source: "legacy:" + task.Platform}
 		})
 		a.mu.Lock()
 		defer func() {
 			a.mu.Unlock()
 			a.invalidate()
 		}()
-		a.applyRefreshedSourceLocked(task, dl, hdrs, err)
-	}(rec)
+		if !coord.CanApplyResult(task.ID, gen) {
+			return
+		}
+		if res.Status != RefreshOK {
+			if res.Status == RefreshRateLimited && res.RetryAfterMs > 0 {
+				if curIdx := a.findTaskIndexByIDLocked(task.ID); curIdx >= 0 {
+					a.tasks[curIdx].RetryAfterUnix = time.Now().Unix() + (res.RetryAfterMs+999)/1000
+					a.tasks[curIdx].ErrorMessage = res.Reason
+					a.saveTasksAsyncLocked()
+				}
+			}
+			a.setToastLocked("刷新直链停止：" + res.Reason)
+			return
+		}
+		a.applyRefreshedSourceLocked(task, res.URL, res.Headers, nil)
+	}(rec, capturedGen, httpStatus, reason)
 }
 
 func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, hdrs map[string]string, err error) {
@@ -474,31 +574,38 @@ func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, h
 		a.setToastLocked("刷新直链失败：" + err.Error())
 		return
 	}
-	// 优先热替换原生引擎中的任务源（保留已下载断点），失败则以同一 StableKey 重新提交续传
+	sanitized := SanitizeHeadersForOrigin(task.URL, dl, task.Headers, hdrs)
+	coord := a.ensureRefreshCoord()
+	// Path A: 优先热替换原生引擎中的任务源（保留已下载断点）
 	if task.EngineTaskID > 0 {
-		if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, hdrs); repErr == nil {
+		if repErr := a.engine.ReplaceSource(task.EngineTaskID, dl, sanitized); repErr == nil {
 			if resumeErr := a.engine.Control(task.EngineTaskID, turbodl.CmdResume); resumeErr == nil {
+				coord.MarkSourceReplaced(task.ID)
 				a.tasks[curIdx].URL = dl
-				if len(hdrs) > 0 {
-					a.tasks[curIdx].Headers = hdrs
-				}
+				a.tasks[curIdx].Headers = sanitized
 				a.tasks[curIdx].State = turbodl.StateQueued
 				a.tasks[curIdx].ErrorMessage = ""
 				a.saveTasksAsyncLocked()
 				a.setToastLocked("直链已刷新，正在从断点续传：" + task.FileName)
 				return
 			}
+			// 引擎恢复失败时显式落回 StateFailed，避免界面/存储残留幽灵运行态
+			a.tasks[curIdx].State = turbodl.StateFailed
+			a.tasks[curIdx].ErrorMessage = "引擎暂时无法从断点恢复，已保留已下载数据"
+			a.saveTasksAsyncLocked()
 			a.setToastLocked("引擎暂时无法从断点恢复：" + task.FileName)
 			return
 		}
 	}
+	// Path B: 重启/原位失败后以同一 StableKey 重新提交续传
 	cfg := a.store.Settings()
 	conns := policy.EffectiveConnections(task.Platform, dl, cfg.GlobalThreads, 0, cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads)
 	cg := policy.SourceKey(task.Platform, dl, task.SourceLabel)
 	if task.EngineTaskID > 0 {
 		_ = a.engine.Forget(task.EngineTaskID)
+		a.setTaskEngineIDLocked(curIdx, 0)
 	}
-	dlOpts := buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, hdrs, conns)
+	dlOpts := buildDownloadTaskOptions(cfg, dl, task.SavePath, task.ID, "", cg, sanitized, conns)
 	lowDL := strings.ToLower(strings.TrimSpace(dl))
 	lowOrig := strings.ToLower(strings.TrimSpace(task.URL))
 	var (
@@ -511,12 +618,17 @@ func (a *App) applyRefreshedSourceLocked(task store.DownloadRecord, dl string, h
 		newID, subErr = a.engine.Submit(context.Background(), dlOpts)
 	}
 	if subErr != nil {
+		// 提交失败确保任务处于 StateFailed，不残留幽灵运行态
+		a.tasks[curIdx].State = turbodl.StateFailed
+		a.tasks[curIdx].ErrorMessage = "断点续传提交失败：" + subErr.Error()
+		a.saveTasksAsyncLocked()
 		a.setToastLocked("断点续传提交失败：" + subErr.Error())
 		return
 	}
+	coord.MarkSourceReplaced(task.ID)
 	a.setTaskEngineIDLocked(curIdx, newID)
 	a.tasks[curIdx].URL = dl
-	a.tasks[curIdx].Headers = hdrs
+	a.tasks[curIdx].Headers = sanitized
 	a.tasks[curIdx].Connections = conns
 	a.tasks[curIdx].State = turbodl.StateQueued
 	a.tasks[curIdx].ErrorMessage = ""
@@ -567,6 +679,7 @@ func (a *App) pauseAllLocked() {
 	a.hadCompletionSinceActive = false
 	for i := range a.tasks {
 		if a.tasks[i].State == turbodl.StateQueued || a.tasks[i].State == turbodl.StateTransferring || a.tasks[i].State == turbodl.StateProbing {
+			a.ensureRefreshCoord().MarkUserPaused(a.tasks[i].ID)
 			if a.tasks[i].EngineTaskID > 0 {
 				_ = a.engine.Control(a.tasks[i].EngineTaskID, turbodl.CmdPause)
 			} else {
@@ -598,6 +711,7 @@ func (a *App) resumeTaskLocked(idx int) {
 		rec.Platform, rec.URL, cfg.GlobalThreads, 0,
 		cfg.ProviderSafeCapEnabled, cfg.ProviderThreadOverrides, policy.MaxDownloadThreads,
 	)
+	a.ensureRefreshCoord().MarkUserResumed(rec.ID)
 	rec.Connections = conns
 	rec.ErrorMessage = ""
 	rec.FailureHTTP = 0
@@ -647,12 +761,12 @@ func (a *App) retryTaskSingleConnectionLocked(idx int) {
 		return
 	}
 	rec := &a.tasks[idx]
-	// 若已有实质性已下载数据或目标位置已有非空完整文件，严禁自动删除，改用独立单连接恢复或提示保留
-	if rec.Downloaded > 0 {
-		rec.Connections = 1
-		rec.ErrorMessage = "服务端拒绝 Range 分片，已保留已下载数据并切换为单连接恢复"
-		a.store.AddLog("WARN", "download", fmt.Sprintf("检测到已有进度（%d B），保留断点不删文件并切换单连接恢复：%s", rec.Downloaded, rec.FileName))
-		a.resumeTaskLocked(idx)
+	// P1 硬红线：已换源或已有已落盘数据时遇到 Range 200 / 错误 206，严禁删文件或死循环重提！
+	if !a.ensureRefreshCoord().CanDeletePartialForFallback(rec.ID, rec.Downloaded) {
+		rec.State = turbodl.StateFailed
+		rec.ErrorMessage = "服务端拒绝 Range 分片，已保留已下载数据与断点（停止自动重试）"
+		a.store.AddLog("WARN", "download", fmt.Sprintf("检测到已换源或已有进度（%d B），保留断点不删文件且不循环重试：%s", rec.Downloaded, rec.FileName))
+		a.saveTasksAsyncLocked()
 		return
 	}
 	if rec.EngineTaskID > 0 {

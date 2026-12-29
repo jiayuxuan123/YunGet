@@ -198,6 +198,8 @@ class TurboDownloadManager(
     private val removalLock = Mutex()
     private val saveLock = Mutex()
     private val sourceRefreshAttempts = ConcurrentHashMap<Long, Int>()
+    private val refreshCoordinator = SourceRefreshCoordinator()
+    private val refreshTerminalStop = ConcurrentHashMap.newKeySet<Long>()
     private val stallRecoveryAttempts = ConcurrentHashMap<Long, Int>()
     private val rateLimitUntil = ConcurrentHashMap<Long, Long>()
     private val rateLimitFailures = ConcurrentHashMap<Long, Int>()
@@ -241,7 +243,72 @@ class TurboDownloadManager(
                     privateKey = settings.sftpPrivateKey,
                 )
             },
+            sourceRefresher = { roomId, currentUrl, httpStatus, message ->
+                handleNativeInPlaceRefresh(roomId, currentUrl, httpStatus, message)
+            },
         )
+    }
+
+    /** Path A: 原生任务在内存里触发 401/403/410 时，经单飞协调器刷新后先落库再原位换源。 */
+    private suspend fun handleNativeInPlaceRefresh(
+        roomId: Long,
+        currentUrl: String,
+        httpStatus: Int,
+        message: String,
+    ): NativePreview.RefreshedNativeSource? {
+        if (refreshTerminalStop.contains(roomId)) return null
+        val capturedPauseSerial = pauseSerials[roomId] ?: 0L
+        val task = dao.get(roomId) ?: return null
+        val generation = task.attemptGeneration
+        val headers = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
+        val outcome = refreshCoordinator.refreshSingleflight(
+            taskId = roomId,
+            previousUrl = currentUrl.ifBlank { task.url },
+            previousHeaders = headers,
+            httpStatus = httpStatus,
+            reason = message,
+        ) {
+            sourceRefresher.refreshOutcome(task, headers, httpStatus, message)
+        }
+        return when (outcome) {
+            is RefreshOutcome.Success -> {
+                if ((pauseSerials[roomId] ?: 0L) != capturedPauseSerial || roomId in pendingRemovals || isShutdown) {
+                    return null
+                }
+                val updated = dao.replaceSource(
+                    roomId,
+                    generation,
+                    outcome.url,
+                    JSONObject(outcome.headers as Map<*, *>).toString(),
+                )
+                if (updated <= 0) return null
+                refreshCoordinator.markSourceReplaced(roomId)
+                taskHeaders[roomId] = outcome.headers
+                DiagLog.i(
+                    context,
+                    DiagLog.Category.DOWNLOAD,
+                    formatStructuredDiag(
+                        roomId = roomId,
+                        task = task,
+                        stage = "refresh_inplace_ok",
+                        httpStatus = httpStatus,
+                        detail = "source=${outcome.source} attempt=${refreshCoordinator.refreshAttempts(roomId)}",
+                    ),
+                )
+                NativePreview.RefreshedNativeSource(outcome.url, outcome.headers)
+            }
+            is RefreshOutcome.PermanentReject,
+            is RefreshOutcome.MissingContext,
+            is RefreshOutcome.DuplicateUrl,
+            is RefreshOutcome.PluginUnavailable,
+            is RefreshOutcome.AuthRequired,
+            is RefreshOutcome.BudgetExhausted,
+            is RefreshOutcome.RateLimited -> {
+                refreshTerminalStop.add(roomId)
+                null
+            }
+            is RefreshOutcome.Failed -> null
+        }
     }
 
     private fun sdkStarted(id: Long, generation: Long) {
@@ -1484,6 +1551,8 @@ class TurboDownloadManager(
             if (until != null) rateLimitUntil.remove(id, until)
             if (sourceKey != null && sourceUntil != null) sourceRateLimitUntil.remove(sourceKey, sourceUntil)
             sourceRefreshAttempts.remove(id)
+            refreshCoordinator.clearTask(id)
+            refreshTerminalStop.remove(id)
             startTransfer(id, headers, requiredPauseSerial = serialAtStart)
         }
     }
@@ -2732,6 +2801,8 @@ class TurboDownloadManager(
               }
           }
           sourceRefreshAttempts.remove(roomId)
+          refreshCoordinator.clearTask(roomId)
+          refreshTerminalStop.remove(roomId)
           stallRecoveryAttempts.remove(roomId)
           rateLimitUntil.remove(roomId)
           rateLimitFailures.remove(roomId)
@@ -2891,20 +2962,15 @@ class TurboDownloadManager(
             val sourceKey = ProviderDownloadPolicy.sourceKey(task.platform, task.url)
             val expired = ProviderDownloadPolicy.isExpiredSourceFailure(status, event.reason, sourceKey)
             val refreshRef = CloudTaskRefresher.decodeReference(task.refreshReferenceJson)
-            val attemptCount = sourceRefreshAttempts[roomId] ?: 0
-            val canAttemptRefresh = expired && attemptCount < MAX_AUTO_SOURCE_REFRESHES && (
-                (refreshRef != null && (
-                    refreshRef.mode == TaskRefreshReference.MODE_DRIVE ||
+            val attemptCount = refreshCoordinator.refreshAttempts(roomId)
+            val canAttemptRefresh = expired &&
+                !refreshTerminalStop.contains(roomId) &&
+                attemptCount < SourceRefreshCoordinator.MAX_REFRESHES && (
+                    refreshRef != null ||
                         task.sourceAccountId.isNotBlank() ||
-                        ((refreshRef.platform == "quark" || refreshRef.platform == "baidu") &&
-                            refreshRef.mode == TaskRefreshReference.MODE_SHARE)
-                    )) ||
-                    (refreshRef == null && task.platform.equals("baidu", ignoreCase = true))
-                )
-            if (canAttemptRefresh && sourceRefreshAttempts.compute(roomId) { _, prev ->
-                    val current = prev ?: 0
-                    if (current < MAX_AUTO_SOURCE_REFRESHES) current + 1 else current
-                } == attemptCount + 1) {
+                        task.platform.equals("baidu", ignoreCase = true)
+                    )
+            if (canAttemptRefresh) {
                 diagWarnThrottled(
                     roomId = roomId,
                     reasonKey = "refresh_403",
@@ -2919,16 +2985,27 @@ class TurboDownloadManager(
                     ),
                 )
                 val headers = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
-                val renewed = try {
-                    sourceRefresher.refresh(task, headers)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) { null }
-                if (renewed != null && (pauseSerials[roomId] ?: 0L) == pauseSerial &&
+                val outcome = refreshCoordinator.refreshSingleflight(
+                    taskId = roomId,
+                    previousUrl = task.url,
+                    previousHeaders = headers,
+                    httpStatus = status ?: 0,
+                    reason = event.reason,
+                ) {
+                    sourceRefresher.refreshOutcome(task, headers, status ?: 0, event.reason)
+                }
+                if (outcome is RefreshOutcome.Success &&
+                    (pauseSerials[roomId] ?: 0L) == pauseSerial &&
                     turboIds[roomId] == event.taskId &&
-                    dao.replaceSource(roomId, generation, renewed.link.downloadUrl,
-                        JSONObject(renewed.headers as Map<*, *>).toString()) > 0) {
-                    taskHeaders[roomId] = renewed.headers
+                    dao.replaceSource(
+                        roomId,
+                        generation,
+                        outcome.url,
+                        JSONObject(outcome.headers as Map<*, *>).toString(),
+                    ) > 0
+                ) {
+                    refreshCoordinator.markSourceReplaced(roomId)
+                    taskHeaders[roomId] = outcome.headers
                     clearSdkMapping(roomId, generation)
                     // 换链重提期间先持有临时保活，避免计数短暂归零停服后又在后台触发 startForegroundService()
                     val handoffHeld = sdkGenerations[roomId] == generation
@@ -2943,29 +3020,48 @@ class TurboDownloadManager(
                             stage = "refresh_ok",
                             httpStatus = status,
                             conns = connsSummary,
-                            detail = "auto refreshed source attempt=${attemptCount + 1}",
+                            detail = "auto refreshed source=${outcome.source} attempt=${refreshCoordinator.refreshAttempts(roomId)}",
                         ),
                     )
-                    val backoffMs = ((attemptCount + 1) * 1_500L).coerceAtMost(6_000L)
+                    val backoffMs = (refreshCoordinator.refreshAttempts(roomId) * 1_500L).coerceAtMost(6_000L)
                     kotlinx.coroutines.delay(backoffMs)
                     if ((pauseSerials[roomId] ?: 0L) != pauseSerial) {
                         if (handoffHeld) onTaskFinished()
                         return
                     }
-                    startTransfer(roomId, renewed.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
+                    startTransfer(roomId, outcome.headers, requiredPauseSerial = pauseSerial, handoffKeepAliveHeld = handoffHeld)
                     return
                 }
-                if (renewed == null) {
-                    diagWarnThrottled(roomId, "refresh_missing_source", DiagLog.Category.DOWNLOAD,
-                        formatStructuredDiag(roomId, task, "refresh_failed", httpStatus = status,
-                            detail = "source refresh did not return a usable link"))
+                if (outcome !is RefreshOutcome.Success) {
+                    val stopDetail = when (outcome) {
+                        is RefreshOutcome.PermanentReject -> { refreshTerminalStop.add(roomId); "permanent_reject: ${outcome.reason}" }
+                        is RefreshOutcome.MissingContext -> { refreshTerminalStop.add(roomId); "missing_context: ${outcome.reason}" }
+                        is RefreshOutcome.DuplicateUrl -> { refreshTerminalStop.add(roomId); "duplicate_url: ${outcome.url}" }
+                        is RefreshOutcome.PluginUnavailable -> { refreshTerminalStop.add(roomId); "plugin_unavailable: ${outcome.reason}" }
+                        is RefreshOutcome.AuthRequired -> { refreshTerminalStop.add(roomId); "auth_required: ${outcome.reason}" }
+                        is RefreshOutcome.BudgetExhausted -> { refreshTerminalStop.add(roomId); "budget_exhausted: ${outcome.reason}" }
+                        is RefreshOutcome.RateLimited -> { refreshTerminalStop.add(roomId); "rate_limited: ${outcome.reason}" }
+                        is RefreshOutcome.Failed -> "failed: ${outcome.reason}"
+                        is RefreshOutcome.Success -> ""
+                    }
+                    diagWarnThrottled(
+                        roomId,
+                        "refresh_missing_source",
+                        DiagLog.Category.DOWNLOAD,
+                        formatStructuredDiag(roomId, task, "refresh_failed", httpStatus = status, detail = stopDetail),
+                    )
                 }
             }
             if (turboIds[roomId] != event.taskId) return
             val isResumeIdentityErr = event.reason.contains("Resume identity cannot be verified", ignoreCase = true) ||
+                event.reason.contains("Source validator changed", ignoreCase = true) ||
+                event.reason.contains("Replaced source content mismatch", ignoreCase = true) ||
                 event.reason.contains("无法校验原生断点")
             val currentBytes = lastSeenBytes[roomId] ?: task.downloadedSize
-            if (isResumeIdentityErr && currentBytes <= 10L * 1024L * 1024L &&
+            // P1 硬红线：已发生换源（无论 < / = / > 10 MiB）或已有已落盘字节 > 0 时，严禁删文件旧兜底！
+            if (isResumeIdentityErr &&
+                refreshCoordinator.canDeletePartialForFallback(roomId, currentBytes) &&
+                currentBytes <= 10L * 1024L * 1024L &&
                 (resumeResetAttempts.putIfAbsent(roomId, 1) == null) &&
                 (pauseSerials[roomId] ?: 0L) == pauseSerial
             ) {
@@ -2980,7 +3076,7 @@ class TurboDownloadManager(
                         stage = "resume_reset",
                         httpStatus = status,
                         conns = connsSummary,
-                        detail = "clearing incompatible resume sidecar (bytes=$currentBytes) and restarting once",
+                        detail = "clearing empty unreplaced resume sidecar (bytes=$currentBytes) and restarting once",
                     ),
                 )
                 val output = turboOutputs[roomId] ?: File(turboCacheDir(), "task_${roomId}.part")
@@ -3001,7 +3097,9 @@ class TurboDownloadManager(
             }
             val isRangeIgnoredErr = event.reason.contains("Server ignored requested Range", ignoreCase = true) ||
                 event.reason.contains("Invalid Content-Range", ignoreCase = true)
+            // P1 硬红线：已换源或已有已落盘字节 > 0 时遇到 Range 200 / 错误 206，严禁删文件或覆盖断点！
             if (isRangeIgnoredErr &&
+                refreshCoordinator.canDeletePartialForFallback(roomId, currentBytes) &&
                 singleConnFallback.putIfAbsent(roomId, true) == null &&
                 (pauseSerials[roomId] ?: 0L) == pauseSerial
             ) {
@@ -3016,7 +3114,7 @@ class TurboDownloadManager(
                         stage = "range_fallback",
                         httpStatus = status,
                         conns = connsSummary,
-                        detail = "server ignored Range; clearing partial file and retrying with 1 connection",
+                        detail = "fresh 0-byte task: server ignored Range; retrying with 1 connection",
                     ),
                 )
                 val output = turboOutputs[roomId] ?: File(turboCacheDir(), "task_${roomId}.part")
@@ -3037,7 +3135,13 @@ class TurboDownloadManager(
             }
             if (RateLimitCooldown.applies(event.reason, status)) {
                 val failures = rateLimitFailures.compute(roomId) { _, previous -> ((previous ?: 0) + 1).coerceAtMost(5) } ?: 1
-                if (failures == 1 && (pauseSerials[roomId] ?: 0L) == pauseSerial) {
+                val parsedRetryMs = DownloadFailureClassifier.parseRetryAfterMs(event.reason)
+                if (parsedRetryMs > 0L) {
+                    refreshCoordinator.recordRetryAfter(roomId, parsedRetryMs)
+                }
+                if (refreshCoordinator.shouldFastRetryRateLimit(parsedRetryMs, failures) &&
+                    (pauseSerials[roomId] ?: 0L) == pauseSerial
+                ) {
                     val retryHeaders = taskHeaders[roomId] ?: parseHeadersJson(task.requestHeadersJson)
                     diagWarnThrottled(
                         roomId = roomId,
@@ -3049,7 +3153,7 @@ class TurboDownloadManager(
                             stage = "rate_limit_retry",
                             httpStatus = status,
                             conns = connsSummary,
-                            detail = "first rate-limit: halving connections and retrying once",
+                            detail = "first rate-limit (no Retry-After): halving connections and retrying once",
                         ),
                     )
                     clearSdkMapping(roomId, generation)
@@ -3072,7 +3176,6 @@ class TurboDownloadManager(
                     ?: DownloadDiagnostics(null, 0L, 0L, status, diagStage)).let { details ->
                     synchronized(terminalDetails) { terminalDetails[roomId] = details.copy(refinedError = refinedError) }
                 }
-                val parsedRetryMs = DownloadFailureClassifier.parseRetryAfterMs(event.reason)
                 val delayMs = maxOf(RateLimitCooldown.delayMs((failures - 1).coerceAtLeast(1)), parsedRetryMs)
                 val until = System.currentTimeMillis() + delayMs
                 rateLimitUntil[roomId] = until
