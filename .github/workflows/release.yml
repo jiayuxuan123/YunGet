@@ -1,0 +1,338 @@
+name: Release (Windows + Android + Site)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 26.12.30; empty = read gradle.properties)'
+        required: false
+        default: ''
+      turbodl_version:
+        description: 'TurboDL Release version to bundle (e.g. 0.8.3)'
+        required: false
+        default: '0.8.3'
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        type: boolean
+        required: false
+        default: false
+      deploy_site:
+        description: 'Deploy yunget-site to Cloudflare Pages if CF secrets are configured'
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      turbodl_version: ${{ steps.meta.outputs.turbodl_version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      deploy_site: ${{ steps.meta.outputs.deploy_site }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ github.event.inputs.version }}"
+            TDL_VER="${{ github.event.inputs.turbodl_version }}"
+            PRE="${{ github.event.inputs.prerelease }}"
+            DEPLOY="${{ github.event.inputs.deploy_site }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+            TDL_VER="0.8.3"
+            PRE="false"
+            DEPLOY="true"
+          fi
+          if [[ -z "$VER" ]]; then
+            VER="$(grep -E '^yungetVersion=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '[:space:]')"
+          fi
+          if [[ -z "$VER" ]]; then
+            echo "::error::Failed to resolve release version"
+            exit 1
+          fi
+          if [[ "$VER" == *-* ]]; then
+            PRE="true"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          echo "turbodl_version=$TDL_VER" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "deploy_site=$DEPLOY" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=v$VER version=$VER turbodl=$TDL_VER prerelease=$PRE deploy_site=$DEPLOY"
+
+  build-windows:
+    name: Build Windows x64 (Setup + Portable + Extension)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: yunget-mygo/go.mod
+          cache-dependency-path: yunget-mygo/go.sum
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download TurboDL Windows x64 native DLLs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tdlVer = "${{ needs.prepare.outputs.turbodl_version }}"
+          $tdlRoot = Join-Path $env:RUNNER_TEMP "tdl-win"
+          New-Item -ItemType Directory -Force -Path $tdlRoot | Out-Null
+          $zipPath = Join-Path $tdlRoot "TurboDL-v$tdlVer-windows-x64.zip"
+          gh release download "v$tdlVer" --repo jiayuxuan123/TurboDL -p "TurboDL-*-windows-x64.zip" --output $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $tdlRoot -Force
+          $dll = Join-Path $tdlRoot "bin\turbodl_engine.dll"
+          if (-not (Test-Path $dll)) {
+            throw "Missing $dll after extracting TurboDL Windows bundle"
+          }
+          Write-Host "TurboDL DLL SHA-256: $((Get-FileHash $dll -Algorithm SHA256).Hash)"
+
+      - name: Ensure NSIS (makensis) is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and
+              -not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') -and
+              -not (Test-Path 'C:\Program Files\NSIS\makensis.exe')) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Build Windows Release Artifacts & PureHost Check
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.prepare.outputs.version }}"
+          $tdlBin = Join-Path $env:RUNNER_TEMP "tdl-win\bin"
+          & '.\yunget-mygo\scripts\build-all.ps1' -Version $ver -PureHostCheck -WinNativeDir $tdlBin
+          $b = 'yunget-mygo\build'
+          foreach ($f in @("YunGet-$ver-x64-Setup.exe", "YunGet-$ver-windows-x64-portable.zip", "YunGet-Link-Helper-Extension.zip")) {
+            $p = Join-Path $b $f
+            if (-not (Test-Path $p)) { throw "Expected Windows release artifact missing: $p" }
+            Write-Host "OK $f ($((Get-Item $p).Length) bytes)"
+          }
+          $h1 = (Get-FileHash (Join-Path $tdlBin 'turbodl_engine.dll') -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash 'yunget-mygo\build\windows-x64\turbodl_engine.dll' -Algorithm SHA256).Hash
+          if ($h1 -ne $h2) { throw "Bundled turbodl_engine.dll SHA-256 mismatch" }
+          Write-Host "Verified bundled turbodl_engine.dll matches TurboDL v${{ needs.prepare.outputs.turbodl_version }} ($h1)"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: |
+            yunget-mygo/build/YunGet-${{ needs.prepare.outputs.version }}-x64-Setup.exe
+            yunget-mygo/build/YunGet-${{ needs.prepare.outputs.version }}-windows-x64-portable.zip
+            yunget-mygo/build/YunGet-Link-Helper-Extension.zip
+          if-no-files-found: error
+
+  build-android:
+    name: Build Signed Android APKs (4 splits + universal)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required Android signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for k in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!k:-}" ]]; then
+              echo "::error::Missing required GitHub Actions secret: $k (configure in Settings -> Secrets and variables -> Actions)"
+              exit 1
+            fi
+          done
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Verify preinstalled Android SDK and accept licenses
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download TurboDL Android jniLibs and MavenLocal SDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TDL_VER="${{ needs.prepare.outputs.turbodl_version }}"
+          JNI_DIR="$RUNNER_TEMP/tdl-jniLibs"
+          M2_TMP="$RUNNER_TEMP/tdl-m2.zip"
+          JNI_ZIP="$RUNNER_TEMP/tdl-jni.zip"
+          mkdir -p "$JNI_DIR" "$HOME/.m2/repository"
+          gh release download "v$TDL_VER" --repo jiayuxuan123/TurboDL -p "TurboDL-*-android-jniLibs.zip" --output "$JNI_ZIP"
+          gh release download "v$TDL_VER" --repo jiayuxuan123/TurboDL -p "TurboDL-*-mavenLocal.zip" --output "$M2_TMP"
+          unzip -q -o "$JNI_ZIP" -d "$JNI_DIR"
+          unzip -q -o "$M2_TMP" -d "$HOME/.m2/repository"
+          ls -la "$JNI_DIR"
+
+      - name: Materialize temporary Android release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > release-keystore.jks
+          chmod 600 release-keystore.jks
+          cat > keystore.properties <<EOF
+          storeFile=release-keystore.jks
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+          chmod 600 keystore.properties
+
+      - name: Build and verify signed Release APKs
+        shell: bash
+        env:
+          ORG_GRADLE_PROJECT_yungetNativePreviewLibraries: ${{ runner.temp }}/tdl-jniLibs
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :core:test :app:assembleRelease :app:verifyApkVersion --no-daemon
+
+          APK_DIR="app/build/outputs/apk/release"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)"
+          for apk in app-arm64-v8a-release.apk app-armeabi-v7a-release.apk app-universal-release.apk app-x86_64-release.apk; do
+            test -f "$APK_DIR/$apk"
+            "$APKSIGNER" verify --print-certs "$APK_DIR/$apk" | grep 'SHA-256 digest' | head -n1
+          done
+
+          python3 - <<'EOF'
+          import hashlib, os, pathlib, zipfile
+          apk_dir = pathlib.Path("app/build/outputs/apk/release")
+          so_root = pathlib.Path(os.environ["ORG_GRADLE_PROJECT_yungetNativePreviewLibraries"])
+          for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+              expected = hashlib.sha256((so_root / abi / "libturbodl_engine.so").read_bytes()).hexdigest()
+              with zipfile.ZipFile(apk_dir / f"app-{abi}-release.apk") as zf:
+                  got = hashlib.sha256(zf.read(f"lib/{abi}/libturbodl_engine.so")).hexdigest()
+              assert got == expected, f"{abi} SO mismatch: {got} != {expected}"
+              print(f"SO MATCH {abi}: {got}")
+          EOF
+
+      - name: Shred temporary keystore files
+        if: always()
+        shell: bash
+        run: rm -f release-keystore.jks keystore.properties
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-assets
+          path: |
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+            app/build/outputs/apk/release/app-universal-release.apk
+            app/build/outputs/apk/release/app-x86_64-release.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release & Optional Site Deploy
+    needs: [prepare, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-stage
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt and sync release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_changelog.py
+          (
+            cd release-stage
+            rm -f SHA256SUMS.txt
+            sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VER="${{ needs.prepare.outputs.version }}"
+          PRE="${{ needs.prepare.outputs.prerelease }}"
+          FLAGS=()
+          if [[ "$PRE" == "true" ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-stage/* --clobber
+            gh release edit "$TAG" --title "YunGet $TAG" --notes-file changelog/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" release-stage/* \
+              --title "YunGet $TAG" \
+              --notes-file changelog/RELEASE_NOTES.md \
+              "${FLAGS[@]}"
+          fi
+          echo "Published Release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+
+      - name: Deploy yunget-site to Cloudflare Pages (optional)
+        if: ${{ needs.prepare.outputs.deploy_site == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured; skipping yunget-site auto-deploy."
+            exit 0
+          fi
+          python3 website/refresh_releases.py --repo "${{ github.repository }}"
+          python3 website/build.py
+          python3 website/check_links.py
+          npx --yes wrangler@4 pages deploy docs --project-name yunget-site --branch main --commit-dirty=true
