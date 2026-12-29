@@ -1,8 +1,6 @@
-val isCiEnv = System.getenv("CI").equals("true", ignoreCase = true)
-
 pluginManagement {
     repositories {
-        if (!isCiEnv) {
+        if (!System.getenv("CI").equals("true", ignoreCase = true)) {
             // 阿里云镜像：国内可直连，优先使用，避免去连被墙的 Gradle Plugin Portal
             maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") } // 镜像 Gradle Plugin Portal（KSP 插件标记在这里）
             maven { url = uri("https://maven.aliyun.com/repository/google") }         // 镜像 Google Maven
@@ -20,7 +18,7 @@ dependencyResolutionManagement {
     repositories {
         // TurboDL SDK 以 dev.turbodl:* 发布在本地 Maven（~/.m2），优先解析
         mavenLocal()
-        if (!isCiEnv) {
+        if (!System.getenv("CI").equals("true", ignoreCase = true)) {
             maven { url = uri("https://maven.aliyun.com/repository/google") }
             maven { url = uri("https://maven.aliyun.com/repository/public") }
         }
