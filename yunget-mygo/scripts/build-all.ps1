@@ -122,24 +122,57 @@ if (-not $SkipWindows) {
     $vBuild = if ($verParts.Length -ge 4 -and $verParts[3]) { $verParts[3] } else { "0" }
     $verComma = "$vMajor,$vMinor,$vPatch,$vBuild"
     $sysoPath = Join-Path $Root "yunget_windows_amd64.syso"
-    $windres = Join-Path $NdkBinDir "llvm-windres.exe"
-    if (Test-Path $windres) {
-        $rcSrc = Join-Path $Root "resources\yunget.rc"
-        $rcTmp = Join-Path $Root "resources\yunget.build.rc"
-        $rcText = [System.IO.File]::ReadAllText($rcSrc, [System.Text.UTF8Encoding]::new($false))
-        $rcText = $rcText -replace 'FILEVERSION\s+\d+,\d+,\d+,\d+', "FILEVERSION $verComma"
-        $rcText = $rcText -replace 'PRODUCTVERSION\s+\d+,\d+,\d+,\d+', "PRODUCTVERSION $verComma"
-        $rcText = $rcText -replace 'VALUE "FileVersion",\s*"[^"]+"', "VALUE `"FileVersion`", `"$Version`""
-        $rcText = $rcText -replace 'VALUE "ProductVersion",\s*"[^"]+"', "VALUE `"ProductVersion`", `"$Version`""
-        [System.IO.File]::WriteAllText($rcTmp, $rcText, [System.Text.UTF8Encoding]::new($false))
-        Push-Location (Join-Path $Root "resources")
-        try {
-            & $windres --target=pe-x86-64 -i yunget.build.rc -o $sysoPath
-            if ($LASTEXITCODE -ne 0) { throw "llvm-windres failed" }
-        } finally {
-            Pop-Location
-            Remove-Item -Force -ErrorAction SilentlyContinue $rcTmp
+    $windres = $null
+    $windresIsLlvm = $false
+    $windresCandidates = @(
+        (Join-Path $NdkBinDir "llvm-windres.exe")
+    )
+    if ($env:ANDROID_NDK_LATEST_HOME) {
+        $windresCandidates += (Join-Path $env:ANDROID_NDK_LATEST_HOME "toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-windres.exe")
+    }
+    if ($env:ANDROID_NDK_HOME) {
+        $windresCandidates += (Join-Path $env:ANDROID_NDK_HOME "toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-windres.exe")
+    }
+    $windresCandidates += @(
+        "C:\Program Files\LLVM\bin\llvm-windres.exe",
+        "C:\msys64\mingw64\bin\windres.exe",
+        "C:\mingw64\bin\windres.exe",
+        "C:\ProgramData\chocolatey\bin\windres.exe"
+    )
+    foreach ($cmdName in @("llvm-windres", "windres")) {
+        $c = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($c) { $windresCandidates += $c.Source }
+    }
+    foreach ($cand in $windresCandidates) {
+        if ($cand -and (Test-Path $cand)) {
+            $windres = $cand
+            $windresIsLlvm = ([IO.Path]::GetFileName($cand).ToLowerInvariant() -like "*llvm-windres*")
+            break
         }
+    }
+    if (-not $windres) {
+        throw "Missing llvm-windres.exe / windres.exe to embed PE FileVersion=$Version (checked NDK, LLVM, MinGW, PATH)"
+    }
+    Write-Host "    Embedding PE resources via: $windres"
+    $rcSrc = Join-Path $Root "resources\yunget.rc"
+    $rcTmp = Join-Path $Root "resources\yunget.build.rc"
+    $rcText = [System.IO.File]::ReadAllText($rcSrc, [System.Text.UTF8Encoding]::new($false))
+    $rcText = $rcText -replace 'FILEVERSION\s+\d+,\d+,\d+,\d+', "FILEVERSION $verComma"
+    $rcText = $rcText -replace 'PRODUCTVERSION\s+\d+,\d+,\d+,\d+', "PRODUCTVERSION $verComma"
+    $rcText = $rcText -replace 'VALUE "FileVersion",\s*"[^"]+"', "VALUE `"FileVersion`", `"$Version`""
+    $rcText = $rcText -replace 'VALUE "ProductVersion",\s*"[^"]+"', "VALUE `"ProductVersion`", `"$Version`""
+    [System.IO.File]::WriteAllText($rcTmp, $rcText, [System.Text.UTF8Encoding]::new($false))
+    Push-Location (Join-Path $Root "resources")
+    try {
+        if ($windresIsLlvm) {
+            & $windres --target=pe-x86-64 -i yunget.build.rc -o $sysoPath
+        } else {
+            & $windres -O coff -F pe-x86-64 -i yunget.build.rc -o $sysoPath
+        }
+        if ($LASTEXITCODE -ne 0) { throw "windres failed ($windres)" }
+    } finally {
+        Pop-Location
+        Remove-Item -Force -ErrorAction SilentlyContinue $rcTmp
     }
 
     $env:GOOS = "windows"

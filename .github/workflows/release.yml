@@ -211,15 +211,41 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > release-keystore.jks
-          chmod 600 release-keystore.jks
-          cat > keystore.properties <<EOF
-          storeFile=release-keystore.jks
-          storePassword=${ANDROID_KEYSTORE_PASSWORD}
-          keyAlias=${ANDROID_KEY_ALIAS}
-          keyPassword=${ANDROID_KEY_PASSWORD}
+          python3 - <<'EOF'
+          import base64, os, pathlib, re, sys
+
+          raw_b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "").lstrip("\ufeff")
+          cleaned = re.sub(r"\s+", "", raw_b64)
+          invalid = re.sub(r"[A-Za-z0-9+/=]", "", cleaned)
+          if not cleaned or invalid:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 is invalid (len={len(cleaned)}, invalid_chars={len(invalid)}). Re-upload clean Base64 of the .jks file.", file=sys.stderr)
+              sys.exit(1)
+          # Normalize missing '=' padding if truncated by copy/paste
+          pad = (-len(cleaned)) % 4
+          if pad:
+              cleaned += "=" * pad
+          data = base64.b64decode(cleaned)
+          if len(data) < 256:
+              print(f"::error::Decoded keystore is unexpectedly small ({len(data)} bytes); verify ANDROID_KEYSTORE_BASE64 was encoded from the actual .jks/.keystore file.", file=sys.stderr)
+              sys.exit(1)
+          ks = pathlib.Path("release-keystore.jks")
+          ks.write_bytes(data)
+          os.chmod(ks, 0o600)
+
+          def clean_val(name: str) -> str:
+              return os.environ.get(name, "").lstrip("\ufeff").strip("\r\n")
+
+          props = (
+              "storeFile=release-keystore.jks\n"
+              f"storePassword={clean_val('ANDROID_KEYSTORE_PASSWORD')}\n"
+              f"keyAlias={clean_val('ANDROID_KEY_ALIAS')}\n"
+              f"keyPassword={clean_val('ANDROID_KEY_PASSWORD')}\n"
+          )
+          kp = pathlib.Path("keystore.properties")
+          kp.write_text(props, encoding="utf-8")
+          os.chmod(kp, 0o600)
+          print(f"Materialized temporary keystore ({len(data)} bytes)")
           EOF
-          chmod 600 keystore.properties
 
       - name: Build and verify signed Release APKs
         shell: bash
