@@ -124,16 +124,22 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ needs.prepare.outputs.version }}"
+          $ws = $env:GITHUB_WORKSPACE
           $tdlBin = Join-Path $env:RUNNER_TEMP "tdl-win\bin"
-          & '.\yunget-mygo\scripts\build-all.ps1' -Version $ver -PureHostCheck -WinNativeDir $tdlBin
-          $b = 'yunget-mygo\build'
+          Push-Location $ws
+          try {
+            & '.\yunget-mygo\scripts\build-all.ps1' -Version $ver -PureHostCheck -WinNativeDir $tdlBin
+          } finally {
+            Pop-Location
+          }
+          $b = Join-Path $ws 'yunget-mygo\build'
           foreach ($f in @("YunGet-$ver-x64-Setup.exe", "YunGet-$ver-windows-x64-portable.zip", "YunGet-Link-Helper-Extension.zip")) {
             $p = Join-Path $b $f
             if (-not (Test-Path $p)) { throw "Expected Windows release artifact missing: $p" }
             Write-Host "OK $f ($((Get-Item $p).Length) bytes)"
           }
           $h1 = (Get-FileHash (Join-Path $tdlBin 'turbodl_engine.dll') -Algorithm SHA256).Hash
-          $h2 = (Get-FileHash 'yunget-mygo\build\windows-x64\turbodl_engine.dll' -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash (Join-Path $b 'windows-x64\turbodl_engine.dll') -Algorithm SHA256).Hash
           if ($h1 -ne $h2) { throw "Bundled turbodl_engine.dll SHA-256 mismatch" }
           Write-Host "Verified bundled turbodl_engine.dll matches TurboDL v${{ needs.prepare.outputs.turbodl_version }} ($h1)"
 
@@ -192,6 +198,8 @@ jobs:
         run: |
           set -euo pipefail
           TDL_VER="${{ needs.prepare.outputs.turbodl_version }}"
+          rm -rf ../TurboDL
+          git clone --depth 1 --branch "v$TDL_VER" https://github.com/jiayuxuan123/TurboDL.git ../TurboDL
           JNI_DIR="$RUNNER_TEMP/tdl-jniLibs"
           M2_TMP="$RUNNER_TEMP/tdl-m2.zip"
           JNI_ZIP="$RUNNER_TEMP/tdl-jni.zip"
