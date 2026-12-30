@@ -64,7 +64,7 @@ func (e Element) Size(w, h float32) Element {
 }
 
 func (e Element) MinWidth(w float32) Element {
-	e.raw.Style(s.MinWidth(w))
+	e.raw.Style(s.MinWidth(s.Px(w)))
 	return e
 }
 
@@ -100,6 +100,11 @@ func (e Element) FillHeight() Element {
 
 func (e Element) Grow(f float32) Element {
 	e.raw.Style(s.Grow(f))
+	return e
+}
+
+func (e Element) Basis(v float32) Element {
+	e.raw.Style(s.Basis(s.Px(v)))
 	return e
 }
 

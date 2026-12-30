@@ -390,7 +390,7 @@ func (a *App) renderWorkbenchInstalledCards(
 			cardBg = ft.cardHover
 			cardBorder = ft.inkMuted
 		}
-		cardEl := ui.Column(c.Key("wbc-"+rec.ID)).Grow(1).Padding(14).Gap(10).Radius(10).
+		cardEl := ui.Column(c.Key("wbc-"+rec.ID)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(10).Radius(10).
 			Background(cardBg).Border(1, cardBorder).HoverBackground(ft.cardHover)
 		cardEl.Children(func() {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
@@ -454,7 +454,7 @@ func (a *App) renderWorkbenchInstalledCards(
 				if i+1 < len(visible) {
 					renderOneCard(visible[i+1])
 				} else {
-					ui.Box(c).Grow(1)
+					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				}
 			})
 		}
@@ -538,7 +538,7 @@ func (a *App) renderWorkbenchDiscoverCards(
 
 	renderDiscCard := func(it catEntry) {
 		has := instSet[it.id]
-		ui.Column(c.Key("wbd-"+it.id)).Grow(1).Padding(14).Gap(10).Radius(10).
+		ui.Column(c.Key("wbd-"+it.id)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(10).Radius(10).
 			Background(ft.card).Border(1, ft.hairline).HoverBackground(ft.cardHover).Children(func() {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				renderExtensionIcon(c, ft, it.id, 36)
@@ -574,7 +574,7 @@ func (a *App) renderWorkbenchDiscoverCards(
 				if i+1 < len(vis) {
 					renderDiscCard(vis[i+1])
 				} else {
-					ui.Box(c).Grow(1)
+					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				}
 			})
 		}
