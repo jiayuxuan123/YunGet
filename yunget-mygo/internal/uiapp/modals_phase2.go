@@ -936,35 +936,41 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						return
 					}
 
-					// 子页 1：已安装持久插件（始终在顶部直达，支持搜索、分类筛选、一键启停、权限与配置面板）
+					// 子页 1：消费级零噪音已安装列表（主列表零技术 ID / 零哈希 / 零英文权限缩写，技术详情收进右侧抽屉）
+					if a.pluginSelectedIDs == nil {
+						a.pluginSelectedIDs = map[string]bool{}
+					}
 					instHeader := ui.Row(c.Key("mk-inst-hdr")).FillWidth().Padding(4, 6).Radius(8).Gap(8).AlignItems(ui.Center).Wrap()
 					a.highlightSettingBorder(instHeader, p, "plugins_grants").Children(func() {
-						ui.Textf(c, "已安装持久插件（%d 个）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
-						if OutlinedBtn(c.Key("mk-all-enable"), p, "全部启用").Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
-							for _, r := range installed {
-								if !r.Enabled {
-									_ = a.pluginRepo.SetEnabled(r.ID, true)
-								}
-							}
-							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
-							a.reloadPluginsLocked()
-							a.marketStatus = "已启用全部已安装插件"
+						ui.Textf(c, "已安装扩展（%d）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
+						if OutlinedBtn(c.Key("mk-open-dir"), p, "打开目录").Padding(4, 10).Clicked() {
+							a.marketStatus = "已定位扩展目录"
 							a.setToastLocked(a.marketStatus)
 						}
-						if OutlinedBtn(c.Key("mk-all-disable"), p, "全部停用").Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
-							for _, r := range installed {
-								if r.Enabled {
-									_ = a.pluginRepo.SetEnabled(r.ID, false)
+						if OutlinedBtn(c.Key("mk-from-file"), p, "从文件安装").Padding(4, 10).Clicked() {
+							a.pluginModalTab = 2
+							a.mpSubTab = 0
+						}
+						if OutlinedBtn(c.Key("mk-go-discover"), p, "去发现").Padding(4, 10).Clicked() {
+							a.pluginMarketSubTab = 0
+						}
+						allSelected := len(installed) > 0 && len(a.pluginSelectedIDs) >= len(installed)
+						selLbl := "全选"
+						if allSelected {
+							selLbl = "取消全选"
+						}
+						if OutlinedBtn(c.Key("mk-sel-all-inst"), p, selLbl).Padding(4, 10).Disabled(len(installed) == 0).Clicked() {
+							if allSelected {
+								a.pluginSelectedIDs = map[string]bool{}
+							} else {
+								for _, r := range installed {
+									a.pluginSelectedIDs[r.ID] = true
 								}
 							}
-							syncInstalledToModMgr(a.pluginRepo, a.modMgr)
-							a.reloadPluginsLocked()
-							a.marketStatus = "已停用全部已安装插件"
-							a.setToastLocked(a.marketStatus)
 						}
 					})
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.TextInput(c.Key("mk-inst-search"), &a.pluginMarketSearch).Placeholder("搜索已安装插件（名称或 ID）…").Grow(1)
+						ui.TextInput(c.Key("mk-inst-search"), &a.pluginMarketSearch).Placeholder("搜索扩展名称…").Grow(1)
 						if strings.TrimSpace(a.pluginMarketSearch) != "" {
 							if OutlinedBtn(c.Key("mk-inst-clr"), p, "清除").Padding(4, 8).Clicked() {
 								a.pluginMarketSearch = ""
@@ -972,12 +978,24 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						}
 					})
 					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-						for _, cat := range []struct{ key, lbl string }{
+						for _, st := range []struct{ key, lbl string }{
 							{"", "全部"},
+							{"enabled", "已启用"},
+							{"disabled", "已禁用"},
+							{"updatable", "可更新"},
+						} {
+							sk := st.key
+							if FilterChip(c.Key("mk-st-"+sk), p, st.lbl, a.pluginStatusFilter == sk).Clicked() {
+								a.pluginStatusFilter = sk
+							}
+						}
+						ui.Spacer(c)
+						for _, cat := range []struct{ key, lbl string }{
+							{"", "全部分类"},
 							{"provider", "网盘"},
-							{"parser", "解析与加速"},
-							{"strategy", "策略与后处理"},
-							{"engine", "引擎与脚本"},
+							{"parser", "解析加速"},
+							{"strategy", "策略整理"},
+							{"engine", "引擎工具"},
 						} {
 							ck := cat.key
 							if FilterChip(c.Key("mk-cat-"+ck), p, cat.lbl, a.pluginMarketCat == ck).Clicked() {
@@ -1015,143 +1033,232 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 						case "strategy":
 							return strings.HasPrefix(id, "strategy.") || strings.HasPrefix(id, "postprocess.")
 						case "engine":
-							return strings.HasPrefix(id, "engine.") || strings.HasPrefix(id, "userscript.") || strings.HasPrefix(id, "ui.")
+							return strings.HasPrefix(id, "engine.") || strings.HasPrefix(id, "userscript.") || strings.HasPrefix(id, "ui.") || strings.HasPrefix(id, "wasm.")
 						default:
 							return true
 						}
 					}
+					var detailRec *plugin.InstalledRecord
 					shownCount := 0
-					for _, r := range installed {
-						rec := r
-						if !matchCat(rec.ID) {
-							continue
-						}
-						displayName := strings.TrimSpace(rec.Name)
-						if displayName == "" || displayName == rec.ID {
-							if ln := liveNameMap[rec.ID]; ln != "" {
-								displayName = ln
-							} else {
-								displayName = rec.ID
-							}
-						}
-						displayVer := strings.TrimSpace(rec.Version)
-						if lv := liveVerMap[rec.ID]; lv != "" && (displayVer == "" || rec.SourceKind == "modpack") {
-							displayVer = lv
-						}
-						if q != "" && !strings.Contains(strings.ToLower(rec.ID), q) && !strings.Contains(strings.ToLower(displayName), q) {
-							continue
-						}
-						shownCount++
-						canRollback := a.pluginRepo.HasRollback(rec.ID)
-						caps := pluginOptInCaps(rec, livePermsMap[rec.ID])
-						panels := panelsByPlugin[rec.ID]
-						ui.Column(c.Key("mkinsted-"+rec.ID)).FillWidth().Padding(8, 10).Gap(8).Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-								ui.Column(c).Grow(1).Gap(2).Children(func() {
-									if displayName != rec.ID {
-										ui.Textf(c, "%s v%s (%s)", displayName, displayVer, rec.ID).FontSize(13).Bold().TextColor(p.OnSurface)
-									} else {
-										ui.Textf(c, "%s v%s", rec.ID, displayVer).FontSize(13).Bold().TextColor(p.OnSurface)
-									}
-									ui.Textf(c, "来源：%s · SHA-256: %s", rec.SourceKind, rec.ScriptSHA256[:min(12, len(rec.ScriptSHA256))]).FontSize(11).TextColor(p.OnSurfaceVariant)
-								})
-								if len(panels) > 0 {
-									panelLbl := "配置面板"
-									if a.openPluginPanelID == rec.ID {
-										panelLbl = "收起面板"
-									}
-									if TonalButton(c.Key("mkpan-"+rec.ID), p, panelLbl).Clicked() {
-										if a.openPluginPanelID == rec.ID {
-											a.openPluginPanelID = ""
+					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+						ui.Column(c).Grow(1).Gap(8).Children(func() {
+							for _, r := range installed {
+								rec := r
+								if !matchCat(rec.ID) {
+									continue
+								}
+								if a.pluginStatusFilter == "enabled" && !rec.Enabled {
+									continue
+								}
+								if a.pluginStatusFilter == "disabled" && rec.Enabled {
+									continue
+								}
+								if a.pluginStatusFilter == "updatable" {
+									continue
+								}
+								rowVM := BuildExtensionListRow(rec, false, liveNameMap[rec.ID], liveVerMap[rec.ID])
+								if q != "" && !strings.Contains(strings.ToLower(rowVM.DisplayName), q) && !strings.Contains(strings.ToLower(rowVM.Summary), q) {
+									continue
+								}
+								if a.pluginDetailID == rec.ID {
+									copied := rec
+									detailRec = &copied
+								}
+								shownCount++
+								checked := a.pluginSelectedIDs[rec.ID]
+								rowBg := p.Surface
+								rowBorder := p.OutlineVariant
+								if a.pluginDetailID == rec.ID {
+									rowBg = p.SecondaryContainer
+									rowBorder = p.Primary
+								}
+								ui.Row(c.Key("mkinsted-"+rec.ID)).FillWidth().Padding(10, 12).Gap(10).Radius(12).Background(rowBg).Border(1, rowBorder).AlignItems(ui.Center).Children(func() {
+									if ui.Checkbox(c.Key("mkisel-"+rec.ID), &checked, "").Changed() {
+										if checked {
+											a.pluginSelectedIDs[rec.ID] = true
 										} else {
-											a.openPluginPanelID = rec.ID
-											a.clearPluginPanelCacheLocked(rec.ID)
+											delete(a.pluginSelectedIDs, rec.ID)
 										}
 									}
-								}
-								togLbl := "启用"
-								if rec.Enabled {
-									togLbl = "停用"
-								}
-								if OutlinedBtn(c.Key("mktog-"+rec.ID), p, togLbl).Clicked() {
-									if err := a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled); err != nil {
-										a.marketStatus = "切换失败：" + err.Error()
-									} else {
-										syncInstalledToModMgr(a.pluginRepo, a.modMgr)
-										a.reloadPluginsLocked()
-										if !rec.Enabled {
-											a.marketStatus = "已启用插件：" + displayName
-										} else {
-											a.marketStatus = "已停用插件：" + displayName
-										}
+									ui.Column(c).Grow(1).Gap(3).Children(func() {
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+											ui.Text(c, rowVM.DisplayName).FontSize(13).Bold().TextColor(p.OnSurface)
+											if rowVM.VersionText != "" {
+												ui.Text(c, rowVM.VersionText).FontSize(11).TextColor(p.OnSurfaceVariant)
+											}
+											DesktopPillColors(c, rowVM.SourceBadge, p.SurfaceContainerHigh, p.OnSurfaceVariant)
+											if rowVM.StatusBadge == "运行中" {
+												DesktopPillColors(c, "运行中", p.TertiaryContainer, p.OnTertiaryContainer)
+											} else if rowVM.StatusBadge == "需关注" {
+												DesktopPillColors(c, "需关注", p.ErrorContainer, p.OnErrorContainer)
+											} else {
+												DesktopPillColors(c, rowVM.StatusBadge, p.SurfaceContainerHigh, p.OnSurfaceVariant)
+											}
+										})
+										ui.Text(c, rowVM.Summary).FontSize(11).TextColor(p.OnSurfaceVariant)
+									})
+									togLbl := "启用"
+									if rec.Enabled {
+										togLbl = "停用"
 									}
-									a.setToastLocked(a.marketStatus)
-									a.clearPluginPanelCacheLocked(rec.ID)
-								}
-								if canRollback {
-									if TonalButton(c.Key("mkrb-"+rec.ID), p, "回滚上一版").Clicked() {
-										if rb, err := a.pluginRepo.Rollback(rec.ID); err != nil {
-											a.marketStatus = "回滚失败：" + err.Error()
+									if OutlinedBtn(c.Key("mktog-"+rec.ID), p, togLbl).Padding(4, 10).Clicked() {
+										if err := a.pluginRepo.SetEnabled(rec.ID, !rec.Enabled); err != nil {
+											a.marketStatus = "切换失败：" + err.Error()
 										} else {
 											syncInstalledToModMgr(a.pluginRepo, a.modMgr)
 											a.reloadPluginsLocked()
-											a.clearPluginPanelCacheLocked(rec.ID)
-											a.marketStatus = fmt.Sprintf("已回滚 %s 至 v%s", rb.Name, rb.Version)
+											if !rec.Enabled {
+												a.marketStatus = "已启用：" + rowVM.DisplayName
+											} else {
+												a.marketStatus = "已停用：" + rowVM.DisplayName
+											}
 										}
 										a.setToastLocked(a.marketStatus)
+										a.clearPluginPanelCacheLocked(rec.ID)
 									}
-								}
-								if OutlinedBtn(c.Key("mkun-"+rec.ID), p, "卸载").Clicked() {
-									a.pluginRepo.Uninstall(rec.ID)
-									if a.modMgr != nil {
-										_ = a.modMgr.RemoveMod(rec.ID)
+									detailLbl := "详情"
+									if a.pluginDetailID == rec.ID {
+										detailLbl = "收起"
 									}
-									a.reloadPluginsLocked()
-									if a.openPluginPanelID == rec.ID {
-										a.openPluginPanelID = ""
-									}
-									a.clearPluginPanelCacheLocked(rec.ID)
-									a.marketStatus = "已卸载插件：" + displayName
-									a.setToastLocked(a.marketStatus)
-								}
-							})
-							if len(caps) > 0 {
-								ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-									for _, capName := range caps {
-										capKey := capName
-										granted := hasGrant(rec.ApprovedGrants, capKey)
-										clicked := false
-										if granted {
-											clicked = TonalButton(c.Key("mkcap-"+rec.ID+"-"+capKey), p, "✓ "+capKey).Clicked()
+									if TonalButton(c.Key("mkdet-"+rec.ID), p, detailLbl).Padding(4, 10).Clicked() {
+										if a.pluginDetailID == rec.ID {
+											a.pluginDetailID = ""
 										} else {
-											clicked = OutlinedBtn(c.Key("mkcap-"+rec.ID+"-"+capKey), p, capKey).Clicked()
-										}
-										if clicked {
-											next, on := toggleGrant(rec.ApprovedGrants, capKey)
-											if err := a.pluginRepo.SetPluginGrants(rec.ID, next); err != nil {
-												a.marketStatus = fmt.Sprintf("已更新 %s 授权，重载提示：%s", capKey, err.Error())
-											} else if on {
-												a.marketStatus = fmt.Sprintf("已授予 %s：%s", rec.Name, capKey)
-											} else {
-												a.marketStatus = fmt.Sprintf("已撤销 %s：%s", rec.Name, capKey)
-											}
-											a.reloadPluginsLocked()
-											a.clearPluginPanelCacheLocked(rec.ID)
-											a.setToastLocked(a.marketStatus)
+											a.pluginDetailID = rec.ID
 										}
 									}
 								})
 							}
-							if a.openPluginPanelID == rec.ID && len(panels) > 0 {
-								for _, panel := range panels {
-									a.renderPluginUIPanelLocked(c, p, rec.ID, panel)
-								}
+							if len(installed) > 0 && shownCount == 0 {
+								ui.Text(c, "当前筛选条件下没有匹配的扩展").FontSize(12).TextColor(p.OnSurfaceVariant)
+							}
+							if len(a.pluginSelectedIDs) > 0 {
+								ui.Row(c.Key("mk-batch-bar")).FillWidth().Padding(8, 12).Gap(8).Radius(10).Background(p.PrimaryContainer).AlignItems(ui.Center).Children(func() {
+									ui.Textf(c, "已选择 %d 项", len(a.pluginSelectedIDs)).FontSize(12).Bold().TextColor(p.OnPrimaryContainer).Grow(1)
+									if TonalButton(c.Key("mk-batch-on"), p, "批量启用").Padding(4, 10).Clicked() {
+										for id := range a.pluginSelectedIDs {
+											_ = a.pluginRepo.SetEnabled(id, true)
+										}
+										syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+										a.reloadPluginsLocked()
+										a.marketStatus = "已批量启用所选扩展"
+										a.setToastLocked(a.marketStatus)
+									}
+									if OutlinedBtn(c.Key("mk-batch-off"), p, "批量停用").Padding(4, 10).Clicked() {
+										for id := range a.pluginSelectedIDs {
+											_ = a.pluginRepo.SetEnabled(id, false)
+										}
+										syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+										a.reloadPluginsLocked()
+										a.marketStatus = "已批量停用所选扩展"
+										a.setToastLocked(a.marketStatus)
+									}
+									if OutlinedBtn(c.Key("mk-batch-clr"), p, "清空").Padding(4, 10).Clicked() {
+										a.pluginSelectedIDs = map[string]bool{}
+									}
+								})
 							}
 						})
-					}
-					if len(installed) > 0 && shownCount == 0 {
-						ui.Text(c, "当前筛选条件下没有匹配的插件").FontSize(12).TextColor(p.OnSurfaceVariant)
-					}
+
+						// 右侧详情抽屉：技术标识、SHA-256、版本回滚、中文权限授权与运行面板统一下沉至此
+						if detailRec != nil {
+							rec := *detailRec
+							rowVM := BuildExtensionListRow(rec, false, liveNameMap[rec.ID], liveVerMap[rec.ID])
+							caps := pluginOptInCaps(rec, livePermsMap[rec.ID])
+							drawer := BuildExtensionDetailDrawer(rec, caps, a.pluginRepo.HasRollback(rec.ID), nil)
+							panels := panelsByPlugin[rec.ID]
+							ui.Column(c.Key("mk-drawer-"+rec.ID)).Width(258).Padding(12).Gap(10).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+									ui.Text(c, rowVM.DisplayName).FontSize(14).Bold().TextColor(p.OnSurface).Grow(1)
+									if OutlinedBtn(c.Key("mk-drawer-close"), p, "关闭").Padding(3, 8).Clicked() {
+										a.pluginDetailID = ""
+									}
+								})
+								ui.Text(c, rowVM.Summary).FontSize(12).TextColor(p.OnSurfaceVariant)
+								HDivider(c, p)
+								ui.Text(c, "权限与安全").FontSize(12).Bold().TextColor(p.OnSurface)
+								if len(drawer.Caps) == 0 {
+									ui.Text(c, "当前未申请额外敏感权限").FontSize(11).TextColor(p.OnSurfaceVariant)
+								} else {
+									for _, capLbl := range drawer.Caps {
+										ck := capLbl.Key
+										granted := hasGrant(rec.ApprovedGrants, ck)
+										ui.Row(c.Key("mkdcap-"+rec.ID+"-"+ck)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+											ui.Column(c).Grow(1).Gap(1).Children(func() {
+												ui.Text(c, capLbl.Title).FontSize(12).TextColor(p.OnSurface)
+												ui.Text(c, capLbl.Description).FontSize(10).TextColor(p.OnSurfaceVariant)
+											})
+											btnLbl := "允许"
+											if granted {
+												btnLbl = "已允许"
+											}
+											clicked := false
+											if granted {
+												clicked = TonalButton(c.Key("mkcap-"+rec.ID+"-"+ck), p, btnLbl).Padding(3, 8).Clicked()
+											} else {
+												clicked = OutlinedBtn(c.Key("mkcap-"+rec.ID+"-"+ck), p, btnLbl).Padding(3, 8).Clicked()
+											}
+											if clicked {
+												next, on := toggleGrant(rec.ApprovedGrants, ck)
+												if err := a.pluginRepo.SetPluginGrants(rec.ID, next); err != nil {
+													a.marketStatus = "权限更新提示：" + err.Error()
+												} else if on {
+													a.marketStatus = "已允许：" + capLbl.Title
+												} else {
+													a.marketStatus = "已撤销：" + capLbl.Title
+												}
+												a.reloadPluginsLocked()
+												a.clearPluginPanelCacheLocked(rec.ID)
+												a.setToastLocked(a.marketStatus)
+											}
+										})
+									}
+								}
+								HDivider(c, p)
+								ui.Text(c, "版本与校验").FontSize(12).Bold().TextColor(p.OnSurface)
+								ui.Textf(c, "来源：%s · 版本：%s", drawer.SourceKind, rowVM.VersionText).FontSize(11).TextColor(p.OnSurfaceVariant)
+								ui.Textf(c, "标识：%s", drawer.TechnicalID).FontSize(10).TextColor(p.OnSurfaceVariant)
+								if drawer.SHA256 != "" {
+									ui.Textf(c, "SHA-256：%s", drawer.SHA256[:min(20, len(drawer.SHA256))]).FontSize(10).TextColor(p.OnSurfaceVariant)
+								}
+								if drawer.LastError != "" {
+									ui.Text(c, "异常："+drawer.LastError).FontSize(11).TextColor(p.Error)
+								}
+								ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+									if drawer.CanRollback {
+										if TonalButton(c.Key("mkrb-"+rec.ID), p, "回滚上一版").Padding(4, 10).Clicked() {
+											if rb, err := a.pluginRepo.Rollback(rec.ID); err != nil {
+												a.marketStatus = "回滚失败：" + err.Error()
+											} else {
+												syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+												a.reloadPluginsLocked()
+												a.clearPluginPanelCacheLocked(rec.ID)
+												a.marketStatus = fmt.Sprintf("已回滚 %s 至 v%s", rb.Name, rb.Version)
+											}
+											a.setToastLocked(a.marketStatus)
+										}
+									}
+									if OutlinedBtn(c.Key("mkun-"+rec.ID), p, "卸载扩展").Padding(4, 10).Clicked() {
+										a.pluginRepo.Uninstall(rec.ID)
+										if a.modMgr != nil {
+											_ = a.modMgr.RemoveMod(rec.ID)
+										}
+										a.reloadPluginsLocked()
+										a.pluginDetailID = ""
+										delete(a.pluginSelectedIDs, rec.ID)
+										a.clearPluginPanelCacheLocked(rec.ID)
+										a.marketStatus = "已卸载：" + rowVM.DisplayName
+										a.setToastLocked(a.marketStatus)
+									}
+								})
+								if len(panels) > 0 {
+									for _, panel := range panels {
+										a.renderPluginUIPanelLocked(c, p, rec.ID, panel)
+									}
+								}
+							})
+						}
+					})
 				})
 			})
 		})

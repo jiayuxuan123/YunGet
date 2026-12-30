@@ -120,12 +120,12 @@ const (
 
 func DefaultYunUIStyleTokens() YunUIStyleTokens {
 	return YunUIStyleTokens{
-		CardRadius:    14,
-		ButtonRadius:  10,
+		CardRadius:    6,
+		ButtonRadius:  4,
 		BorderWidth:   1.0,
-		CardStyle:     CardStyleElevated,
-		ProgressStyle: ProgressStyleWave,
-		NavStyle:      NavStylePill,
+		CardStyle:     CardStyleOutlined,
+		ProgressStyle: ProgressStyleLinear,
+		NavStyle:      NavStyleIndicator,
 		FontScale:     1.0,
 		SpacingScale:  1.0,
 	}
@@ -181,45 +181,45 @@ func NormalizeYunUIStyleTokens(s YunUIStyleTokens) YunUIStyleTokens {
 }
 
 var YunUILightTokens = YunUIPaletteTokens{
-	Canvas:        YunUIRGB{246, 248, 252}, // #F6F8FC YunUI 0.7.0 yunget-3
-	Surface:       YunUIRGB{238, 242, 248}, // #EEF2F8
-	SurfaceRaised: YunUIRGB{255, 255, 255}, // #FFFFFF
-	SurfaceSubtle: YunUIRGB{229, 234, 243}, // #E5EAF3
-	Ink:           YunUIRGB{20, 28, 46},    // #141C2E
-	InkSecondary:  YunUIRGB{70, 83, 107},   // #46536B
-	InkMuted:      YunUIRGB{87, 101, 125},  // #57657D
-	Border:        YunUIRGB{223, 229, 239}, // #DFE5EF
-	BorderStrong:  YunUIRGB{203, 212, 226}, // #CBD4E2
-	Accent:        YunUIRGB{45, 101, 167},  // #2D65A7
-	AccentHover:   YunUIRGB{35, 84, 142},   // #23548E
-	AccentSoft:    YunUIRGB{234, 241, 250}, // #EAF1FA
+	Canvas:        YunUIRGB{249, 249, 249}, // #F9F9F9 WinUI 3 LayerFillColorDefault Alt
+	Surface:       YunUIRGB{243, 243, 243}, // #F3F3F3 WinUI 3 Mica base
+	SurfaceRaised: YunUIRGB{255, 255, 255}, // #FFFFFF WinUI 3 CardBackgroundFillColorDefault
+	SurfaceSubtle: YunUIRGB{237, 237, 237}, // #EDEDED WinUI 3 SubtleFillColorSecondary
+	Ink:           YunUIRGB{27, 27, 27},    // #1B1B1B TextFillColorPrimary
+	InkSecondary:  YunUIRGB{92, 92, 92},    // #5C5C5C TextFillColorSecondary
+	InkMuted:      YunUIRGB{118, 118, 118}, // #767676 TextFillColorTertiary
+	Border:        YunUIRGB{229, 229, 229}, // #E5E5E5 ControlStrokeColorDefault
+	BorderStrong:  YunUIRGB{204, 204, 204}, // #CCCCCC ControlStrokeColorSecondary
+	Accent:        YunUIRGB{0, 103, 192},   // #0067C0 AccentFillColorDefault
+	AccentHover:   YunUIRGB{0, 86, 163},    // #0056A3
+	AccentSoft:    YunUIRGB{235, 243, 252}, // #EBF3FC
 	OnAccent:      YunUIRGB{255, 255, 255},
-	Secondary:     YunUIRGB{89, 101, 119},
-	Ok:            YunUIRGB{31, 111, 71},
-	Warn:          YunUIRGB{143, 96, 0},
-	Risk:          YunUIRGB{179, 38, 30},
-	RiskSoft:      YunUIRGB{253, 237, 237},
+	Secondary:     YunUIRGB{92, 92, 92},
+	Ok:            YunUIRGB{15, 123, 66},
+	Warn:          YunUIRGB{157, 93, 0},
+	Risk:          YunUIRGB{196, 43, 28},
+	RiskSoft:      YunUIRGB{253, 238, 236},
 }
 
 var YunUIDarkTokens = YunUIPaletteTokens{
-	Canvas:        YunUIRGB{17, 22, 32},    // #111620 YunUI 0.7.0 yunget-3
-	Surface:       YunUIRGB{20, 28, 46},    // #141C2E
-	SurfaceRaised: YunUIRGB{25, 30, 41},    // #191E29
-	SurfaceSubtle: YunUIRGB{41, 50, 67},    // #293243
-	Ink:           YunUIRGB{240, 240, 242}, // #F0F0F2
-	InkSecondary:  YunUIRGB{166, 166, 174}, // #A6A6AE
-	InkMuted:      YunUIRGB{161, 172, 193}, // #A1ACC1
-	Border:        YunUIRGB{48, 57, 75},    // #30394B
-	BorderStrong:  YunUIRGB{67, 80, 103},   // #435067
-	Accent:        YunUIRGB{120, 166, 227}, // #78A6E3
-	AccentHover:   YunUIRGB{149, 188, 234}, // #95BCEA
-	AccentSoft:    YunUIRGB{29, 39, 53},    // #1D2735
-	OnAccent:      YunUIRGB{13, 21, 34},    // #0D1522
-	Secondary:     YunUIRGB{164, 175, 194},
-	Ok:            YunUIRGB{90, 180, 126},
-	Warn:          YunUIRGB{211, 162, 76},
-	Risk:          YunUIRGB{224, 114, 107},
-	RiskSoft:      YunUIRGB{46, 23, 25},
+	Canvas:        YunUIRGB{32, 32, 32},    // #202020 WinUI 3 Dark Mica base
+	Surface:       YunUIRGB{28, 28, 28},    // #1C1C1C WinUI 3 Dark rail/sidebar
+	SurfaceRaised: YunUIRGB{43, 43, 43},    // #2B2B2B (~#0DFFFFFF over #202020)
+	SurfaceSubtle: YunUIRGB{56, 56, 56},    // #383838 (~#18FFFFFF over #202020)
+	Ink:           YunUIRGB{243, 243, 243}, // #F3F3F3 TextFillColorPrimary
+	InkSecondary:  YunUIRGB{181, 181, 181}, // #B5B5B5 TextFillColorSecondary
+	InkMuted:      YunUIRGB{146, 146, 146}, // #929292 TextFillColorTertiary
+	Border:        YunUIRGB{56, 56, 56},    // #383838 ControlStrokeColorSecondary
+	BorderStrong:  YunUIRGB{74, 74, 74},    // #4A4A4A ControlStrongStrokeColorDefault
+	Accent:        YunUIRGB{96, 205, 255},  // #60CDFF AccentFillColorDefault
+	AccentHover:   YunUIRGB{128, 216, 255}, // #80D8FF
+	AccentSoft:    YunUIRGB{30, 50, 69},    // #1E3245
+	OnAccent:      YunUIRGB{0, 24, 41},     // #001829
+	Secondary:     YunUIRGB{181, 181, 181},
+	Ok:            YunUIRGB{108, 203, 145},
+	Warn:          YunUIRGB{252, 225, 114},
+	Risk:          YunUIRGB{255, 153, 164},
+	RiskSoft:      YunUIRGB{56, 30, 32},
 }
 
 var YunUIThemePresets = []YunUIThemePreset{

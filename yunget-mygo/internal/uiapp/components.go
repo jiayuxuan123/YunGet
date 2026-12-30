@@ -410,28 +410,40 @@ func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
 
 func TonalButton(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest).Children(func() {
-		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnPrimaryContainer)
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest)
+	if st.BorderWidth > 0 {
+		el.Border(st.BorderWidth, ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.28))
+	}
+	return el.Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.Primary)
 	})
 }
 
 func DangerBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.ErrorContainer).Children(func() {
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(p.ErrorContainer).Children(func() {
 		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnErrorContainer)
 	})
 }
 
 func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	bg := p.SurfaceContainer
+	bg := p.Surface
 	if p.Dark {
 		bg = p.SurfaceContainerHigh
 	}
-	el := ui.ButtonBase(c).Padding(p.ScaledSpace(8), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHighest)
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(6), p.ScaledSpace(12)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHighest)
 	if st.BorderWidth > 0 {
 		el.Border(st.BorderWidth, p.OutlineVariant)
 	}
+	// WinUI 3 ControlElevationBorderBrush approximation: crisp bottom bevel (light) / top glint (dark).
+	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if p.Dark {
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.08), 0)
+		} else {
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.14), 0)
+		}
+	})
 	return el.Children(func() {
 		ui.Text(c, label).FontSize(p.ScaledFont(13)).TextColor(p.OnSurface)
 	})
@@ -439,8 +451,8 @@ func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
 
 func PrimaryBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	return ui.ButtonBase(c).Padding(p.ScaledSpace(9), p.ScaledSpace(16)).Radius(st.ButtonRadius).Background(p.Primary).Children(func() {
-		ui.Text(c, label).FontSize(p.ScaledFont(14)).Bold().TextColor(p.OnPrimary)
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.Primary).Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnPrimary)
 	})
 }
 

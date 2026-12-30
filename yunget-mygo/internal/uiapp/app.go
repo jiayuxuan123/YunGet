@@ -53,6 +53,7 @@ const (
 	TabDownload    = 2
 	TabSettings    = 3
 	TabCollections = 4
+	TabPlugins     = 5
 )
 
 const (
@@ -454,6 +455,11 @@ type App struct {
 	mcpDocTab              int // 0=插件开发, 1=整合包规范, 2=CLI与MCP
 	pluginMarketSearch     string
 	pluginMarketCat        string // "", "provider", "parser", "strategy", "engine"
+	pluginStatusFilter     string // "", "enabled", "disabled", "updatable"
+	pluginSourceFilter     string // "", "official", "modpack", "local"
+	pluginOnlyEnabled      bool
+	pluginDetailID         string
+	pluginSelectedIDs      map[string]bool
 	marketSelectedIDs      map[string]bool
 	modProfileNameInput    string
 	modStatusText          string
@@ -2267,6 +2273,8 @@ func (a *App) renderTabBody(c *ui.Context, p Palette, cfg store.Settings) {
 		a.renderDownloadsTab(c, p, cfg)
 	case TabCollections:
 		a.renderCollectionsTab(c, p, cfg)
+	case TabPlugins:
+		a.renderPluginsWorkbenchTab(c, p, cfg)
 	case TabSettings:
 		a.renderSettingsTab(c, p, cfg)
 	}

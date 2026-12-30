@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.yunget.app.ui.components.MigrationPrepScreen
 import com.yunget.app.ui.components.YunWhatsNewSheetBody
-import com.yunget.app.ui.components.buildV2815WhatsNewItems
+import com.yunget.app.ui.components.buildV3WhatsNewItems
 import com.yunget.app.ui.navigation.MainTab
 import com.yunget.app.ui.screens.AboutScreen
 import com.yunget.app.ui.screens.DownloadPreviewContent
@@ -72,7 +72,7 @@ private fun V2815WhatsNewFrame(dark: Boolean) {
                     YunWhatsNewSheetBody(
                         versionName = "2.8.15",
                         versionCode = 125,
-                        items = buildV2815WhatsNewItems(
+                        items = buildV3WhatsNewItems(
                             onDismiss = {},
                             onOpenSupport = {},
                             onOpenAbout = {},

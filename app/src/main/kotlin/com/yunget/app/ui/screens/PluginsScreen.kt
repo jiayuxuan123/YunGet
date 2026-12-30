@@ -916,15 +916,24 @@ private fun PluginRow(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            val rowModel = com.yunget.app.ui.screens.extensionhub.toZeroNoiseRowModel(
+                id = plugin.id,
+                rawName = plugin.name,
+                version = plugin.version,
+                sourceKind = plugin.sourceKind,
+                trustLevel = plugin.trustLevel,
+                enabled = plugin.enabled,
+                lastError = plugin.entity.lastError,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = plugin.name,
+                        text = rowModel.displayName,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = plugin.id + if (plugin.version.isBlank()) "" else " · v${plugin.version}",
+                        text = if (rowModel.versionText.isBlank()) rowModel.summary else "${rowModel.versionText} · ${rowModel.summary}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

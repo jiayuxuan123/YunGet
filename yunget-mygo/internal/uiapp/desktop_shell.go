@@ -212,100 +212,91 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 	narrow := width < 100
 	_, h := c.Size()
 	cfg := a.store.Settings()
-	rail := ui.Column(c).Width(width).Shrink(0).FillHeight().Padding(20, 12).Gap(6)
+	rail := ui.Column(c).Width(width).Shrink(0).FillHeight().Padding(14, 10).Gap(3)
 	bg := p.SurfaceContainer
 	if vibrant && useGlass {
-		bg.A = 220
+		bg.A = 230
 	}
 	rail.Background(bg)
 	rail.Children(func() {
 		isNewYear := a.activeSeasonalSkinLocked(cfg) == SeasonalSkinNewYear
-		ui.Row(c).FillWidth().Padding(0, 6, 20, 6).Gap(10).AlignItems(ui.Center).Children(func() {
-			RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 36)
+		ui.Row(c).FillWidth().Padding(2, 6, 14, 6).Gap(8).AlignItems(ui.Center).Children(func() {
+			RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 28)
 			if !narrow {
-				ui.Text(c, "云取").Bold().FontSize(20).TextColor(p.OnSurface)
+				ui.Text(c, "云取").Bold().FontSize(16).TextColor(p.OnSurface)
 				if isNewYear {
-					ui.Box(c).Padding(2, 7).Radius(999).Background(p.PrimaryContainer).Children(func() {
+					ui.Box(c).Padding(2, 6).Radius(5).Background(p.PrimaryContainer).Children(func() {
 						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, svgFestiveLantern).Size(12, 12).TextColor(p.Primary)
-							ui.Text(c, "新春").FontSize(11).Bold().TextColor(p.OnPrimaryContainer)
+							ui.Icon(c, svgFestiveLantern).Size(11, 11).TextColor(p.Primary)
+							ui.Text(c, "新春").FontSize(10).Bold().TextColor(p.Primary)
 						})
 					})
 				} else {
-					ui.Text(c, "YunGet").FontSize(14).TextColor(p.OnSurfaceVariant)
+					ui.Text(c, "YunGet").FontSize(12).TextColor(p.OnSurfaceVariant)
 				}
 			}
 		})
 		st := p.EffStyle()
 		nav := func(key string, icon *ui.SVG, title, hint string, chosen bool, badge string) bool {
-			fg, bg := navRailMutedForeground(p, vibrant), ui.Transparent
-			navR := st.ButtonRadius
+			fg, iconFg, bg := p.OnSurface, p.OnSurfaceVariant, ui.Transparent
+			navR := float32(6)
 			showIndicatorBar := false
 			if chosen {
 				switch st.NavStyle {
 				case NavStyleIndicator:
-					fg = p.Primary
-					bg = ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.11)
+					fg = p.OnSurface
+					iconFg = p.Primary
+					bg = p.Surface
 					showIndicatorBar = true
 				case NavStyleMinimal:
 					fg = p.Primary
+					iconFg = p.Primary
 					bg = ui.Transparent
-				default: // NavStylePill
-					fg, bg = p.OnPrimaryContainer, p.PrimaryContainer
-					if navR < 10 {
-						navR = 10
-					}
+				default:
+					fg, iconFg, bg = p.OnPrimaryContainer, p.Primary, p.PrimaryContainer
+					navR = 8
 				}
 			}
-			itemH := p.ScaledSpace(43)
-			if itemH < 36 {
-				itemH = 36
+			itemH := float32(36)
+			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(itemH).Radius(navR).Background(bg).HoverBackground(p.SurfaceContainerHigh).Tooltip(hint).Label(title)
+			if chosen && st.NavStyle == NavStyleIndicator {
+				button.Border(1, p.OutlineVariant)
 			}
-			if itemH > 48 {
-				itemH = 48
-			}
-			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(itemH).Radius(navR).Background(bg).HoverBackground(p.SurfaceContainerHighest).Tooltip(hint).Label(title)
 			if narrow {
 				button.Center()
 			} else {
-				button.Padding(0, p.ScaledSpace(13))
+				button.Padding(0, 10)
 			}
 			return button.Children(func() {
 				if showIndicatorBar {
-					ui.Box(c).Absolute().Left(0).Top(8).Bottom(8).Width(3).Radius(2).Background(p.Primary)
+					ui.Box(c).Absolute().Left(0).Top(10).Bottom(10).Width(3).Radius(2).Background(p.Primary)
 				}
-				r := ui.Row(c).Height(itemH).Gap(p.ScaledSpace(12)).AlignItems(ui.Center)
+				r := ui.Row(c).Height(itemH).Gap(10).AlignItems(ui.Center)
 				if !narrow {
 					r.FillWidth()
 				}
 				r.Children(func() {
-					ui.Icon(c, icon).Size(20, 20).TextColor(fg)
+					ui.Icon(c, icon).Size(16, 16).TextColor(iconFg)
 					if narrow {
 						return
 					}
-					t := ui.Text(c, title).FontSize(p.ScaledFont(15)).TextColor(fg)
+					t := ui.Text(c, title).FontSize(13.5).TextColor(fg)
 					if chosen {
 						t.Bold()
 					}
 					if badge != "" {
 						ui.Box(c).Grow(1)
 						if badge == "Ctrl+K" {
-							ui.Text(c, badge).FontSize(11).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, badge).FontSize(10.5).TextColor(p.OnSurfaceVariant)
 						} else {
-							ui.Box(c).Height(20).MinWidth(22).Padding(0, 7).Radius(10).Background(p.Primary).Center().Children(func() {
-								ui.Text(c, badge).FontSize(12).Bold().TextColor(p.OnPrimary)
+							ui.Box(c).Height(18).MinWidth(20).Padding(0, 6).Radius(5).Background(p.SurfaceContainerHigh).Center().Children(func() {
+								ui.Text(c, badge).FontSize(10.5).TextColor(p.OnSurfaceVariant)
 							})
 						}
 					}
 				})
 				if narrow && badge != "" && badge != "Ctrl+K" {
-					if len([]rune(badge)) <= 2 {
-						ui.Box(c).Absolute().Top(5).Right(6).Padding(1, 5).Radius(8).Background(p.Primary).Center().Children(func() {
-							ui.Text(c, badge).FontSize(10).Bold().TextColor(p.OnPrimary)
-						})
-					} else {
-						ui.Box(c).Absolute().Top(8).Right(10).Size(7, 7).Radius(4).Background(p.Primary)
-					}
+					ui.Box(c).Absolute().Top(6).Right(8).Size(6, 6).Radius(3).Background(p.Primary)
 				}
 			}).Clicked()
 		}
@@ -350,8 +341,9 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 				plBox.Border(2, p.Primary).Background(p.PrimaryContainer)
 			}
 			plBox.Children(func() {
-				if nav("rail-plugins", deskPuzzle, "插件与模组", "管理网盘插件、整合包与制作插件", a.showPluginMarket || plHighlight, plBadge) {
-					a.showPluginMarket = true
+				if nav("rail-plugins", deskPuzzle, "扩展中心", "管理网盘扩展、整合包与创作工具", a.currentTab == TabPlugins || a.showPluginMarket || plHighlight, plBadge) {
+					a.showPluginMarket = false
+					a.currentTab = TabPlugins
 					if plHighlight {
 						a.advanceTourLocked()
 					}
@@ -374,30 +366,36 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 		}
 		ui.Box(c).Grow(1)
-		if !narrow && h >= 640 {
-			speedCard := ui.Column(c).FillWidth().Padding(p.ScaledSpace(14)).Gap(p.ScaledSpace(7))
-			p.ApplyCardChrome(speedCard).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Icon(c, IconDownload).Size(15, 15).TextColor(p.Primary)
-					ui.Text(c, "下载速度").FontSize(p.ScaledFont(13)).TextColor(p.OnSurfaceVariant)
-				})
-				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(p.ScaledFont(20)).Bold().TextColor(p.OnSurface)
-				a.drawThroughput(c, p)
-			})
-		}
-		label := "全速下载"
+		label := "全速"
 		if cfg.QuickThrottleActive {
-			label = fmt.Sprintf("限速 %g MB/s", cfg.QuickThrottleMB)
+			label = fmt.Sprintf("限速 %gM", cfg.QuickThrottleMB)
 		} else if cfg.SpeedLimitMBPerSec > 0 {
-			label = fmt.Sprintf("限速 %g MB/s", cfg.SpeedLimitMBPerSec)
+			label = fmt.Sprintf("限速 %gM", cfg.SpeedLimitMBPerSec)
 		}
-		if nav("rail-throttle", deskGauge, label, "切换快捷限速", cfg.QuickThrottleActive, "") {
-			a.toggleQuickThrottleLocked()
+		if !narrow && h >= 520 {
+			ui.Row(c.Key("rail-speed-bar")).FillWidth().Padding(8, 10).Gap(8).Radius(6).
+				Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, IconDownload).Size(14, 14).TextColor(p.Primary)
+				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(12).Bold().TextColor(p.OnSurface).Grow(1)
+				if ui.ButtonBase(c.Key("rail-throttle-inline")).Padding(2, 7).Radius(4).
+					Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).
+					Children(func() {
+						ui.Text(c, label).FontSize(10.5).TextColor(p.OnSurfaceVariant)
+					}).Clicked() {
+					a.toggleQuickThrottleLocked()
+				}
+			})
+			ui.Box(c).Height(3)
+		} else {
+			if nav("rail-throttle", deskGauge, label, "切换快捷限速", cfg.QuickThrottleActive, "") {
+				a.toggleQuickThrottleLocked()
+			}
 		}
 		if nav("rail-cmdk", deskCommand, "命令面板", "打开命令面板  Ctrl+K", false, "Ctrl+K") {
 			a.openCommandPaletteLocked()
 		}
 	})
+	ui.Box(c).Width(1).FillHeight().Background(p.OutlineVariant)
 }
 
 // Right-align samples so tasks started at different times share the same latest tick.
