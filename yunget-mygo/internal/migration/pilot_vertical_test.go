@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -109,5 +111,47 @@ func TestPilotVerticalQuarkAndLanzouEncryptedBackupIdempotentAndRollback(t *test
 				t.Fatalf("DestroyBackup confirmed failed: %v", err)
 			}
 		})
+	}
+}
+
+func TestEncryptedBackupWindowsDPAPIRoundTrip(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("DPAPI test runs on Windows only")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dpapi_legacy.enc.json")
+	plaintext := []byte(`{"account":"q-dpapi","cookie":"DPAPI_SECRET_COOKIE_VALUE"}`)
+
+	env, err := CreateEncryptedBackup(path, "pilot:dpapi", plaintext, nil)
+	if err != nil {
+		t.Fatalf("CreateEncryptedBackup DPAPI failed: %v", err)
+	}
+	if env.Format != BackupFormatDPAPI {
+		t.Fatalf("expected format %q, got %q", BackupFormatDPAPI, env.Format)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read dpapi backup: %v", err)
+	}
+	if bytes.Contains(raw, []byte("DPAPI_SECRET_COOKIE_VALUE")) {
+		t.Fatal("DPAPI backup leaked plaintext secret")
+	}
+
+	got, _, err := RestoreEncryptedBackup(path, nil)
+	if err != nil {
+		t.Fatalf("RestoreEncryptedBackup DPAPI failed: %v", err)
+	}
+	if !bytes.Equal(got, plaintext) {
+		t.Fatalf("DPAPI roundtrip mismatch: got %q want %q", got, plaintext)
+	}
+
+	// Tampered ciphertext must fail restore.
+	tamperedPath := filepath.Join(dir, "dpapi_tampered.enc.json")
+	tampered := bytes.Replace(raw, []byte(env.CiphertextB64[:8]), []byte("AAAAAAAA"), 1)
+	if err := os.WriteFile(tamperedPath, tampered, 0o600); err != nil {
+		t.Fatalf("write tampered: %v", err)
+	}
+	if _, _, err := RestoreEncryptedBackup(tamperedPath, nil); err == nil {
+		t.Fatal("expected tampered DPAPI backup to fail restore")
 	}
 }

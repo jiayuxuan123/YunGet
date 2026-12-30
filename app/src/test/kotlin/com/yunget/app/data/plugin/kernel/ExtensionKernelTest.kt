@@ -10,6 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
 
 class ExtensionKernelTest {
 
@@ -193,5 +196,39 @@ class ExtensionKernelTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun revocationStoreVerifiesEd25519BlocksRevokedAndRejectsDowngrade() {
+        val kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val spki = kp.public.encoded
+        val rawPub = spki.copyOfRange(spki.size - 32, spki.size)
+        val store = RevocationStore(mapOf("official-2026" to rawPub))
+
+        fun sign(payload: ByteArray): String {
+            val sig = Signature.getInstance("Ed25519").run {
+                initSign(kp.private)
+                update(payload)
+                sign()
+            }
+            return Base64.getEncoder().encodeToString(sig)
+        }
+
+        val payloadV2 = """{"version":2,"revokedKeyIds":["bad-key"],"revokedSha256":["deadbeef"],"revokedPluginIds":["evil.ext"]}"""
+            .toByteArray(Charsets.UTF_8)
+        assertTrue(store.apply(SignedRevocationList("official-2026", payloadV2, sign(payloadV2))).isSuccess)
+
+        assertTrue(store.checkAllowed("good.ext", "bad-key", "0000") is GrantDecision.Deny)
+        assertTrue(store.checkAllowed("good.ext", "good-key", "deadbeef") is GrantDecision.Deny)
+        assertTrue(store.checkAllowed("evil.ext", "good-key", "0000") is GrantDecision.Deny)
+        assertTrue(store.checkAllowed("good.ext", "good-key", "1111") is GrantDecision.Allow)
+
+        // Tampered payload must be rejected.
+        val tampered = """{"version":99,"revokedKeyIds":[]}""".toByteArray(Charsets.UTF_8)
+        assertTrue(store.apply(SignedRevocationList("official-2026", tampered, sign(payloadV2))).isFailure)
+
+        // Version downgrade must be rejected.
+        val payloadV1 = """{"version":1,"revokedKeyIds":[]}""".toByteArray(Charsets.UTF_8)
+        assertTrue(store.apply(SignedRevocationList("official-2026", payloadV1, sign(payloadV1))).isFailure)
     }
 }
