@@ -67,11 +67,13 @@ class PluginLevelTest {
         assertEquals(PluginLevel.JS, parseOne("js").level)
         // 大小写与空白不该是拒绝的理由：JSON 是人写的
         assertEquals(PluginLevel.JS, parseOne("  JS ").level)
+        assertEquals(PluginLevel.WASM, parseOne("wasm").level)
+        assertEquals(PluginLevel.WASM, parseOne("  WASM ").level)
     }
 
     @Test
     fun `写了非法 level 时整条被拒_但要留痕`() {
-        val index = MarketIndex.parse(indexJson(levelField = "wasm")).getOrThrow()
+        val index = MarketIndex.parse(indexJson(levelField = "unknown_level")).getOrThrow()
         assertTrue("不认识的值必须拒（不能猜默认值）", index.plugins.isEmpty())
         // 光拒不够：用户看到列表里没有这个插件时，合理推测是"源里没有"，
         // 于是永远不会想到去升级应用。所以必须把丢掉的原因留在索引里。
@@ -79,7 +81,7 @@ class PluginLevelTest {
         assertTrue(
             "丢弃原因要说清是级别不受支持：${index.skippedEntries.single().reason}",
             index.skippedEntries.single().reason.contains("级别") &&
-                index.skippedEntries.single().reason.contains("wasm"),
+                index.skippedEntries.single().reason.contains("unknown_level"),
         )
     }
 
@@ -114,7 +116,7 @@ class PluginLevelTest {
             {"id":"ok.one","name":"正常的",
              "versions":[{"version":"1.0.0","downloadUrl":"https://e.com/a.js",
                           "sha256":"${"b".repeat(64)}","signature":"AAAA","keyId":"k"}]},
-            {"id":"bad.two","name":"级别非法的","level":"wasm",
+            {"id":"bad.two","name":"级别非法的","level":"unknown_level",
              "versions":[{"version":"1.0.0","downloadUrl":"https://e.com/b.js",
                           "sha256":"${"c".repeat(64)}","signature":"AAAA","keyId":"k"}]}
           ]
@@ -130,15 +132,16 @@ class PluginLevelTest {
     fun `解析默认值只用于缺字段`() {
         assertEquals(PluginLevel.DEFAULT, PluginLevel.parseOrDefault(null))
         assertEquals(PluginLevel.DEFAULT, PluginLevel.parseOrDefault("   "))
-        assertNull("写了非法值不能退回默认", PluginLevel.parseOrDefault("wasm"))
+        assertEquals(PluginLevel.WASM, PluginLevel.parseOrDefault("wasm"))
+        assertNull("写了非法值不能退回默认", PluginLevel.parseOrDefault("unknown_level"))
         assertNull("native 也不能退回默认（那会把它当 JS 装上）", PluginLevel.parseOrDefault("native"))
     }
 
     @Test
-    fun `现在只有 JS 一档`() {
+    fun `当前支持 JS 与 WASM 两档`() {
         assertEquals(
-            "Android 只保留 JS 插件；多出一档就意味着有人把 L2 又接回来了",
-            listOf(PluginLevel.JS),
+            "Android 当前支持 JS 与 WASM 沙箱档位（native 仍禁用）",
+            listOf(PluginLevel.JS, PluginLevel.WASM),
             PluginLevel.entries.toList(),
         )
         assertEquals("js", PluginLevel.DEFAULT.id)

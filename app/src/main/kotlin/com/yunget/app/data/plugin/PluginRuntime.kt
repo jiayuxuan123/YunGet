@@ -123,6 +123,11 @@ class PluginRuntime(private val context: Context) {
     suspend fun start(): Map<String, String?> = mutex.withLock {
         withContext(Dispatchers.IO) {
             runCatching {
+                val safeReason = com.yunget.app.data.plugin.kernel.SafeModeGate.readReason(context.filesDir)
+                if (safeReason != null) {
+                    android.util.Log.w("PluginRuntime", "安全模式已启用（跳过插件自动装载）：$safeReason")
+                    return@runCatching emptyMap()
+                }
                 if (hostRef == null) hostRef = createHost()
                 val host = hostRef ?: return@runCatching emptyMap()
 

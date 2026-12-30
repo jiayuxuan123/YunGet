@@ -260,6 +260,11 @@ private fun healthCheckPlugins(context: android.content.Context) {
     // 这里只是给它们一个启动用的作用域。
     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         runCatching {
+            val safeReason = com.yunget.app.data.plugin.kernel.SafeModeGate.readReason(context.filesDir)
+            if (safeReason != null) {
+                android.util.Log.w("YunGet", "安全模式已启用，跳过启动插件健康检查：$safeReason")
+                return@runCatching
+            }
             val repo = com.yunget.app.data.plugin.PluginRepository(context)
             if (!repo.hasEnabledPlugins()) return@runCatching
             // 与插件管理页 / 编辑器共用**进程内唯一**的运行时，不能各建一个 PluginHost。

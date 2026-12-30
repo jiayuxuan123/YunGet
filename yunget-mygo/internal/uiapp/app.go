@@ -30,6 +30,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/enginehub"
+	"github.com/jiayuxuan123/yunget-mygo/internal/extkernel"
 	"github.com/jiayuxuan123/yunget-mygo/internal/migration"
 	"github.com/jiayuxuan123/yunget-mygo/internal/modmgr"
 	"github.com/jiayuxuan123/yunget-mygo/internal/modpack"
@@ -155,6 +156,7 @@ type App struct {
 	plugins     *plugin.Manager
 	pluginRepo  *plugin.Repository
 	modMgr           *modmgr.Manager
+	extKernel        *extkernel.Kernel
 	providers        *provider.Registry
 	isolatedVault    plugin.AccountVault
 	migrationReceipt *migration.Receipt
@@ -798,6 +800,13 @@ func NewApp() *App {
 	}
 	prepo, _ := plugin.OpenRepositoryMetadataOnly(st.DataDir(), pm)
 	modMgr, _ := modmgr.Open(st.DataDir())
+	extKernel, _ := extkernel.Open(st.DataDir(), os.Args[1:], nil)
+	if extKernel != nil && extKernel.SafeMode.Active {
+		if modMgr != nil {
+			_ = modMgr.SetSafeMode(true)
+		}
+		st.AddLog("WARN", "extkernel", "冷启动安全模式已启用（跳过插件自动加载）："+extKernel.SafeMode.Reason)
+	}
 	syncInstalledToModMgr(prepo, modMgr)
 	colStore, _ := collection.OpenStore(st.DataDir())
 	pairMgr := relay.OpenPairingManagerWithCipher(st.DataDir(), st.Encrypt, st.Decrypt)
@@ -841,6 +850,7 @@ func NewApp() *App {
 		plugins:            pm,
 		pluginRepo:         prepo,
 		modMgr:             modMgr,
+		extKernel:          extKernel,
 		isolatedVault:      isoVault,
 		migrationReceipt:   migReceipt,
 		collections:        colStore,
