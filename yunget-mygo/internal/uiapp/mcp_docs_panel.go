@@ -65,6 +65,9 @@ func (a *App) renderMCPAndDocsPanelLocked(c *ui.Context, p Palette, cfg store.Se
 	mcpJSON := buildMCPConfigJSON(cliPath)
 	aiPrompt := buildAIDevPrompt(cliPath)
 
+	// 0. AI 创作沙盒（默认关闭 · 零真实账号凭据 · 仅模拟夹具）
+	a.renderCreatorSandboxCard(c, p)
+
 	// 1. 本机 Stdio MCP Server 开关与一键接入卡片
 	ui.Column(c.Key("mcp-card")).FillWidth().Padding(12).Gap(10).Radius(12).Background(p.SurfaceContainerLow).Border(1, p.OutlineVariant).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {

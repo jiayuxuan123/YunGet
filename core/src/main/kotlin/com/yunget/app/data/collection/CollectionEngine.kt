@@ -119,17 +119,28 @@ object CollectionEngine {
         val from: File,
         val to: File,
         val conflict: String = "",
+        val sha256: String = "",
+        val irreversible: Boolean = false,
     )
 
     data class OrganizePreview(
         val moves: List<OrganizeMove>,
         val conflicts: List<String>,
-    )
+    ) {
+        val irreversibleCount: Int get() = moves.count { it.irreversible }
+    }
 
     data class OrganizeUndoJournal(
         val createdAt: Long,
         val completed: List<OrganizeMove>,
     )
+
+    data class OrganizeUndoResult(
+        val reverted: List<OrganizeMove>,
+        val conflicts: List<String>,
+    ) {
+        val allOk: Boolean get() = conflicts.isEmpty()
+    }
 
     data class WatchRuntimeEnv(
         val onWifi: Boolean,
@@ -347,7 +358,8 @@ object CollectionEngine {
             } else {
                 seenDest[key] = it.id
             }
-            moves.add(OrganizeMove(it.id, src, dst, conflict))
+            val isIrreversible = dst.exists()
+            moves.add(OrganizeMove(it.id, src, dst, conflict, irreversible = isIrreversible))
         }
         return OrganizePreview(moves, conflicts)
     }
@@ -357,9 +369,10 @@ object CollectionEngine {
         val completed = ArrayList<OrganizeMove>()
         try {
             for (m in preview.moves) {
+                val srcHash = if (m.srcExists()) computeFileSha256(m.from) else ""
                 m.to.parentFile?.mkdirs()
                 require(m.from.renameTo(m.to)) { "移动失败：${m.from.name}" }
-                completed.add(m)
+                completed.add(m.copy(sha256 = srcHash, irreversible = false))
             }
             OrganizeUndoJournal(System.currentTimeMillis(), completed)
         } catch (t: Throwable) {
@@ -368,13 +381,58 @@ object CollectionEngine {
         }
     }
 
-    fun undoOrganize(journal: OrganizeUndoJournal): Boolean {
-        var allOk = true
+    private fun OrganizeMove.srcExists(): Boolean = from.isFile
+
+    /**
+     * S4 安全撤销：撤销前二次校验目标文件 SHA-256。
+     * 若目标已被外部程序修改、删除或标记为不可撤销覆盖项，中止该项撤销并写入 conflicts，绝不误删用户新修改。
+     */
+    fun undoOrganizeChecked(journal: OrganizeUndoJournal): OrganizeUndoResult {
+        val reverted = ArrayList<OrganizeMove>()
+        val conflicts = ArrayList<String>()
         for (m in journal.completed.asReversed()) {
+            if (m.irreversible) {
+                conflicts.add("${m.to.name}: 标记为不可撤销覆盖操作，已跳过")
+                continue
+            }
+            if (!m.to.isFile) {
+                conflicts.add("${m.to.name}: 目标文件已不存在，无法撤销")
+                continue
+            }
+            if (m.sha256.isNotBlank()) {
+                val currentHash = computeFileSha256(m.to)
+                if (!currentHash.equals(m.sha256, ignoreCase = true)) {
+                    conflicts.add("${m.to.name}: 文件内容已被外部修改（SHA-256 不一致），已中止撤销")
+                    continue
+                }
+            }
+            if (m.from.exists()) {
+                conflicts.add("${m.from.name}: 原路径已存在同名文件，已中止撤销")
+                continue
+            }
             m.from.parentFile?.mkdirs()
-            if (!m.to.renameTo(m.from)) allOk = false
+            if (m.to.renameTo(m.from)) {
+                reverted.add(m)
+            } else {
+                conflicts.add("${m.to.name}: 移回原路径失败")
+            }
         }
-        return allOk
+        return OrganizeUndoResult(reverted = reverted, conflicts = conflicts)
+    }
+
+    fun undoOrganize(journal: OrganizeUndoJournal): Boolean = undoOrganizeChecked(journal).allOk
+
+    private fun computeFileSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16384)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun shouldRunWatchNow(policy: WatchSchedulePolicy, env: WatchRuntimeEnv): Pair<Boolean, String> {

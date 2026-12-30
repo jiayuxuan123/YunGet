@@ -11,6 +11,7 @@ import (
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/batch"
 	"github.com/jiayuxuan123/yunget-mygo/internal/export"
+	"github.com/jiayuxuan123/yunget-mygo/internal/linkbox"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -565,25 +566,27 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 				if urlArea.Submitted() || urlArea.Shortcut(ui.Ctrl, ui.KeyEnter) {
 					a.startResolveLocked("")
 				}
-				if batchPreview := parser.DetectAll(a.rawInput); len(batchPreview) >= 2 {
-					shareCnt, directCnt, withPwd := 0, 0, 0
-					for _, it := range batchPreview {
-						if it.Kind == parser.KindShare {
-							shareCnt++
-						} else {
-							directCnt++
+				if lbSess, lbDecision := a.ensureLinkBoxSessionLocked(a.rawInput); lbDecision == linkbox.RouteDirectFastPath || lbSess == nil || len(lbSess.Items) < 2 {
+					if batchPreview := parser.DetectAll(a.rawInput); len(batchPreview) >= 2 {
+						shareCnt, directCnt, withPwd := 0, 0, 0
+						for _, it := range batchPreview {
+							if it.Kind == parser.KindShare {
+								shareCnt++
+							} else {
+								directCnt++
+							}
+							if it.Password != "" {
+								withPwd++
+							}
 						}
-						if it.Password != "" {
-							withPwd++
-						}
+						summaryTxt := fmt.Sprintf("已识别 %d 条混合链接（已去重 · 网盘分享 %d · 直链/视频/磁力 %d · 已配码 %d）", len(batchPreview), shareCnt, directCnt, withPwd)
+						ui.Row(c.Key("res-batch-bar")).FillWidth().Padding(8, 12).Gap(8).Radius(9).Background(p.PrimaryContainer).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, summaryTxt).FontSize(12).Bold().TextColor(p.OnPrimaryContainer).Grow(1)
+							if OutlinedBtn(c.Key("res-batch-go"), p, fmt.Sprintf("批量解析 (%d)", len(batchPreview))).Padding(4, 10).Disabled(a.resolveBusy).Clicked() {
+								a.startResolveLocked("")
+							}
+						})
 					}
-					summaryTxt := fmt.Sprintf("已识别 %d 条混合链接（已去重 · 网盘分享 %d · 直链/视频/磁力 %d · 已配码 %d）", len(batchPreview), shareCnt, directCnt, withPwd)
-					ui.Row(c.Key("res-batch-bar")).FillWidth().Padding(8, 12).Gap(8).Radius(9).Background(p.PrimaryContainer).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, summaryTxt).FontSize(12).Bold().TextColor(p.OnPrimaryContainer).Grow(1)
-						if OutlinedBtn(c.Key("res-batch-go"), p, fmt.Sprintf("批量解析 (%d)", len(batchPreview))).Padding(4, 10).Disabled(a.resolveBusy).Clicked() {
-							a.startResolveLocked("")
-						}
-					})
 				}
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 					if ui.TextInput(c.Key("res-pwd-in"), &a.passcode).Placeholder("提取码（自动识别）").Width(166).Submitted() {
@@ -651,6 +654,9 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 					}
 				})
 			})
+			if lbSess, lbDecision := a.ensureLinkBoxSessionLocked(a.rawInput); lbDecision == linkbox.RouteLinkBoxStaging && lbSess != nil && len(lbSess.Items) >= 2 {
+				a.renderLinkBoxStagingTray(c, p, lbSess)
+			}
 			ui.Column(c).FillWidth().Gap(12).Children(func() {
 				var loggedNames []string
 				for _, k := range AllDriveKinds {

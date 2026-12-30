@@ -2,6 +2,8 @@
 <!-- FileProvider 共享路径：导出日志、打开/安装已下载文件等场景使用 -->
 <paths>
     <cache-path name="kernel_install" path="kernels/" />
+    <!-- 避免部分定制系统接管 SAF content:// 打开已下载 APK 时的临时共享目录 -->
+    <cache-path name="apk_open" path="apk_open/" />
     <!-- 增量更新合并后的临时 APK 目录：cacheDir/updates -->
     <cache-path name="update_apks" path="updates/" />
     <!-- 内部缓存目录：cacheDir/logs -->

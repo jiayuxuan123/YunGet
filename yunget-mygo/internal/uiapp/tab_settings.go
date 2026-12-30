@@ -917,6 +917,11 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					})
 				})
 
+				// 8b. 运行时隔离与实验能力（WASM 文件名清洗 / Sidecar 进程桥 / 实验原生 C-ABI 默认关闭）
+				section("网络与扩展", "运行时隔离与实验能力", "查看受限模块与独立辅助进程状态，管理默认关闭的实验性原生扩展门禁。", func() {
+					a.renderRuntimeIsolationSection(c, p)
+				})
+
 				// 9. 升级自检、无凭证快照与低打扰更新控制
 				section("备份与迁移", "升级自检、历史核对与本地快照", "大版本升级前一键核对目录与任务历史，导出严格排除登录凭证的版本化快照，失败自动回退。", func() {
 					if a.migrationReport == nil {
@@ -1054,6 +1059,10 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							})
 						}
 					}
+				})
+
+				section("备份与迁移", "分服务灰度与 DPAPI 加密备份", "逐个服务控制纯净宿主灰度开关，并执行加密备份、校验、回滚演练或安全销毁旧数据。", func() {
+					a.renderPureHostAndDPAPISection(c, p, cfg)
 				})
 
 				section("备份与迁移", "配置备份、更新频率与匿名统计", "控制低打扰更新提醒、WebDAV 加密同步与诊断日志（当前版本 v"+version.Current+"）。", func() {

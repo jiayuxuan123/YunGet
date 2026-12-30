@@ -153,6 +153,7 @@ fun CommunityWebScreen(
                     loading = false
                     pageReady = true
                     CookieManager.getInstance().flush()
+                    com.yunget.app.data.community.NativeCommunityClient(context).captureAdminCookieFromWebView()
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -172,6 +173,8 @@ fun CommunityWebScreen(
                     return true
                 }
             }
+            // 若本机已保存未过期的开发者 Cloudflare Access 会话，提前回填到 CookieManager 避免重登
+            com.yunget.app.data.community.NativeCommunityClient(context).adminWebCookieHeader()
             val restored = Uri.parse(pageUrl)
             val initial = if (restored.getQueryParameter("embed") == "app") restored
                 else restored.buildUpon().appendQueryParameter("embed", "app").build()

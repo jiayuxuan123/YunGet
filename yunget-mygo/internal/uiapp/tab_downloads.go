@@ -244,9 +244,9 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 		a.store.AddLog("ERROR", "download", msg)
 		return
 	}
-	fileName := sanitizeDownloadFileName(item.Name)
+	fileName := a.SanitizeFileNameWithWasm(item.Name)
 	if fileName == "" {
-		fileName = sanitizeDownloadFileName(parser.GuessFileName(item.URL))
+		fileName = a.SanitizeFileNameWithWasm(parser.GuessFileName(item.URL))
 	}
 	if fileName == "" {
 		fileName = fmt.Sprintf("download_%d.bin", time.Now().Unix())
@@ -263,6 +263,16 @@ func (a *App) enqueueItemWithSHALocked(item parser.ResolvedItem, expectedSHA str
 				a.store.AddLog("ERROR", "download", msg)
 				return
 			}
+		}
+	}
+	if !isBT && item.Size > 0 {
+		if spErr := checkDiskSpacePreflight(targetDir, item.Size); spErr != nil {
+			a.setToastLocked(spErr.Error())
+			a.store.AddLog("ERROR", "download", spErr.Error())
+			if a.analytics != nil {
+				a.analytics.Track("download_failed", map[string]any{"source": item.Platform, "error": "enospc"})
+			}
+			return
 		}
 	}
 	dst := filepath.Join(targetDir, fileName)

@@ -775,6 +775,62 @@ func applyGitHubMirror(rawURL, mirrorPrefix string) string {
 	return p + rawURL
 }
 
+// GitHubMirrorFallbackURLs returns ordered download URL candidates starting with the configured
+// mirror, followed by a backup public mirror and finally the direct GitHub URL.
+func GitHubMirrorFallbackURLs(rawURL, mirrorPrefix string) []string {
+	clean := strings.TrimSpace(rawURL)
+	if clean == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(u string) {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	if mp := strings.TrimSpace(mirrorPrefix); mp != "" {
+		add(applyGitHubMirror(clean, mp))
+	}
+	low := strings.ToLower(clean)
+	if strings.Contains(low, "github.com/") || strings.Contains(low, "githubusercontent.com/") {
+		add(applyGitHubMirror(clean, "https://ghfast.top/"))
+	}
+	add(clean)
+	return out
+}
+
+// FetchGitHubWithFallback tries mirrored/backup/direct GitHub URLs safely until one returns 2xx.
+func (r *Resolver) FetchGitHubWithFallback(ctx context.Context, rawURL, mirrorPrefix string, applyHeaders func(*http.Request)) (*http.Response, string, error) {
+	cands := GitHubMirrorFallbackURLs(rawURL, mirrorPrefix)
+	var lastErr error
+	for _, cand := range cands {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cand, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if applyHeaders != nil {
+			applyHeaders(req)
+		}
+		resp, err := r.Client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return resp, cand, nil
+		}
+		_ = resp.Body.Close()
+		lastErr = fmt.Errorf("HTTP %d from %s", resp.StatusCode, cand)
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no github candidate urls available")
+	}
+	return nil, "", lastErr
+}
+
 func (r *Resolver) resolveGitHubFull(ctx context.Context, rawURL, token, mirrorPrefix string) ([]ResolvedItem, string, error) {
 	authHdrs := func(req *http.Request) {
 		req.Header.Set("User-Agent", "YunGet/3.0.0")

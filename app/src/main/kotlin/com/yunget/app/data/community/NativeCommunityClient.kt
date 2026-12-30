@@ -13,6 +13,7 @@ import com.yunget.app.data.db.DownloadTaskEntity
 import com.yunget.app.data.download.DownloadEngineRegistry
 import com.yunget.app.data.network.HttpClients
 import com.yunget.app.data.prefs.SettingsRepository
+import com.yunget.app.data.security.AndroidKeystoreCredentialCipher
 import com.yunget.app.data.update.VersionPolicyClient
 import com.yunget.app.data.update.VersionPolicyVerdict
 import com.yunget.app.util.DiagLog
@@ -812,9 +813,79 @@ class NativeCommunityClient(
     // 开发者后台原生 API（/admin/api/*，基于 Cloudflare Access CF_Authorization）
     // =========================================================================
 
-    fun adminWebCookieHeader(): String? = runCatching {
-        CookieManager.getInstance().getCookie(CommunityApi.BASE_URL)?.takeIf { it.contains("CF_Authorization=") }
-    }.getOrNull()
+    fun adminWebCookieHeader(): String? {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val rawWeb = runCatching {
+            CookieManager.getInstance().getCookie(CommunityApi.BASE_URL).orEmpty()
+        }.getOrDefault("")
+        val webCf = extractCookieValue(rawWeb, CF_AUTH_COOKIE_NAME)
+        if (!webCf.isNullOrBlank()) {
+            val exp = parseJwtExpiryEpochSec(webCf)
+            if (exp != null && exp <= nowSec) {
+                clearStoredAdminCookie()
+                return null
+            }
+            persistAdminCookie(webCf, exp)
+            return rawWeb
+        }
+        val restored = restoreStoredAdminCookie(nowSec) ?: return null
+        return if (rawWeb.isBlank()) "$CF_AUTH_COOKIE_NAME=$restored" else "$rawWeb; $CF_AUTH_COOKIE_NAME=$restored"
+    }
+
+    fun captureAdminCookieFromWebView() {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val rawWeb = runCatching {
+            CookieManager.getInstance().getCookie(CommunityApi.BASE_URL).orEmpty()
+        }.getOrDefault("")
+        val webCf = extractCookieValue(rawWeb, CF_AUTH_COOKIE_NAME) ?: return
+        val exp = parseJwtExpiryEpochSec(webCf)
+        if (exp != null && exp <= nowSec) {
+            clearStoredAdminCookie()
+            return
+        }
+        persistAdminCookie(webCf, exp)
+    }
+
+    private fun persistAdminCookie(jwt: String, expSec: Long?) {
+        runCatching {
+            val prevPlain = prefs.getString(KEY_ADMIN_CF_EXP, "0")?.toLongOrNull() ?: 0L
+            val existingEnc = prefs.getString(KEY_ADMIN_CF_AUTH_ENC, null)
+            if (!existingEnc.isNullOrBlank() && expSec != null && expSec == prevPlain) {
+                return
+            }
+            val enc = AndroidKeystoreCredentialCipher.shared.encrypt(jwt, ADMIN_CF_CIPHER_PURPOSE)
+            prefs.edit()
+                .putString(KEY_ADMIN_CF_AUTH_ENC, enc)
+                .putString(KEY_ADMIN_CF_EXP, (expSec ?: 0L).toString())
+                .apply()
+        }
+    }
+
+    private fun restoreStoredAdminCookie(nowSec: Long): String? {
+        val enc = prefs.getString(KEY_ADMIN_CF_AUTH_ENC, null)?.takeIf { it.isNotBlank() } ?: return null
+        val jwt = runCatching {
+            AndroidKeystoreCredentialCipher.shared.decrypt(enc, ADMIN_CF_CIPHER_PURPOSE)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: run {
+            clearStoredAdminCookie()
+            return null
+        }
+        val exp = parseJwtExpiryEpochSec(jwt)
+        if (exp != null && exp <= nowSec) {
+            clearStoredAdminCookie()
+            return null
+        }
+        val maxAge = if (exp != null) (exp - nowSec).coerceIn(60L, 30L * 86400L) else 30L * 86400L
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.setCookie(CommunityApi.BASE_URL, "$CF_AUTH_COOKIE_NAME=$jwt; Path=/; Max-Age=$maxAge; HttpOnly; Secure; SameSite=Lax")
+            cm.flush()
+        }
+        return jwt
+    }
+
+    fun clearStoredAdminCookie() {
+        prefs.edit().remove(KEY_ADMIN_CF_AUTH_ENC).remove(KEY_ADMIN_CF_EXP).apply()
+    }
 
     suspend fun adminCheckSession(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -1270,11 +1341,13 @@ class NativeCommunityClient(
         else builder.method(method, (body ?: JSONObject()).toString().toRequestBody(JSON_TYPE))
         noRedirectClient.newCall(builder.build()).execute().use { resp ->
             if (resp.code in 300..399 || resp.code == 401 || resp.code == 403) {
+                clearStoredAdminCookie()
                 throw AdminAuthRequiredException("开发者登录已过期，请重新完成 Cloudflare Access 验证")
             }
             val raw = resp.body?.string().orEmpty()
             val trimmed = raw.trimStart()
             if (trimmed.startsWith("<")) {
+                clearStoredAdminCookie()
                 throw AdminAuthRequiredException("开发者会话未授权，请重新完成 Cloudflare Access 验证")
             }
             val json = runCatching { JSONObject(raw) }.getOrNull()
@@ -1469,7 +1542,36 @@ class NativeCommunityClient(
         private const val KEY_TOKEN = "session_token"
         private const val KEY_WEB_SYNCED = "web_session_synced"
         private const val KEY_RECOVERY_CODE = "recovery_code"
+        private const val KEY_ADMIN_CF_AUTH_ENC = "admin_cf_auth_enc"
+        private const val KEY_ADMIN_CF_EXP = "admin_cf_auth_exp"
+        private const val ADMIN_CF_CIPHER_PURPOSE = "community_admin_cf_auth"
+        private const val CF_AUTH_COOKIE_NAME = "CF_Authorization"
         private const val COOKIE_NAME = "__Host-yunget-community"
+
+        internal fun extractCookieValue(cookieHeader: String, name: String): String? {
+            if (cookieHeader.isBlank() || name.isBlank()) return null
+            val prefix = "$name="
+            return cookieHeader.split(';')
+                .map { it.trim() }
+                .firstOrNull { it.startsWith(prefix) }
+                ?.substringAfter(prefix)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
+
+        internal fun parseJwtExpiryEpochSec(jwt: String): Long? = runCatching {
+            val parts = jwt.split('.')
+            if (parts.size != 3) return null
+            val b64 = parts[1].replace('-', '+').replace('_', '/')
+            val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                java.util.Base64.getDecoder().decode(padded)
+            } else {
+                android.util.Base64.decode(padded, android.util.Base64.DEFAULT)
+            }
+            val obj = JSONObject(String(decoded, Charsets.UTF_8))
+            if (obj.has("exp") && !obj.isNull("exp")) obj.getLong("exp") else null
+        }.getOrNull()
         private val TOKEN_REGEX = Regex("^[a-f0-9]{64}$")
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private val WEBP_TYPE = "image/webp".toMediaType()

@@ -1,13 +1,92 @@
 package uiapp
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
+	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 )
+
+type extMarketEntry struct {
+	source plugin.PluginSource
+	plugin plugin.MarketPlugin
+	latest plugin.MarketVersion
+}
+
+func (a *App) buildExtensionMarketLookupLocked(installed []plugin.InstalledRecord, liveVerMap map[string]string) (map[string]extMarketEntry, map[string]extMarketEntry) {
+	lookup := map[string]extMarketEntry{}
+	updates := map[string]extMarketEntry{}
+	if a.pluginRepo == nil || len(a.marketIndexes) == 0 {
+		return lookup, updates
+	}
+	for _, src := range a.pluginRepo.ListSources() {
+		idx := a.marketIndexes[src.ID]
+		if idx == nil {
+			continue
+		}
+		for _, mp := range idx.Plugins {
+			latest := mp.Latest()
+			if latest == nil {
+				continue
+			}
+			prev, exists := lookup[mp.ID]
+			if !exists || updater.CompareVersion(latest.Version, prev.latest.Version) > 0 {
+				lookup[mp.ID] = extMarketEntry{source: src, plugin: mp, latest: *latest}
+			}
+		}
+	}
+	for _, rec := range installed {
+		entry, ok := lookup[rec.ID]
+		if !ok {
+			continue
+		}
+		curVer := strings.TrimSpace(liveVerMap[rec.ID])
+		if curVer == "" {
+			curVer = strings.TrimSpace(rec.Version)
+		}
+		if entry.latest.Version != "" && updater.CompareVersion(entry.latest.Version, curVer) > 0 {
+			updates[rec.ID] = entry
+		}
+	}
+	return lookup, updates
+}
+
+func (a *App) installMarketVersionAsyncLocked(src plugin.PluginSource, mp plugin.MarketPlugin, ver plugin.MarketVersion, globalMirror string) {
+	if a.marketBusy || a.pluginRepo == nil {
+		return
+	}
+	a.marketBusy = true
+	a.marketStatus = fmt.Sprintf("正在校验并安装 %s v%s…", mp.Name, ver.Version)
+	a.setToastLocked(a.marketStatus)
+	sm := src.MirrorPrefix
+	tl := src.TrustLevel
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		rec, err := a.pluginRepo.InstallFromMarket(ctx, mp, ver, globalMirror, sm, tl)
+		cancel()
+		a.mu.Lock()
+		a.marketBusy = false
+		if err != nil {
+			a.marketStatus = fmt.Sprintf("切换 %s v%s 失败：%s", mp.Name, ver.Version, err.Error())
+		} else {
+			syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+			a.reloadPluginsLocked()
+			a.clearPluginPanelCacheLocked(rec.ID)
+			a.marketStatus = fmt.Sprintf("已切换 %s 至 v%s 并热加载", rec.Name, rec.Version)
+		}
+		a.setToastLocked(a.marketStatus)
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
 
 // Refined 1.75px vector icons for non-brand extensions (with category-tinted icon tiles).
 var (
@@ -224,6 +303,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 	for _, r := range installed {
 		catCounts[pluginCategoryKey(r.ID)]++
 	}
+	marketLookup, availableUpdates := a.buildExtensionMarketLookupLocked(installed, liveVerMap)
 
 	var detailRec *plugin.InstalledRecord
 	if a.pluginDetailID != "" {
@@ -250,12 +330,54 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Column(c).Gap(2).Children(func() {
 						ui.Text(c, "扩展中心").FontSize(22).Bold().TextColor(ft.ink)
-						ui.Textf(c, "已安装 %d 项 · 统一管理网盘服务与工具模块", len(installed)).FontSize(12).TextColor(ft.inkMuted)
+						sub := fmt.Sprintf("已安装 %d 项 · 统一管理网盘服务与工具模块", len(installed))
+						if len(availableUpdates) > 0 {
+							sub = fmt.Sprintf("已安装 %d 项 · 发现 %d 项可更新", len(installed), len(availableUpdates))
+						}
+						ui.Text(c, sub).FontSize(12).TextColor(ft.inkMuted)
 					})
 					ui.Spacer(c)
 					if GhostBtn(c.Key("wb-open-dir"), p, IconFolder, "打开目录").Clicked() {
-						a.marketStatus = "已定位扩展目录"
+						dir := filepath.Join(a.store.DataDir(), "plugins")
+						_ = os.MkdirAll(dir, 0o755)
+						if err := platform.OpenFolder(dir); err != nil {
+							a.marketStatus = "打开目录失败：" + err.Error()
+						} else {
+							a.marketStatus = "已打开扩展目录"
+						}
 						a.setToastLocked(a.marketStatus)
+					}
+					if GhostBtn(c.Key("wb-check-upd"), p, IconHistory, "检查更新").Clicked() {
+						if a.pluginRepo != nil {
+							sources := a.pluginRepo.ListSources()
+							started := 0
+							for _, src := range sources {
+								if src.Enabled {
+									a.fetchMarketSourceLocked(src)
+									started++
+								}
+							}
+							if started == 0 {
+								a.marketStatus = "暂无已启用的扩展源"
+							} else {
+								a.marketStatus = fmt.Sprintf("正在从 %d 个源检查扩展更新…", started)
+							}
+							a.setToastLocked(a.marketStatus)
+						}
+					}
+					if len(availableUpdates) > 0 {
+						if fluentPrimaryBtn(c.Key("wb-upd-all"), ft, fmt.Sprintf("全部更新 (%d)", len(availableUpdates))).Clicked() {
+							bySource := map[string][]plugin.MarketPlugin{}
+							srcObj := map[string]plugin.PluginSource{}
+							for _, entry := range availableUpdates {
+								bySource[entry.source.ID] = append(bySource[entry.source.ID], entry.plugin)
+								srcObj[entry.source.ID] = entry.source
+							}
+							for sid, list := range bySource {
+								a.batchInstallMarketPluginsLocked(srcObj[sid], list, cfg.GitHubMirrorPrefix)
+								break
+							}
+						}
 					}
 					if fluentControlBtn(c.Key("wb-from-file"), ft, "从文件安装").Clicked() {
 						a.pluginModalTab = 2
@@ -298,7 +420,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 					ui.Column(c).FillWidth().Padding(4, 28, 28, 28).Gap(10).Children(func() {
 						switch {
 						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 1:
-							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, twoCol)
+							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, availableUpdates, twoCol)
 						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 0:
 							a.renderWorkbenchDiscoverCards(c, p, ft, installed, cfg, twoCol)
 						case a.pluginModalTab == 2:
@@ -308,7 +430,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 						case a.pluginModalTab == 4:
 							a.renderMCPAndDocsPanelLocked(c, p, cfg)
 						default:
-							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, twoCol)
+							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, availableUpdates, twoCol)
 						}
 					})
 				})
@@ -328,7 +450,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 			ui.Scroll(c.Key("wb-side-scroll")).Fill().Children(func() {
 				if detailRec != nil {
 					ui.Column(c.Key("wb-inspector-wrap")).FillWidth().Padding(22, 18).Gap(14).AttachMotion("ext-inspector").Children(func() {
-						a.renderWorkbenchInspector(c, p, ft, *detailRec, livePermsMap[detailRec.ID], liveNameMap[detailRec.ID], liveVerMap[detailRec.ID])
+						a.renderWorkbenchInspector(c, p, ft, cfg, *detailRec, livePermsMap[detailRec.ID], liveNameMap[detailRec.ID], liveVerMap[detailRec.ID], marketLookup[detailRec.ID], availableUpdates[detailRec.ID])
 					})
 				} else {
 					ui.Column(c.Key("wb-filter-wrap")).FillWidth().Padding(22, 18).Gap(16).Children(func() {
@@ -346,6 +468,7 @@ func (a *App) renderWorkbenchInstalledCards(
 	ft fluentTheme,
 	installed []plugin.InstalledRecord,
 	liveNameMap, liveVerMap map[string]string,
+	availableUpdates map[string]extMarketEntry,
 	twoCol bool,
 ) {
 	q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
@@ -358,7 +481,8 @@ func (a *App) renderWorkbenchInstalledCards(
 		if a.pluginOnlyEnabled && !r.Enabled {
 			continue
 		}
-		rowVM := BuildExtensionListRow(r, false, liveNameMap[r.ID], liveVerMap[r.ID])
+		_, hasUpd := availableUpdates[r.ID]
+		rowVM := BuildExtensionListRow(r, hasUpd, liveNameMap[r.ID], liveVerMap[r.ID])
 		if a.pluginSourceFilter != "" {
 			switch a.pluginSourceFilter {
 			case "official":
@@ -382,7 +506,8 @@ func (a *App) renderWorkbenchInstalledCards(
 	}
 
 	renderOneCard := func(rec plugin.InstalledRecord) {
-		rowVM := BuildExtensionListRow(rec, false, liveNameMap[rec.ID], liveVerMap[rec.ID])
+		updEntry, hasUpd := availableUpdates[rec.ID]
+		rowVM := BuildExtensionListRow(rec, hasUpd, liveNameMap[rec.ID], liveVerMap[rec.ID])
 		selected := a.pluginDetailID == rec.ID
 		cardBg := ft.card
 		cardBorder := ft.hairline
@@ -401,7 +526,9 @@ func (a *App) renderWorkbenchInstalledCards(
 					if rowVM.VersionText != "" {
 						meta += " · " + rowVM.VersionText
 					}
-					if !rec.Enabled {
+					if hasUpd && updEntry.latest.Version != "" {
+						meta += " · 可升级至 v" + updEntry.latest.Version
+					} else if !rec.Enabled {
 						meta += " · 已停用"
 					}
 					ui.Text(c, meta).FontSize(11).TextColor(ft.inkMuted).MaxLines(1)
@@ -700,11 +827,15 @@ func (a *App) renderWorkbenchInspector(
 	c *ui.Context,
 	p Palette,
 	ft fluentTheme,
+	cfg store.Settings,
 	rec plugin.InstalledRecord,
 	livePerms []string,
 	liveName, liveVer string,
+	marketEntry extMarketEntry,
+	updateEntry extMarketEntry,
 ) {
-	rowVM := BuildExtensionListRow(rec, false, liveName, liveVer)
+	hasUpd := updateEntry.latest.Version != ""
+	rowVM := BuildExtensionListRow(rec, hasUpd, liveName, liveVer)
 	caps := pluginOptInCaps(rec, livePerms)
 	drawer := BuildExtensionDetailDrawer(rec, caps, a.pluginRepo.HasRollback(rec.ID), nil)
 
@@ -724,6 +855,20 @@ func (a *App) renderWorkbenchInspector(
 	})
 
 	ui.Text(c, rowVM.Summary).FontSize(12).TextColor(ft.inkMuted)
+
+	if hasUpd {
+		warn := BuildUpgradeDiffWarning(livePerms, updateEntry.plugin.Permissions, nil, nil)
+		ui.Column(c.Key("wbi-upd-box")).FillWidth().Padding(11, 12).Gap(8).Radius(10).
+			Background(p.PrimaryContainer).Border(1, p.Outline).Children(func() {
+			ui.Textf(c, "发现新版本 v%s", updateEntry.latest.Version).FontSize(12.5).Bold().TextColor(p.OnPrimaryContainer)
+			if warn.RequiresConfirmation && warn.Headline != "" {
+				ui.Text(c, warn.Headline).FontSize(11).TextColor(p.OnPrimaryContainer)
+			}
+			if fluentPrimaryBtn(c.Key("wbi-upd-now"), ft, "升级至 v"+updateEntry.latest.Version).FillWidth().Clicked() {
+				a.installMarketVersionAsyncLocked(updateEntry.source, updateEntry.plugin, updateEntry.latest, cfg.GitHubMirrorPrefix)
+			}
+		})
+	}
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
 	ui.Text(c, "权限与安全").FontSize(12).Bold().TextColor(ft.ink)
@@ -764,6 +909,33 @@ func (a *App) renderWorkbenchInspector(
 			ui.Textf(c, "SHA-256：%s", drawer.SHA256[:min(24, len(drawer.SHA256))]).FontSize(10.5).TextColor(ft.inkMuted)
 		}
 	})
+
+	if len(marketEntry.plugin.Versions) > 1 {
+		curVer := strings.TrimSpace(liveVer)
+		if curVer == "" {
+			curVer = strings.TrimSpace(rec.Version)
+		}
+		ui.Column(c.Key("wbi-ver-list")).FillWidth().Gap(4).Children(func() {
+			ui.Text(c, "可用版本").FontSize(11.5).Bold().TextColor(ft.inkMuted)
+			limit := len(marketEntry.plugin.Versions)
+			if limit > 5 {
+				limit = 5
+			}
+			for _, v := range marketEntry.plugin.Versions[:limit] {
+				vv := v
+				isCur := updater.CompareVersion(vv.Version, curVer) == 0
+				ui.Row(c.Key("wbiver-"+vv.Version)).FillWidth().Padding(6, 10).Radius(8).
+					Background(p.SurfaceContainer).Border(1, ft.hairline).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Textf(c, "v%s", vv.Version).FontSize(11.5).TextColor(ft.ink).Grow(1)
+					if isCur {
+						ui.Text(c, "当前").FontSize(10.5).TextColor(ft.inkMuted)
+					} else if fluentControlBtn(c.Key("wbiver-sw-"+vv.Version), ft, "切换").Height(24).Padding(0, 8).Clicked() {
+						a.installMarketVersionAsyncLocked(marketEntry.source, marketEntry.plugin, vv, cfg.GitHubMirrorPrefix)
+					}
+				})
+			}
+		})
+	}
 
 	ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 		if drawer.CanRollback {

@@ -2811,17 +2811,15 @@ class TurboDownloadManager(
               com.yunget.app.data.prefs.SettingsRepository(context).autoInstallApk
           ) {
               runCatching {
-                  val uri = if (savedPath.startsWith("content://", ignoreCase = true)) {
-                      android.net.Uri.parse(savedPath)
-                  } else {
-                      androidx.core.content.FileProvider.getUriForFile(
-                          context,
-                          "${context.packageName}.fileprovider",
-                          File(savedPath),
-                      )
-                  }
+                  val uri = com.yunget.app.ui.screens.resolveOpenableFileUri(
+                      context = context,
+                      savePath = savedPath,
+                      fileName = savedName,
+                      preferFileProviderForApk = true,
+                  )
                   val installIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
                       setDataAndType(uri, "application/vnd.android.package-archive")
+                      clipData = android.content.ClipData.newRawUri(savedName, uri)
                       addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                       addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                   }

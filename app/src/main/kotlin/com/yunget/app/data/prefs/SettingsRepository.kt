@@ -881,6 +881,32 @@ class SettingsRepository(context: Context) {
         get() = prefs.getStringSet("completed_migration_ids", emptySet())?.toSet() ?: emptySet()
         set(value) { prefs.edit().putStringSet("completed_migration_ids", value.toSet()).apply() }
 
+    /** P5 按服务灰度 PureHost 开关（默认空集，未开启的服务保留旧实现回退路径）。 */
+    var pureHostOverrides: Set<String>
+        get() = prefs.getStringSet("pure_host_overrides", emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet("pure_host_overrides", value.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()).apply()
+        }
+
+    fun isPureHostEnabledFor(serviceId: String): Boolean {
+        val key = serviceId.trim().lowercase()
+        return key.isNotEmpty() && key in pureHostOverrides
+    }
+
+    /** L2b 进程内原生实验开关（默认严格关闭，禁止插件或配置自动绕过）。 */
+    var experimentalL2bEnabled: Boolean
+        get() = prefs.getBoolean("experimental_l2b_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("experimental_l2b_enabled", value).apply()
+        }
+
+    /** AI 创作者沙箱实验开关（默认严格关闭，仅在假数据隔离夹具中试跑）。 */
+    var experimentalCreatorEnabled: Boolean
+        get() = prefs.getBoolean("experimental_creator_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("experimental_creator_enabled", value).apply()
+        }
+
     /** 是否在解析主页展示「最近解析」记录卡片（默认开启，用户可自主隐藏） */
     var showHomeResolveHistory: Boolean
         get() = prefs.getBoolean("show_home_resolve_history", true)

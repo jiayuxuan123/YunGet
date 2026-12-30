@@ -1306,6 +1306,16 @@ private fun DownloadTaskCard(
                             }
                             DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("分享 / 交给第三方安装器") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showMore = false
+                                        com.yunget.app.ui.screens.shareSavedFile(context, task.savePath, task.fileName)
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("校验文件哈希") },
                                     leadingIcon = {
                                         Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1443,24 +1453,14 @@ private fun openSavedFile(
         return
     }
     runCatching {
-        val uri = if (savePath.startsWith("content://")) {
-            val savedUri = Uri.parse(savePath)
-            try {
-                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.close()
-                    ?: throw java.io.FileNotFoundException()
-            } catch (_: java.io.FileNotFoundException) {
-                SnackbarController.show("文件不存在或已被删除")
-                return
-            } catch (_: SecurityException) {
-                SnackbarController.show("没有读取该文件的权限")
-                return
-            }
-            savedUri
-        } else {
-            val file = File(savePath)
-            check(file.isFile) { "文件不存在或已被删除" }
-            // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = try {
+            com.yunget.app.ui.screens.resolveOpenableFileUri(context, savePath, fileName, preferFileProviderForApk = true)
+        } catch (_: java.io.FileNotFoundException) {
+            SnackbarController.show("文件不存在或已被删除")
+            return
+        } catch (_: SecurityException) {
+            SnackbarController.show("没有读取该文件的权限")
+            return
         }
         val inferredMime = com.yunget.app.data.download.DownloadSaver.mimeOf(fileName)
         val resolverMime = context.contentResolver.getType(uri).orEmpty()

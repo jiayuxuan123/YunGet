@@ -251,7 +251,7 @@ func IsExpiredSourceFailureForSource(httpStatus int, reason, sourceKey string) b
 	if httpStatus == 400 && sourceKey == "xunlei" {
 		return true
 	}
-	if httpStatus == 412 && (sourceKey == "quark" || sourceKey == "uc") {
+	if httpStatus == 412 && (sourceKey == "quark" || sourceKey == "uc" || sourceKey == "xunlei" || sourceKey == "baidu") {
 		return true
 	}
 	if httpStatus > 0 {
@@ -265,7 +265,7 @@ func IsExpiredSourceFailureForSource(httpStatus int, reason, sourceKey string) b
 		strings.Contains(lower, "403 forbidden") ||
 		strings.Contains(lower, "410 gone") ||
 		(sourceKey == "xunlei" && strings.Contains(lower, "http 400")) ||
-		((sourceKey == "quark" || sourceKey == "uc") && strings.Contains(lower, "http 412"))
+		((sourceKey == "quark" || sourceKey == "uc" || sourceKey == "xunlei" || sourceKey == "baidu") && strings.Contains(lower, "http 412"))
 }
 
 func IsRateLimitFailure(httpStatus int, reason string) bool {

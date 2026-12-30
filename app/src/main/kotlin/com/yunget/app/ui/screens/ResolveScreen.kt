@@ -923,14 +923,28 @@ internal fun ResolveLandingContent(
                         }
 
                         if (multiLineCandidates.size > 1) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val linkBoxSession = remember(link) {
+                                com.yunget.app.data.linkbox.LinkBoxEngine.ingest(link)
+                            }
+                            val groupCount = remember(linkBoxSession) {
+                                linkBoxSession.items.map { it.groupKey }.distinct().size
+                            }
+                            val volumeCount = remember(linkBoxSession) {
+                                linkBoxSession.items.count { it.isMultiVolume }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "检测到 ${multiLineCandidates.size} 条链接，点击切换：",
+                                        text = buildString {
+                                            append("暂存箱：${linkBoxSession.items.size} 条")
+                                            if (groupCount > 1) append(" · $groupCount 组来源")
+                                            if (volumeCount > 0) append(" · 含分卷 $volumeCount")
+                                            if (linkBoxSession.duplicatesDropped > 0) append(" · 去重 ${linkBoxSession.duplicatesDropped}")
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                     )

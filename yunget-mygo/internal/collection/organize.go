@@ -1,8 +1,11 @@
 package collection
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,10 +29,14 @@ type OrganizeRule struct {
 }
 
 type OrganizeMove struct {
-	ItemID   string `json:"itemId"`
-	FromPath string `json:"fromPath"`
-	ToPath   string `json:"toPath"`
-	Conflict string `json:"conflict,omitempty"`
+	ItemID       string `json:"itemId"`
+	FromPath     string `json:"fromPath"`
+	ToPath       string `json:"toPath"`
+	SHA256       string `json:"sha256,omitempty"`
+	Overwrite    bool   `json:"overwrite,omitempty"`
+	Irreversible bool   `json:"irreversible,omitempty"`
+	RiskNote     string `json:"riskNote,omitempty"`
+	Conflict     string `json:"conflict,omitempty"`
 }
 
 type OrganizePreview struct {
@@ -157,7 +164,10 @@ func PlanOrganizeAuthorized(targetRoot string, authorizedRoots []string, items [
 			preview.Conflicts = append(preview.Conflicts, fmt.Sprintf("%s -> %s: %s", src, dst, move.Conflict))
 		} else if _, err := os.Stat(dst); err == nil {
 			move.Conflict = "目标路径已存在同名文件"
-			preview.Conflicts = append(preview.Conflicts, fmt.Sprintf("%s -> %s: %s", src, dst, move.Conflict))
+			move.Overwrite = true
+			move.Irreversible = true
+			move.RiskNote = "覆盖目标文件不可无损撤销，请先处理同名冲突"
+			preview.Conflicts = append(preview.Conflicts, fmt.Sprintf("%s -> %s: %s（覆盖不可撤销）", src, dst, move.Conflict))
 		} else {
 			seenDest[lowDst] = it.ID
 		}
@@ -188,6 +198,9 @@ func ExecuteOrganize(preview *OrganizePreview) (*OrganizeUndoJournal, error) {
 			_ = UndoOrganize(journal)
 			return nil, err
 		}
+		if sum, herr := fileSHA256Hex(m.FromPath); herr == nil {
+			m.SHA256 = sum
+		}
 		if err := os.Rename(m.FromPath, m.ToPath); err != nil {
 			_ = UndoOrganize(journal)
 			return nil, err
@@ -198,6 +211,8 @@ func ExecuteOrganize(preview *OrganizePreview) (*OrganizeUndoJournal, error) {
 }
 
 // UndoOrganize safely reverses all moves recorded in journal in reverse order.
+// Before reverting any file, it verifies the target file's SHA-256 matches the transaction log
+// and aborts cleanly with a conflict error if the file was externally modified or missing.
 func UndoOrganize(journal *OrganizeUndoJournal) error {
 	if journal == nil {
 		return nil
@@ -205,12 +220,49 @@ func UndoOrganize(journal *OrganizeUndoJournal) error {
 	var firstErr error
 	for i := len(journal.Completed) - 1; i >= 0; i-- {
 		m := journal.Completed[i]
+		if m.SHA256 != "" {
+			actual, err := fileSHA256Hex(m.ToPath)
+			if err != nil {
+				cErr := fmt.Errorf("undo_conflict_missing: 撤销冲突，目标文件不存在或不可读 %s: %w", m.ToPath, err)
+				if firstErr == nil {
+					firstErr = cErr
+				}
+				continue
+			}
+			if !strings.EqualFold(actual, m.SHA256) {
+				cErr := fmt.Errorf("undo_conflict_sha256: 撤销冲突，目标文件已被外部修改（SHA-256 不匹配）：%s", m.ToPath)
+				if firstErr == nil {
+					firstErr = cErr
+				}
+				continue
+			}
+		}
+		if _, err := os.Stat(m.FromPath); err == nil {
+			cErr := fmt.Errorf("undo_conflict_exists: 撤销冲突，原路径已存在文件，拒绝覆盖：%s", m.FromPath)
+			if firstErr == nil {
+				firstErr = cErr
+			}
+			continue
+		}
 		_ = os.MkdirAll(filepath.Dir(m.FromPath), 0o755)
 		if err := os.Rename(m.ToPath, m.FromPath); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func categoryFolder(fileName string) string {

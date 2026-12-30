@@ -1213,11 +1213,29 @@ func tianyiSignature(params map[string]string) string {
 	return md5Hex(strings.Join(parts, "&"))
 }
 
+func applyTianyiCommonHeaders(req *http.Request, cookie, origin, referer string) {
+	if strings.TrimSpace(cookie) != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	req.Header.Set("Accept", "application/json;charset=UTF-8")
+	req.Header.Set("Sign-Type", "1")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	req.Header.Set("Browser-Id", tianyiBrowserID(cookie))
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+}
+
+func tianyiBrowserID(seed string) string {
+	return md5Hex("yunget-tianyi-browser-id:" + strings.TrimSpace(seed))
+}
+
 func (r *Resolver) tianyiH5SignedDownload(ctx context.Context, cookie, fileID string) (string, error) {
-	req1, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action", nil)
-	req1.Header.Set("Cookie", cookie)
-	req1.Header.Set("Accept", "application/json;charset=UTF-8")
-	req1.Header.Set("Sign-Type", "1")
+	req1, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://cloud.189.cn/api/portal/v2/getUserBriefInfo.action?noCache=0."+strconv.FormatInt(time.Now().UnixMilli(), 10), nil)
+	applyTianyiCommonHeaders(req1, cookie, "https://cloud.189.cn", "https://cloud.189.cn/")
 	req1.Header.Set("User-Agent", uaChromeDesktop)
 	resp1, err := r.Client.Do(req1)
 	if err != nil {
@@ -1359,11 +1377,8 @@ func (r *Resolver) listExternalDriveDir(ctx context.Context, platform, secret, p
 			u := fmt.Sprintf("https://cloud.189.cn/api/open/file/listFiles.action?pageSize=100&pageNum=%d&mediaType=0&folderId=%s&iconOption=5&orderBy=lastOpTime&descending=true&noCache=0.%d",
 				page, url.QueryEscape(fid), time.Now().UnixMilli())
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-			req.Header.Set("Cookie", secret)
-			req.Header.Set("Accept", "application/json;charset=UTF-8")
-			req.Header.Set("Sign-Type", "1")
+			applyTianyiCommonHeaders(req, secret, "https://cloud.189.cn", "https://cloud.189.cn/")
 			req.Header.Set("User-Agent", uaChromeDesktop)
-			req.Header.Set("Referer", "https://cloud.189.cn/")
 			resp, err := r.Client.Do(req)
 			if err != nil {
 				return nil, err
@@ -1770,27 +1785,43 @@ func (r *Resolver) resolveExternalDriveDownload(ctx context.Context, secret stri
 		return dl, map[string]string{"User-Agent": uaChromeDesktop, "Referer": "https://www.alipan.com/"}, nil
 
 	case "tianyi":
-		u := "https://cloud.189.cn/api/open/file/getFileDownloadUrl.action?fileId=" + url.QueryEscape(item.ID) + "&noCache=0." + strconv.FormatInt(time.Now().UnixMilli(), 10)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		req.Header.Set("Cookie", secret)
-		req.Header.Set("Accept", "application/json;charset=UTF-8")
-		req.Header.Set("Sign-Type", "1")
-		req.Header.Set("User-Agent", uaChromeDesktop)
-		req.Header.Set("Referer", "https://cloud.189.cn/")
-		resp, err := r.Client.Do(req)
-		if err != nil {
-			return "", nil, err
+		noCache := strconv.FormatInt(time.Now().UnixMilli(), 10)
+		endpoints := []string{
+			"https://cloud.189.cn/api/open/file/getFileDownloadUrl.action?fileId=" + url.QueryEscape(item.ID) + "&noCache=0." + noCache,
+			"https://cloud.189.cn/api/portal/getNewVlcVideoPlayUrl.action?fileId=" + url.QueryEscape(item.ID) + "&noCache=0." + noCache,
 		}
 		var out struct {
 			FileDownloadURL string `json:"fileDownloadUrl"`
 			ErrorCode       string `json:"errorCode"`
 			ResMessage      string `json:"res_message"`
 		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
-		resp.Body.Close()
+		var lastStatus int
+		for _, u := range endpoints {
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+			applyTianyiCommonHeaders(req, secret, "https://cloud.189.cn", "https://cloud.189.cn/")
+			req.Header.Set("User-Agent", uaChromeDesktop)
+			resp, err := r.Client.Do(req)
+			if err != nil {
+				continue
+			}
+			lastStatus = resp.StatusCode
+			out = struct {
+				FileDownloadURL string `json:"fileDownloadUrl"`
+				ErrorCode       string `json:"errorCode"`
+				ResMessage      string `json:"res_message"`
+			}{}
+			_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest && out.FileDownloadURL != "" {
+				break
+			}
+			if strings.EqualFold(out.ErrorCode, "FileTooLarge") || strings.Contains(out.ResMessage, "FileTooLarge") {
+				break
+			}
+		}
 		dl := out.FileDownloadURL
 		mobile := false
-		if dl == "" && (strings.EqualFold(out.ErrorCode, "FileTooLarge") || strings.Contains(out.ResMessage, "FileTooLarge")) {
+		if dl == "" && (lastStatus == http.StatusBadRequest || strings.EqualFold(out.ErrorCode, "FileTooLarge") || strings.Contains(out.ResMessage, "FileTooLarge")) {
 			if h5URL, herr := r.tianyiH5SignedDownload(ctx, secret, item.ID); herr == nil {
 				dl = h5URL
 				mobile = true

@@ -28,12 +28,15 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/cdp"
 	"github.com/jiayuxuan123/yunget-mygo/internal/collection"
 	"github.com/jiayuxuan123/yunget-mygo/internal/community"
+	"github.com/jiayuxuan123/yunget-mygo/internal/creator"
 	"github.com/jiayuxuan123/yunget-mygo/internal/diagnostics"
 	"github.com/jiayuxuan123/yunget-mygo/internal/enginehub"
 	"github.com/jiayuxuan123/yunget-mygo/internal/extkernel"
+	"github.com/jiayuxuan123/yunget-mygo/internal/linkbox"
 	"github.com/jiayuxuan123/yunget-mygo/internal/migration"
 	"github.com/jiayuxuan123/yunget-mygo/internal/modmgr"
 	"github.com/jiayuxuan123/yunget-mygo/internal/modpack"
+	"github.com/jiayuxuan123/yunget-mygo/internal/nativecabi"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
@@ -45,6 +48,7 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 	"github.com/jiayuxuan123/yunget-mygo/internal/updater"
 	"github.com/jiayuxuan123/yunget-mygo/internal/version"
+	"github.com/jiayuxuan123/yunget-mygo/internal/wasmrt"
 )
 
 const (
@@ -588,6 +592,19 @@ type App struct {
 	lastTaskbarState    platform.TaskbarState
 	lastTaskbarDone     uint64
 	lastTaskbarTotal    uint64
+
+	// LinkBox 暂存区、WASM 文件名清洗、L2b 原生门禁、AI 创作沙盒与 P5 DPAPI 备份状态
+	linkboxRaw                string
+	linkboxSession            *linkbox.LinkBoxSession
+	wasmSanitizerMod          *wasmrt.Module
+	nativeCABIGate            *nativecabi.ExperimentalNativeGate
+	nativeCABIConfirmChecked  bool
+	creatorGate               *creator.CreatorModeGate
+	creatorWaterfall          *creator.DevToolsWaterfall
+	creatorSandbox            *creator.CreatorSandbox
+	creatorSandboxStatus      string
+	dpapiBackupStatus         string
+	confirmDestroyDPAPIBackup bool
 }
 
 type pendingForgetEntry struct {
@@ -894,6 +911,9 @@ func NewApp() *App {
 		autoStallRecovered: map[string]int{},
 		rangeFallbackUsed:  map[string]bool{},
 		refreshCoord:       NewSourceRefreshCoordinator(),
+		nativeCABIGate:     nativecabi.NewExperimentalNativeGate(),
+		creatorGate:        creator.NewCreatorModeGate(),
+		creatorWaterfall:   creator.NewDevToolsWaterfall(creator.DefaultWaterfallCapacity),
 		dlSelectedIDs:      map[string]bool{},
 		extractedZipIDs:    map[string]bool{},
 		stopCh:             make(chan struct{}),

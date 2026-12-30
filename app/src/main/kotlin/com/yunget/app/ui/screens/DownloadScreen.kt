@@ -1396,6 +1396,15 @@ internal fun DownloadTaskDetails(
                     Text("用其他应用打开")
                 }
                 FilledTonalButton(
+                    onClick = { shareSavedFile(detailContext, current.savePath, current.fileName) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("分享 / 交给第三方安装器")
+                }
+                FilledTonalButton(
                     onClick = { showRenameDialog = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -2034,6 +2043,101 @@ private fun DeleteConfirmDialog(
     )
 }
 
+/**
+ * 将已保存的文件路径解析为可安全外部打开的 URI：
+ * 对 APK 与 `content://com.android.externalstorage.documents/...` 优先映射到真实文件并经 FileProvider 暴露，
+ * 若受分区存储限制不可直读则缓存至 `cacheDir/apk_open`（最多保留 3 份），避开部分定制系统（如 OriginOS 6）
+ * 将 SAF URI 强制复制进系统安装器缓存并吞掉第三方安装器转发的行为。
+ */
+internal fun resolveOpenableFileUri(
+    context: android.content.Context,
+    savePath: String,
+    fileName: String,
+    preferFileProviderForApk: Boolean = true,
+): Uri {
+    val isApk = fileName.endsWith(".apk", ignoreCase = true)
+    if (!savePath.startsWith("content://", ignoreCase = true)) {
+        val file = File(savePath)
+        check(file.isFile) { "文件不存在或已被删除" }
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+    val savedUri = Uri.parse(savePath)
+    // 先校验原 SAF URI 是否可读
+    context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.close()
+        ?: throw java.io.FileNotFoundException()
+    if (!isApk || !preferFileProviderForApk) {
+        return savedUri
+    }
+    // 尝试将 primary: 外部存储文档 URI 解析为真实 File -> FileProvider
+    val docId = runCatching {
+        if (android.provider.DocumentsContract.isDocumentUri(context, savedUri)) {
+            android.provider.DocumentsContract.getDocumentId(savedUri)
+        } else {
+            ""
+        }
+    }.getOrDefault("")
+    if (docId.startsWith("primary:") && savedUri.authority == "com.android.externalstorage.documents") {
+        val relPath = docId.removePrefix("primary:").trimStart('/')
+        if (relPath.isNotEmpty() && !relPath.contains("..")) {
+            val realFile = File(Environment.getExternalStorageDirectory(), relPath)
+            if (realFile.isFile && realFile.canRead()) {
+                return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", realFile)
+            }
+        }
+    }
+    // 兜底：复制一份至应用内部缓存 apk_open/，再经 FileProvider 暴露，彻底避免 SAF originUriForContent 劫持
+    val cacheDir = File(context.cacheDir, "apk_open").apply { mkdirs() }
+    val safeName = fileName.replace(Regex("""[\\/:*?"<>|]"""), "_").take(96).ifBlank { "package.apk" }
+    val targetFile = File(cacheDir, if (safeName.endsWith(".apk", ignoreCase = true)) safeName else "$safeName.apk")
+    val expectedSize = runCatching {
+        context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.use { it.length } ?: -1L
+    }.getOrDefault(-1L)
+    if (!targetFile.isFile || (expectedSize > 0L && targetFile.length() != expectedSize)) {
+        val tmp = File(cacheDir, targetFile.name + ".tmp")
+        context.contentResolver.openInputStream(savedUri)?.use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+        } ?: throw java.io.FileNotFoundException()
+        if (targetFile.exists()) targetFile.delete()
+        if (!tmp.renameTo(targetFile)) {
+            tmp.copyTo(targetFile, overwrite = true)
+            tmp.delete()
+        }
+        // 最多保留 3 份最近缓存的 APK
+        runCatching {
+            val cached = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".apk", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            cached.drop(3).forEach { it.delete() }
+        }
+    }
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile)
+}
+
+internal fun shareSavedFile(
+    context: android.content.Context,
+    savePath: String,
+    fileName: String,
+) {
+    if (savePath.isBlank()) {
+        SnackbarController.show("文件不存在或已被删除")
+        return
+    }
+    runCatching {
+        val uri = resolveOpenableFileUri(context, savePath, fileName, preferFileProviderForApk = true)
+        val inferredMime = com.yunget.app.data.download.DownloadSaver.mimeOf(fileName)
+        val effectiveMime = if (inferredMime != "application/octet-stream") inferredMime else "*/*"
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = effectiveMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(fileName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "分享 / 选择安装器"))
+    }.onFailure {
+        SnackbarController.show("文件不存在或无法分享")
+    }
+}
+
 private fun openSavedFile(
     context: android.content.Context,
     savePath: String,
@@ -2045,24 +2149,14 @@ private fun openSavedFile(
         return
     }
     runCatching {
-        val uri = if (savePath.startsWith("content://")) {
-            val savedUri = Uri.parse(savePath)
-            try {
-                context.contentResolver.openAssetFileDescriptor(savedUri, "r")?.close()
-                    ?: throw java.io.FileNotFoundException()
-            } catch (_: java.io.FileNotFoundException) {
-                SnackbarController.show("文件不存在或已被删除")
-                return
-            } catch (_: SecurityException) {
-                SnackbarController.show("没有读取该文件的权限")
-                return
-            }
-            savedUri
-        } else {
-            val file = File(savePath)
-            check(file.isFile) { "文件不存在或已被删除" }
-            // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = try {
+            resolveOpenableFileUri(context, savePath, fileName, preferFileProviderForApk = true)
+        } catch (_: java.io.FileNotFoundException) {
+            SnackbarController.show("文件不存在或已被删除")
+            return
+        } catch (_: SecurityException) {
+            SnackbarController.show("没有读取该文件的权限")
+            return
         }
         val inferredMime = com.yunget.app.data.download.DownloadSaver.mimeOf(fileName)
         val resolverMime = context.contentResolver.getType(uri).orEmpty()
@@ -2169,16 +2263,10 @@ internal fun installApk(
     }
     val launchInstaller: () -> Unit = {
         runCatching {
-            val uri = if (savePath.startsWith("content://")) {
-                Uri.parse(savePath)
-            } else {
-                val file = File(savePath)
-                check(file.isFile) { "文件不存在或已被删除" }
-                // Android 7.0+ 禁止暴露 file:// URI，必须经 FileProvider 转 content://
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            }
+            val uri = resolveOpenableFileUri(context, savePath, fileName, preferFileProviderForApk = true)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri(fileName, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "安装应用"))

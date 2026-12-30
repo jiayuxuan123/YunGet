@@ -91,6 +91,7 @@ type Settings struct {
 	WebDAVBackupPassEnc       string             `json:"webdavBackupPassEnc,omitempty"`
 	ProviderSafeCapEnabled    bool               `json:"providerSafeCapEnabled"`
 	ProviderThreadOverrides   map[string]int     `json:"providerThreadOverrides"`
+	PureHostOverrides         map[string]bool    `json:"pureHostOverrides,omitempty"`
 	ConcurrencyNoticeSeenVer  int                `json:"concurrencyNoticeSeenVer"`
 	LiquidGlassEnabled        bool               `json:"liquidGlassEnabled"`
 	UIStyle                   string             `json:"uiStyle"` // "modern" | "classic"

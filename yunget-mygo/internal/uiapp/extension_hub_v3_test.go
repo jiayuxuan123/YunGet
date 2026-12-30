@@ -291,25 +291,37 @@ func TestP3ExtensionHubPreviews(t *testing.T) {
 	a.toastText = ""
 
 	shots := []struct {
-		name     string
-		tab      int
-		dark     bool
-		subTab   int
-		detailID string
+		name           string
+		tab            int
+		dark           bool
+		modalTab       int
+		subTab         int
+		detailID       string
+		settingsFilter string
+		rawInput       string
 	}{
-		{"win_modern_resolve_light", TabResolve, false, 1, ""},
-		{"win_modern_downloads_light", TabDownload, false, 1, ""},
-		{"win_modern_downloads_dark", TabDownload, true, 1, ""},
-		{"win_modern_extensions_light", TabPlugins, false, 1, ""},
-		{"win_modern_extensions_dark", TabPlugins, true, 1, ""},
-		{"win_modern_extensions_detail_light", TabPlugins, false, 1, "provider.quark"},
-		{"win_modern_extensions_discover_light", TabPlugins, false, 0, ""},
-		{"win_modern_settings_light", TabSettings, false, 1, ""},
+		{"win_modern_resolve_light", TabResolve, false, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_resolve_linkbox_light", TabResolve, false, 0, 1, "", "下载与引擎", "https://example.com/archive.part1.rar\nhttps://example.com/archive.part2.rar\nhttps://pan.baidu.com/s/1demoShare\nhttps://example.com/archive.part1.rar?utm_source=chat"},
+		{"win_modern_downloads_light", TabDownload, false, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_downloads_dark", TabDownload, true, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_extensions_light", TabPlugins, false, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_extensions_dark", TabPlugins, true, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_extensions_detail_light", TabPlugins, false, 0, 1, "provider.quark", "下载与引擎", ""},
+		{"win_modern_extensions_discover_light", TabPlugins, false, 0, 0, "", "下载与引擎", ""},
+		{"win_modern_extensions_creator_light", TabPlugins, false, 4, 0, "", "下载与引擎", ""},
+		{"win_modern_settings_light", TabSettings, false, 0, 1, "", "下载与引擎", ""},
+		{"win_modern_settings_isolation_light", TabSettings, false, 0, 1, "", "网络与扩展", ""},
+		{"win_modern_settings_migration_light", TabSettings, false, 0, 1, "", "备份与迁移", ""},
 	}
 	for _, sh := range shots {
 		a.currentTab = sh.tab
+		a.pluginModalTab = sh.modalTab
 		a.pluginMarketSubTab = sh.subTab
 		a.pluginDetailID = sh.detailID
+		a.desktopSettingsFilter = sh.settingsFilter
+		a.rawInput = sh.rawInput
+		a.linkboxRaw = ""
+		a.linkboxSession = nil
 		a.animInited = false
 		var uerr error
 		for attempt := 0; attempt < 5; attempt++ {
@@ -330,8 +342,9 @@ func TestP3ExtensionHubPreviews(t *testing.T) {
 		if uerr != nil {
 			t.Fatal(uerr)
 		}
-		img := ui.Render(a.view, 1280, 840, 1)
-		savePNG(t, filepath.Join(dir, sh.name+".png"), img)
+		ttShot := ui.NewTester(a.view, 1280, 840)
+		ttShot.Advance(250 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, sh.name+".png"), ttShot.Image())
 	}
 
 	// Render 4-frame motion contact sheet (t=0ms / 50ms / 110ms / 240ms) during 全部 -> 进行中 switch.
@@ -362,4 +375,59 @@ func TestP3ExtensionHubPreviews(t *testing.T) {
 	draw.Draw(strip, image.Rect(0, 420, 640, 840), f2, image.Point{}, draw.Src)
 	draw.Draw(strip, image.Rect(640, 420, 1280, 840), f3, image.Point{}, draw.Src)
 	savePNG(t, filepath.Join(dir, "win_modern_motion_strip.png"), strip)
+}
+
+func TestExtensionWorkbenchUpdateDetectionAndVersionDiff(t *testing.T) {
+	a := newTestApp(t)
+	defer func() {
+		if a.relaySrv != nil {
+			a.relaySrv.Stop()
+		}
+		if a.engine != nil {
+			_ = a.engine.Close()
+		}
+	}()
+	_, err := a.pluginRepo.InstallScript(
+		"provider.quark",
+		"夸克网盘",
+		"2.0.0",
+		"plugin.defineMeta({ id: 'provider.quark', name: '夸克网盘', version: '2.0.0' });",
+		"market",
+		"official",
+		"official",
+		[]string{"http"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := a.pluginRepo.ListSources()[0]
+	a.marketIndexes = map[string]*plugin.MarketIndex{
+		src.ID: {
+			SchemaVersion: 2,
+			SourceID:      src.ID,
+			Plugins: []plugin.MarketPlugin{
+				{
+					ID:          "provider.quark",
+					Name:        "夸克网盘",
+					Permissions: []string{"http", "account"},
+					Versions: []plugin.MarketVersion{
+						{Version: "2.1.0", ScriptURL: "https://example.com/q210.js"},
+						{Version: "2.0.0", ScriptURL: "https://example.com/q200.js"},
+					},
+				},
+			},
+		},
+	}
+	lookup, updates := a.buildExtensionMarketLookupLocked(a.pluginRepo.ListInstalled(), map[string]string{"provider.quark": "2.0.0"})
+	if _, ok := lookup["provider.quark"]; !ok {
+		t.Fatalf("expected quark in market lookup")
+	}
+	upd, ok := updates["provider.quark"]
+	if !ok || upd.latest.Version != "2.1.0" {
+		t.Fatalf("expected update to 2.1.0, got ok=%v ver=%q", ok, upd.latest.Version)
+	}
+	warn := BuildUpgradeDiffWarning([]string{"http"}, upd.plugin.Permissions, nil, nil)
+	if !warn.RequiresConfirmation || len(warn.AddedCapabilities) != 1 {
+		t.Fatalf("expected 1 added cap warning, got %+v", warn)
+	}
 }

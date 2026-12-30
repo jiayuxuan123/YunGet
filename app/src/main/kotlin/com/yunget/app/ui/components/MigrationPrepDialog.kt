@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -600,6 +601,120 @@ fun MigrationPrepScreen(
                                 )
                             }
                         }
+                    }
+                }
+                item(key = "purehost_grayscale_card") {
+                    var pureHostSet by remember { mutableStateOf(settingsRepo.pureHostOverrides) }
+                    var confirmDestroyBackups by remember { mutableStateOf(false) }
+                    var expL2b by remember { mutableStateOf(settingsRepo.experimentalL2bEnabled) }
+                    var expCreator by remember { mutableStateOf(settingsRepo.experimentalCreatorEnabled) }
+                    val services = listOf(
+                        "provider.quark" to "夸克网盘",
+                        "provider.lanzou" to "蓝奏云",
+                        "provider.baidu" to "百度网盘",
+                        "provider.uc" to "UC 网盘",
+                        "provider.xunlei" to "迅雷云盘",
+                        "provider.aliyun" to "阿里云盘",
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("按服务灰度切换（PureHost）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "仅对通过双端对等验收的服务开启纯插件路径；未开启的服务保留旧实现秒切回退。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            services.forEach { (id, label) ->
+                                val enabled = id in pureHostSet
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                                    Switch(
+                                        checked = enabled,
+                                        onCheckedChange = { on ->
+                                            val next = if (on) pureHostSet + id else pureHostSet - id
+                                            pureHostSet = next
+                                            settingsRepo.pureHostOverrides = next
+                                        },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("实验：AI 创作沙箱（隔离假数据）", style = MaterialTheme.typography.bodyMedium)
+                                    Text("默认关闭；仅在模拟夹具中试跑，禁读真实账号。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = expCreator,
+                                    onCheckedChange = { on ->
+                                        expCreator = on
+                                        settingsRepo.experimentalCreatorEnabled = on
+                                    },
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("实验：原生扩展（L2b 桌面端适用）", style = MaterialTheme.typography.bodyMedium)
+                                    Text("默认严格关闭；Android 仅使用 JS / WASM 沙箱。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = expL2b, onCheckedChange = { /* Android W^X 限制不开放 */ }, enabled = false)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { confirmDestroyBackups = true },
+                            ) { Text("立即销毁旧数据迁移备份") }
+                        }
+                    }
+                    if (confirmDestroyBackups) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDestroyBackups = false },
+                            title = { Text("确认销毁旧数据备份？") },
+                            text = { Text("将安全清理本地导出的历史迁移快照文件，且不可恢复；不会删除当前账号与下载任务。") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmDestroyBackups = false
+                                    scope.launch(Dispatchers.IO) {
+                                        var removed = 0
+                                        val dir = File(context.filesDir, "migration_snapshots")
+                                        if (dir.isDirectory) {
+                                            dir.listFiles()?.forEach { f ->
+                                                if (f.isFile) {
+                                                    runCatching { f.writeBytes(ByteArray(0)) }
+                                                    if (f.delete()) removed++
+                                                }
+                                            }
+                                        }
+                                        lastExportedFile = null
+                                        withContext(Dispatchers.Main) {
+                                            statusBanner = if (removed > 0) "已安全销毁 $removed 份旧迁移备份" else "未发现可销毁的旧迁移备份"
+                                        }
+                                    }
+                                }) { Text("确认销毁") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDestroyBackups = false }) { Text("取消") }
+                            },
+                        )
                     }
                 }
                 item(key = "bottom_pad") { Spacer(Modifier.height(16.dp)) }
