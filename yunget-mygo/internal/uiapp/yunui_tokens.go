@@ -120,12 +120,12 @@ const (
 
 func DefaultYunUIStyleTokens() YunUIStyleTokens {
 	return YunUIStyleTokens{
-		CardRadius:    6,
-		ButtonRadius:  4,
+		CardRadius:    10,
+		ButtonRadius:  7,
 		BorderWidth:   1.0,
-		CardStyle:     CardStyleOutlined,
+		CardStyle:     CardStyleFlat,
 		ProgressStyle: ProgressStyleLinear,
-		NavStyle:      NavStyleIndicator,
+		NavStyle:      NavStylePill,
 		FontScale:     1.0,
 		SpacingScale:  1.0,
 	}
@@ -181,45 +181,45 @@ func NormalizeYunUIStyleTokens(s YunUIStyleTokens) YunUIStyleTokens {
 }
 
 var YunUILightTokens = YunUIPaletteTokens{
-	Canvas:        YunUIRGB{249, 249, 249}, // #F9F9F9 WinUI 3 LayerFillColorDefault Alt
-	Surface:       YunUIRGB{243, 243, 243}, // #F3F3F3 WinUI 3 Mica base
-	SurfaceRaised: YunUIRGB{255, 255, 255}, // #FFFFFF WinUI 3 CardBackgroundFillColorDefault
-	SurfaceSubtle: YunUIRGB{237, 237, 237}, // #EDEDED WinUI 3 SubtleFillColorSecondary
-	Ink:           YunUIRGB{27, 27, 27},    // #1B1B1B TextFillColorPrimary
-	InkSecondary:  YunUIRGB{92, 92, 92},    // #5C5C5C TextFillColorSecondary
-	InkMuted:      YunUIRGB{118, 118, 118}, // #767676 TextFillColorTertiary
-	Border:        YunUIRGB{229, 229, 229}, // #E5E5E5 ControlStrokeColorDefault
-	BorderStrong:  YunUIRGB{204, 204, 204}, // #CCCCCC ControlStrokeColorSecondary
-	Accent:        YunUIRGB{0, 103, 192},   // #0067C0 AccentFillColorDefault
-	AccentHover:   YunUIRGB{0, 86, 163},    // #0056A3
-	AccentSoft:    YunUIRGB{235, 243, 252}, // #EBF3FC
+	Canvas:        YunUIRGB{241, 242, 244}, // #F1F2F4 soft mica outer shell
+	Surface:       YunUIRGB{255, 255, 255}, // #FFFFFF floating main canvas sheet
+	SurfaceRaised: YunUIRGB{248, 249, 250}, // #F8F9FA subtle card/section inside sheet
+	SurfaceSubtle: YunUIRGB{227, 229, 233}, // #E3E5E9 calm neutral nav/segment pill
+	Ink:           YunUIRGB{24, 24, 27},    // #18181B crisp ink
+	InkSecondary:  YunUIRGB{88, 94, 104},   // #585E68 secondary ink
+	InkMuted:      YunUIRGB{131, 138, 150}, // #838A96 muted ink
+	Border:        YunUIRGB{228, 231, 235}, // #E4E7EB hairline divider
+	BorderStrong:  YunUIRGB{206, 211, 218}, // #CED3DA hover/strong border
+	Accent:        YunUIRGB{51, 116, 158},  // #33749E restrained slate-ocean blue (5.08:1 with white text)
+	AccentHover:   YunUIRGB{42, 98, 136},   // #2A6288
+	AccentSoft:    YunUIRGB{233, 242, 248}, // #E9F2F8 quiet slate tint
 	OnAccent:      YunUIRGB{255, 255, 255},
-	Secondary:     YunUIRGB{92, 92, 92},
-	Ok:            YunUIRGB{15, 123, 66},
-	Warn:          YunUIRGB{157, 93, 0},
-	Risk:          YunUIRGB{196, 43, 28},
-	RiskSoft:      YunUIRGB{253, 238, 236},
+	Secondary:     YunUIRGB{88, 94, 104},
+	Ok:            YunUIRGB{46, 139, 87},
+	Warn:          YunUIRGB{166, 110, 18},
+	Risk:          YunUIRGB{198, 52, 46},
+	RiskSoft:      YunUIRGB{252, 240, 239},
 }
 
 var YunUIDarkTokens = YunUIPaletteTokens{
-	Canvas:        YunUIRGB{32, 32, 32},    // #202020 WinUI 3 Dark Mica base
-	Surface:       YunUIRGB{28, 28, 28},    // #1C1C1C WinUI 3 Dark rail/sidebar
-	SurfaceRaised: YunUIRGB{43, 43, 43},    // #2B2B2B (~#0DFFFFFF over #202020)
-	SurfaceSubtle: YunUIRGB{56, 56, 56},    // #383838 (~#18FFFFFF over #202020)
-	Ink:           YunUIRGB{243, 243, 243}, // #F3F3F3 TextFillColorPrimary
-	InkSecondary:  YunUIRGB{181, 181, 181}, // #B5B5B5 TextFillColorSecondary
-	InkMuted:      YunUIRGB{146, 146, 146}, // #929292 TextFillColorTertiary
-	Border:        YunUIRGB{56, 56, 56},    // #383838 ControlStrokeColorSecondary
-	BorderStrong:  YunUIRGB{74, 74, 74},    // #4A4A4A ControlStrongStrokeColorDefault
-	Accent:        YunUIRGB{96, 205, 255},  // #60CDFF AccentFillColorDefault
-	AccentHover:   YunUIRGB{128, 216, 255}, // #80D8FF
-	AccentSoft:    YunUIRGB{30, 50, 69},    // #1E3245
-	OnAccent:      YunUIRGB{0, 24, 41},     // #001829
-	Secondary:     YunUIRGB{181, 181, 181},
-	Ok:            YunUIRGB{108, 203, 145},
-	Warn:          YunUIRGB{252, 225, 114},
-	Risk:          YunUIRGB{255, 153, 164},
-	RiskSoft:      YunUIRGB{56, 30, 32},
+	Canvas:        YunUIRGB{29, 30, 33},    // #1D1E21 calm graphite outer shell
+	Surface:       YunUIRGB{37, 38, 42},    // #25262A floating main canvas sheet
+	SurfaceRaised: YunUIRGB{43, 45, 50},    // #2B2D32 subtle card/section inside sheet
+	SurfaceSubtle: YunUIRGB{48, 50, 55},    // #303237 calm neutral nav/segment pill
+	Ink:           YunUIRGB{232, 234, 237}, // #E8EAED crisp light ink
+	InkSecondary:  YunUIRGB{158, 163, 172}, // #9EA3AC secondary ink
+	InkMuted:      YunUIRGB{114, 119, 128}, // #727780 muted ink
+	Border:        YunUIRGB{52, 54, 60},    // #34363C hairline dark divider
+	BorderStrong:  YunUIRGB{68, 71, 79},    // #44474F hover/strong dark border
+	Accent:        YunUIRGB{85, 152, 194},  // #5598C2 restrained slate-ocean blue (progress/semantic only)
+	AccentHover:   YunUIRGB{106, 170, 210}, // #6AAAD2
+	AccentSoft:    YunUIRGB{36, 46, 54},    // #242E36 quiet slate tint
+	OnAccent:      YunUIRGB{14, 22, 28},
+	Secondary:     YunUIRGB{158, 163, 172},
+	Ok:            YunUIRGB{79, 184, 121},
+	Warn:          YunUIRGB{223, 176, 75},
+	Risk:          YunUIRGB{235, 108, 104},
+	RiskSoft:      YunUIRGB{50, 30, 30},
 }
 
 var YunUIThemePresets = []YunUIThemePreset{

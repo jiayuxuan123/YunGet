@@ -165,9 +165,7 @@ func (a *App) skipTourLocked() {
 func (a *App) renderSettingsSearchBar(c *ui.Context, p Palette) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c.Key("settings-search-in"), &a.settingsSearchQuery).
-				Placeholder("搜索设置（支持关键词与拼音首字母）").
-				Grow(1)
+			SearchPillInput(c, p, "settings-search-in", &a.settingsSearchQuery, "搜索设置（支持关键词与拼音首字母）", 0)
 			if strings.TrimSpace(a.settingsSearchQuery) != "" {
 				if OutlinedBtn(c.Key("settings-search-clr"), p, "清除").Padding(6, 12).Clicked() {
 					a.settingsSearchQuery = ""

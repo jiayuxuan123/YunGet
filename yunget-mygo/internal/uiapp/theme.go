@@ -9,6 +9,8 @@ type Palette struct {
 	Dark                    bool
 	Primary                 ui.Color
 	OnPrimary               ui.Color
+	ActionPrimary           ui.Color
+	OnActionPrimary         ui.Color
 	PrimaryContainer        ui.Color
 	OnPrimaryContainer      ui.Color
 	Secondary               ui.Color
@@ -218,12 +220,21 @@ func (p Palette) ApplyCardChrome(el ui.Element) ui.Element {
 		if st.BorderWidth > 0 {
 			el.Border(st.BorderWidth, p.OutlineVariant)
 		}
+		if p.Dark {
+			el.Shadow(ui.BoxShadow{Y: 1, Blur: 6, Color: ui.ToStyleColor(ui.RGBA(0, 0, 0, 0.24))})
+		} else {
+			el.Shadow(ui.BoxShadow{Y: 1, Blur: 4, Color: ui.ToStyleColor(ui.RGBA(0, 0, 0, 0.05))})
+		}
 	case CardStyleTonal:
 		if st.BorderWidth >= 1.5 {
 			el.Border(st.BorderWidth*0.6, p.OutlineVariant)
 		}
 	case CardStyleFlat:
-		// Minimal flat surface: intentionally no border
+		// Layered floating-canvas section: subtle neutral tint + hairline border, zero heavy shadow.
+		el.Background(p.Surface)
+		if st.BorderWidth > 0 {
+			el.Border(st.BorderWidth, p.OutlineVariant)
+		}
 	}
 	return el
 }

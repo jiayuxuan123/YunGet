@@ -9,48 +9,51 @@ import (
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 )
 
-// Monochrome Fluent 1.5px SVG line icons for non-brand extensions (zero AI monogram letters).
+// Refined 1.75px vector icons for non-brand extensions (with category-tinted icon tiles).
 var (
-	svgExtEngine = navIcon(`<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/>`)
-	svgExtWasm   = navIcon(`<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>`)
-	svgExtCloud  = navIcon(`<path d="M17.5 19H9a6 6 0 1 1 5.9-7.1A4.2 4.2 0 1 1 17.5 19Z"/>`)
-	svgExtTune   = navIcon(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`)
-	svgExtScript = navIcon(`<path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13.5 6l-3 12"/>`)
-	svgExtFolder = navIcon(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>`)
+	svgExtEngine = navIcon(`<rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><circle cx="7.5" cy="7.25" r="0.9" fill="currentColor" stroke="none"/><circle cx="7.5" cy="16.75" r="0.9" fill="currentColor" stroke="none"/><path d="M11 7.25h5.5M11 16.75h5.5"/>`)
+	svgExtWasm   = navIcon(`<path d="M12 3.2L19.8 7.6v8.8L12 20.8 4.2 16.4V7.6Z"/><path d="M12 12l7.8-4.4M12 12v8.8M12 12L4.2 7.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>`)
+	svgExtCloud  = navIcon(`<path d="M17.2 18.5H7.8a4.3 4.3 0 0 1-.8-8.52A5.5 5.5 0 0 1 17.55 10.6a3.95 3.95 0 0 1-.35 7.9Z"/>`)
+	svgExtTune   = navIcon(`<path d="M4.5 7.5h8.5M17 7.5h2.5M4.5 16.5h2.5M11 16.5h8.5"/><circle cx="15" cy="7.5" r="2.1"/><circle cx="9" cy="16.5" r="2.1"/>`)
+	svgExtScript = navIcon(`<path d="M8.5 8.2L4.5 12l4 3.8M15.5 8.2l4 3.8-4 3.8M13.2 5.8l-2.4 12.4"/>`)
+	svgExtFolder = navIcon(`<path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.7l2 2.2h6.9A2.2 2.2 0 0 1 20.5 9.4v7.9a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2Z"/><path d="M9.5 13.5l1.8 1.8 3.5-3.6"/>`)
 	svgExtSearch = navIcon(`<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>`)
-	svgExtChev   = navIcon(`<path d="M9 6l6 6-6 6"/>`)
+	svgExtChev   = navIcon(`<path d="M9.5 6.5L15 12l-5.5 5.5"/>`)
 )
 
 // fluentTheme derives WinUI 3 / Fluent 2 semantic colors directly from the active global Palette.
 type fluentTheme struct {
-	canvas     ui.Color
-	sidebar    ui.Color
-	card       ui.Color
-	cardHover  ui.Color
-	subtle     ui.Color
-	hairline   ui.Color
-	accent     ui.Color
-	accentSoft ui.Color
-	onAccent   ui.Color
-	ink        ui.Color
-	inkMuted   ui.Color
-	dark       bool
+	canvas      ui.Color
+	sidebar     ui.Color
+	card        ui.Color
+	cardHover   ui.Color
+	subtle      ui.Color
+	hairline    ui.Color
+	accent      ui.Color
+	accentHover ui.Color
+	accentSoft  ui.Color
+	onAccent    ui.Color
+	ink         ui.Color
+	inkMuted    ui.Color
+	dark        bool
 }
 
 func fluentThemeFromPalette(p Palette) fluentTheme {
+	btnBg, btnHover, btnFg := PrimaryActionColors(p)
 	return fluentTheme{
-		canvas:     p.Background,
-		sidebar:    p.SurfaceContainer,
-		card:       p.Surface,
-		cardHover:  p.SurfaceContainerHigh,
-		subtle:     p.SurfaceContainerHigh,
-		hairline:   p.OutlineVariant,
-		accent:     p.Primary,
-		accentSoft: p.PrimaryContainer,
-		onAccent:   p.OnPrimary,
-		ink:        p.OnSurface,
-		inkMuted:   p.OnSurfaceVariant,
-		dark:       p.Dark,
+		canvas:      ui.Transparent,
+		sidebar:     p.Surface,
+		card:        p.Surface,
+		cardHover:   p.SurfaceContainerHigh,
+		subtle:      p.SurfaceContainerHigh,
+		hairline:    p.OutlineVariant,
+		accent:      btnBg,
+		accentHover: btnHover,
+		accentSoft:  p.SurfaceContainerHigh,
+		onAccent:    btnFg,
+		ink:         p.OnSurface,
+		inkMuted:    p.OnSurfaceVariant,
+		dark:        p.Dark,
 	}
 }
 
@@ -87,26 +90,34 @@ func brandAssetKeyForPlugin(id string) string {
 	}
 }
 
-// renderExtensionIcon renders the REAL embedded PNG/SVG brand logo when available,
-// or a crisp monochrome Fluent 1.5px vector icon otherwise (ZERO single-letter monogram boxes).
+// renderExtensionIcon renders the REAL embedded PNG/SVG brand logo on a clean neutral tile,
+// or a monochrome neutral vector icon tile otherwise (ZERO pastel AI colors, ZERO monogram letters).
 func renderExtensionIcon(c *ui.Context, ft fluentTheme, id string, size float32) {
 	brandKey := brandAssetKeyForPlugin(id)
-	inner := size * 0.72
+	inner := size * 0.68
+	tileR := size * 0.24
+	if tileR < 8 {
+		tileR = 8
+	}
+	brandBg := ui.RGB(250, 250, 250)
+	if ft.dark {
+		brandBg = ui.RGB(31, 31, 31)
+	}
 	if brandKey == "feijipan" {
-		ui.Box(c).Size(size, size).Shrink(0).Radius(6).Center().Children(func() {
+		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(brandBg).Border(1, ft.hairline).Center().Children(func() {
 			ui.Icon(c, svgLogoFeijipan).Size(inner, inner)
 		})
 		return
 	}
 	if brandKey == "ctfile" {
-		ui.Box(c).Size(size, size).Shrink(0).Radius(6).Center().Children(func() {
+		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(brandBg).Border(1, ft.hairline).Center().Children(func() {
 			ui.Icon(c, svgLogoCtfile).Size(inner, inner)
 		})
 		return
 	}
 	if brandKey != "" {
 		if src := loadMobileImage(brandKey); src != nil {
-			ui.Box(c).Size(size, size).Shrink(0).Radius(6).Background(ft.card).Border(1, ft.hairline).Center().Children(func() {
+			ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(brandBg).Border(1, ft.hairline).Center().Children(func() {
 				ui.Image(c, src).Fit(ui.Contain).Width(inner).Height(inner)
 			})
 			return
@@ -128,8 +139,12 @@ func renderExtensionIcon(c *ui.Context, ft fluentTheme, id string, size float32)
 	default:
 		icon = svgExtCloud
 	}
-	ui.Box(c).Size(size, size).Shrink(0).Radius(6).Background(ft.subtle).Center().Children(func() {
-		ui.Icon(c, icon).Size(size*0.5, size*0.5).TextColor(ft.ink)
+	neutralBg, neutralFg := ui.RGB(242, 242, 242), ui.RGB(51, 51, 51)
+	if ft.dark {
+		neutralBg, neutralFg = ui.RGB(36, 36, 36), ui.RGB(212, 212, 212)
+	}
+	ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(neutralBg).Center().Children(func() {
+		ui.Icon(c, icon).Size(size*0.5, size*0.5).TextColor(neutralFg)
 	})
 }
 
@@ -149,18 +164,19 @@ func pluginCategoryKey(id string) string {
 }
 
 func fluentControlBtn(c *ui.Context, ft fluentTheme, label string) ui.Element {
-	bg := ft.card
+	bg := ui.RGB(255, 255, 255)
+	hoverBg := ui.RGB(246, 247, 248)
 	if ft.dark {
-		bg = ft.subtle
+		bg = ui.RGB(46, 48, 53)
+		hoverBg = ui.RGB(56, 58, 64)
 	}
-	el := ui.ButtonBase(c).Height(32).Padding(0, 12).Radius(4).
-		Background(bg).HoverBackground(ft.cardHover).
-		Border(1, ft.hairline).Center().Label(label)
+	el := ui.ButtonBase(c).Height(32).Padding(0, 12).Radius(7).
+		Background(bg).Border(1, ft.hairline).HoverBackground(hoverBg).PressScale(0.985).Center().Label(label)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		if ft.dark {
-			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.08), 0)
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.07), 0)
 		} else {
-			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.14), 0)
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.11), 0)
 		}
 	})
 	return el.Children(func() {
@@ -169,11 +185,9 @@ func fluentControlBtn(c *ui.Context, ft fluentTheme, label string) ui.Element {
 }
 
 func fluentPrimaryBtn(c *ui.Context, ft fluentTheme, label string) ui.Element {
-	el := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(4).
-		Background(ft.accent).Center().Label(label)
-	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.22), 0)
-	})
+	el := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(7).
+		Background(ft.accent).HoverBackground(ft.accentHover).PressScale(0.985).Center().Label(label)
+	drawPrimaryBevel(el, ft.accent)
 	return el.Children(func() {
 		ui.Text(c, label).FontSize(13).Bold().TextColor(ft.onAccent)
 	})
@@ -225,16 +239,21 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 		}
 	}
 
+	vw, _ := c.Size()
+	twoCol := detailRec == nil && vw >= 1060
+
 	ui.Row(c.Key("ext-workbench-root")).Fill().Background(ft.canvas).Children(func() {
-		// ========== LEFT: Full-Height WinUI 3 Main Content ==========
+		// ========== LEFT: Clean Floating Extension Center ==========
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Padding(24, 32, 8, 32).Gap(14).Children(func() {
-				// TitleTextBlock (26px) + quiet right toolbar
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-					ui.Text(c, "扩展中心").FontSize(26).Bold().TextColor(ft.ink)
-					ui.Textf(c, "已安装 %d 项", len(installed)).FontSize(12).TextColor(ft.inkMuted)
+			ui.Column(c).FillWidth().Padding(24, 28, 12, 28).Gap(12).Children(func() {
+				// Title + quiet frameless actions
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "扩展中心").FontSize(22).Bold().TextColor(ft.ink)
+						ui.Textf(c, "已安装 %d 项 · 统一管理网盘服务与工具模块", len(installed)).FontSize(12).TextColor(ft.inkMuted)
+					})
 					ui.Spacer(c)
-					if fluentControlBtn(c.Key("wb-open-dir"), ft, "打开目录").Clicked() {
+					if GhostBtn(c.Key("wb-open-dir"), p, IconFolder, "打开目录").Clicked() {
 						a.marketStatus = "已定位扩展目录"
 						a.setToastLocked(a.marketStatus)
 					}
@@ -244,106 +263,78 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 					}
 				})
 
-				// WinUI 3 underline Pivot navigation strip
-				ui.Column(c).FillWidth().Gap(0).Children(func() {
-					ui.Row(c).FillWidth().Gap(22).AlignItems(ui.Center).Children(func() {
-						tabs := []struct {
-							id     int
-							subTab int
-							label  string
-						}{
-							{0, 1, "已安装"},
-							{0, 0, "发现扩展"},
-							{2, 0, "整合包"},
-							{1, 0, "加载与方案"},
-							{4, 0, "创作与诊断"},
-						}
-						for _, tb := range tabs {
-							t := tb
-							active := a.pluginModalTab == t.id && (t.id != 0 || a.pluginMarketSubTab == t.subTab)
-							fg := ft.inkMuted
-							if active {
-								fg = ft.ink
-							}
-							if ui.ButtonBase(c.Key(fmt.Sprintf("wb-tab-%d-%d", t.id, t.subTab))).
-								Padding(6, 2, 10, 2).Label(t.label).
-								Children(func() {
-									ui.Column(c).AlignItems(ui.Center).Gap(7).Children(func() {
-										txt := ui.Text(c, t.label).FontSize(14).TextColor(fg)
-										if active {
-											txt.Bold()
-										}
-										indColor := ui.Transparent
-										if active {
-											indColor = ft.accent
-										}
-										ui.Box(c).Width(24).Height(3).Radius(2).Background(indColor)
-									})
-								}).Clicked() {
-								a.pluginModalTab = t.id
-								if t.id == 0 {
-									a.pluginMarketSubTab = t.subTab
-								}
-							}
-						}
+				// Frameless sliding tab bar + search on a single clean row
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(10).Children(func() {
+					SlidingTabBar(c, p, extTabMatchKey{}, []SlidingTabItem{
+						{Key: "wb-tab-0-1", Label: "已安装", Count: len(installed), HasCount: true, Active: a.pluginModalTab == 0 && a.pluginMarketSubTab == 1, OnSelect: func() {
+							a.pluginModalTab = 0
+							a.pluginMarketSubTab = 1
+						}},
+						{Key: "wb-tab-0-0", Label: "发现", Active: a.pluginModalTab == 0 && a.pluginMarketSubTab == 0, OnSelect: func() {
+							a.pluginModalTab = 0
+							a.pluginMarketSubTab = 0
+						}},
+						{Key: "wb-tab-2-0", Label: "整合包", Active: a.pluginModalTab == 2, OnSelect: func() {
+							a.pluginModalTab = 2
+						}},
+						{Key: "wb-tab-1-0", Label: "方案", Active: a.pluginModalTab == 1, OnSelect: func() {
+							a.pluginModalTab = 1
+						}},
+						{Key: "wb-tab-4-0", Label: "创作", Active: a.pluginModalTab == 4, OnSelect: func() {
+							a.pluginModalTab = 4
+						}},
 					})
-					ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
+					ui.Box(c).Grow(1)
+					if a.pluginModalTab == 0 {
+						SearchPillInput(c, p, "wb-search", &a.pluginMarketSearch, "搜索扩展", 200)
+					}
 				})
-
-				// WinUI 3 TextBox search bar (4px radius + subtle bottom stroke)
-				if a.pluginModalTab == 0 {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						searchBox := ui.Row(c).Grow(1).Height(34).Padding(0, 10).Gap(8).Radius(4).
-							Background(ft.card).Border(1, ft.hairline).AlignItems(ui.Center)
-						searchBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-							bottomCol := ui.RGBA(0, 0, 0, 0.35)
-							if ft.dark {
-								bottomCol = ui.RGBA(255, 255, 255, 0.35)
-							}
-							pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, bottomCol, 0)
-						})
-						searchBox.Children(func() {
-							ui.Icon(c, svgExtSearch).Size(14, 14).TextColor(ft.inkMuted)
-							ui.TextInput(c.Key("wb-search"), &a.pluginMarketSearch).Placeholder("搜索扩展名称或功能").Grow(1)
-						})
-					})
-				}
 			})
 
-			// Scrollable SettingsCard stack (exact 4px SettingsCardSpacing)
-			ui.Scroll(c.Key("wb-main-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(8, 32, 28, 32).Gap(4).Children(func() {
-					switch {
-					case a.pluginModalTab == 0 && a.pluginMarketSubTab == 1:
-						a.renderWorkbenchInstalledCards(c, ft, installed, liveNameMap, liveVerMap)
-					case a.pluginModalTab == 0 && a.pluginMarketSubTab == 0:
-						a.renderWorkbenchDiscoverCards(c, ft, installed, cfg)
-					case a.pluginModalTab == 2:
-						a.renderModAndPackSection(c, p)
-					case a.pluginModalTab == 1:
-						a.renderModOrderAndProfilesPanelLocked(c, p)
-					case a.pluginModalTab == 4:
-						a.renderMCPAndDocsPanelLocked(c, p, cfg)
-					default:
-						a.renderWorkbenchInstalledCards(c, ft, installed, liveNameMap, liveVerMap)
-					}
+			// Clean 2-column airy card grid (auto-collapses to 1 column when inspector opens)
+			a.driveExtTabMotionLocked(c)
+			ui.Box(c.Key("ext-body-stage")).Grow(1).FillWidth().Clip().AttachMotion("ext-body").Children(func() {
+				ui.Scroll(c.Key("wb-main-scroll")).Fill().Children(func() {
+					ui.Column(c).FillWidth().Padding(4, 28, 28, 28).Gap(10).Children(func() {
+						switch {
+						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 1:
+							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, twoCol)
+						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 0:
+							a.renderWorkbenchDiscoverCards(c, p, ft, installed, cfg, twoCol)
+						case a.pluginModalTab == 2:
+							a.renderModAndPackSection(c, p)
+						case a.pluginModalTab == 1:
+							a.renderModOrderAndProfilesPanelLocked(c, p)
+						case a.pluginModalTab == 4:
+							a.renderMCPAndDocsPanelLocked(c, p, cfg)
+						default:
+							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, twoCol)
+						}
+					})
 				})
 			})
 		})
 
-		// Crisp 1px vertical divider
+		// Soft 1px vertical divider inside the floating sheet
 		ui.Box(c).Width(1).FillHeight().Background(ft.hairline)
 
-		// ========== RIGHT: Full-Height Sidebar (Filter / Inspector) ==========
-		ui.Column(c.Key("wb-right-sidebar")).Width(272).Shrink(0).FillHeight().Background(ft.sidebar).Children(func() {
+		// ========== RIGHT: Full-Height Sidebar (Filter / Animated Inspector) ==========
+		if detailRec != nil {
+			a.driveExtDetailMotionLocked(c, detailRec.ID)
+		} else {
+			a.driveExtDetailMotionLocked(c, "")
+		}
+		ui.Column(c.Key("wb-right-sidebar")).Width(252).Shrink(0).FillHeight().Background(ft.sidebar).Clip().Children(func() {
 			ui.Scroll(c.Key("wb-side-scroll")).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(22, 18).Gap(16).Children(func() {
-					if detailRec != nil {
-						a.renderWorkbenchInspector(c, ft, *detailRec, livePermsMap[detailRec.ID], liveNameMap[detailRec.ID], liveVerMap[detailRec.ID])
-					} else {
-						a.renderWorkbenchFilterSidebar(c, ft, catCounts, installed, cfg)
-					}
-				})
+				if detailRec != nil {
+					ui.Column(c.Key("wb-inspector-wrap")).FillWidth().Padding(22, 18).Gap(14).AttachMotion("ext-inspector").Children(func() {
+						a.renderWorkbenchInspector(c, p, ft, *detailRec, livePermsMap[detailRec.ID], liveNameMap[detailRec.ID], liveVerMap[detailRec.ID])
+					})
+				} else {
+					ui.Column(c.Key("wb-filter-wrap")).FillWidth().Padding(22, 18).Gap(16).Children(func() {
+						a.renderWorkbenchFilterSidebar(c, p, ft, catCounts, installed, cfg)
+					})
+				}
 			})
 		})
 	})
@@ -351,22 +342,23 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 
 func (a *App) renderWorkbenchInstalledCards(
 	c *ui.Context,
+	p Palette,
 	ft fluentTheme,
 	installed []plugin.InstalledRecord,
 	liveNameMap, liveVerMap map[string]string,
+	twoCol bool,
 ) {
 	q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
-	shown := 0
+	var visible []plugin.InstalledRecord
 	for _, r := range installed {
-		rec := r
-		catKey := pluginCategoryKey(rec.ID)
+		catKey := pluginCategoryKey(r.ID)
 		if a.pluginMarketCat != "" && catKey != a.pluginMarketCat {
 			continue
 		}
-		if a.pluginOnlyEnabled && !rec.Enabled {
+		if a.pluginOnlyEnabled && !r.Enabled {
 			continue
 		}
-		rowVM := BuildExtensionListRow(rec, false, liveNameMap[rec.ID], liveVerMap[rec.ID])
+		rowVM := BuildExtensionListRow(r, false, liveNameMap[r.ID], liveVerMap[r.ID])
 		if a.pluginSourceFilter != "" {
 			switch a.pluginSourceFilter {
 			case "official":
@@ -374,11 +366,11 @@ func (a *App) renderWorkbenchInstalledCards(
 					continue
 				}
 			case "modpack":
-				if rec.SourceKind != "modpack" {
+				if r.SourceKind != "modpack" {
 					continue
 				}
 			case "local":
-				if rec.SourceKind != "local" && rec.SourceKind != "editor" {
+				if r.SourceKind != "local" && r.SourceKind != "editor" {
 					continue
 				}
 			}
@@ -386,24 +378,25 @@ func (a *App) renderWorkbenchInstalledCards(
 		if q != "" && !strings.Contains(strings.ToLower(rowVM.DisplayName), q) && !strings.Contains(strings.ToLower(rowVM.Summary), q) {
 			continue
 		}
-		shown++
+		visible = append(visible, r)
+	}
+
+	renderOneCard := func(rec plugin.InstalledRecord) {
+		rowVM := BuildExtensionListRow(rec, false, liveNameMap[rec.ID], liveVerMap[rec.ID])
 		selected := a.pluginDetailID == rec.ID
 		cardBg := ft.card
 		cardBorder := ft.hairline
 		if selected {
-			cardBg = ft.accentSoft
-			cardBorder = ft.accent
+			cardBg = ft.cardHover
+			cardBorder = ft.inkMuted
 		}
-
-		// Authentic WinUI 3 SettingsCard: real brand logo / monochrome Fluent icon,
-		// 14px title + quiet inline metadata, 12px description, native Switch, subtle Details chevron.
-		ui.Row(c.Key("wbc-"+rec.ID)).FillWidth().Padding(14, 16).Gap(14).Radius(6).
-			Background(cardBg).Border(1, cardBorder).AlignItems(ui.Center).Children(func() {
-			renderExtensionIcon(c, ft, rec.ID, 36)
-
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rowVM.DisplayName).FontSize(14).TextColor(ft.ink)
+		cardEl := ui.Column(c.Key("wbc-"+rec.ID)).Grow(1).Padding(14).Gap(10).Radius(10).
+			Background(cardBg).Border(1, cardBorder).HoverBackground(ft.cardHover)
+		cardEl.Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				renderExtensionIcon(c, ft, rec.ID, 36)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, rowVM.DisplayName).FontSize(13.5).Bold().TextColor(ft.ink).MaxLines(1).TooltipTruncated()
 					meta := rowVM.SourceBadge
 					if rowVM.VersionText != "" {
 						meta += " · " + rowVM.VersionText
@@ -411,14 +404,10 @@ func (a *App) renderWorkbenchInstalledCards(
 					if !rec.Enabled {
 						meta += " · 已停用"
 					}
-					ui.Text(c, meta).FontSize(11.5).TextColor(ft.inkMuted)
+					ui.Text(c, meta).FontSize(11).TextColor(ft.inkMuted).MaxLines(1)
 				})
-				ui.Text(c, rowVM.Summary).FontSize(12).TextColor(ft.inkMuted)
-			})
-
-			ui.Row(c).Gap(12).Shrink(0).AlignItems(ui.Center).Children(func() {
 				on := rec.Enabled
-				if ui.Switch(c.Key("wbsw-"+rec.ID), &on).Changed() {
+				if CompactSwitch(c, p, "wbsw-"+rec.ID, &on, "启用 "+rowVM.DisplayName) {
 					if err := a.pluginRepo.SetEnabled(rec.ID, on); err != nil {
 						a.marketStatus = "切换失败：" + err.Error()
 					} else {
@@ -433,16 +422,19 @@ func (a *App) renderWorkbenchInstalledCards(
 					a.setToastLocked(a.marketStatus)
 					a.clearPluginPanelCacheLocked(rec.ID)
 				}
+			})
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, rowVM.Summary).Grow(1).MinWidth(0).FontSize(11.5).TextColor(ft.inkMuted).MaxLines(1).TooltipTruncated()
 				detLbl := "详情"
 				if selected {
 					detLbl = "收起"
 				}
-				if ui.ButtonBase(c.Key("wbdet-"+rec.ID)).Height(28).Padding(0, 8).Radius(4).
-					HoverBackground(ft.subtle).Center().Label(detLbl).
+				if ui.ButtonBase(c.Key("wbdet-"+rec.ID)).Height(24).Padding(0, 8).Radius(6).
+					HoverBackground(ft.subtle).PressScale(0.96).Center().Label(detLbl).Shrink(0).
 					Children(func() {
-						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, detLbl).FontSize(12).TextColor(ft.inkMuted)
-							ui.Icon(c, svgExtChev).Size(12, 12).TextColor(ft.inkMuted)
+						ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, detLbl).FontSize(11.5).TextColor(ft.inkMuted)
+							ui.Icon(c, svgExtChev).Size(11, 11).TextColor(ft.inkMuted)
 						})
 					}).Clicked() {
 					if selected {
@@ -454,16 +446,36 @@ func (a *App) renderWorkbenchInstalledCards(
 			})
 		})
 	}
+
+	if twoCol {
+		for i := 0; i < len(visible); i += 2 {
+			ui.Row(c.Key(fmt.Sprintf("wbrow-%d", i))).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				renderOneCard(visible[i])
+				if i+1 < len(visible) {
+					renderOneCard(visible[i+1])
+				} else {
+					ui.Box(c).Grow(1)
+				}
+			})
+		}
+	} else {
+		for _, rec := range visible {
+			ui.Row(c.Key("wbsingle-"+rec.ID)).FillWidth().Children(func() {
+				renderOneCard(rec)
+			})
+		}
+	}
+
 	if len(installed) == 0 {
-		ui.Column(c).FillWidth().Padding(36).Gap(10).Radius(6).Background(ft.card).Border(1, ft.hairline).Center().Children(func() {
+		ui.Column(c).FillWidth().Padding(40).Gap(10).Center().Children(func() {
 			ui.Text(c, "尚未安装任何扩展").FontSize(14).Bold().TextColor(ft.ink)
-			ui.Text(c, "前往「发现扩展」一键装齐官方网盘与常用工具").FontSize(12).TextColor(ft.inkMuted)
+			ui.Text(c, "前往「发现」一键装齐官方网盘与常用工具").FontSize(12).TextColor(ft.inkMuted)
 			if fluentPrimaryBtn(c.Key("wb-empty-go"), ft, "发现扩展").Clicked() {
 				a.pluginMarketSubTab = 0
 			}
 		})
-	} else if shown == 0 {
-		ui.Column(c).FillWidth().Padding(24).Gap(6).Radius(6).Background(ft.card).Border(1, ft.hairline).Center().Children(func() {
+	} else if len(visible) == 0 {
+		ui.Column(c).FillWidth().Padding(28).Gap(6).Center().Children(func() {
 			ui.Text(c, "当前筛选条件下没有匹配的扩展").FontSize(13).TextColor(ft.inkMuted)
 		})
 	}
@@ -471,18 +483,20 @@ func (a *App) renderWorkbenchInstalledCards(
 
 func (a *App) renderWorkbenchDiscoverCards(
 	c *ui.Context,
+	p Palette,
 	ft fluentTheme,
 	installed []plugin.InstalledRecord,
 	cfg store.Settings,
+	twoCol bool,
 ) {
-	// Calm WinUI 3 hero card using real app mark (yunget_mark_approved.png)
-	ui.Row(c.Key("wb-hero-pack")).FillWidth().Padding(16, 18).Gap(14).Radius(6).
+	// Calm pure-neutral flat hero banner (zero blue gradient, zero shadow)
+	ui.Row(c.Key("wb-hero-pack")).FillWidth().Padding(16, 18).Gap(14).Radius(10).
 		Background(ft.card).Border(1, ft.hairline).AlignItems(ui.Center).Children(func() {
 		if src := loadMobileImage("app_mark"); src != nil {
-			ui.Image(c, src).Fit(ui.Contain).Width(36).Height(36)
+			ui.Image(c, src).Fit(ui.Contain).Width(34).Height(34)
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, "官方全网盘整合包").FontSize(14).Bold().TextColor(ft.ink)
+			ui.Text(c, "官方全网盘整合包").FontSize(14.5).Bold().TextColor(ft.ink)
 			ui.Text(c, "一次装齐 22 家常用网盘与实用工具，经签名校验并优先走国内镜像源").FontSize(12).TextColor(ft.inkMuted)
 		})
 		if fluentPrimaryBtn(c.Key("wb-install-official-pack"), ft, "一键装齐").Clicked() {
@@ -490,18 +504,18 @@ func (a *App) renderWorkbenchDiscoverCards(
 		}
 	})
 
-	ui.Box(c).Height(12)
-	ui.Text(c, "精选扩展").FontSize(13).Bold().TextColor(ft.ink)
-	ui.Box(c).Height(2)
+	ui.Box(c).Height(6)
+	ui.Text(c, "精选扩展").FontSize(12.5).Bold().TextColor(ft.inkMuted).Padding(0, 2)
 
 	instSet := map[string]bool{}
 	for _, r := range installed {
 		instSet[r.ID] = true
 	}
 
-	catalog := []struct {
+	type catEntry struct {
 		id, name, desc, cat, ver string
-	}{
+	}
+	catalog := []catEntry{
 		{"provider.quark", "夸克网盘", "支持分享解析、目录浏览、上传与高速直链续链", "provider", "2.1.0"},
 		{"provider.lanzou", "蓝奏云", "支持分享解析、提取码识别与目录管理", "provider", "2.0.3"},
 		{"provider.baidu", "百度网盘", "支持分享解析、目录浏览与转存下载", "provider", "2.0.1"},
@@ -511,47 +525,71 @@ func (a *App) renderWorkbenchDiscoverCards(
 		{"engine.aria2-bridge", "aria2 下载引擎", "通过独立辅助进程连接本机 aria2", "engine", "1.2.0"},
 	}
 	q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
-	for _, item := range catalog {
-		it := item
+	var vis []catEntry
+	for _, it := range catalog {
 		if a.pluginMarketCat != "" && it.cat != a.pluginMarketCat {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(it.name), q) && !strings.Contains(strings.ToLower(it.desc), q) {
 			continue
 		}
+		vis = append(vis, it)
+	}
+
+	renderDiscCard := func(it catEntry) {
 		has := instSet[it.id]
-		ui.Row(c.Key("wbd-"+it.id)).FillWidth().Padding(14, 16).Gap(14).Radius(6).
-			Background(ft.card).Border(1, ft.hairline).AlignItems(ui.Center).Children(func() {
-			renderExtensionIcon(c, ft, it.id, 36)
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, it.name).FontSize(14).TextColor(ft.ink)
-					ui.Textf(c, "官方 · v%s", it.ver).FontSize(11.5).TextColor(ft.inkMuted)
+		ui.Column(c.Key("wbd-"+it.id)).Grow(1).Padding(14).Gap(10).Radius(10).
+			Background(ft.card).Border(1, ft.hairline).HoverBackground(ft.cardHover).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				renderExtensionIcon(c, ft, it.id, 36)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, it.name).FontSize(13.5).Bold().TextColor(ft.ink).MaxLines(1)
+					ui.Textf(c, "官方 · v%s", it.ver).FontSize(11).TextColor(ft.inkMuted)
 				})
-				ui.Text(c, it.desc).FontSize(12).TextColor(ft.inkMuted)
+				if has {
+					if ui.ButtonBase(c.Key("wbd-open-"+it.id)).Height(26).Padding(0, 9).Radius(6).
+						HoverBackground(ft.subtle).PressScale(0.96).Center().Label("已安装").Shrink(0).
+						Children(func() {
+							ui.Text(c, "已安装").FontSize(11.5).TextColor(ft.inkMuted)
+						}).Clicked() {
+						a.pluginMarketSubTab = 1
+						a.pluginDetailID = it.id
+					}
+				} else {
+					if fluentControlBtn(c.Key("wbd-add-"+it.id), ft, "安装").Clicked() {
+						a.pluginMarketSubTab = 0
+						a.marketStatus = "已加入安装队列：" + it.name
+						a.setToastLocked(a.marketStatus)
+					}
+				}
 			})
-			if has {
-				if ui.ButtonBase(c.Key("wbd-open-"+it.id)).Height(28).Padding(0, 10).Radius(4).
-					HoverBackground(ft.subtle).Center().Label("已安装").
-					Children(func() {
-						ui.Text(c, "已安装").FontSize(12).TextColor(ft.inkMuted)
-					}).Clicked() {
-					a.pluginMarketSubTab = 1
-					a.pluginDetailID = it.id
-				}
-			} else {
-				if fluentControlBtn(c.Key("wbd-add-"+it.id), ft, "安装").Clicked() {
-					a.pluginMarketSubTab = 0
-					a.marketStatus = "已加入安装队列：" + it.name
-					a.setToastLocked(a.marketStatus)
-				}
-			}
+			ui.Text(c, it.desc).FillWidth().FontSize(11.5).TextColor(ft.inkMuted).MaxLines(1).TooltipTruncated()
 		})
+	}
+
+	if twoCol {
+		for i := 0; i < len(vis); i += 2 {
+			ui.Row(c.Key(fmt.Sprintf("wbdrow-%d", i))).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				renderDiscCard(vis[i])
+				if i+1 < len(vis) {
+					renderDiscCard(vis[i+1])
+				} else {
+					ui.Box(c).Grow(1)
+				}
+			})
+		}
+	} else {
+		for _, it := range vis {
+			ui.Row(c.Key("wbdsingle-"+it.id)).FillWidth().Children(func() {
+				renderDiscCard(it)
+			})
+		}
 	}
 }
 
 func (a *App) renderWorkbenchFilterSidebar(
 	c *ui.Context,
+	p Palette,
 	ft fluentTheme,
 	catCounts map[string]int,
 	installed []plugin.InstalledRecord,
@@ -559,12 +597,12 @@ func (a *App) renderWorkbenchFilterSidebar(
 ) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "仅显示已启用").FontSize(13).TextColor(ft.ink).Grow(1)
-		ui.Switch(c.Key("wb-only-enabled"), &a.pluginOnlyEnabled)
+		CompactSwitch(c, p, "wb-only-enabled", &a.pluginOnlyEnabled, "仅显示已启用")
 	})
 
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
-	ui.Text(c, "类别").FontSize(12).Bold().TextColor(ft.inkMuted)
+	ui.Text(c, "类别").FontSize(11.5).Bold().TextColor(ft.inkMuted)
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for _, item := range []struct {
 			key, label string
@@ -577,19 +615,17 @@ func (a *App) renderWorkbenchFilterSidebar(
 		} {
 			it := item
 			active := a.pluginMarketCat == it.key
-			bg := ui.Transparent
-			if active {
-				bg = ft.subtle
+			btn := ui.ButtonBase(c.Key("wbs-cat-"+it.key)).FillWidth().Height(32).Padding(0, 10).Radius(8).
+				Background(ui.Transparent).PressScale(0.98).Label(it.label)
+			if !active {
+				btn.HoverBackground(ft.subtle)
 			}
-			btn := ui.ButtonBase(c.Key("wbs-cat-"+it.key)).FillWidth().Height(32).Padding(0, 8).Radius(4).
-				Background(bg).HoverBackground(ft.subtle).Label(it.label)
 			if btn.Children(func() {
+				if active {
+					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(8).
+						Background(ft.subtle).Match(extCatMatchKey{}, motionPillMatchDur)
+				}
 				ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(8).Children(func() {
-					indColor := ui.Transparent
-					if active {
-						indColor = ft.accent
-					}
-					ui.Box(c).Width(3).Height(14).Radius(2).Background(indColor)
 					txt := ui.Text(c, it.label).FontSize(13).TextColor(ft.ink).Grow(1)
 					if active {
 						txt.Bold()
@@ -604,7 +640,7 @@ func (a *App) renderWorkbenchFilterSidebar(
 
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
-	ui.Text(c, "来源").FontSize(12).Bold().TextColor(ft.inkMuted)
+	ui.Text(c, "来源").FontSize(11.5).Bold().TextColor(ft.inkMuted)
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for _, item := range []struct {
 			key, label string
@@ -616,19 +652,17 @@ func (a *App) renderWorkbenchFilterSidebar(
 		} {
 			it := item
 			active := a.pluginSourceFilter == it.key
-			bg := ui.Transparent
-			if active {
-				bg = ft.subtle
+			btn := ui.ButtonBase(c.Key("wbs-src-"+it.key)).FillWidth().Height(30).Padding(0, 10).Radius(8).
+				Background(ui.Transparent).PressScale(0.98).Label(it.label)
+			if !active {
+				btn.HoverBackground(ft.subtle)
 			}
-			btn := ui.ButtonBase(c.Key("wbs-src-"+it.key)).FillWidth().Height(30).Padding(0, 8).Radius(4).
-				Background(bg).HoverBackground(ft.subtle).Label(it.label)
 			if btn.Children(func() {
+				if active {
+					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(8).
+						Background(ft.subtle).Match(extSrcMatchKey{}, motionPillMatchDur)
+				}
 				ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(8).Children(func() {
-					indColor := ui.Transparent
-					if active {
-						indColor = ft.accent
-					}
-					ui.Box(c).Width(3).Height(13).Radius(2).Background(indColor)
 					txt := ui.Text(c, it.label).FontSize(12.5).TextColor(ft.ink)
 					if active {
 						txt.Bold()
@@ -642,14 +676,15 @@ func (a *App) renderWorkbenchFilterSidebar(
 
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
-	ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(6).Background(ft.card).Border(1, ft.hairline).Children(func() {
-		ui.Text(c, "快捷操作").FontSize(12).Bold().TextColor(ft.ink)
-		if fluentPrimaryBtn(c.Key("wbs-quick-pack"), ft, "一键装齐官方整合包").FillWidth().Clicked() {
-			a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, nil)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		var packBtn ui.Element
+		if a.pluginModalTab == 0 && a.pluginMarketSubTab == 0 {
+			packBtn = fluentControlBtn(c.Key("wbs-quick-pack"), ft, "一键装齐官方整合包")
+		} else {
+			packBtn = fluentPrimaryBtn(c.Key("wbs-quick-pack"), ft, "一键装齐官方整合包")
 		}
-		if fluentControlBtn(c.Key("wbs-quick-file"), ft, "从本地文件安装").FillWidth().Clicked() {
-			a.pluginModalTab = 2
-			a.mpSubTab = 0
+		if packBtn.FillWidth().Clicked() {
+			a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, nil)
 		}
 		enabledCount := 0
 		for _, r := range installed {
@@ -657,12 +692,13 @@ func (a *App) renderWorkbenchFilterSidebar(
 				enabledCount++
 			}
 		}
-		ui.Textf(c, "当前启用 %d / %d 项", enabledCount, len(installed)).FontSize(11).TextColor(ft.inkMuted)
+		ui.Textf(c, "当前启用 %d / %d 项", enabledCount, len(installed)).FontSize(11.5).TextColor(ft.inkMuted)
 	})
 }
 
 func (a *App) renderWorkbenchInspector(
 	c *ui.Context,
+	p Palette,
 	ft fluentTheme,
 	rec plugin.InstalledRecord,
 	livePerms []string,
@@ -697,13 +733,13 @@ func (a *App) renderWorkbenchInspector(
 		for _, capLbl := range drawer.Caps {
 			ck := capLbl.Key
 			granted := hasGrant(rec.ApprovedGrants, ck)
-			ui.Row(c.Key("wbi-cap-"+ck)).FillWidth().Padding(10).Radius(6).Background(ft.card).Border(1, ft.hairline).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c.Key("wbi-cap-"+ck)).FillWidth().Padding(11, 12).Radius(10).Background(p.SurfaceContainer).Border(1, ft.hairline).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, capLbl.Title).FontSize(12.5).TextColor(ft.ink)
 					ui.Text(c, capLbl.Description).FontSize(10.5).TextColor(ft.inkMuted)
 				})
 				sw := granted
-				if ui.Switch(c.Key("wbicap-sw-"+ck), &sw).Changed() {
+				if CompactSwitch(c, p, "wbicap-sw-"+ck, &sw, capLbl.Title) {
 					next, on := toggleGrant(rec.ApprovedGrants, ck)
 					if err := a.pluginRepo.SetPluginGrants(rec.ID, next); err != nil {
 						a.marketStatus = "权限更新提示：" + err.Error()
@@ -722,7 +758,7 @@ func (a *App) renderWorkbenchInspector(
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
 	ui.Text(c, "版本与校验").FontSize(12).Bold().TextColor(ft.ink)
-	ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(6).Background(ft.card).Border(1, ft.hairline).Children(func() {
+	ui.Column(c).FillWidth().Padding(11, 12).Gap(4).Radius(10).Background(p.SurfaceContainer).Border(1, ft.hairline).Children(func() {
 		ui.Textf(c, "标识：%s", drawer.TechnicalID).FontSize(11).TextColor(ft.inkMuted)
 		if drawer.SHA256 != "" {
 			ui.Textf(c, "SHA-256：%s", drawer.SHA256[:min(24, len(drawer.SHA256))]).FontSize(10.5).TextColor(ft.inkMuted)

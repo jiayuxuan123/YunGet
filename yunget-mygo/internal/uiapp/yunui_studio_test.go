@@ -140,15 +140,15 @@ func TestDesktopThemeStudioRenderAndWorkbenchActions(t *testing.T) {
 	a.openThemeStudioLocked()
 	st := a.themeStudio
 	st.pushUndo()
-	st.draftStyle.CardStyle = CardStyleElevated
+	st.draftStyle.CardStyle = CardStyleOutlined
 	st.draftStyle.ProgressStyle = ProgressStyleSegmented
 	st.draftStyle.NavStyle = NavStylePill
 	st.draftLayoutEnabled = true
-	if !st.undo() || st.draftStyle.CardStyle != CardStyleOutlined {
+	if !st.undo() || st.draftStyle.CardStyle != CardStyleFlat {
 		a.mu.Unlock()
 		t.Fatalf("studio undo failed: %+v", st.draftStyle)
 	}
-	if !st.redo() || st.draftStyle.CardStyle != CardStyleElevated {
+	if !st.redo() || st.draftStyle.CardStyle != CardStyleOutlined {
 		a.mu.Unlock()
 		t.Fatalf("studio redo failed: %+v", st.draftStyle)
 	}

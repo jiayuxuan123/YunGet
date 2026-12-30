@@ -109,37 +109,23 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	if a.desktopSettingsFilter == "" {
 		a.desktopSettingsFilter = groups[0]
 	}
-	ui.Column(c).Fill().Padding(24, 26, 0, 26).Gap(16).Children(func() {
-		ui.Text(c, "设置").FontSize(24).Bold().TextColor(p.OnSurface)
+	ui.Column(c).Fill().Padding(24, 28, 0, 28).Gap(16).Children(func() {
+		ui.Text(c, "设置").FontSize(26).Bold().TextColor(p.OnSurface)
 		a.renderSettingsSearchBar(c, p)
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-				for _, group := range groups {
-					id := group
-					active := a.desktopSettingsFilter == id
-					color := p.OnSurfaceVariant
-					if active {
-						color = p.Primary
-					}
-					if ui.ButtonBase(c.Key("settings-group-" + group)).Radius(6).HoverBackground(p.SurfaceContainer).Children(func() {
-						ui.Column(c).Gap(7).Children(func() {
-							ui.Row(c).Padding(7, 10, 0, 10).AlignItems(ui.Center).Children(func() {
-								t := ui.Text(c, group).TextColor(color).FontSize(14)
-								if active {
-									t.Bold()
-								}
-							})
-							bar := ui.Box(c).FillWidth().Height(2).Radius(1)
-							if active {
-								bar.Background(color)
-							}
-						})
-					}).Clicked() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Children(func() {
+			var tabItems []SlidingTabItem
+			for _, group := range groups {
+				id := group
+				tabItems = append(tabItems, SlidingTabItem{
+					Key:    "settings-group-" + group,
+					Label:  group,
+					Active: a.desktopSettingsFilter == id,
+					OnSelect: func() {
 						a.desktopSettingsFilter = id
-					}
-				}
-			})
-			HDivider(c, p)
+					},
+				})
+			}
+			SlidingTabBar(c, p, settingsTabMatchKey{}, tabItems)
 		})
 		selected := a.desktopSettingsFilter
 		desktopShowSettingHints = cfg.ShowSettingHints
@@ -148,8 +134,10 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				SettingsSection(c, p, title, description, body)
 			}
 		}
-		ui.Scroll(c.Key("set-scroll" + selected)).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(0, 0, 28, 0).Gap(22).Children(func() {
+		a.driveSettingsGroupMotionLocked(c, selected)
+		ui.Box(c.Key("settings-body-stage")).FillWidth().Grow(1).Clip().AttachMotion("settings-body").Children(func() {
+			ui.Scroll(c.Key("set-scroll" + selected)).Fill().Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 28, 0).Gap(22).Children(func() {
 				// 1. 存储与文件
 				section("下载与引擎", "存储与文件", "决定新任务的默认落盘目录以及目标文件重名时的处理策略。", func() {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -1251,6 +1239,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					HDivider(c, p)
 					a.renderTourLauncherCard(c, p)
 				})
+			})
 			})
 		})
 	})

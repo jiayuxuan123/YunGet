@@ -514,11 +514,11 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 	ui.Scroll(c.Key("res-scroll")).Fill().Padding(24, pad).Children(func() {
 		ui.Column(c).FillWidth().Gap(22).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, "链接解析").FontSize(24).Bold().TextColor(p.OnSurface)
+				ui.Text(c, "链接解析").FontSize(26).Bold().TextColor(p.OnSurface)
 				ui.Box(c).Grow(1)
 				monitor := cfg.ClipboardMonitor
 				ui.Text(c, "监听剪贴板").FontSize(13).TextColor(p.OnSurfaceVariant)
-				if ui.Switch(c.Key("res-clip-toggle"), &monitor).Label("监听剪贴板").Changed() {
+				if CompactSwitch(c, p, "res-clip-toggle", &monitor, "监听剪贴板") {
 					_ = a.store.UpdateSettings(func(st *store.Settings) { st.ClipboardMonitor = monitor })
 				}
 				if desktopButton(c.Key("res-newdl"), p, deskPlus, "新建任务", false).Tooltip("打开种子或新建下载").Clicked() {
@@ -760,12 +760,14 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 				} else {
 					CardSurface(c, p, 14, func() {
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							if FilterChip(c.Key("hist-t0"), p, fmt.Sprintf("最近解析 (%d)", len(history)), a.historyTab == 0).Clicked() {
-								a.historyTab = 0
-							}
-							if FilterChip(c.Key("hist-t1"), p, fmt.Sprintf("收藏夹 (%d)", len(favs)), a.historyTab == 1).Clicked() {
-								a.historyTab = 1
-							}
+							SlidingTabBar(c, p, resolveHistMatchKey{}, []SlidingTabItem{
+								{Key: "hist-t0", Label: "最近解析", Count: len(history), HasCount: true, Active: a.historyTab == 0, OnSelect: func() {
+									a.historyTab = 0
+								}},
+								{Key: "hist-t1", Label: "收藏夹", Count: len(favs), HasCount: true, Active: a.historyTab == 1, OnSelect: func() {
+									a.historyTab = 1
+								}},
+							})
 							ui.Box(c).Grow(1)
 							if a.historyTab == 0 && len(history) > 0 {
 								if OutlinedBtn(c.Key("hist-clr"), p, "清空历史").Clicked() {
@@ -775,61 +777,65 @@ func (a *App) renderResolveTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}
 						})
 						HDivider(c, p)
-						list := history
-						if a.historyTab == 1 {
-							list = favs
-						}
-						if len(list) == 0 {
-							msg := "暂无解析历史，粘贴链接解析后会自动记录。"
+						a.driveResolveHistMotionLocked(c)
+						ui.Column(c.Key("resolve-hist-stage")).FillWidth().Gap(6).Clip().AttachMotion("resolve-hist").Children(func() {
+							list := history
 							if a.historyTab == 1 {
-								msg = "暂无收藏记录，解析链接后点击右上角「收藏」即可保存。"
+								list = favs
 							}
-							ui.Text(c, msg).FontSize(12).TextColor(p.OnSurfaceVariant)
-						} else {
-							for i, r := range list {
-								rec := r
-								isFav := a.store.IsFavorite(rec.Input)
-								ui.Row(c.Key(fmt.Sprintf("hrow-%d", i))).FillWidth().Padding(6, 4).Gap(10).AlignItems(ui.Center).Children(func() {
-									if rec.PlatformLabel != "" {
-										DesktopPill(c, p, rec.PlatformLabel)
-									}
-									ui.Column(c).Grow(1).Gap(2).Children(func() {
-										title := rec.Title
-										if title == "" {
-											title = rec.Input
+							if len(list) == 0 {
+								msg := "暂无解析历史，粘贴链接解析后会自动记录。"
+								if a.historyTab == 1 {
+									msg = "暂无收藏记录，解析链接后点击右上角「收藏」即可保存。"
+								}
+								ui.Text(c, msg).FontSize(12).TextColor(p.OnSurfaceVariant)
+							} else {
+								for i, r := range list {
+									rec := r
+									isFav := a.store.IsFavorite(rec.Input)
+									ui.Row(c.Key(fmt.Sprintf("hrow-%d", i))).FillWidth().Padding(8, 8).Gap(10).Radius(8).
+										HoverBackground(p.SurfaceContainer).AlignItems(ui.Center).Children(func() {
+										if rec.PlatformLabel != "" {
+											DesktopPill(c, p, rec.PlatformLabel)
 										}
-										ui.Text(c, title).FontSize(13).Bold().TextColor(p.OnSurface)
-										sub := rec.Input
-										if rec.Passcode != "" {
-											sub += "  [提取码: " + rec.Passcode + "]"
+										ui.Column(c).Grow(1).Gap(2).Children(func() {
+											title := rec.Title
+											if title == "" {
+												title = rec.Input
+											}
+											ui.Text(c, title).FontSize(13).Bold().TextColor(p.OnSurface)
+											sub := rec.Input
+											if rec.Passcode != "" {
+												sub += "  [提取码: " + rec.Passcode + "]"
+											}
+											ui.Text(c, sub).FontSize(11).TextColor(p.OnSurfaceVariant)
+										})
+										star := "☆"
+										if isFav {
+											star = "★"
 										}
-										ui.Text(c, sub).FontSize(11).TextColor(p.OnSurfaceVariant)
+										if OutlinedBtn(c.Key(fmt.Sprintf("hfav-%d", i)), p, star).Clicked() {
+											added := a.store.ToggleFavorite(rec.Input, rec.Passcode, rec.Title, rec.PlatformLabel)
+											if added {
+												a.setToastLocked("已加入收藏夹")
+											} else {
+												a.setToastLocked("已取消收藏")
+											}
+										}
+										if TonalButton(c.Key(fmt.Sprintf("hgo-%d", i)), p, "解析").Clicked() {
+											a.rawInput = rec.Input
+											a.passcode = rec.Passcode
+											a.startResolveLocked(rec.Input)
+										}
+										if a.historyTab == 0 {
+											if OutlinedBtn(c.Key(fmt.Sprintf("hdel-%d", i)), p, "移除").Clicked() {
+												a.store.RemoveHistory(rec.ID)
+											}
+										}
 									})
-									star := "☆"
-									if isFav {
-										star = "★"
-									}
-									if OutlinedBtn(c.Key(fmt.Sprintf("hfav-%d", i)), p, star).Clicked() {
-										added := a.store.ToggleFavorite(rec.Input, rec.Passcode, rec.Title, rec.PlatformLabel)
-										if added {
-											a.setToastLocked("已加入收藏夹")
-										} else {
-											a.setToastLocked("已取消收藏")
-										}
-									}
-									if TonalButton(c.Key(fmt.Sprintf("hgo-%d", i)), p, "解析").Clicked() {
-										a.rawInput = rec.Input
-										a.passcode = rec.Passcode
-										a.startResolveLocked(rec.Input)
-									}
-									if a.historyTab == 0 {
-										if OutlinedBtn(c.Key(fmt.Sprintf("hdel-%d", i)), p, "移除").Clicked() {
-											a.store.RemoveHistory(rec.ID)
-										}
-									}
-								})
+								}
 							}
-						}
+						})
 					})
 				}
 			} else {

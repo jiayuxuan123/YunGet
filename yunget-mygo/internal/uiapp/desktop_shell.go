@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"strings"
+
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
 	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
@@ -10,19 +11,19 @@ import (
 
 var (
 	deskPlus     = navIcon(`<path d="M12 5v14M5 12h14"/>`)
-	deskDots     = navIcon(`<circle cx="5" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="19" cy="12" r="1.1"/>`)
-	deskPause    = navIcon(`<path d="M8 5v14M16 5v14" stroke-width="3"/>`)
-	deskPlay     = navIcon(`<path d="M7 4l13 8-13 8Z"/>`)
-	deskRetry    = navIcon(`<path d="M3 5v6h6M4 10a8 8 0 1 1 1 7"/>`)
-	deskCommand  = navIcon(`<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 10h.1M10 10h.1M14 10h.1M18 10h.1M8 15h8"/>`)
-	deskBookmark = navIcon(`<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/>`)
-	deskPuzzle   = navIcon(`<path d="M19.4 13.5a2 2 0 1 0 0-3h-1.4V7a1 1 0 0 0-1-1h-3.5V4.6a2 2 0 1 0-3 0V6H7a1 1 0 0 0-1 1v3.5H4.6a2 2 0 1 0 0 3H6V17a1 1 0 0 0 1 1h3.5v1.4a2 2 0 1 0 3 0V18H17a1 1 0 0 0 1-1v-3.5h1.4Z"/>`)
-	deskSpeech   = navIcon(`<path d="M20 11a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 14-4Z"/><path d="M9 10h6M9 13h4"/>`)
-	deskNotice   = navIcon(`<path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4ZM10 20a2 2 0 0 0 4 0"/>`)
-	deskGauge    = navIcon(`<path d="M4 18a9 9 0 1 1 16 0H4ZM12 14l4-5"/>`)
-	deskPaste    = navIcon(`<rect x="8" y="2" width="8" height="4" rx="2"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M8 11h8M8 15h6"/>`)
-	deskInfo     = navIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/>`)
-	deskOpen     = navIcon(`<path d="M13 4h7v7M10 14L20 4M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/>`)
+	deskDots     = navIcon(`<circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none"/>`)
+	deskPause    = navIcon(`<rect x="6.5" y="5" width="3.8" height="14" rx="1.2"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.2"/>`)
+	deskPlay     = navIcon(`<path d="M7.5 5.6a1 1 0 0 1 1.52-.85l10 6.4a1 1 0 0 1 0 1.7l-10 6.4A1 1 0 0 1 7.5 18.4Z"/>`)
+	deskRetry    = navIcon(`<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.8V9h4.2"/>`)
+	deskCommand  = navIcon(`<rect x="3.2" y="4.5" width="17.6" height="15" rx="3.2"/><path d="M7.8 9.8l2.7 2.4-2.7 2.4"/><path d="M12.6 14.6h3.6"/>`)
+	deskBookmark = navIcon(`<path d="M6.5 5.2A2.2 2.2 0 0 1 8.7 3h6.6a2.2 2.2 0 0 1 2.2 2.2V20l-5.5-3.6L6.5 20Z"/>`)
+	deskPuzzle   = navIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/><path d="M17 3.2l3.8 3.8L17 10.8 13.2 7Z"/>`)
+	deskSpeech   = navIcon(`<path d="M20.2 11.4a7.8 7.8 0 0 1-7.8 7.8c-1.3 0-2.5-.3-3.6-.9L4 19.6l1.3-4.3a7.8 7.8 0 1 1 14.9-3.9Z"/><path d="M9.2 10.6h5.6M9.2 13.8h3.6"/>`)
+	deskNotice   = navIcon(`<path d="M6.2 15.8V10.5a5.8 5.8 0 0 1 11.6 0v5.3l1.6 1.9H4.6Z"/><path d="M10.2 19.5a2 2 0 0 0 3.6 0"/>`)
+	deskGauge    = navIcon(`<path d="M4.5 16.5a8.5 8.5 0 1 1 15 0"/><path d="M12 13.5l3.8-4.5"/><circle cx="12" cy="13.8" r="1.4"/>`)
+	deskPaste    = navIcon(`<rect x="8.5" y="2.8" width="7" height="3.6" rx="1.2"/><path d="M8.5 4.8H6.7a2 2 0 0 0-2 2v12.2a2 2 0 0 0 2 2h10.6a2 2 0 0 0 2-2V6.8a2 2 0 0 0-2-2h-1.8"/><path d="M8.8 11.5h6.4M8.8 15.2h4.2"/>`)
+	deskInfo     = navIcon(`<circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v4.8"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/>`)
+	deskOpen     = navIcon(`<path d="M14 4.5h5.5V10"/><path d="M10.5 13.5l9-9"/><path d="M18.5 13.5v4.3a2 2 0 0 1-2 2H6.2a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2h4.3"/>`)
 )
 
 // paletteFromYunUI builds a complete desktop Palette from YunUI palette + style tokens.
@@ -47,6 +48,13 @@ func paletteFromYunUI(tk YunUIPaletteTokens, style YunUIStyleTokens, dark bool) 
 	base.OutlineVariant = rgb(tk.Border)
 	base.Primary = rgb(tk.Accent)
 	base.OnPrimary = rgb(tk.OnAccent)
+	base.ActionPrimary = base.Primary
+	base.OnActionPrimary = base.OnPrimary
+	if dark && tk == YunUIDarkTokens {
+		// Preserve crisp light primary buttons and switches on the default dark graphite canvas.
+		base.ActionPrimary = ui.RGB(236, 238, 241)
+		base.OnActionPrimary = ui.RGB(24, 24, 27)
+	}
 	base.PrimaryContainer = rgb(tk.AccentSoft)
 	base.OnPrimaryContainer = rgb(tk.Ink)
 	base.Secondary = rgb(tk.EffectiveSecondary())
@@ -84,6 +92,8 @@ func applyDesktopThemeColor(p Palette, colorKey, customSeedHex string, dark bool
 			s := applySeedAccent(M3Scheme{}, seed, dark)
 			p.Primary = s.Primary
 			p.OnPrimary = s.OnPrimary
+			p.ActionPrimary = s.Primary
+			p.OnActionPrimary = s.OnPrimary
 			p.PrimaryContainer = s.PrimaryContainer
 			p.OnPrimaryContainer = s.OnPrimaryContainer
 			return p
@@ -96,12 +106,16 @@ func applyDesktopThemeColor(p Palette, colorKey, customSeedHex string, dark bool
 				onP := bestOnColor(YunUIRGB{pr.DarkPri.R, pr.DarkPri.G, pr.DarkPri.B})
 				p.Primary = pr.DarkPri
 				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
+				p.ActionPrimary = p.Primary
+				p.OnActionPrimary = p.OnPrimary
 				p.PrimaryContainer = pr.DarkCont
 				p.OnPrimaryContainer = pr.DarkOnC
 			} else {
 				onP := bestOnColor(YunUIRGB{pr.LightPri.R, pr.LightPri.G, pr.LightPri.B})
 				p.Primary = pr.LightPri
 				p.OnPrimary = ui.RGB(onP.R, onP.G, onP.B)
+				p.ActionPrimary = p.Primary
+				p.OnActionPrimary = p.OnPrimary
 				p.PrimaryContainer = pr.LightCont
 				p.OnPrimaryContainer = pr.LightOnC
 			}
@@ -156,35 +170,46 @@ func desktopWidth(c *ui.Context) float32 {
 	if w < 980 {
 		return 72
 	}
-	return 204
+	return 214
 }
 
 func desktopButton(c *ui.Context, p Palette, icon *ui.SVG, label string, primary bool) ui.Element {
 	st := p.EffStyle()
-	h := p.ScaledSpace(38)
+	h := p.ScaledSpace(34)
 	if h < 32 {
 		h = 32
 	}
-	if h > 44 {
-		h = 44
+	if h > 40 {
+		h = 40
 	}
-	fg, bg := p.OnSurface, p.SurfaceContainer
-	if p.Dark && !primary {
-		bg = p.SurfaceContainerHigh
-	}
-	button := ui.ButtonBase(c).Height(h).Padding(0, p.ScaledSpace(14)).Radius(st.ButtonRadius).Label(label)
+	button := ui.ButtonBase(c).Height(h).Padding(0, p.ScaledSpace(13)).Radius(st.ButtonRadius).Label(label).PressScale(0.985)
+	var fg, bg ui.Color
 	if primary {
-		fg, bg = p.OnPrimary, p.Primary
+		var hoverBg ui.Color
+		bg, hoverBg, fg = PrimaryActionColors(p)
+		button.Background(bg).HoverBackground(hoverBg)
+		drawPrimaryBevel(button, bg)
 	} else {
-		button.HoverBackground(p.SurfaceContainerHighest)
-		if st.BorderWidth > 0 && st.CardStyle == CardStyleOutlined {
-			button.Border(st.BorderWidth, p.OutlineVariant)
+		fg = p.OnSurface
+		bg = ui.RGB(255, 255, 255)
+		hoverBg := ui.RGB(246, 247, 248)
+		if p.Dark {
+			bg = ui.RGB(46, 48, 53)
+			hoverBg = ui.RGB(56, 58, 64)
 		}
+		button.Background(bg).Border(1, p.OutlineVariant).HoverBackground(hoverBg)
+		button.Draw(func(pt *ui.Painter, r ui.Rect) {
+			if p.Dark {
+				pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.07), 0)
+			} else {
+				pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.11), 0)
+			}
+		})
 	}
-	return button.Background(bg).Children(func() {
-		ui.Row(c).Height(h).Gap(p.ScaledSpace(7)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(17, 17).TextColor(fg)
-			t := ui.Text(c, label).FontSize(p.ScaledFont(14)).TextColor(fg)
+	return button.Children(func() {
+		ui.Row(c).Height(h).Gap(p.ScaledSpace(6)).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon).Size(15.5, 15.5).TextColor(fg)
+			t := ui.Text(c, label).FontSize(p.ScaledFont(13)).TextColor(fg)
 			if primary {
 				t.Bold()
 			}
@@ -195,81 +220,70 @@ func desktopButton(c *ui.Context, p Palette, icon *ui.SVG, label string, primary
 func deskAction(c *ui.Context, p Palette, icon *ui.SVG, label string, active bool) ui.Element {
 	st := p.EffStyle()
 	r := st.ButtonRadius
-	if r > 10 {
-		r = 10
+	if r > 8 {
+		r = 8
 	}
-	fg, bg := p.OnSurfaceVariant, ui.Transparent
+	fg := p.OnSurfaceVariant
 	if active {
-		fg, bg = p.OnPrimaryContainer, p.PrimaryContainer
+		fg = p.OnSurface
 	}
-	return ui.ButtonBase(c).Size(34, 34).Radius(r).Center().Label(label).Tooltip(label).Background(bg).HoverBackground(p.SurfaceContainerHigh).Children(func() {
-		ui.Icon(c, icon).Size(18, 18).TextColor(fg)
+	return ui.ButtonBase(c).Size(32, 32).Radius(r).Center().Label(label).Tooltip(label).
+		Background(ui.Transparent).HoverBackground(p.SurfaceContainerHigh).PressScale(0.95).Children(func() {
+		ui.Icon(c, icon).Size(16.5, 16.5).TextColor(fg)
 	})
 }
 
-func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, activeCount int, totalSpeed uint64) {
+func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, activeCount int, _ uint64) {
 	width := desktopWidth(c)
 	narrow := width < 100
 	_, h := c.Size()
 	cfg := a.store.Settings()
-	rail := ui.Column(c).Width(width).Shrink(0).FillHeight().Padding(14, 10).Gap(3)
-	bg := p.SurfaceContainer
-	if vibrant && useGlass {
-		bg.A = 230
-	}
-	rail.Background(bg)
+	rail := ui.Column(c).Width(width).Shrink(0).FillHeight().Padding(16, 12, 12, 12).Gap(2)
+	// Transparent over outer mica/graphite shell so the floating canvas pops cleanly.
+	rail.Background(ui.Transparent)
 	rail.Children(func() {
 		isNewYear := a.activeSeasonalSkinLocked(cfg) == SeasonalSkinNewYear
-		ui.Row(c).FillWidth().Padding(2, 6, 14, 6).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Padding(2, 8, 16, 8).Gap(10).AlignItems(ui.Center).Children(func() {
 			RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 28)
 			if !narrow {
-				ui.Text(c, "云取").Bold().FontSize(16).TextColor(p.OnSurface)
-				if isNewYear {
-					ui.Box(c).Padding(2, 6).Radius(5).Background(p.PrimaryContainer).Children(func() {
-						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, svgFestiveLantern).Size(11, 11).TextColor(p.Primary)
+				ui.Column(c).Gap(1).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "云取").Bold().FontSize(15).TextColor(p.OnSurface)
+						if isNewYear {
 							ui.Text(c, "新春").FontSize(10).Bold().TextColor(p.Primary)
-						})
+						}
 					})
-				} else {
-					ui.Text(c, "YunGet").FontSize(12).TextColor(p.OnSurfaceVariant)
-				}
+					ui.Text(c, "YunGet").FontSize(10.5).TextColor(p.OnSurfaceVariant)
+				})
 			}
 		})
-		st := p.EffStyle()
+		if !narrow {
+			ui.Text(c, "工作台").FontSize(10.5).TextColor(p.OnSurfaceVariant).Padding(2, 10, 4, 10)
+		}
+		pillBg := p.SurfaceContainerHigh
 		nav := func(key string, icon *ui.SVG, title, hint string, chosen bool, badge string) bool {
-			fg, iconFg, bg := p.OnSurface, p.OnSurfaceVariant, ui.Transparent
-			navR := float32(6)
-			showIndicatorBar := false
+			fg, iconFg := p.OnSurfaceVariant, p.OnSurfaceVariant
 			if chosen {
-				switch st.NavStyle {
-				case NavStyleIndicator:
-					fg = p.OnSurface
-					iconFg = p.Primary
-					bg = p.Surface
-					showIndicatorBar = true
-				case NavStyleMinimal:
-					fg = p.Primary
-					iconFg = p.Primary
-					bg = ui.Transparent
-				default:
-					fg, iconFg, bg = p.OnPrimaryContainer, p.Primary, p.PrimaryContainer
-					navR = 8
-				}
+				fg = p.OnSurface
+				iconFg = p.OnSurface
 			}
 			itemH := float32(36)
-			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(itemH).Radius(navR).Background(bg).HoverBackground(p.SurfaceContainerHigh).Tooltip(hint).Label(title)
-			if chosen && st.NavStyle == NavStyleIndicator {
-				button.Border(1, p.OutlineVariant)
+			navR := float32(8.5)
+			button := ui.ButtonBase(c.Key(key)).FillWidth().Height(itemH).Radius(navR).
+				Background(ui.Transparent).Tooltip(hint).Label(title).PressScale(0.985)
+			if !chosen {
+				button.HoverBackground(ui.RGBA(p.OnSurface.R, p.OnSurface.G, p.OnSurface.B, 0.045))
 			}
 			if narrow {
 				button.Center()
 			} else {
-				button.Padding(0, 10)
+				button.Padding(0, 11)
 			}
 			return button.Children(func() {
-				if showIndicatorBar {
-					ui.Box(c).Absolute().Left(0).Top(10).Bottom(10).Width(3).Radius(2).Background(p.Primary)
+				// Pure flat neutral sliding capsule (zero side bar strip, zero blue glow).
+				if chosen {
+					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(navR).
+						Background(pillBg).Match(navPillMatchKey{}, motionPillMatchDur)
 				}
 				r := ui.Row(c).Height(itemH).Gap(10).AlignItems(ui.Center)
 				if !narrow {
@@ -287,16 +301,14 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 					if badge != "" {
 						ui.Box(c).Grow(1)
 						if badge == "Ctrl+K" {
-							ui.Text(c, badge).FontSize(10.5).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "Ctrl K").FontSize(10.5).TextColor(p.OnSurfaceVariant)
 						} else {
-							ui.Box(c).Height(18).MinWidth(20).Padding(0, 6).Radius(5).Background(p.SurfaceContainerHigh).Center().Children(func() {
-								ui.Text(c, badge).FontSize(10.5).TextColor(p.OnSurfaceVariant)
-							})
+							ui.Text(c, badge).FontSize(11.5).TextColor(p.OnSurfaceVariant)
 						}
 					}
 				})
 				if narrow && badge != "" && badge != "Ctrl+K" {
-					ui.Box(c).Absolute().Top(6).Right(8).Size(6, 6).Radius(3).Background(p.Primary)
+					ui.Box(c).Absolute().Top(7).Right(9).Size(5, 5).Radius(3).Background(p.OnSurface)
 				}
 			}).Clicked()
 		}
@@ -324,9 +336,13 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 		}
 		if h >= 610 {
-			ui.Box(c).Height(7)
-			HDivider(c, p)
-			ui.Box(c).Height(7)
+			ui.Box(c).Height(12)
+			if !narrow {
+				ui.Text(c, "扩展与社区").FontSize(10.5).TextColor(p.OnSurfaceVariant).Padding(2, 10, 4, 10)
+			} else {
+				HDivider(c, p)
+				ui.Box(c).Height(4)
+			}
 			plBadge := ""
 			if a.plugins != nil {
 				if n := len(a.plugins.List()); n > 0 {
@@ -336,9 +352,9 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 				}
 			}
 			plHighlight := a.isSettingHighlighted("nav_plugins_entry")
-			plBox := ui.Box(c.Key("rail-plugins-wrap")).FillWidth().Radius(10)
+			plBox := ui.Box(c.Key("rail-plugins-wrap")).FillWidth().Radius(8.5)
 			if plHighlight {
-				plBox.Border(2, p.Primary).Background(p.PrimaryContainer)
+				plBox.Border(1.5, p.Outline)
 			}
 			plBox.Children(func() {
 				if nav("rail-plugins", deskPuzzle, "扩展中心", "管理网盘扩展、整合包与创作工具", a.currentTab == TabPlugins || a.showPluginMarket || plHighlight, plBadge) {
@@ -366,36 +382,38 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 		}
 		ui.Box(c).Grow(1)
-		label := "全速"
-		if cfg.QuickThrottleActive {
-			label = fmt.Sprintf("限速 %gM", cfg.QuickThrottleMB)
-		} else if cfg.SpeedLimitMBPerSec > 0 {
-			label = fmt.Sprintf("限速 %gM", cfg.SpeedLimitMBPerSec)
-		}
-		if !narrow && h >= 520 {
-			ui.Row(c.Key("rail-speed-bar")).FillWidth().Padding(8, 10).Gap(8).Radius(6).
-				Background(p.Surface).Border(1, p.OutlineVariant).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, IconDownload).Size(14, 14).TextColor(p.Primary)
-				ui.Text(c, FormatSpeed(totalSpeed)).FontSize(12).Bold().TextColor(p.OnSurface).Grow(1)
-				if ui.ButtonBase(c.Key("rail-throttle-inline")).Padding(2, 7).Radius(4).
-					Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).
-					Children(func() {
-						ui.Text(c, label).FontSize(10.5).TextColor(p.OnSurfaceVariant)
-					}).Clicked() {
-					a.toggleQuickThrottleLocked()
-				}
-			})
-			ui.Box(c).Height(3)
-		} else {
-			if nav("rail-throttle", deskGauge, label, "切换快捷限速", cfg.QuickThrottleActive, "") {
-				a.toggleQuickThrottleLocked()
-			}
-		}
 		if nav("rail-cmdk", deskCommand, "命令面板", "打开命令面板  Ctrl+K", false, "Ctrl+K") {
 			a.openCommandPaletteLocked()
 		}
 	})
-	ui.Box(c).Width(1).FillHeight().Background(p.OutlineVariant)
+}
+
+// renderDesktopStatusBar renders the calm 28px bottom engine & throughput strip integrated into the shell.
+func (a *App) renderDesktopStatusBar(c *ui.Context, p Palette, cfg store.Settings, activeCount int, totalSpeed uint64) {
+	label := "全速"
+	if cfg.QuickThrottleActive {
+		label = fmt.Sprintf("限速 %gM", cfg.QuickThrottleMB)
+	} else if cfg.SpeedLimitMBPerSec > 0 {
+		label = fmt.Sprintf("限速 %gM", cfg.SpeedLimitMBPerSec)
+	}
+	mirrorLabel := "直连就绪"
+	if strings.TrimSpace(cfg.GitHubMirrorPrefix) != "" {
+		mirrorLabel = "国内镜像就绪"
+	}
+	ui.Box(c).FillWidth().Height(1).Background(p.OutlineVariant)
+	ui.Row(c.Key("desktop-status-bar")).FillWidth().Height(28).Padding(0, 14).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Textf(c, "活跃任务 %d", activeCount).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+		ui.Text(c, "合计 "+FormatSpeed(totalSpeed)).FontSize(11.5).Bold().TextColor(p.OnSurface)
+		ui.Textf(c, "%d 线程上限", cfg.GlobalThreads).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+		ui.Box(c).Grow(1)
+		ui.Text(c, mirrorLabel).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+		if ui.ButtonBase(c.Key("status-throttle-btn")).Padding(2, 7).Radius(5).
+			Background(ui.Transparent).HoverBackground(p.SurfaceContainerHigh).Children(func() {
+			ui.Text(c, label).FontSize(11.5).TextColor(p.OnSurface)
+		}).Clicked() {
+			a.toggleQuickThrottleLocked()
+		}
+	})
 }
 
 // Right-align samples so tasks started at different times share the same latest tick.

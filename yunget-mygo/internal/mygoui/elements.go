@@ -9,6 +9,21 @@ import (
 	realui "github.com/egoist/mygo/ui"
 )
 
+// BoxShadow 重新导出 mygo/style 的阴影结构。
+type BoxShadow = s.BoxShadow
+
+// FluentEaseOut 为克制的四次缓出曲线（1 - (1-t)^4），零弹性过冲，避免界面晃眼。
+func FluentEaseOut(t float32) float32 {
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	u := 1 - t
+	return 1 - u*u*u*u
+}
+
 // Element 封装 mygo 1.0 原生 ui.Element，兼容旧链式布局并开放 1.0 原生 Tooltip/ContextMenu/Hover/Transition 能力。
 type Element struct {
 	raw        realui.Element
@@ -254,6 +269,11 @@ func (e Element) Label(text string) Element {
 	return e
 }
 
+func (e Element) RoleSwitch(checked bool) Element {
+	e.raw.Role(realui.RoleSwitch).Checked(checked)
+	return e
+}
+
 // Tooltip 挂载 mygo 1.0 原生悬停/焦点工具提示。
 func (e Element) Tooltip(text string) Element {
 	if text != "" {
@@ -305,6 +325,112 @@ func (e Element) HoverBorder(c Color) Element {
 			Colors:    true,
 		}),
 	)
+	return e
+}
+
+// Shadow 设置元素单层或多层 box-shadow。
+func (e Element) Shadow(shadows ...s.BoxShadow) Element {
+	if len(shadows) == 0 {
+		return e
+	}
+	e.raw.Style(s.Shadow(shadows[0], shadows[1:]...))
+	return e
+}
+
+// HoverElevation 组合悬停底色、边框色与阴影过渡，提供细腻的浮层反馈。
+func (e Element) HoverElevation(bg, border Color, shadows ...s.BoxShadow) Element {
+	attrs := []s.Attr{
+		s.Background(ToStyleColor(bg)),
+		s.BorderColor(ToStyleColor(border)),
+	}
+	if len(shadows) > 0 {
+		attrs = append(attrs, s.Shadow(shadows[0], shadows[1:]...))
+	}
+	e.raw.Style(
+		s.Hover(attrs...),
+		realui.Animate(&realui.Transition{
+			Animation: realui.Animation{Duration: 140 * time.Millisecond, Ease: FluentEaseOut},
+			Colors:    true,
+			Shadow:    true,
+		}),
+	)
+	return e
+}
+
+// PressScale 为按压态添加轻盈微缩放反馈。
+func (e Element) PressScale(scale float32) Element {
+	if scale <= 0 {
+		scale = 1
+	}
+	e.raw.Style(
+		s.Pressed(s.Scale(scale)),
+		realui.Animate(&realui.Transition{
+			Animation: realui.Animation{Duration: 100 * time.Millisecond, Ease: FluentEaseOut},
+			Pose:      true,
+		}),
+	)
+	return e
+}
+
+// Match 为共享元素（如导航高亮胶囊、分段标签滑块）启用跨帧平滑滑移与尺寸自适应，
+// 并设置 PassThrough(true) 防止滑行中的背景装饰层拦截快速点击事件。
+func (e Element) Match(key any, dur time.Duration) Element {
+	if key == nil {
+		return e
+	}
+	if dur <= 0 {
+		dur = 200 * time.Millisecond
+	}
+	e.raw.PassThrough(true)
+	e.raw.Style(realui.Animate(&realui.Transition{
+		Animation: realui.Animation{Duration: dur, Ease: FluentEaseOut},
+		Colors:    true,
+		Radius:    true,
+		Shadow:    true,
+		Match:     key,
+	}))
+	return e
+}
+
+// AttachMotion 将窗口级持久化 MotionChannel 通过 LivePose/LiveOpacity 绑定到元素上，
+// 在 GPU 绘制期直驱位置/缩放/透明度，免疫子树重建与高频状态轮询打断。
+func (e Element) AttachMotion(slot string) Element {
+	if e.ctx == nil {
+		return e
+	}
+	ch := e.ctx.getOrClaimMotion(slot)
+	if ch == nil {
+		return e
+	}
+	e.raw.Style(
+		realui.LivePose(realui.AnimatedPose{X: ch.X, Y: ch.Y, Scale: ch.Scale}),
+		realui.LiveOpacity(ch.Opacity),
+	)
+	return e
+}
+
+// Borderless 清除 TextInput/TextArea 默认边框、底色与内边距，用于嵌套在自定义圆角搜索框内部。
+func (e Element) Borderless() Element {
+	e.raw.Style(
+		s.BorderWidth(0),
+		s.Background(s.Transparent),
+		s.Padding(0),
+		s.MinHeight(20),
+		s.MinWidth(20),
+		s.Hover(s.BorderColor(s.Transparent)),
+		s.Focused(s.BorderColor(s.Transparent)),
+	)
+	return e
+}
+
+// LinearGradient 使用 Oklab 线性渐变填充元素背景。
+func (e Element) LinearGradient(from, to Color, angle float32) Element {
+	e.raw.Style(realui.GradientFill(realui.LinearGradient{
+		From:  ToStyleColor(from),
+		To:    ToStyleColor(to),
+		Angle: angle,
+		Oklab: true,
+	}))
 	return e
 }
 
@@ -524,6 +650,15 @@ func (p *Painter) Raw() *realui.Painter {
 
 func (p *Painter) Fill(r Rect, c Color, radius float32) {
 	p.raw.Fill(r, ToStyleColor(c), radius)
+}
+
+func (p *Painter) FillGradient(r Rect, from, to Color, angle, radius float32) {
+	p.raw.FillGradient(r, realui.LinearGradient{
+		From:  ToStyleColor(from),
+		To:    ToStyleColor(to),
+		Angle: angle,
+		Oklab: true,
+	}, radius)
 }
 
 func (p *Painter) Shadow(r Rect, radius, x, y, blur, spread float32, c Color) {

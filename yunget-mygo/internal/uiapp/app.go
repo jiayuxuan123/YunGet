@@ -182,6 +182,15 @@ type App struct {
 	currentTab       int
 	toastText        string
 	toastUntil       time.Time
+	animInited            bool
+	animPrevTab           int
+	animPrevDlFilter      int
+	animPrevExtTab        int
+	animPrevExtDetail     string
+	animPrevSettingsGroup string
+	animPrevHistoryTab    int
+	animPrevDrive         string
+	animPrevQueueTools    bool
 	mobileStack      []string
 	mobileRouter     *ui.Router
 	mobileShowPwd    bool
@@ -2056,30 +2065,40 @@ func (a *App) view(c *ui.Context) {
 	}
 	root.Children(func() {
 		if useRail {
-			ui.Row(c).Fill().Children(func() {
-				a.renderNavRail(c, p, cfg.LiquidGlassEnabled, vibrant, activeCount, totalSpeed)
-				ui.Box(c).Width(1).FillHeight().Background(p.OutlineVariant)
-				pane := ui.Column(c).Grow(1).FillHeight()
-				if vibrant {
-					paneAlpha := uint8(214)
-					if p.Dark {
-						paneAlpha = 232
-					}
-					pane.Background(ui.Color{R: p.Background.R, G: p.Background.G, B: p.Background.B, A: paneAlpha})
-				}
-				pane.Children(func() {
-					if seasonalSkin == SeasonalSkinNewYear {
-						a.renderFestiveHeaderRibbon(c, p)
-					}
-					a.renderVersionPolicyBanner(c, p, cfg, false)
-					a.renderUpdateBanner(c, p, cfg)
-					if !blockedByPolicy {
-						a.renderClipboardBanner(c, p)
-					}
-					ui.Box(c).Grow(1).FillWidth().Children(func() {
-						a.renderTabBody(c, p, cfg)
+			ui.Column(c).Fill().Children(func() {
+				ui.Row(c).Grow(1).FillWidth().Children(func() {
+					a.renderNavRail(c, p, cfg.LiquidGlassEnabled, vibrant, activeCount, totalSpeed)
+					// 独立四边圆角悬浮主画布（去掉左右一刀切竖线，融合云母外壳留白呼吸感）
+					ui.Box(c).Grow(1).FillHeight().Padding(8, 8, 6, 0).Children(func() {
+						sheetBg := p.SurfaceContainer
+						if vibrant {
+							paneAlpha := uint8(226)
+							if p.Dark {
+								paneAlpha = 236
+							}
+							sheetBg = ui.Color{R: sheetBg.R, G: sheetBg.G, B: sheetBg.B, A: paneAlpha}
+						}
+						pane := ui.Column(c.Key("desktop-floating-sheet")).Fill().Radius(14).
+							Background(sheetBg).Border(1, p.OutlineVariant).Clip()
+						if !p.Dark {
+							pane.Shadow(ui.BoxShadow{Y: 2, Blur: 10, Color: ui.ToStyleColor(ui.RGBA(0, 0, 0, 0.035))})
+						}
+						pane.Children(func() {
+							if seasonalSkin == SeasonalSkinNewYear {
+								a.renderFestiveHeaderRibbon(c, p)
+							}
+							a.renderVersionPolicyBanner(c, p, cfg, false)
+							a.renderUpdateBanner(c, p, cfg)
+							if !blockedByPolicy {
+								a.renderClipboardBanner(c, p)
+							}
+							ui.Box(c).Grow(1).FillWidth().Children(func() {
+								a.renderTabBody(c, p, cfg)
+							})
+						})
 					})
 				})
+				a.renderDesktopStatusBar(c, p, cfg, activeCount, totalSpeed)
 			})
 		} else {
 			ui.Column(c).Fill().Children(func() {
@@ -2264,20 +2283,23 @@ func (a *App) renderClipboardBanner(c *ui.Context, p Palette) {
 }
 
 func (a *App) renderTabBody(c *ui.Context, p Palette, cfg store.Settings) {
-	switch a.currentTab {
-	case TabResolve:
-		a.renderResolveTab(c, p, cfg)
-	case TabDrive:
-		a.renderDriveTab(c, p, cfg)
-	case TabDownload:
-		a.renderDownloadsTab(c, p, cfg)
-	case TabCollections:
-		a.renderCollectionsTab(c, p, cfg)
-	case TabPlugins:
-		a.renderPluginsWorkbenchTab(c, p, cfg)
-	case TabSettings:
-		a.renderSettingsTab(c, p, cfg)
-	}
+	a.drivePageMotionLocked(c)
+	ui.Box(c.Key("desktop-tab-stage")).Fill().Clip().AttachMotion("page").Children(func() {
+		switch a.currentTab {
+		case TabResolve:
+			a.renderResolveTab(c, p, cfg)
+		case TabDrive:
+			a.renderDriveTab(c, p, cfg)
+		case TabDownload:
+			a.renderDownloadsTab(c, p, cfg)
+		case TabCollections:
+			a.renderCollectionsTab(c, p, cfg)
+		case TabPlugins:
+			a.renderPluginsWorkbenchTab(c, p, cfg)
+		case TabSettings:
+			a.renderSettingsTab(c, p, cfg)
+		}
+	})
 }
 
 func (a *App) capabilitiesMap() map[string]bool {

@@ -3,20 +3,21 @@ package uiapp
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 )
 
 func navIcon(shapes string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
 }
 
 var (
-	IconLink     = navIcon(`<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`)
-	IconCloud    = navIcon(`<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`)
-	IconDownload = navIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`)
-	IconSettings = navIcon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>`)
-	IconFolder   = navIcon(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`)
+	IconLink     = navIcon(`<path d="M9.5 14.5l5-5"/><path d="M11 6.5l1.5-1.5a4 4 0 0 1 5.66 5.66L16.5 12.3"/><path d="M13 17.5l-1.5 1.5a4 4 0 0 1-5.66-5.66L7.5 11.7"/>`)
+	IconCloud    = navIcon(`<path d="M17.2 18.5H7.8a4.3 4.3 0 0 1-.8-8.52A5.5 5.5 0 0 1 17.55 10.6a3.95 3.95 0 0 1-.35 7.9Z"/>`)
+	IconDownload = navIcon(`<path d="M12 4v11"/><path d="M7.5 11L12 15.5 16.5 11"/><path d="M5 18.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5"/>`)
+	IconSettings = navIcon(`<circle cx="12" cy="12" r="3"/><path d="M12 3.2v2.2M12 18.6v2.2M3.2 12h2.2M18.6 12h2.2M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"/><circle cx="12" cy="12" r="6.7"/>`)
+	IconFolder   = navIcon(`<path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.7l2 2.2h6.9A2.2 2.2 0 0 1 20.5 9.4v7.9a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2Z"/>`)
 	IconVideo    = navIcon(`<rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/>`)
 	IconAudio    = navIcon(`<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>`)
 	IconImage    = navIcon(`<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>`)
@@ -28,8 +29,8 @@ var (
 	IconCode     = navIcon(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`)
 	IconTorrent  = navIcon(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>`)
 	IconFile     = navIcon(`<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>`)
-	IconHistory  = navIcon(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`)
-	IconInfo     = navIcon(`<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>`)
+	IconHistory  = navIcon(`<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6.01L3.5 8.5"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5v4.8l3.2 1.9"/>`)
+	IconInfo     = navIcon(`<circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v4.8"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/>`)
 
 	// 原生折角文档与双层文件夹矢量图层（40x40 像素网格）
 	fileSheetBodySVG   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="currentColor"><path d="M9.5 3H25.5L35 12.5V33.5A3.5 3.5 0 0 1 31.5 37H9.5A3.5 3.5 0 0 1 6 33.5V6.5A3.5 3.5 0 0 1 9.5 3Z"/></svg>`))
@@ -339,14 +340,12 @@ func emptyPanel(c *ui.Context, p Palette, icon *ui.SVG, title, subtitle, action 
 
 func FilterChip(c *ui.Context, p Palette, label string, selected bool) ui.Element {
 	st := p.EffStyle()
-	bg, fg := p.SurfaceContainer, p.OnSurfaceVariant
+	bg, fg := ui.Transparent, p.OnSurfaceVariant
 	if selected {
-		bg, fg = p.PrimaryContainer, p.OnPrimaryContainer
+		bg, fg = p.SurfaceContainerHigh, p.OnSurface
 	}
-	el := ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(12)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHigh)
-	if !selected && st.BorderWidth > 0 && st.CardStyle == CardStyleOutlined {
-		el.Border(st.BorderWidth, p.OutlineVariant)
-	}
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(6), p.ScaledSpace(11)).Radius(st.ButtonRadius).
+		Background(bg).HoverBackground(p.SurfaceContainerHigh).PressScale(0.985)
 	return el.Children(func() {
 		labelEl := ui.Text(c, label).FontSize(p.ScaledFont(13)).TextColor(fg)
 		if selected {
@@ -363,35 +362,49 @@ type SegmentOption struct {
 	OnSelect func()
 }
 
-// SegmentedControl 渲染无框嵌套的色阶凹槽分段控件，并响应当前 YunUI 按钮圆角与密度。
+// segMatchKeyType 为每个 SegmentedControl 实例隔离共享滑块标识。
+type segMatchKeyType struct{ group string }
+
+// SegmentedControl 渲染极简扁平凹槽分段控件，带原生 GPU 滑块平滑滑移（零厚重阴影）。
 func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
 	st := p.EffStyle()
-	trackBg := p.SurfaceContainerHigh
-	activeBg := p.Surface
+	trackBg := ui.RGB(244, 244, 244)
+	activeBg := ui.RGB(255, 255, 255)
+	activeBorder := p.OutlineVariant
 	if p.Dark {
-		trackBg = p.SurfaceContainerLow
-		activeBg = p.SurfaceContainerHighest
+		trackBg = ui.RGB(26, 26, 26)
+		activeBg = ui.RGB(44, 44, 44)
+		activeBorder = ui.RGB(60, 60, 60)
 	}
-	outerR := st.ButtonRadius
+	outerR := st.ButtonRadius + 1
+	if outerR > 9 {
+		outerR = 9
+	}
 	innerR := outerR - 2
-	if innerR < 0 {
-		innerR = 0
+	if innerR < 4 {
+		innerR = 4
 	}
+	groupKey := ""
+	if len(opts) > 0 {
+		groupKey = opts[0].Key
+	}
+	matchKey := segMatchKeyType{group: groupKey}
 	ui.Row(c).Wrap().AlignItems(ui.Center).Children(func() {
-		track := ui.Row(c).Padding(3).Gap(2).Radius(outerR).Background(trackBg).Wrap().AlignItems(ui.Center)
-		if st.CardStyle == CardStyleOutlined && st.BorderWidth > 0 {
-			track.Border(st.BorderWidth, p.OutlineVariant)
-		}
+		track := ui.Row(c).Padding(2.5).Gap(2).Radius(outerR).Background(trackBg).Wrap().AlignItems(ui.Center)
 		track.Children(func() {
 			for _, opt := range opts {
 				o := opt
-				btn := ui.ButtonBase(c.Key(o.Key)).Padding(p.ScaledSpace(6), p.ScaledSpace(13)).Radius(innerR)
-				if o.Selected {
-					btn.Background(activeBg)
-				} else {
-					btn.Background(ui.Transparent).HoverBackground(p.SurfaceContainer)
+				btn := ui.ButtonBase(c.Key(o.Key)).Padding(p.ScaledSpace(5.5), p.ScaledSpace(12)).Radius(innerR).
+					Background(ui.Transparent).PressScale(0.98)
+				if !o.Selected {
+					btn.HoverBackground(ui.RGBA(p.OnSurface.R, p.OnSurface.G, p.OnSurface.B, 0.045))
 				}
 				if btn.Children(func() {
+					if o.Selected {
+						ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(innerR).
+							Background(activeBg).Border(1, activeBorder).
+							Match(matchKey, 200*time.Millisecond)
+					}
 					fg := p.OnSurfaceVariant
 					if o.Selected {
 						fg = p.OnSurface
@@ -408,40 +421,234 @@ func SegmentedControl(c *ui.Context, p Palette, opts []SegmentOption) {
 	})
 }
 
+func mixUIColor(a, b ui.Color, t float32) ui.Color {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	lerp := func(x, y uint8) uint8 {
+		v := float32(x) + (float32(y)-float32(x))*t
+		if v < 0 {
+			return 0
+		}
+		if v > 255 {
+			return 255
+		}
+		return uint8(v + 0.5)
+	}
+	return ui.RGB(lerp(a.R, b.R), lerp(a.G, b.G), lerp(a.B, b.B))
+}
+
+func colorLuma(c ui.Color) float32 {
+	return 0.299*float32(c.R) + 0.587*float32(c.G) + 0.114*float32(c.B)
+}
+
+func drawPrimaryBevel(el ui.Element, bg ui.Color) {
+	isLightFill := colorLuma(bg) > 180
+	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if isLightFill {
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.08), 0)
+			return
+		}
+		pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.14), 0)
+		pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.14), 0)
+	})
+}
+
+// PrimaryActionColors returns the semantic fill, hover fill, and foreground colors for
+// primary buttons and active toggle switches. Default light uses calm slate-ocean blue
+// (#33749E); default dark preserves crisp soft-white buttons (#ECEEF1); custom ThemeColor
+// or YunUI Studio accents automatically flow through ActionPrimary/Primary.
+func PrimaryActionColors(p Palette) (bg, hoverBg, fg ui.Color) {
+	switch {
+	case p.ActionPrimary.A > 0:
+		bg = p.ActionPrimary
+		fg = p.OnActionPrimary
+	case p.Primary.A > 0:
+		bg = p.Primary
+		fg = p.OnPrimary
+	case p.Dark:
+		bg = ui.RGB(236, 238, 241)
+		fg = ui.RGB(24, 24, 27)
+	default:
+		bg = ui.RGB(51, 116, 158)
+		fg = ui.RGB(255, 255, 255)
+	}
+	if fg.A == 0 {
+		if colorLuma(bg) > 180 {
+			fg = ui.RGB(24, 24, 27)
+		} else {
+			fg = ui.RGB(255, 255, 255)
+		}
+	}
+	switch {
+	case colorLuma(bg) > 180:
+		hoverBg = mixUIColor(bg, ui.RGB(255, 255, 255), 0.45)
+	case p.Dark:
+		hoverBg = mixUIColor(bg, ui.RGB(255, 255, 255), 0.14)
+	default:
+		hoverBg = mixUIColor(bg, ui.RGB(0, 0, 0), 0.13)
+	}
+	return bg, hoverBg, fg
+}
+
+// CompactSwitch renders a refined 34x18 capsule toggle switch following PrimaryActionColors.
+func CompactSwitch(c *ui.Context, p Palette, key string, val *bool, labels ...string) bool {
+	cur := val != nil && *val
+	trackBg := ui.RGB(216, 221, 228)
+	knobCol := ui.RGB(255, 255, 255)
+	knobLeft := float32(3)
+	if p.Dark {
+		trackBg = ui.RGB(58, 61, 68)
+		knobCol = ui.RGB(160, 165, 174)
+	}
+	if cur {
+		trackBg, _, knobCol = PrimaryActionColors(p)
+		knobLeft = 19
+	}
+	btn := ui.ButtonBase(c.Key(key)).Width(34).Height(18).Radius(9).Shrink(0).
+		Background(trackBg).PressScale(0.95).RoleSwitch(cur)
+	if len(labels) > 0 && labels[0] != "" {
+		btn.Label(labels[0])
+	}
+	btn.Children(func() {
+		ui.Box(c).Absolute().Top(3).Left(knobLeft).Width(12).Height(12).Radius(6).Background(knobCol)
+	})
+	if btn.Clicked() {
+		if val != nil {
+			*val = !*val
+		}
+		return true
+	}
+	return false
+}
+
+// SlidingTabItem 描述现代滑动分段标签栏中的单项。
+type SlidingTabItem struct {
+	Key      string
+	Label    string
+	Count    int
+	HasCount bool
+	Active   bool
+	OnSelect func()
+}
+
+// SlidingTabBar 渲染极简柔和滑移标签栏：无单边彩色竖条/蓝线，选中项为纯平实底滑块。
+func SlidingTabBar(c *ui.Context, p Palette, matchKey any, items []SlidingTabItem) {
+	trackBg := ui.RGBA(p.OnSurface.R, p.OnSurface.G, p.OnSurface.B, 0.045)
+	activeBg := ui.RGB(255, 255, 255)
+	activeBorder := p.OutlineVariant
+	if p.Dark {
+		trackBg = ui.RGBA(255, 255, 255, 0.045)
+		activeBg = ui.RGB(50, 53, 59)
+		activeBorder = ui.RGB(66, 69, 76)
+	}
+	ui.Row(c).Padding(3).Gap(2).Radius(9).Background(trackBg).AlignItems(ui.Center).Children(func() {
+		for _, item := range items {
+			it := item
+			btn := ui.ButtonBase(c.Key(it.Key)).Height(28).Padding(0, 12).Radius(6.5).
+				Background(ui.Transparent).Center().Label(it.Label).PressScale(0.98)
+			if !it.Active {
+				btn.HoverBackground(ui.RGBA(p.OnSurface.R, p.OnSurface.G, p.OnSurface.B, 0.045))
+			}
+			if btn.Children(func() {
+				if it.Active {
+					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(6.5).
+						Background(activeBg).Border(1, activeBorder).
+						Match(matchKey, 200*time.Millisecond)
+				}
+				fg := p.OnSurfaceVariant
+				if it.Active {
+					fg = p.OnSurface
+				}
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					t := ui.Text(c, it.Label).FontSize(13).TextColor(fg)
+					if it.Active {
+						t.Bold()
+					}
+					if it.HasCount {
+						ui.Textf(c, "%d", it.Count).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+					}
+				})
+			}).Clicked() && it.OnSelect != nil {
+				it.OnSelect()
+			}
+		}
+	})
+}
+
+var svgCommonSearch = navIcon(`<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>`)
+
+// SearchPillInput 渲染无阴影扁平轻凹槽单边框搜索框（内层 Borderless TextInput，彻底消除双层细线）。
+func SearchPillInput(c *ui.Context, p Palette, key string, val *string, placeholder string, width float32) {
+	bg := ui.RGB(242, 243, 245)
+	if p.Dark {
+		bg = ui.RGB(31, 32, 36)
+	}
+	box := ui.Row(c.Key(key+"-wrap")).Height(34).Padding(0, 11).Gap(7).Radius(8).
+		Background(bg).AlignItems(ui.Center).
+		HoverBackground(p.SurfaceContainerHigh)
+	if p.Dark {
+		box.Border(1, p.OutlineVariant)
+	}
+	if width > 0 {
+		box.Width(width)
+	} else {
+		box.Grow(1)
+	}
+	box.Children(func() {
+		ui.Icon(c, svgCommonSearch).Size(14.5, 14.5).TextColor(p.OnSurfaceVariant).Shrink(0)
+		ui.TextInput(c.Key(key), val).Placeholder(placeholder).Borderless().Grow(1)
+	})
+}
+
+// GhostBtn 渲染透明无框无影的轻盈文字/图标操作按钮，仅悬停呈现极淡中性底。
+func GhostBtn(c *ui.Context, p Palette, icon *ui.SVG, label string) ui.Element {
+	return ui.ButtonBase(c).Height(32).Padding(0, 10).Radius(7).
+		Background(ui.Transparent).HoverBackground(p.SurfaceContainerHigh).
+		PressScale(0.98).Center().Label(label).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if icon != nil {
+				ui.Icon(c, icon).Size(15, 15).TextColor(p.OnSurfaceVariant)
+			}
+			ui.Text(c, label).FontSize(13).TextColor(p.OnSurfaceVariant)
+		})
+	})
+}
+
 func TonalButton(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	el := ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(p.PrimaryContainer).HoverBackground(p.SurfaceContainerHighest)
-	if st.BorderWidth > 0 {
-		el.Border(st.BorderWidth, ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.28))
-	}
-	return el.Children(func() {
-		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.Primary)
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(6.5), p.ScaledSpace(12)).Radius(st.ButtonRadius).
+		Background(p.SurfaceContainerHigh).HoverBackground(p.SurfaceContainerHighest).PressScale(0.985).Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnSurface)
 	})
 }
 
 func DangerBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	return ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(13)).Radius(st.ButtonRadius).Background(p.ErrorContainer).Children(func() {
+	return ui.ButtonBase(c).Padding(p.ScaledSpace(6.5), p.ScaledSpace(12)).Radius(st.ButtonRadius).
+		Background(p.ErrorContainer).PressScale(0.985).Children(func() {
 		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnErrorContainer)
 	})
 }
 
 func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	bg := p.Surface
+	bg := ui.RGB(255, 255, 255)
+	hoverBg := ui.RGB(246, 247, 248)
 	if p.Dark {
-		bg = p.SurfaceContainerHigh
+		bg = ui.RGB(46, 48, 53)
+		hoverBg = ui.RGB(56, 58, 64)
 	}
-	el := ui.ButtonBase(c).Padding(p.ScaledSpace(6), p.ScaledSpace(12)).Radius(st.ButtonRadius).Background(bg).HoverBackground(p.SurfaceContainerHighest)
-	if st.BorderWidth > 0 {
-		el.Border(st.BorderWidth, p.OutlineVariant)
-	}
-	// WinUI 3 ControlElevationBorderBrush approximation: crisp bottom bevel (light) / top glint (dark).
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(6), p.ScaledSpace(12)).Radius(st.ButtonRadius).
+		Background(bg).Border(1, p.OutlineVariant).HoverBackground(hoverBg).PressScale(0.985)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		if p.Dark {
-			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.08), 0)
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y, W: r.W - 2, H: 1}, ui.RGBA(255, 255, 255, 0.07), 0)
 		} else {
-			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.14), 0)
+			pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + r.H - 1, W: r.W - 2, H: 1}, ui.RGBA(0, 0, 0, 0.11), 0)
 		}
 	})
 	return el.Children(func() {
@@ -451,12 +658,16 @@ func OutlinedBtn(c *ui.Context, p Palette, label string) ui.Element {
 
 func PrimaryBtn(c *ui.Context, p Palette, label string) ui.Element {
 	st := p.EffStyle()
-	return ui.ButtonBase(c).Padding(p.ScaledSpace(7), p.ScaledSpace(14)).Radius(st.ButtonRadius).Background(p.Primary).Children(func() {
-		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(p.OnPrimary)
+	bg, hoverBg, fg := PrimaryActionColors(p)
+	el := ui.ButtonBase(c).Padding(p.ScaledSpace(6.5), p.ScaledSpace(14)).Radius(st.ButtonRadius).
+		Background(bg).HoverBackground(hoverBg).PressScale(0.985)
+	drawPrimaryBevel(el, bg)
+	return el.Children(func() {
+		ui.Text(c, label).FontSize(p.ScaledFont(13)).Bold().TextColor(fg)
 	})
 }
 
-// YunUIProgressBar renders a real progress bar matching the active progressStyle (wave / linear / segmented).
+// YunUIProgressBar renders a real progress bar matching the active progressStyle (linear / wave / segmented).
 func YunUIProgressBar(c *ui.Context, p Palette, fraction float64, color ui.Color, height float32) {
 	if fraction < 0 {
 		fraction = 0
@@ -465,18 +676,19 @@ func YunUIProgressBar(c *ui.Context, p Palette, fraction float64, color ui.Color
 		fraction = 1
 	}
 	if height <= 0 {
-		height = 6
+		height = 4
 	}
 	style := p.EffStyle().ProgressStyle
 	switch style {
-	case ProgressStyleLinear:
-		ui.Box(c).Height(height).FillWidth().Radius(1).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
+	case ProgressStyleWave:
+		rad := height / 2
+		ui.Box(c).Height(height).FillWidth().Radius(rad).Background(p.SurfaceContainerHigh).Draw(func(pt *ui.Painter, r ui.Rect) {
 			if fraction > 0 {
 				fillW := r.W * float32(fraction)
-				if fillW < 2 {
-					fillW = 2
+				if fillW < height {
+					fillW = height
 				}
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, 1)
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, rad)
 			}
 		})
 	case ProgressStyleSegmented:
@@ -505,28 +717,19 @@ func YunUIProgressBar(c *ui.Context, p Palette, fraction float64, color ui.Color
 				}
 			}
 		})
-	default: // ProgressStyleWave
-		rad := height / 2
-		ui.Box(c).Height(height).FillWidth().Radius(rad).Background(p.SurfaceContainerHighest).Draw(func(pt *ui.Painter, r ui.Rect) {
-			if fraction <= 0 {
-				return
-			}
-			fillW := r.W * float32(fraction)
-			if fillW < height {
-				fillW = height
-			}
-			if fillW > r.W {
-				fillW = r.W
-			}
-			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, rad)
-			// Subtle luminous flow sheen along upper half & leading edge
-			sheen := ui.RGBA(255, 255, 255, 0.28)
-			if fillW > height*1.6 {
-				pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 1, W: fillW - 4, H: r.H * 0.38}, sheen, rad)
-			}
-			glowW := min(float32(18), fillW*0.35)
-			if glowW >= 4 {
-				pt.Fill(ui.Rect{X: r.X + fillW - glowW, Y: r.Y, W: glowW, H: r.H}, ui.RGBA(255, 255, 255, 0.22), rad)
+	default: // ProgressStyleLinear — calm crisp flat rounded bar
+		h := height
+		if h > 5 {
+			h = 4.5
+		}
+		rad := h / 2
+		ui.Box(c).Height(h).FillWidth().Radius(rad).Background(p.SurfaceContainerHigh).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if fraction > 0 {
+				fillW := r.W * float32(fraction)
+				if fillW < h {
+					fillW = h
+				}
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, rad)
 			}
 		})
 	}
@@ -537,6 +740,15 @@ func HDivider(c *ui.Context, p Palette) {
 }
 
 func SettingsSection(c *ui.Context, p Palette, title, description string, body func()) {
+	if p.EffStyle().CardStyle == CardStyleFlat {
+		// Soft layered rounded section inside the floating canvas sheet.
+		ui.Column(c).FillWidth().Gap(p.ScaledSpace(8)).Children(func() {
+			ui.Text(c, title).FontSize(p.ScaledFont(13.5)).Bold().TextColor(p.OnSurfaceVariant).Padding(0, 2).Tooltip(description)
+			ui.Column(c).FillWidth().Padding(p.ScaledSpace(14), p.ScaledSpace(16)).Gap(p.ScaledSpace(12)).
+				Radius(10).Background(p.Surface).Border(1, p.OutlineVariant).Children(body)
+		})
+		return
+	}
 	ui.Column(c).FillWidth().Gap(p.ScaledSpace(9)).Children(func() {
 		ui.Text(c, title).FontSize(p.ScaledFont(16)).Bold().TextColor(p.OnSurface).Tooltip(description)
 		sec := ui.Column(c).FillWidth().Padding(p.ScaledSpace(18)).Gap(p.ScaledSpace(14))
@@ -547,12 +759,12 @@ func SettingsSection(c *ui.Context, p Palette, title, description string, body f
 // desktopShowSettingHints 由 renderSettingsTab 按 cfg.ShowSettingHints 同步；默认 false，不堆砌冗余副标题。
 var desktopShowSettingHints bool
 
-// ToggleRow 1:1 复刻 DesktopSettingsTab.kt ToggleRow。
+// ToggleRow renders a clean settings row with a compact monochrome switch.
 func ToggleRow(c *ui.Context, p Palette, key, title, subtitle string, val *bool) bool {
 	changed := false
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			t := ui.Text(c, title).FontSize(14).Bold().TextColor(p.OnSurface)
+			t := ui.Text(c, title).FontSize(13.5).Bold().TextColor(p.OnSurface)
 			if subtitle != "" && !desktopShowSettingHints {
 				t.Tooltip(subtitle)
 			}
@@ -560,7 +772,7 @@ func ToggleRow(c *ui.Context, p Palette, key, title, subtitle string, val *bool)
 				ui.Text(c, subtitle).FontSize(12).TextColor(p.OnSurfaceVariant)
 			}
 		})
-		if ui.Switch(c.Key(key), val).Label(title).Changed() {
+		if CompactSwitch(c, p, key, val, title) {
 			changed = true
 		}
 	})

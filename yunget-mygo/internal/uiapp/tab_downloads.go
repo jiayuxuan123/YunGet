@@ -847,7 +847,7 @@ func (a *App) clearCompletedLocked() {
 }
 
 func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
-	activeCount, doneCount, issueCount, _ := a.activeStatsLocked()
+	activeCount, doneCount, issueCount, totalSpeed := a.activeStatsLocked()
 	failedCount := 0
 	for _, t := range a.tasks {
 		if t.State == turbodl.StateFailed {
@@ -860,107 +860,109 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 	if compact {
 		pad = 18
 	}
-	ui.Column(c).Fill().Padding(24, pad, 0, pad).Gap(16).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, "下载管理").FontSize(24).Bold().TextColor(p.OnSurface)
+	ui.Column(c).Fill().Padding(24, pad, 0, pad).Gap(14).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, "下载管理").FontSize(24).Bold().TextColor(p.OnSurface)
+				summary := fmt.Sprintf("共 %d 项任务", len(a.tasks))
+				if activeCount > 0 {
+					summary = fmt.Sprintf("%d 项下载中 · %s", activeCount, FormatSpeed(totalSpeed))
+				} else if doneCount > 0 {
+					summary = fmt.Sprintf("队列已空闲 · %d 项已完成", doneCount)
+				}
+				ui.Text(c, summary).FontSize(12).TextColor(p.OnSurfaceVariant)
+			})
 			ui.Box(c).Grow(1)
-			if desktopButton(c.Key("dl-opendir"), p, IconFolder, "下载目录", false).Clicked() {
+			if len(a.tasks) > 0 {
+				if activeCount > 0 && GhostBtn(c.Key("dl-pall"), p, deskPause, "全部暂停").Clicked() {
+					a.pauseAllLocked()
+				}
+				if issueCount > 0 && GhostBtn(c.Key("dl-rall"), p, deskPlay, "全部继续").Clicked() {
+					a.resumeAllLocked()
+				}
+				if failedCount > 0 {
+					if ui.ButtonBase(c.Key("dl-retry-fail")).Height(32).Padding(0, 10).Radius(7).
+						Background(p.ErrorContainer).PressScale(0.98).Center().Children(func() {
+						ui.Text(c, fmt.Sprintf("重试失败 %d", failedCount)).FontSize(12.5).Bold().TextColor(p.OnErrorContainer)
+					}).Clicked() {
+						a.retryFailedLocked()
+					}
+				}
+				if deskAction(c.Key("dl-tools"), p, deskDots, "更多下载工具", a.desktopQueueTools).Clicked() {
+					a.desktopQueueTools = !a.desktopQueueTools
+				}
+			}
+			if GhostBtn(c.Key("dl-opendir"), p, IconFolder, "下载目录").Clicked() {
 				_ = platform.OpenFolder(cfg.DownloadDir)
 			}
 			if desktopButton(c.Key("dl-new"), p, deskPlus, "新建任务", true).Clicked() {
 				a.showNewDownload = true
 			}
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			for _, filter := range []struct {
-				key, label string
-				id, count  int
-			}{
-				{"all", "全部", DlFilterAll, len(a.tasks)},
-				{"act", "进行中", DlFilterActive, activeCount},
-				{"done", "已完成", DlFilterDone, doneCount},
-				{"iss", "暂停与异常", DlFilterIssues, issueCount},
-			} {
-				selected := a.dlFilter == filter.id
-				color := p.OnSurfaceVariant
-				if selected {
-					color = p.Primary
-				}
-				if ui.ButtonBase(c.Key("dlf-" + filter.key)).Radius(6).HoverBackground(p.SurfaceContainer).Children(func() {
-					ui.Column(c).Gap(7).Children(func() {
-						ui.Row(c).Gap(7).Padding(7, 8, 0, 8).AlignItems(ui.Center).Children(func() {
-							t := ui.Text(c, filter.label).TextColor(color).FontSize(14)
-							if selected {
-								t.Bold()
-							}
-							ui.Textf(c, "%d", filter.count).TextColor(color).FontSize(12)
-						})
-						bar := ui.Box(c).FillWidth().Height(2).Radius(1)
-						if selected {
-							bar.Background(color)
-						}
-					})
-				}).Clicked() {
-					a.dlFilter = filter.id
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
+			SlidingTabBar(c, p, dlTabMatchKey{}, []SlidingTabItem{
+				{Key: "dlf-all", Label: "全部", Count: len(a.tasks), HasCount: true, Active: a.dlFilter == DlFilterAll, OnSelect: func() {
+					a.dlFilter = DlFilterAll
 					a.desktopTaskTools = ""
-				}
-			}
+				}},
+				{Key: "dlf-act", Label: "进行中", Count: activeCount, HasCount: true, Active: a.dlFilter == DlFilterActive, OnSelect: func() {
+					a.dlFilter = DlFilterActive
+					a.desktopTaskTools = ""
+				}},
+				{Key: "dlf-done", Label: "已完成", Count: doneCount, HasCount: true, Active: a.dlFilter == DlFilterDone, OnSelect: func() {
+					a.dlFilter = DlFilterDone
+					a.desktopTaskTools = ""
+				}},
+				{Key: "dlf-iss", Label: "暂停与异常", Count: issueCount, HasCount: true, Active: a.dlFilter == DlFilterIssues, OnSelect: func() {
+					a.dlFilter = DlFilterIssues
+					a.desktopTaskTools = ""
+				}},
+			})
 			ui.Box(c).Grow(1)
-			if !compact {
-				ui.TextInput(c.Key("dl-search"), &a.dlSearch).Placeholder("搜索文件名、来源或链接").Width(222)
-			}
-		})
-		if len(a.tasks) > 0 {
-			if compact {
-				ui.TextInput(c.Key("dl-search"), &a.dlSearch).Placeholder("搜索文件名、来源或链接").FillWidth()
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-				if activeCount > 0 && OutlinedBtn(c.Key("dl-pall"), p, "全部暂停").Clicked() {
-					a.pauseAllLocked()
-				}
-				if issueCount > 0 && OutlinedBtn(c.Key("dl-rall"), p, "全部继续").Clicked() {
-					a.resumeAllLocked()
-				}
-				if failedCount > 0 {
-					if ui.ButtonBase(c.Key("dl-retry-fail")).Padding(8, 13).Radius(8).Background(p.ErrorContainer).Children(func() {
-						ui.Text(c, fmt.Sprintf("重试失败 (%d)", failedCount)).FontSize(13).Bold().TextColor(p.OnErrorContainer)
-					}).Clicked() {
-						a.retryFailedLocked()
-					}
-				}
-				ui.Box(c).Grow(1)
+			if len(a.tasks) > 0 && !compact {
 				if a.dlMultiSelect {
-					if FilterChip(c.Key("dl-multiselect"), p, "多选", true).Clicked() {
+					if FilterChip(c.Key("dl-multiselect"), p, "完成多选", true).Clicked() {
 						a.dlMultiSelect = false
 						a.dlSelectedIDs = map[string]bool{}
 					}
-				} else if OutlinedBtn(c.Key("dl-multiselect"), p, "多选").Clicked() {
+				} else if GhostBtn(c.Key("dl-multiselect"), p, nil, "多选").Clicked() {
 					a.dlMultiSelect = true
 				}
-				if deskAction(c.Key("dl-tools"), p, deskDots, "更多下载工具", a.desktopQueueTools).Clicked() {
-					a.desktopQueueTools = !a.desktopQueueTools
-				}
-			})
+			}
+			if !compact {
+				SearchPillInput(c, p, "dl-search", &a.dlSearch, "搜索任务", 220)
+			}
+		})
+		HDivider(c, p)
+		if len(a.tasks) > 0 {
+			if compact {
+				SearchPillInput(c, p, "dl-search", &a.dlSearch, "搜索任务", 0)
+			}
+			a.driveDlToolsMotionLocked(c)
 			if a.desktopQueueTools {
-				ui.Row(c).FillWidth().Padding(10).Gap(8).Radius(10).Background(p.SurfaceContainerLow).AlignItems(ui.Center).Wrap().Children(func() {
-					if OutlinedBtn(c.Key("dl-prov-cap"), p, "分盘并发").Clicked() {
+				ui.Row(c.Key("dl-tools-bar")).FillWidth().Padding(8, 12).Gap(6).Radius(8).
+					Background(p.SurfaceContainer).AlignItems(ui.Center).Wrap().AttachMotion("dl-tools").Children(func() {
+					if GhostBtn(c.Key("dl-prov-cap"), p, nil, "分盘并发").Clicked() {
 						a.showProviderConcurrency = true
 					}
-					if OutlinedBtn(c.Key("dl-auto-cfg"), p, "自动与定时").Clicked() {
+					if GhostBtn(c.Key("dl-auto-cfg"), p, nil, "自动与定时").Clicked() {
 						a.showWave5Automation = true
 					}
-					if OutlinedBtn(c.Key("dl-partial-repair"), p, "修复文件").Clicked() {
+					if GhostBtn(c.Key("dl-partial-repair"), p, nil, "修复文件").Clicked() {
 						a.openPartialRepairLocked()
 					}
-					if OutlinedBtn(c.Key("dl-diag-zip"), p, "诊断预览与导出").Disabled(a.diagExportBusy).Clicked() {
+					if GhostBtn(c.Key("dl-diag-zip"), p, nil, "诊断导出").Disabled(a.diagExportBusy).Clicked() {
 						a.openDiagnosticsPreviewLocked()
 					}
-					if OutlinedBtn(c.Key("dl-clrdone"), p, "清理已完成记录").Disabled(doneCount == 0).Clicked() {
+					if GhostBtn(c.Key("dl-clrdone"), p, nil, "清理已完成").Disabled(doneCount == 0).Clicked() {
 						a.clearCompletedLocked()
 					}
-					ui.Textf(c, "最多 %d 个任务  ·  每项 %d 线程", cfg.MaxConcurrentTasks, cfg.GlobalThreads).FontSize(12).TextColor(p.OnSurfaceVariant)
+					ui.Box(c).Grow(1)
+					ui.Textf(c, "最多 %d 任务 · %d 线程", cfg.MaxConcurrentTasks, cfg.GlobalThreads).FontSize(11.5).TextColor(p.OnSurfaceVariant)
 				})
 			}
+		} else {
+			a.driveDlToolsMotionLocked(c)
 		}
 		q := strings.ToLower(strings.TrimSpace(a.dlSearch))
 		var filteredIdx []int
@@ -985,32 +987,35 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 
 		a.renderBatchActionBar(c, p, visibleIDs)
 
-		if len(filteredIdx) == 0 {
-			if len(a.tasks) == 0 {
-				emptyPanel(c, p, IconDownload, "还没有下载任务", "新建任务，或从链接解析和网盘中选择文件。", "新建任务", func() { a.showNewDownload = true })
-			} else {
-				emptyPanel(c, p, IconFolder, "没有匹配的任务", "", "显示全部任务", func() { a.dlSearch = ""; a.dlFilter = DlFilterAll })
+		a.driveDlFilterMotionLocked(c)
+		ui.Box(c.Key("dl-list-stage")).Grow(1).FillWidth().Clip().AttachMotion("dl-list").Children(func() {
+			if len(filteredIdx) == 0 {
+				if len(a.tasks) == 0 {
+					emptyPanel(c, p, IconDownload, "还没有下载任务", "新建任务，或从链接解析和网盘中选择文件。", "新建任务", func() { a.showNewDownload = true })
+				} else {
+					emptyPanel(c, p, IconFolder, "没有匹配的任务", "", "显示全部任务", func() { a.dlSearch = ""; a.dlFilter = DlFilterAll })
+				}
+				return
 			}
-			return
-		}
-		ui.Scroll(c.Key("dl-scroll")).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(0, 0, 20, 0).Children(func() {
-				if !compact {
-					ui.Row(c).FillWidth().Padding(9, 12).Gap(22).Background(p.SurfaceContainerLow).Children(func() {
-						if a.dlMultiSelect {
-							ui.Box(c).Width(22)
-						}
-						ui.Text(c, "文件名称").Grow(1).FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "进度与大小").Width(186).FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "状态").Width(116).FontSize(12).TextColor(p.OnSurfaceVariant)
-						ui.Text(c, "操作").Width(110).FontSize(12).TextColor(p.OnSurfaceVariant)
-					})
-					HDivider(c, p)
-				}
-				for _, i := range filteredIdx {
-					a.renderTaskCard(c, p, compact, i, a.tasks[i])
-					HDivider(c, p)
-				}
+			ui.Scroll(c.Key("dl-scroll")).Fill().Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 24, 0).Gap(0).Children(func() {
+					if !compact {
+						ui.Row(c).FillWidth().Padding(2, 10, 8, 10).Gap(22).Children(func() {
+							if a.dlMultiSelect {
+								ui.Box(c).Width(22)
+							}
+							ui.Text(c, "文件").Grow(1).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "进度").Width(186).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "状态与速率").Width(116).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+							ui.Text(c, "操作").Width(110).FontSize(11.5).TextColor(p.OnSurfaceVariant)
+						})
+						HDivider(c, p)
+					}
+					for _, i := range filteredIdx {
+						a.renderTaskCard(c, p, compact, i, a.tasks[i])
+						HDivider(c, p)
+					}
+				})
 			})
 		})
 	})
@@ -1027,18 +1032,12 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		color = p.Error
 	}
 	expanded := a.desktopTaskTools == row.ID
-	st := p.EffStyle()
-	cardR := st.CardRadius
-	if cardR > 14 {
-		cardR = 14
-	}
-	card := ui.Column(c.Key("tcard-"+row.ID)).FillWidth().Padding(p.ScaledSpace(15), p.ScaledSpace(12), p.ScaledSpace(16), p.ScaledSpace(12)).Gap(p.ScaledSpace(10)).Radius(cardR).HoverBackground(p.SurfaceContainerLow)
+	hoverBg := p.Surface
+	card := ui.Column(c.Key("tcard-"+row.ID)).FillWidth().
+		Padding(p.ScaledSpace(13), p.ScaledSpace(12)).Gap(p.ScaledSpace(10)).Radius(9).
+		Background(ui.Transparent).HoverBackground(hoverBg)
 	if expanded {
-		p.ApplyCardChrome(card)
-	} else if st.CardStyle == CardStyleOutlined && st.BorderWidth > 0 {
-		card.Background(p.Surface).Border(st.BorderWidth, p.OutlineVariant)
-	} else if st.CardStyle == CardStyleTonal {
-		card.Background(p.SurfaceContainer)
+		card.Background(p.Surface)
 	}
 	cardEl := card.Children(func() {
 		hasFail := row.State == turbodl.StateFailed

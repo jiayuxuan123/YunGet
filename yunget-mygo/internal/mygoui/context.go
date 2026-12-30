@@ -121,6 +121,26 @@ func (vc *ViewController) BumpSync() {
 	vc.bumpOnUIThread()
 }
 
+// MotionChannel 持有窗口级持久化 GPU 动画值（X/Y/Scale/Opacity），
+// 必须在 DynamicOn 外部预分配，避免每次状态重建销毁 FrameLoop 导致动画中断。
+type MotionChannel struct {
+	X       *realui.Animated
+	Y       *realui.Animated
+	Scale   *realui.Animated
+	Opacity *realui.Animated
+}
+
+func newMotionChannel() *MotionChannel {
+	return &MotionChannel{
+		X:       realui.NewAnimated(0, realui.Animation{}),
+		Y:       realui.NewAnimated(0, realui.Animation{}),
+		Scale:   realui.NewAnimated(1, realui.Animation{}),
+		Opacity: realui.NewAnimated(1, realui.Animation{NonMotion: true}),
+	}
+}
+
+const motionPoolSize = 16
+
 type animSlot struct {
 	value   float32
 	target  float32
@@ -168,6 +188,10 @@ type viewState struct {
 	// 轻量平滑插值缓存（用于移动端胶囊/开关自定义绘制）
 	anims map[string]*animSlot
 
+	// 窗口级持久化 GPU 动效通道池（在 DynamicOn 外部创建）
+	motionPool  []*MotionChannel
+	motionSlots map[string]*MotionChannel
+
 	// 动态注册的快捷键集合
 	regShortcuts map[shortcutKey]bool
 
@@ -190,6 +214,7 @@ func newViewState(ctrl *ViewController, raw *realui.Context, rev *realui.Signal[
 		activeInputs: make(map[string]*realui.TextInputElement),
 		activeAreas:  make(map[string]*realui.TextAreaElement),
 		anims:        make(map[string]*animSlot),
+		motionSlots:  make(map[string]*MotionChannel),
 		regShortcuts: make(map[shortcutKey]bool),
 	}
 }
@@ -502,6 +527,69 @@ func (c *Context) MarkDirty() {
 	c.state.scheduleFollowUp()
 }
 
+// getOrClaimMotion 从窗口级预分配池中按 slot 获取或复用持久化 MotionChannel。
+func (c *Context) getOrClaimMotion(slot string) *MotionChannel {
+	if c == nil || c.state == nil || slot == "" {
+		return nil
+	}
+	st := c.state
+	if ch, ok := st.motionSlots[slot]; ok {
+		return ch
+	}
+	idx := len(st.motionSlots)
+	if idx >= len(st.motionPool) {
+		return nil
+	}
+	ch := st.motionPool[idx]
+	st.motionSlots[slot] = ch
+	return ch
+}
+
+// TriggerMotion 使用克制的四次缓出曲线（零弹性过冲）触发指定通道的 GPU 帧动画。
+func (c *Context) TriggerMotion(slot string, fromX, fromY, fromScale, fromOpacity float32, dur time.Duration) {
+	ch := c.getOrClaimMotion(slot)
+	if ch == nil {
+		return
+	}
+	if fromScale <= 0 {
+		fromScale = 1
+	}
+	if fromOpacity < 0 {
+		fromOpacity = 0
+	} else if fromOpacity > 1 {
+		fromOpacity = 1
+	}
+	if dur <= 0 {
+		ch.X.Jump(0)
+		ch.Y.Jump(0)
+		ch.Scale.Jump(1)
+		ch.Opacity.Jump(1)
+		return
+	}
+	poseAnim := realui.Animation{Duration: dur, Ease: FluentEaseOut}
+	fadeAnim := realui.Animation{Duration: dur, Ease: FluentEaseOut, NonMotion: true}
+	ch.X.Jump(fromX)
+	ch.X.Animate(0, poseAnim)
+	ch.Y.Jump(fromY)
+	ch.Y.Animate(0, poseAnim)
+	ch.Scale.Jump(fromScale)
+	ch.Scale.Animate(1, poseAnim)
+	ch.Opacity.Jump(fromOpacity)
+	ch.Opacity.Animate(1, fadeAnim)
+}
+
+// MotionState 返回指定动效通道当前的插值状态，供测试断言动画中间帧与收敛态。
+func (c *Context) MotionState(slot string) (x, y, scale, opacity float32) {
+	if c == nil || c.state == nil {
+		return 0, 0, 1, 1
+	}
+	ch, ok := c.state.motionSlots[slot]
+	if !ok || ch == nil {
+		return 0, 0, 1, 1
+	}
+	return ch.X.Peek(), ch.Y.Peek(), ch.Scale.Peek(), ch.Opacity.Peek()
+}
+
 var defaultShortcuts = []shortcutKey{
 	{Ctrl, KeyK},
 	{Ctrl, Key1},
@@ -519,6 +607,13 @@ func mountReactiveView(view func(*Context), setup func(raw *realui.Context, ctrl
 		rev := realui.NewSignal(uint64(0))
 		st := newViewState(ctrl, raw, rev, inTester)
 		ctrl.attach(raw, rev, st)
+
+		// 关键：在 DynamicOn 外部（窗口顶级响应式根下）预分配持久化 MotionChannel，
+		// 避免每次 rev 递增重建子树时销毁 FrameLoop 导致切换动画中断。
+		st.motionPool = make([]*MotionChannel, motionPoolSize)
+		for i := range st.motionPool {
+			st.motionPool[i] = newMotionChannel()
+		}
 
 		// 1.0 原生窗口隐藏节电监听
 		hiddenReader := raw.WindowHidden()
