@@ -1,9 +1,9 @@
 {
-  "version": "26.12.30",
-  "versionCode": 134,
+  "version": "26.12.30.1",
+  "versionCode": 135,
   "engineVersion": "0.8.3",
   "date": "2026-12-30",
-  "headline": "云取 v26.12.30：桌面悬浮工作台与 GPU 过渡动效、扩展版本管理与更新提示、全 22 家网盘续链修复、APK FileProvider 与分享打开、开发者后台 30 天会话持久化及安全隔离补强",
+  "headline": "云取 v26.12.30.1：桌面悬浮工作台与 GPU 过渡动效、扩展版本管理与更新提示、云端自动生成双端 YGDP v1 差分补丁、全 22 家网盘续链修复、APK FileProvider 与分享打开及 30 天开发者会话持久化",
   "items": [
     {
       "id": "support",
@@ -53,8 +53,8 @@
     {
       "id": "v261230-cf-auth-persistence",
       "icon": "shield",
-      "title": "开发者后台 30 天会话持久化与隔离/备份销毁安全补强",
-      "description": "服务端 Cloudflare Access 开发者后台会话有效期延长至 30 天并关闭网络绑定 Cookie，Android 端接入 Keystore 加密的 CF_Authorization 持久化与自动恢复，解决切换网络后频繁重新登录；补齐双端实验性隔离开关（默认关闭且不可绕过）、加密迁移备份/回滚/销毁确认流程、无头服务端 yungetd 与 S4 整理撤销 SHA-256 校验。",
+      "title": "云端自动差分更新、开发者后台 30 天会话持久化与安全补强",
+      "description": "云端发版流水线自动基于近期正式版生成并自校验双端 YGDP v1 差分补丁（.apk.ygdp / .exe.ygdp 与 delta-manifest.json，体积 ≥80% 或伴生 DLL 变更时自动回退全量包）；服务端 Cloudflare Access 开发者后台会话有效期延长至 30 天并关闭网络绑定 Cookie，Android 端接入 Keystore 加密的 CF_Authorization 持久化与自动恢复；补齐双端默认关闭的实验性隔离开关、加密迁移备份/回滚/销毁确认、无头服务端 yungetd 与 S4 整理撤销 SHA-256 校验。",
       "platforms": [
         "android",
         "windows"
