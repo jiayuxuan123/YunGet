@@ -1178,7 +1178,7 @@ func (a *App) renderStudioStyleTab(c *ui.Context, sp Palette, st *themeStudioSta
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Windows 11 液态玻璃（Acrylic 侧栏）").FontSize(13).Bold().TextColor(sp.OnSurface)
 			ui.Box(c).Grow(1)
-			ui.Switch(c.Key("st-glass-sw"), &st.draftLiquidGlass).Label("液态玻璃")
+			CompactSwitch(c, sp, "st-glass-sw", &st.draftLiquidGlass, "液态玻璃")
 		})
 	})
 
@@ -1201,7 +1201,7 @@ func (a *App) renderStudioLayoutTab(c *ui.Context, sp Palette, st *themeStudioSt
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "在解析页显示自定义工作台").FontSize(13).Bold().TextColor(sp.OnSurface)
 			ui.Box(c).Grow(1)
-			if ui.Switch(c.Key("st-layout-en"), &st.draftLayoutEnabled).Label("启用工作台").Changed() {
+			if CompactSwitch(c, sp, "st-layout-en", &st.draftLayoutEnabled, "启用工作台") {
 				st.syncJSONDraft()
 			}
 		})

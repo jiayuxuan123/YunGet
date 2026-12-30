@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,6 +65,9 @@ func (a *App) installMarketVersionAsyncLocked(src plugin.PluginSource, mp plugin
 		return
 	}
 	a.marketBusy = true
+	a.marketInstallingID = mp.ID
+	a.marketProgressDone = 0
+	a.marketProgressTotal = 1
 	a.marketStatus = fmt.Sprintf("正在校验并安装 %s v%s…", mp.Name, ver.Version)
 	a.setToastLocked(a.marketStatus)
 	sm := src.MirrorPrefix
@@ -74,6 +78,9 @@ func (a *App) installMarketVersionAsyncLocked(src plugin.PluginSource, mp plugin
 		cancel()
 		a.mu.Lock()
 		a.marketBusy = false
+		a.marketInstallingID = ""
+		a.marketProgressDone = 1
+		a.marketProgressTotal = 1
 		if err != nil {
 			a.marketStatus = fmt.Sprintf("切换 %s v%s 失败：%s", mp.Name, ver.Version, err.Error())
 		} else {
@@ -81,6 +88,58 @@ func (a *App) installMarketVersionAsyncLocked(src plugin.PluginSource, mp plugin
 			a.reloadPluginsLocked()
 			a.clearPluginPanelCacheLocked(rec.ID)
 			a.marketStatus = fmt.Sprintf("已切换 %s 至 v%s 并热加载", rec.Name, rec.Version)
+		}
+		a.setToastLocked(a.marketStatus)
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+func (a *App) batchInstallMarketEntriesLocked(entries []extMarketEntry, globalMirror string) {
+	if a.marketBusy || a.pluginRepo == nil || len(entries) == 0 {
+		return
+	}
+	a.marketBusy = true
+	a.marketInstallingID = ""
+	a.marketProgressDone = 0
+	a.marketProgressTotal = len(entries)
+	a.marketStatus = fmt.Sprintf("正在批量校验并更新 0/%d …", len(entries))
+	a.setToastLocked(a.marketStatus)
+	snapshot := append([]extMarketEntry(nil), entries...)
+	go func() {
+		okCount := 0
+		failCount := 0
+		var lastErr string
+		for idx, entry := range snapshot {
+			a.mu.Lock()
+			a.marketInstallingID = entry.plugin.ID
+			a.marketProgressDone = idx
+			a.marketStatus = fmt.Sprintf("正在更新 %d/%d：%s v%s…", idx+1, len(snapshot), entry.plugin.Name, entry.latest.Version)
+			a.mu.Unlock()
+			a.invalidate()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			_, err := a.pluginRepo.InstallFromMarket(ctx, entry.plugin, entry.latest, globalMirror, entry.source.MirrorPrefix, entry.source.TrustLevel)
+			cancel()
+			if err != nil {
+				failCount++
+				lastErr = fmt.Sprintf("%s：%s", entry.plugin.Name, err.Error())
+			} else {
+				okCount++
+			}
+		}
+		a.mu.Lock()
+		a.marketBusy = false
+		a.marketInstallingID = ""
+		a.marketProgressDone = len(snapshot)
+		a.marketProgressTotal = len(snapshot)
+		syncInstalledToModMgr(a.pluginRepo, a.modMgr)
+		a.reloadPluginsLocked()
+		a.marketSelectedIDs = map[string]bool{}
+		if failCount == 0 {
+			a.marketStatus = fmt.Sprintf("全部更新完成：成功 %d 项并已热加载", okCount)
+		} else {
+			a.marketStatus = fmt.Sprintf("批量更新完成：成功 %d 项，失败 %d 项（%s）", okCount, failCount, lastErr)
 		}
 		a.setToastLocked(a.marketStatus)
 		a.mu.Unlock()
@@ -183,14 +242,14 @@ func renderExtensionIcon(c *ui.Context, ft fluentTheme, id string, size float32)
 		brandBg = ui.RGB(31, 31, 31)
 	}
 	if brandKey == "feijipan" {
-		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(brandBg).Border(1, ft.hairline).Center().Children(func() {
-			ui.Icon(c, svgLogoFeijipan).Size(inner, inner)
+		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(ui.RGB(22, 119, 255)).Center().Children(func() {
+			ui.Icon(c, svgLogoFeijipanFg).Size(size*0.74, size*0.74).TextColor(ui.RGB(255, 255, 255))
 		})
 		return
 	}
 	if brandKey == "ctfile" {
-		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(brandBg).Border(1, ft.hairline).Center().Children(func() {
-			ui.Icon(c, svgLogoCtfile).Size(inner, inner)
+		ui.Box(c).Size(size, size).Shrink(0).Radius(tileR).Background(ui.RGB(244, 123, 32)).Center().Children(func() {
+			ui.Icon(c, svgLogoCtfileFg).Size(size*0.74, size*0.74).TextColor(ui.RGB(255, 255, 255))
 		})
 		return
 	}
@@ -366,17 +425,17 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 						}
 					}
 					if len(availableUpdates) > 0 {
-						if fluentPrimaryBtn(c.Key("wb-upd-all"), ft, fmt.Sprintf("全部更新 (%d)", len(availableUpdates))).Clicked() {
-							bySource := map[string][]plugin.MarketPlugin{}
-							srcObj := map[string]plugin.PluginSource{}
+						updLabel := fmt.Sprintf("全部更新 (%d)", len(availableUpdates))
+						if a.marketBusy {
+							updLabel = "更新中…"
+						}
+						if fluentPrimaryBtn(c.Key("wb-upd-all"), ft, updLabel).Disabled(a.marketBusy).Clicked() {
+							var entries []extMarketEntry
 							for _, entry := range availableUpdates {
-								bySource[entry.source.ID] = append(bySource[entry.source.ID], entry.plugin)
-								srcObj[entry.source.ID] = entry.source
+								entries = append(entries, entry)
 							}
-							for sid, list := range bySource {
-								a.batchInstallMarketPluginsLocked(srcObj[sid], list, cfg.GitHubMirrorPrefix)
-								break
-							}
+							sort.Slice(entries, func(i, j int) bool { return entries[i].plugin.Name < entries[j].plugin.Name })
+							a.batchInstallMarketEntriesLocked(entries, cfg.GitHubMirrorPrefix)
 						}
 					}
 					if fluentControlBtn(c.Key("wb-from-file"), ft, "从文件安装").Clicked() {
@@ -411,6 +470,56 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 						SearchPillInput(c, p, "wb-search", &a.pluginMarketSearch, "搜索扩展", 200)
 					}
 				})
+
+				// Persistent live progress & status banner for extension installs / batch updates
+				if a.marketBusy || strings.TrimSpace(a.marketStatus) != "" {
+					statusIsErr := strings.Contains(a.marketStatus, "失败")
+					bannerBorder := ft.hairline
+					statusColor := ft.ink
+					if statusIsErr {
+						bannerBorder = p.Error
+						statusColor = p.Error
+					} else if a.marketBusy {
+						bannerBorder = p.Outline
+					}
+					ui.Column(c.Key("wb-market-status")).FillWidth().Padding(10, 14).Gap(6).Radius(8).
+						Background(ft.card).Border(1, bannerBorder).Children(func() {
+						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+							txt := a.marketStatus
+							if txt == "" && a.marketBusy {
+								txt = "正在处理扩展操作…"
+							}
+							stEl := ui.Text(c, txt).Grow(1).MinWidth(0).FontSize(12).TextColor(statusColor)
+							if a.marketBusy {
+								stEl.Bold()
+							}
+							if a.marketBusy && a.marketProgressTotal > 0 {
+								ui.Textf(c, "%d / %d", a.marketProgressDone, a.marketProgressTotal).FontSize(11.5).TextColor(ft.inkMuted)
+							}
+							if !a.marketBusy {
+								if ui.ButtonBase(c.Key("wb-status-close")).Height(22).Padding(0, 8).Radius(5).
+									HoverBackground(ft.subtle).Center().Label("关闭").Children(func() {
+									ui.Text(c, "关闭").FontSize(11).TextColor(ft.inkMuted)
+								}).Clicked() {
+									a.marketStatus = ""
+								}
+							}
+						})
+						if a.marketBusy {
+							pct := float64(-1)
+							if a.marketProgressTotal > 0 {
+								pct = float64(a.marketProgressDone) / float64(a.marketProgressTotal)
+								if pct < 0.05 {
+									pct = 0.05
+								}
+								if pct > 1 {
+									pct = 1
+								}
+							}
+							ui.Progress(c, pct).FillWidth().Height(5).Label("扩展安装进度")
+						}
+					})
+				}
 			})
 
 			// Clean 2-column airy card grid (auto-collapses to 1 column when inspector opens)
@@ -422,7 +531,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 1:
 							a.renderWorkbenchInstalledCards(c, p, ft, installed, liveNameMap, liveVerMap, availableUpdates, twoCol)
 						case a.pluginModalTab == 0 && a.pluginMarketSubTab == 0:
-							a.renderWorkbenchDiscoverCards(c, p, ft, installed, cfg, twoCol)
+							a.renderWorkbenchDiscoverCards(c, p, ft, installed, marketLookup, availableUpdates, cfg, twoCol)
 						case a.pluginModalTab == 2:
 							a.renderModAndPackSection(c, p)
 						case a.pluginModalTab == 1:
@@ -454,7 +563,7 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 					})
 				} else {
 					ui.Column(c.Key("wb-filter-wrap")).FillWidth().Padding(22, 18).Gap(16).Children(func() {
-						a.renderWorkbenchFilterSidebar(c, p, ft, catCounts, installed, cfg)
+						a.renderWorkbenchFilterSidebar(c, p, ft, catCounts, installed, cfg, len(availableUpdates) > 0)
 					})
 				}
 			})
@@ -613,9 +722,21 @@ func (a *App) renderWorkbenchDiscoverCards(
 	p Palette,
 	ft fluentTheme,
 	installed []plugin.InstalledRecord,
+	marketLookup map[string]extMarketEntry,
+	availableUpdates map[string]extMarketEntry,
 	cfg store.Settings,
 	twoCol bool,
 ) {
+	// Auto-fetch enabled sources once when entering Discover with an empty cache.
+	if a.pluginRepo != nil && len(a.marketIndexes) == 0 && !a.marketBusy && !a.marketAutoFetched {
+		a.marketAutoFetched = true
+		for _, src := range a.pluginRepo.ListSources() {
+			if src.Enabled {
+				a.fetchMarketSourceLocked(src)
+			}
+		}
+	}
+
 	// Calm pure-neutral flat hero banner (zero blue gradient, zero shadow)
 	ui.Row(c.Key("wb-hero-pack")).FillWidth().Padding(16, 18).Gap(14).Radius(10).
 		Background(ft.card).Border(1, ft.hairline).AlignItems(ui.Center).Children(func() {
@@ -624,73 +745,151 @@ func (a *App) renderWorkbenchDiscoverCards(
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "官方全网盘整合包").FontSize(14.5).Bold().TextColor(ft.ink)
-			ui.Text(c, "一次装齐 22 家常用网盘与实用工具，经签名校验并优先走国内镜像源").FontSize(12).TextColor(ft.inkMuted)
+			ui.Text(c, "一次装齐全部常用网盘与增强工具，经签名校验并优先走国内镜像源").FontSize(12).TextColor(ft.inkMuted)
 		})
-		if fluentPrimaryBtn(c.Key("wb-install-official-pack"), ft, "一键装齐").Clicked() {
+		packLbl := "一键装齐"
+		if a.marketBusy {
+			packLbl = "安装中…"
+		}
+		if fluentPrimaryBtn(c.Key("wb-install-official-pack"), ft, packLbl).Disabled(a.marketBusy).Clicked() {
 			a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, nil)
 		}
 	})
-
-	ui.Box(c).Height(6)
-	ui.Text(c, "精选扩展").FontSize(12.5).Bold().TextColor(ft.inkMuted).Padding(0, 2)
 
 	instSet := map[string]bool{}
 	for _, r := range installed {
 		instSet[r.ID] = true
 	}
 
-	type catEntry struct {
-		id, name, desc, cat, ver string
+	var allEntries []extMarketEntry
+	for _, e := range marketLookup {
+		allEntries = append(allEntries, e)
 	}
-	catalog := []catEntry{
-		{"provider.quark", "夸克网盘", "支持分享解析、目录浏览、上传与高速直链续链", "provider", "2.1.0"},
-		{"provider.lanzou", "蓝奏云", "支持分享解析、提取码识别与目录管理", "provider", "2.0.3"},
-		{"provider.baidu", "百度网盘", "支持分享解析、目录浏览与转存下载", "provider", "2.0.1"},
-		{"provider.aliyun", "阿里云盘", "支持公开分享浏览与直链取链", "provider", "2.0.0"},
-		{"wasm.filename-sanitizer", "文件名清洗与分卷识别", "安全清理非法字符并自动分组分卷压缩包", "engine", "1.0.0"},
-		{"wasm.link-fingerprint", "链接归一化与指纹", "去除追踪参数并生成稳定去重指纹", "engine", "1.0.0"},
-		{"engine.aria2-bridge", "aria2 下载引擎", "通过独立辅助进程连接本机 aria2", "engine", "1.2.0"},
-	}
-	q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
-	var vis []catEntry
-	for _, it := range catalog {
-		if a.pluginMarketCat != "" && it.cat != a.pluginMarketCat {
-			continue
+	sort.Slice(allEntries, func(i, j int) bool {
+		ci, cj := pluginCategoryKey(allEntries[i].plugin.ID), pluginCategoryKey(allEntries[j].plugin.ID)
+		if ci != cj {
+			order := map[string]int{"engine": 0, "provider": 1, "parser": 2, "strategy": 3, "other": 4}
+			if order[ci] != order[cj] {
+				return order[ci] < order[cj]
+			}
 		}
-		if q != "" && !strings.Contains(strings.ToLower(it.name), q) && !strings.Contains(strings.ToLower(it.desc), q) {
-			continue
+		return allEntries[i].plugin.Name < allEntries[j].plugin.Name
+	})
+
+	ui.Box(c).Height(6)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Textf(c, "扩展目录（%d 项）", len(allEntries)).FontSize(12.5).Bold().TextColor(ft.inkMuted).Grow(1)
+		if GhostBtn(c.Key("wb-disc-refresh"), p, IconHistory, "刷新目录").Disabled(a.marketBusy).Clicked() && a.pluginRepo != nil {
+			started := 0
+			for _, src := range a.pluginRepo.ListSources() {
+				if src.Enabled {
+					a.fetchMarketSourceLocked(src)
+					started++
+				}
+			}
+			if started == 0 {
+				a.marketStatus = "暂无已启用的扩展源"
+				a.setToastLocked(a.marketStatus)
+			}
 		}
-		vis = append(vis, it)
+	})
+
+	if len(allEntries) == 0 {
+		ui.Column(c).FillWidth().Padding(32).Gap(10).Center().Children(func() {
+			if a.marketBusy {
+				ui.Text(c, "正在从扩展源加载目录…").FontSize(13).TextColor(ft.inkMuted)
+			} else {
+				ui.Text(c, "暂无可浏览的扩展目录").FontSize(13.5).Bold().TextColor(ft.ink)
+				ui.Text(c, "点击下方按钮从已启用扩展源拉取最新列表").FontSize(12).TextColor(ft.inkMuted)
+				if fluentControlBtn(c.Key("wb-disc-retry"), ft, "点击刷新扩展目录").Clicked() && a.pluginRepo != nil {
+					for _, src := range a.pluginRepo.ListSources() {
+						if src.Enabled {
+							a.fetchMarketSourceLocked(src)
+						}
+					}
+				}
+			}
+		})
+		return
 	}
 
-	renderDiscCard := func(it catEntry) {
-		has := instSet[it.id]
-		ui.Column(c.Key("wbd-"+it.id)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(10).Radius(10).
+	q := strings.ToLower(strings.TrimSpace(a.pluginMarketSearch))
+	var vis []extMarketEntry
+	for _, entry := range allEntries {
+		cat := pluginCategoryKey(entry.plugin.ID)
+		if a.pluginMarketCat != "" && cat != a.pluginMarketCat {
+			continue
+		}
+		if q != "" &&
+			!strings.Contains(strings.ToLower(entry.plugin.Name), q) &&
+			!strings.Contains(strings.ToLower(entry.plugin.Description), q) &&
+			!strings.Contains(strings.ToLower(entry.plugin.ID), q) {
+			continue
+		}
+		vis = append(vis, entry)
+	}
+
+	if len(vis) == 0 {
+		ui.Column(c).FillWidth().Padding(28).Gap(6).Center().Children(func() {
+			ui.Text(c, "当前筛选条件下没有匹配的扩展").FontSize(13).TextColor(ft.inkMuted)
+		})
+		return
+	}
+
+	renderDiscCard := func(entry extMarketEntry) {
+		pl := entry.plugin
+		has := instSet[pl.ID]
+		updEntry, hasUpd := availableUpdates[pl.ID]
+		isInstalling := a.marketBusy && a.marketInstallingID == pl.ID
+		trustLabel := "社区"
+		if strings.EqualFold(entry.source.TrustLevel, "official") || strings.EqualFold(entry.source.TrustLevel, "verified") {
+			trustLabel = "官方"
+		}
+		desc := strings.TrimSpace(pl.Description)
+		if desc == "" {
+			desc = pl.ID
+		}
+		ui.Column(c.Key("wbd-"+pl.ID)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(10).Radius(10).
 			Background(ft.card).Border(1, ft.hairline).HoverBackground(ft.cardHover).Children(func() {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				renderExtensionIcon(c, ft, it.id, 36)
+				renderExtensionIcon(c, ft, pl.ID, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, it.name).FontSize(13.5).Bold().TextColor(ft.ink).MaxLines(1)
-					ui.Textf(c, "官方 · v%s", it.ver).FontSize(11).TextColor(ft.inkMuted)
+					ui.Text(c, pl.Name).FontSize(13.5).Bold().TextColor(ft.ink).MaxLines(1).TooltipTruncated()
+					meta := fmt.Sprintf("%s · v%s", trustLabel, entry.latest.Version)
+					if strings.HasPrefix(pl.ID, "wasm.") || strings.Contains(strings.ToLower(entry.latest.ScriptURL+entry.latest.DownloadURL), ".wasm") {
+						meta += " · WASM"
+					}
+					ui.Text(c, meta).FontSize(11).TextColor(ft.inkMuted).MaxLines(1)
 				})
-				if has {
-					if ui.ButtonBase(c.Key("wbd-open-"+it.id)).Height(26).Padding(0, 9).Radius(6).
+				switch {
+				case hasUpd:
+					btnLbl := "升级 v" + updEntry.latest.Version
+					if isInstalling {
+						btnLbl = "升级中…"
+					}
+					if fluentControlBtn(c.Key("wbd-upd-"+pl.ID), ft, btnLbl).Disabled(a.marketBusy).Clicked() {
+						a.installMarketVersionAsyncLocked(updEntry.source, updEntry.plugin, updEntry.latest, cfg.GitHubMirrorPrefix)
+					}
+				case has:
+					if ui.ButtonBase(c.Key("wbd-open-"+pl.ID)).Height(26).Padding(0, 9).Radius(6).
 						HoverBackground(ft.subtle).PressScale(0.96).Center().Label("已安装").Shrink(0).
 						Children(func() {
 							ui.Text(c, "已安装").FontSize(11.5).TextColor(ft.inkMuted)
 						}).Clicked() {
 						a.pluginMarketSubTab = 1
-						a.pluginDetailID = it.id
+						a.pluginDetailID = pl.ID
 					}
-				} else {
-					if fluentControlBtn(c.Key("wbd-add-"+it.id), ft, "安装").Clicked() {
-						a.pluginMarketSubTab = 0
-						a.marketStatus = "已加入安装队列：" + it.name
-						a.setToastLocked(a.marketStatus)
+				default:
+					btnLbl := "安装"
+					if isInstalling {
+						btnLbl = "安装中…"
+					}
+					if fluentControlBtn(c.Key("wbd-add-"+pl.ID), ft, btnLbl).Disabled(a.marketBusy).Clicked() {
+						a.installMarketVersionAsyncLocked(entry.source, entry.plugin, entry.latest, cfg.GitHubMirrorPrefix)
 					}
 				}
 			})
-			ui.Text(c, it.desc).FillWidth().FontSize(11.5).TextColor(ft.inkMuted).MaxLines(1).TooltipTruncated()
+			ui.Text(c, desc).FillWidth().FontSize(11.5).TextColor(ft.inkMuted).MaxLines(1).TooltipTruncated()
 		})
 	}
 
@@ -707,7 +906,7 @@ func (a *App) renderWorkbenchDiscoverCards(
 		}
 	} else {
 		for _, it := range vis {
-			ui.Row(c.Key("wbdsingle-"+it.id)).FillWidth().Children(func() {
+			ui.Row(c.Key("wbdsingle-"+it.plugin.ID)).FillWidth().Children(func() {
 				renderDiscCard(it)
 			})
 		}
@@ -721,6 +920,7 @@ func (a *App) renderWorkbenchFilterSidebar(
 	catCounts map[string]int,
 	installed []plugin.InstalledRecord,
 	cfg store.Settings,
+	hasUpdates bool,
 ) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "仅显示已启用").FontSize(13).TextColor(ft.ink).Grow(1)
@@ -804,13 +1004,17 @@ func (a *App) renderWorkbenchFilterSidebar(
 	ui.Box(c).FillWidth().Height(1).Background(ft.hairline)
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		var packBtn ui.Element
-		if a.pluginModalTab == 0 && a.pluginMarketSubTab == 0 {
-			packBtn = fluentControlBtn(c.Key("wbs-quick-pack"), ft, "一键装齐官方整合包")
-		} else {
-			packBtn = fluentPrimaryBtn(c.Key("wbs-quick-pack"), ft, "一键装齐官方整合包")
+		packLbl := "一键装齐官方整合包"
+		if a.marketBusy {
+			packLbl = "安装中…"
 		}
-		if packBtn.FillWidth().Clicked() {
+		var packBtn ui.Element
+		if hasUpdates || (a.pluginModalTab == 0 && a.pluginMarketSubTab == 0) {
+			packBtn = fluentControlBtn(c.Key("wbs-quick-pack"), ft, packLbl)
+		} else {
+			packBtn = fluentPrimaryBtn(c.Key("wbs-quick-pack"), ft, packLbl)
+		}
+		if packBtn.FillWidth().Disabled(a.marketBusy).Clicked() {
 			a.installRemoteOfficialModpackLocked("all-cloud-drives.ygpack", "官方全量网盘整合包", cfg.GitHubMirrorPrefix, nil)
 		}
 		enabledCount := 0

@@ -587,7 +587,7 @@ func SearchPillInput(c *ui.Context, p Palette, key string, val *string, placehol
 	if p.Dark {
 		bg = ui.RGB(31, 32, 36)
 	}
-	box := ui.Row(c.Key(key+"-wrap")).Height(34).Padding(0, 11).Gap(7).Radius(8).
+	box := ui.Row(c.Key(key+"-wrap")).Height(34).Shrink(0).Padding(0, 11).Gap(7).Radius(8).
 		Background(bg).AlignItems(ui.Center).
 		HoverBackground(p.SurfaceContainerHigh)
 	if p.Dark {

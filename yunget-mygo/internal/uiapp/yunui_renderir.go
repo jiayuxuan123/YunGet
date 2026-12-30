@@ -331,7 +331,7 @@ func renderYunIRNode(c *ui.Context, p Palette, node YunIRNode, pathKey string, s
 		}
 		ui.Row(c.Key("ir-swrow-" + pathKey)).FillWidth().Gap(p.ScaledSpace(12)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).Grow(1).FontSize(p.ScaledFont(13)).TextColor(p.OnSurface)
-			if ui.Switch(c.Key("ir-sw-"+pathKey), &checked).Label(label).Changed() {
+			if CompactSwitch(c, p, "ir-sw-"+pathKey, &checked, label) {
 				if state != nil {
 					state[eventID] = strconv.FormatBool(checked)
 				}

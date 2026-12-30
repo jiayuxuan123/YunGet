@@ -338,6 +338,65 @@ class PluginRepository(context: Context) {
         }
     }
 
+    /**
+     * 从插件市场安装（或更新）已校验的 WebAssembly 模块（原样落盘 `.wasm`，不按 UTF-8 脚本解码）。
+     */
+    suspend fun installMarketWasmPlugin(
+        id: String,
+        name: String,
+        version: String,
+        wasmBytes: ByteArray,
+        sha256: String,
+        sourceId: String,
+        sourceUri: String,
+        trustLevel: String,
+        declaredPermissions: String,
+        manifestJson: String = "",
+    ): Result<InstalledPlugin> = withContext(Dispatchers.IO) {
+        runCatching {
+            val validId = PluginIds.validate(id)
+                ?: throw IllegalArgumentException("索引里的插件 id 不合法：$id")
+            val scriptsDir = scriptsDir().apply { mkdirs() }
+            val safeName = PluginIds.sanitizeForFileName("${validId}_${sha256.take(8)}.wasm")
+            val target = resolveInDir(scriptsDir, safeName)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeBytes(wasmBytes)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                tmp.renameTo(target)
+            }
+            val previous = installedDao.getById(validId)
+            val now = System.currentTimeMillis()
+            installedDao.upsert(
+                PluginInstalledEntity(
+                    id = validId,
+                    name = name.ifBlank { validId },
+                    version = version,
+                    sourceUri = sourceUri,
+                    sourceKind = PluginInstalledEntity.SOURCE_MARKET,
+                    level = PluginLevel.DEFAULT.id,
+                    manifestJson = manifestJson,
+                    scriptPath = target.absolutePath,
+                    scriptSha256 = sha256,
+                    enabled = previous?.enabled ?: true,
+                    declaredPermissions = declaredPermissions,
+                    trustLevel = trustLevel,
+                    installedAt = previous?.installedAt ?: now,
+                    updatedAt = now,
+                    lastError = "",
+                )
+            )
+            previous?.scriptPath?.takeIf { it.isNotBlank() && it != target.absolutePath }?.let { deletePluginFileQuietly(it) }
+            DiagLog.i(appContext, TAG, "安装 WASM 模块 $validId → $version（源=$sourceId，sha=${sha256.take(12)}…）")
+            InstalledPlugin(
+                entity = installedDao.getById(validId)!!,
+                scriptExists = target.isFile,
+            )
+        }.onFailure {
+            DiagLog.i(appContext, TAG, "WASM 模块安装失败（$id $version）：${it.message.orEmpty()}")
+        }
+    }
+
     // ---------------------------------------------------------------- 插件源索引缓存
 
     /**

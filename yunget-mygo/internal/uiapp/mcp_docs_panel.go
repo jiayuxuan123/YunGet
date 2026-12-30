@@ -76,7 +76,7 @@ func (a *App) renderMCPAndDocsPanelLocked(c *ui.Context, p Palette, cfg store.Se
 				ui.Text(c, "开启后，Claude Desktop / Cursor / Windsurf / Antigravity 等支持 MCP 的 AI 可直接生成、校验、安装、实测插件并打包整合包（绝不暴露原始 Cookie 与密码）。").FontSize(11.5).TextColor(p.OnSurfaceVariant)
 			})
 			enabled := cfg.MCPEnabled
-			if ui.Switch(c.Key("mcp-enable-sw"), &enabled).Label("启用 MCP").Changed() {
+			if CompactSwitch(c, p, "mcp-enable-sw", &enabled, "启用 MCP") {
 				_ = a.store.UpdateSettings(func(s *store.Settings) {
 					s.MCPEnabled = enabled
 				})

@@ -55,7 +55,8 @@ class ModpackManager(private val context: Context) {
     fun inspectArchive(stream: InputStream): Result<ModpackPreview> = Companion.inspectArchive(stream)
 
     /** 导入已校验通过的整合包中全部 Android 兼容子集；若中途失败则回滚本次新装与覆盖项。 */
-    suspend fun installCompatibleSubset(preview: ModpackPreview): Result<ImportSummary> = runCatching {
+    suspend fun installCompatibleSubset(preview: ModpackPreview): Result<ImportSummary> = withContext(Dispatchers.IO) {
+        runCatching {
         val repo = PluginRepository(context)
         val grantStore = PluginGrantStore(context)
         val existingIds = repo.installedNow().map { it.id }.toSet()
@@ -99,6 +100,7 @@ class ModpackManager(private val context: Context) {
                 }
             }
             throw t
+        }
         }
     }
 

@@ -27,6 +27,19 @@ const (
 	exportFormatAria2
 )
 
+func cleanUserError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, pref := range []string{"Error: ", "error: ", "TypeError: "} {
+		if strings.HasPrefix(msg, pref) {
+			msg = strings.TrimSpace(strings.TrimPrefix(msg, pref))
+		}
+	}
+	return msg
+}
+
 func resItemSelectKey(idx int, item parser.ResolvedItem) string {
 	if item.ID != "" {
 		return fmt.Sprintf("%d|%s", idx, item.ID)
@@ -267,7 +280,7 @@ func (a *App) enterResolveDirLocked(dir parser.ResolvedItem) {
 		a.mu.Lock()
 		a.resolveBusy = false
 		if err != nil {
-			a.resolveErr = err.Error()
+			a.resolveErr = cleanUserError(err)
 			a.resolveNotice = ""
 		} else {
 			a.resolveCrumbs = append(a.resolveCrumbs, resolveCrumb{
@@ -415,7 +428,7 @@ func (a *App) startResolveLocked(inputOverride string) {
 			a.mu.Lock()
 			a.resolveBusy = false
 			if perr != nil {
-				a.resolveErr = fmt.Sprintf("[%s] %v", pLabel, perr)
+				a.resolveErr = fmt.Sprintf("[%s] %s", pLabel, cleanUserError(perr))
 				a.resolveNotice = ""
 				a.store.AddLog("WARN", "resolve", fmt.Sprintf("插件解析失败 [%s]：%v", pLabel, perr))
 			} else if len(pItems) == 0 {
@@ -469,7 +482,7 @@ func (a *App) startResolveLocked(inputOverride string) {
 		a.mu.Lock()
 		a.resolveBusy = false
 		if err != nil {
-			a.resolveErr = err.Error()
+			a.resolveErr = cleanUserError(err)
 			a.resolveNotice = ""
 			a.store.AddLog("WARN", "resolve", "解析失败："+err.Error())
 			if a.analytics != nil {

@@ -1,9 +1,9 @@
 {
-  "version": "26.12.30.1",
-  "versionCode": 135,
+  "version": "26.12.30.2",
+  "versionCode": 136,
   "engineVersion": "0.8.3",
   "date": "2026-12-30",
-  "headline": "云取 v26.12.30.1：桌面悬浮工作台与 GPU 过渡动效、扩展版本管理与更新提示、云端自动生成双端 YGDP v1 差分补丁、全 22 家网盘续链修复、APK FileProvider 与分享打开及 30 天开发者会话持久化",
+  "headline": "云取 v26.12.30.2：修复扩展一键升级与 WASM 安装、夸克/UC 子目录分享令牌复用、跨设备配对二维码与双向局域网免流文件互传、Android 插件市场崩溃与按钮裁切，并补齐进度条与下载完成提示",
   "items": [
     {
       "id": "support",
@@ -18,48 +18,47 @@
       "excludeFromReleaseNotes": true
     },
     {
-      "id": "v261230-desktop-workbench",
+      "id": "v2612302-plugins-and-wasm",
       "icon": "tune",
-      "title": "桌面端悬浮圆角工作台、浅/深双色主控件与共享元素动效",
-      "description": "重构桌面端分层外壳与 14px 圆角悬浮内容画布，底部常驻 28px 引擎状态与吞吐栏；浅色模式默认采用冷海钢蓝主按钮与 34×18 紧凑开关（#33749E，白字对比度 5.08:1），深色模式保留清爽浅白高对比主控件，均支持跟随自定义主题色；导航、分段标签与筛选胶囊全面接入共享元素滑块过渡动画，双列扩展卡片等宽对齐，搜索框统一为单边框图标胶囊。",
-      "platforms": [
-        "windows"
-      ],
-      "action": "about"
-    },
-    {
-      "id": "v261230-extension-updates",
-      "icon": "tune",
-      "title": "扩展中心版本管理、一键更新与权限变更告警",
-      "description": "桌面端扩展中心新增检查更新、全部更新、单扩展升级、多版本切换与真实打开扩展目录；升级前自动比对权限差异并在新增高敏权限时弹出变更提示，配合 LinkBox 暂存盘、WASM 文件名清洗、创作者沙盒（默认关闭）与逐服务 PureHost 开关提升扩展安全性与可控性。",
+      "title": "扩展一键升级修复、真实发现目录、进度条与 WASM 模块支持",
+      "description": "修复桌面端官方已验签扩展升级时因新增 storage 权限被拒的问题（社区/第三方来源仍维持最小默认授权）；扩展中心新增实时更新进度条、状态横幅与禁用防重入，并修复「全部更新」跨源漏更及右侧重复主按钮；「发现」页改为直连真实扩展源目录，补齐 WebAssembly 模块（文件名清洗与分卷识别、链接归一化与指纹）双端安装支持与正确导出调用；修复小飞机网盘与城通网盘品牌图标渲染为黑块的问题。",
       "platforms": [
         "windows",
         "android"
       ],
-      "action": "plugins",
-      "tourId": "tour_v3_plugins"
-    },
-    {
-      "id": "v261230-providers-and-issues",
-      "icon": "bolt",
-      "title": "22 家网盘续链刷新、天翼/城通修复与 APK 打开兼容性（#29–#33）",
-      "description": "配套 YunGet-Plugins v26.12.30.1 为全部 22 家网盘插件补齐 onRefreshDownloadLink 续链刷新，同步修复迅雷/夸克/UC/百度 403/412 自动刷新、磁盘空间预检（ENOSPC）、城通 HTML 拦截重试、GitHub 镜像回退与天翼云盘 HTTP 400（#32）；Android 端新增 FileProvider APK 打开路径与“分享 / 交给第三方安装器”入口，避免系统拦截跳转异常（#33）。",
-      "platforms": [
-        "android",
-        "windows"
-      ],
       "action": "plugins"
     },
     {
-      "id": "v261230-cf-auth-persistence",
-      "icon": "shield",
-      "title": "云端自动差分更新、开发者后台 30 天会话持久化与安全补强",
-      "description": "云端发版流水线自动基于近期正式版生成并自校验双端 YGDP v1 差分补丁（.apk.ygdp / .exe.ygdp 与 delta-manifest.json，体积 ≥80% 或伴生 DLL 变更时自动回退全量包）；服务端 Cloudflare Access 开发者后台会话有效期延长至 30 天并关闭网络绑定 Cookie，Android 端接入 Keystore 加密的 CF_Authorization 持久化与自动恢复；补齐双端默认关闭的实验性隔离开关、加密迁移备份/回滚/销毁确认、无头服务端 yungetd 与 S4 整理撤销 SHA-256 校验。",
+      "id": "v2612302-lan-qr-and-file-transfer",
+      "icon": "bolt",
+      "title": "跨设备配对二维码、实时倒计时与双向局域网免流文件互传",
+      "description": "桌面端跨设备配对卡片新增真实可扫二维码（yunget-pair://）、每秒自动刷新的倒计时与可读多行配对文案；新增已配对设备实时同步与使用引导。打通手机与电脑双向局域网加密免流互传：手机端可直接在「跨设备配对」推送链接（支持下载/仅解析）或发送本地文件到电脑（流式传输 + 进度条 + SHA-256 校验，保存至下载目录/来自手机），解析弹窗自动复用已配对设备与 TLS 证书指纹；电脑端新增「发送本地文件给手机」与「打开来自手机目录」。",
       "platforms": [
-        "android",
-        "windows"
+        "windows",
+        "android"
       ],
       "action": "about"
+    },
+    {
+      "id": "v2612302-drive-and-share-fixes",
+      "icon": "bolt",
+      "title": "夸克/UC/百度/115/123 子目录分享修复、搜索框拉伸与完成提示",
+      "description": "配套 YunGet-Plugins v26.12.30.2 修复夸克与 UC 网盘进入加密分享子目录时重复索要提取码的问题（复用 shareToken/stoken 并统一兼容密码参数）；修复桌面端「我的网盘」与窄屏下载页搜索框异常纵向拉伸；去掉原始 Error: 前缀提示；补齐队列仍有其他活跃任务时的单文件下载完成 Toast 与「打开目录」快捷入口；优化本地测试包或二次签名导致 YGDP 差分基线不匹配时的提示文案。",
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "action": "about"
+    },
+    {
+      "id": "v2612302-android-market-fix",
+      "icon": "shield",
+      "title": "Android 插件市场主线程崩溃与按钮裁切修复",
+      "description": "修复 Android 插件市场点击「一键安装官方全量整合包」时在主线程访问 Room 数据库导致的崩溃；修复整合包与插件源操作按钮因固定高度和过宽内边距造成的双行文字裁切；优化官方镜像源显示名称并去除标题与副标题的重复 URL；兼容 Android 插件市场安装 .wasm 模块并跳过 QuickJS 文本脚本加载。",
+      "platforms": [
+        "android"
+      ],
+      "action": "plugins"
     }
   ]
 }

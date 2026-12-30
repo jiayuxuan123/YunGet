@@ -946,7 +946,9 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 		HDivider(c, p)
 		if len(a.tasks) > 0 {
 			if compact {
-				SearchPillInput(c, p, "dl-search", &a.dlSearch, "搜索任务", 0)
+				ui.Row(c).FillWidth().Height(34).Shrink(0).AlignItems(ui.Center).Children(func() {
+					SearchPillInput(c, p, "dl-search", &a.dlSearch, "搜索任务", 0)
+				})
 			}
 			a.driveDlToolsMotionLocked(c)
 			if a.desktopQueueTools {

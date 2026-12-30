@@ -152,6 +152,24 @@ class MarketClient(private val context: Context) {
             // 中途源被改了也不该让前半段走镜像、后半段走直连。
             val sourceMirror = sourceMirror(sourceId)
             val bytes = fetchAndVerify(plugin, version, index, sourceMirror, MAX_SCRIPT_BYTES)
+            val isWasm = version.entryLanguage.equals("wasm", ignoreCase = true) ||
+                version.downloadUrl.substringBefore('?').endsWith(".wasm", ignoreCase = true)
+
+            if (isWasm) {
+                val manifestJson = fetchAndCheckManifest(plugin, version, sourceMirror)
+                return@runCatching repo.installMarketWasmPlugin(
+                    id = plugin.id,
+                    name = plugin.name,
+                    version = version.version,
+                    wasmBytes = bytes,
+                    sha256 = version.sha256,
+                    sourceId = sourceId,
+                    sourceUri = version.downloadUrl,
+                    trustLevel = trustLevel,
+                    declaredPermissions = version.permissions.joinToString(","),
+                    manifestJson = manifestJson,
+                ).getOrThrow()
+            }
 
             val script = bytes.toString(Charsets.UTF_8)
             // ---- 关 5：脚本自报 id 与版本必须与索引一致 ----

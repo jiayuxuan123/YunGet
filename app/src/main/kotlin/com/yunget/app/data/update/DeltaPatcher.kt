@@ -97,11 +97,11 @@ object DeltaPatcher {
                     throw IOException("补丁目标哈希与发布清单不一致")
                 }
                 if (oldFile.length() != hdr.oldSize) {
-                    throw IOException("本机旧包体积不匹配: 实际=${oldFile.length()} 期望=${hdr.oldSize}")
+                    throw IOException("当前已装安装包与云端发布基线不一致（可能是本地测试包或经二次签名），已自动切换全量更新")
                 }
                 val actualOldSha = sha256File(oldFile)
                 if (!actualOldSha.contentEquals(hdr.oldSha256)) {
-                    throw IOException("本机旧包 SHA-256 与补丁基线不一致")
+                    throw IOException("当前已装安装包与云端发布基线不一致（可能是本地测试包或经二次签名），已自动切换全量更新")
                 }
 
                 RandomAccessFile(oldFile, "r").use { raf ->

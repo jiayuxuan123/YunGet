@@ -45,7 +45,10 @@ import com.yunget.app.data.network.model.DownloadLink
 import com.yunget.app.data.prefs.SettingsRepository
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.rememberGlobalSnackbarHostState
+import com.yunget.app.ui.screens.PairedHostStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 下载直链弹窗（经典样式）：支持复制裸链、带头 curl/aria2 命令、推送到电脑端和开始下载。
@@ -73,6 +76,18 @@ fun DownloadLinkDialog(
     var pushingToPc by remember { mutableStateOf(false) }
     var pcEndpoint by remember { mutableStateOf(settings.pcPushEndpoint) }
     var pcToken by remember { mutableStateOf(settings.pcPushToken) }
+    var pcCertFp by remember { mutableStateOf<String?>(null) }
+    var pairedPcName by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val paired = withContext(Dispatchers.IO) { PairedHostStore.load(context) }
+        if (paired != null) {
+            pcEndpoint = paired.baseUrl
+            pcToken = paired.deviceToken
+            pcCertFp = paired.certFingerprint.ifBlank { null }
+            pairedPcName = paired.pcName.ifBlank { paired.baseUrl }
+        }
+    }
 
     val copyLink: () -> Unit = {
         copyToClipboard(context, link.downloadUrl)
@@ -86,7 +101,7 @@ fun DownloadLinkDialog(
         copyToClipboard(context, DirectLinkExport.toAria2Command(link.downloadUrl, resolvedName, effectiveHeaders))
         SnackbarController.show(if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 aria2c 命令" else "已复制 aria2c 命令")
     }
-    val triggerPcPush: (String, String) -> Unit = { endpoint, token ->
+    val triggerPcPush: (String, String, String?) -> Unit = { endpoint, token, fp ->
         pushingToPc = true
         scope.launch {
             val result = PcRelayClient.push(
@@ -96,6 +111,7 @@ fun DownloadLinkDialog(
                 fileName = resolvedName,
                 headers = effectiveHeaders,
                 mode = "download",
+                certFingerprint = fp,
             )
             pushingToPc = false
             result.onSuccess { msg -> SnackbarController.show(msg) }
@@ -137,7 +153,7 @@ fun DownloadLinkDialog(
                         settings.pcPushEndpoint = pcEndpoint
                         settings.pcPushToken = pcToken
                         showPcPushConfig = false
-                        triggerPcPush(pcEndpoint, pcToken)
+                        triggerPcPush(pcEndpoint, pcToken, null)
                     },
                 ) { Text("保存并推送") }
             },
@@ -217,9 +233,17 @@ fun DownloadLinkDialog(
                         enabled = !pushingToPc,
                         onClick = {
                             if (pcEndpoint.isBlank()) showPcPushConfig = true
-                            else triggerPcPush(pcEndpoint, pcToken)
+                            else triggerPcPush(pcEndpoint, pcToken, pcCertFp)
                         },
-                    ) { Text(if (pushingToPc) "推送中…" else "推到电脑") }
+                    ) {
+                        Text(
+                            when {
+                                pushingToPc -> "推送中…"
+                                pairedPcName != null -> "推送到已配对电脑"
+                                else -> "推到电脑"
+                            }
+                        )
+                    }
                 }
                 Text(
                     text = "点击「开始下载」将分片多线程下载并保存到 Download 目录",

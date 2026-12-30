@@ -15,8 +15,11 @@ var (
 	mobileImgCache map[string]ui.ImageSource
 
 	// 直接来自原版 app/src/main/res/drawable/logo_feijipan.xml 与 logo_ctfile.xml
-	svgLogoFeijipan = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="#1677FF" d="M22,18h52a8,8 0,0 1,8 8v44a8,8 0,0 1,-8 8h-52a8,8 0,0 1,-8 -8v-44a8,8 0,0 1,8 -8z"/><path fill="#FFFFFF" d="M23,33l51,-13 -19,55 -10,-20zM33,43l12,9 17,-24 -24,18z"/></svg>`))
-	svgLogoCtfile   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="#F47B20" d="M48,6a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z"/><path fill="#FFFFFF" d="M42,25h12v27h14l-20,23 -20,-23h14z"/></svg>`))
+	// （拆出单色前景路径配合品牌底色容器渲染，避免单色着色 ui.Icon 把双色 SVG 涂成黑块）
+	svgLogoFeijipan   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="#1677FF" d="M22,18h52a8,8 0,0 1,8 8v44a8,8 0,0 1,-8 8h-52a8,8 0,0 1,-8 -8v-44a8,8 0,0 1,8 -8z"/><path fill="#FFFFFF" d="M23,33l51,-13 -19,55 -10,-20zM33,43l12,9 17,-24 -24,18z"/></svg>`))
+	svgLogoCtfile     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="#F47B20" d="M48,6a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z"/><path fill="#FFFFFF" d="M42,25h12v27h14l-20,23 -20,-23h14z"/></svg>`))
+	svgLogoFeijipanFg = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="currentColor" d="M23,33l51,-13 -19,55 -10,-20zM33,43l12,9 17,-24 -24,18z"/></svg>`))
+	svgLogoCtfileFg   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><path fill="currentColor" d="M42,25h12v27h14l-20,23 -20,-23h14z"/></svg>`))
 )
 
 var platformLogoFileMap = map[string]string{
@@ -60,11 +63,15 @@ func loadMobileImage(key string) ui.ImageSource {
 // RenderPlatformLogo 1:1 对齐原版 PlatformLogos.kt，优先渲染真实 PNG/SVG 平台图标，无素材时回退到二级容器圆角字标。
 func RenderPlatformLogo(c *ui.Context, s M3Scheme, key, fallback string, size float32) {
 	if key == "feijipan" {
-		ui.Icon(c, svgLogoFeijipan).Size(size, size)
+		ui.Box(c).Width(size).Height(size).Radius(size * 0.25).Background(ui.RGB(22, 119, 255)).Center().Children(func() {
+			ui.Icon(c, svgLogoFeijipanFg).Size(size*0.78, size*0.78).TextColor(ui.RGB(255, 255, 255))
+		})
 		return
 	}
 	if key == "ctfile" {
-		ui.Icon(c, svgLogoCtfile).Size(size, size)
+		ui.Box(c).Width(size).Height(size).Radius(size * 0.5).Background(ui.RGB(244, 123, 32)).Center().Children(func() {
+			ui.Icon(c, svgLogoCtfileFg).Size(size*0.78, size*0.78).TextColor(ui.RGB(255, 255, 255))
+		})
 		return
 	}
 	if src := loadMobileImage(key); src != nil {

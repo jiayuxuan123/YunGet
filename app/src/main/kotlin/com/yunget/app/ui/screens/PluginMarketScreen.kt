@@ -90,7 +90,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import java.net.URI
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yunget.app.data.db.PluginInstalledEntity
@@ -530,10 +532,16 @@ fun PluginMarketScreen(
                         Button(
                             onClick = { startOfficialPackDownload("all-cloud-drives.ygpack", "官方全量网盘整合包") },
                             enabled = downloadingPack == null && !installingOfficialPack,
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("一键安装官方全量整合包（全部官方网盘 + 增强）")
+                            Text(
+                                "一键安装官方全量整合包",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -542,10 +550,17 @@ fun PluginMarketScreen(
                             OutlinedButton(
                                 onClick = { startOfficialPackDownload("starter-power-pack.ygpack", "官方推荐整合包") },
                                 enabled = downloadingPack == null && !installingOfficialPack,
-                                modifier = Modifier.weight(1f).height(40.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("推荐整合包", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    "推荐整合包",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
@@ -558,18 +573,32 @@ fun PluginMarketScreen(
                                     )
                                     SnackbarController.show("已复制官方国内镜像源地址")
                                 },
-                                modifier = Modifier.weight(1f).height(40.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("复制镜像源", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    "复制镜像源",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             if (onOpenPlugins != null) {
                                 OutlinedButton(
                                     onClick = onOpenPlugins,
-                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Text("已装/本地包", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        "已装/本地包",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -1169,16 +1198,29 @@ private fun SourceRow(
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    val friendlyTitle = when {
+                        source.displayName.isNotBlank() && !source.displayName.equals(source.indexUrl, ignoreCase = true) ->
+                            source.displayName
+                        source.indexUrl.contains("community.yunget.yunl.us.ci/plugins-mirror", ignoreCase = true) ->
+                            "YunGet 官方镜像源"
+                        else -> runCatching { URI(source.indexUrl).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: source.id
+                    }
                     Text(
-                        text = source.displayName.ifBlank { source.id },
+                        text = friendlyTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = source.indexUrl,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!friendlyTitle.equals(source.indexUrl, ignoreCase = true)) {
+                        Text(
+                            text = source.indexUrl,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Switch(checked = source.enabled, onCheckedChange = onToggle, enabled = !loading)
             }
@@ -1240,7 +1282,8 @@ private fun SourceRow(
                 OutlinedButton(
                     onClick = onRefresh,
                     enabled = !loading,
-                    modifier = Modifier.weight(1f).height(40.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     if (loading) {
@@ -1249,12 +1292,19 @@ private fun SourceRow(
                         Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text(if (loading) "拉取中…" else "刷新索引", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (loading) "拉取中…" else "刷新",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 OutlinedButton(
                     onClick = onEditMirror,
                     enabled = !loading,
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(
@@ -1263,12 +1313,19 @@ private fun SourceRow(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("镜像", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "镜像",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 OutlinedButton(
                     onClick = onRemove,
                     enabled = !loading,
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(
@@ -1278,7 +1335,14 @@ private fun SourceRow(
                         tint = MaterialTheme.colorScheme.error
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("移除", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        "移除",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

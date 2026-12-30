@@ -423,7 +423,13 @@ class PluginRuntime(private val context: Context) {
      * （原先这里按 `level` 分流到一条原生加载路径。Android 只保留 JS 插件后，那个分支连同它
      * 依赖的 dex 加载器一起移除 —— 一条永远不会被走到的分支，只会让下次读代码的人以为它有用。）
      */
-    private fun loadLocked(host: PluginHost, p: InstalledPlugin): String? = loadJsLocked(host, p)
+    private fun loadLocked(host: PluginHost, p: InstalledPlugin): String? {
+        if (p.entity.scriptPath.endsWith(".wasm", ignoreCase = true)) {
+            repo.recordLoadErrorBlocking(p.id, "")
+            return null
+        }
+        return loadJsLocked(host, p)
+    }
 
     /** JS 装载：QuickJS 沙箱路径（现在只剩这一条）。 */
     private fun loadJsLocked(host: PluginHost, p: InstalledPlugin): String? {

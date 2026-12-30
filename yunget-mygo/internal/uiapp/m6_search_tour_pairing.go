@@ -1,14 +1,18 @@
 package uiapp
 
 import (
-	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	qrcode "github.com/skip2/go-qrcode"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/platform"
 	"github.com/jiayuxuan123/yunget-mygo/internal/relay"
 	"github.com/jiayuxuan123/yunget-mygo/internal/search"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
@@ -285,9 +289,95 @@ func (a *App) generatePairingChallengeLocked() relay.PairChallenge {
 		}
 	}
 	a.pairActiveChallenge = &ch
+	a.pairQRKey = ""
+	a.pairQRCode = nil
 	a.pairStatusText = "已生成 6 位配对码（5 分钟内有效，单次使用 · TLS 加密通道）"
 	a.setToastLocked(a.pairStatusText)
 	return ch
+}
+
+func buildPairingQRURI(ch relay.PairChallenge) string {
+	q := url.Values{}
+	if strings.TrimSpace(ch.LANURL) != "" {
+		q.Set("endpoint", strings.TrimSpace(ch.LANURL))
+	}
+	if strings.TrimSpace(ch.Code) != "" {
+		q.Set("code", strings.TrimSpace(ch.Code))
+	}
+	if strings.TrimSpace(ch.CertFingerprint) != "" {
+		q.Set("fp", strings.TrimSpace(ch.CertFingerprint))
+	}
+	if strings.TrimSpace(ch.HostName) != "" {
+		q.Set("host", strings.TrimSpace(ch.HostName))
+	}
+	return "yunget-pair://pair?" + q.Encode()
+}
+
+func formatReadablePairingCopy(ch relay.PairChallenge) string {
+	var b strings.Builder
+	b.WriteString("云取跨设备配对信息（5 分钟内有效）\n")
+	if strings.TrimSpace(ch.HostName) != "" {
+		fmt.Fprintf(&b, "电脑名称：%s\n", strings.TrimSpace(ch.HostName))
+	}
+	fmt.Fprintf(&b, "6 位配对码：%s\n", strings.TrimSpace(ch.Code))
+	if strings.TrimSpace(ch.LANURL) != "" {
+		fmt.Fprintf(&b, "局域网地址：%s\n", strings.TrimSpace(ch.LANURL))
+	}
+	if strings.TrimSpace(ch.CertFingerprint) != "" {
+		fmt.Fprintf(&b, "证书指纹：%s\n", strings.TrimSpace(ch.CertFingerprint))
+	}
+	fmt.Fprintf(&b, "快捷配对链接：%s", buildPairingQRURI(ch))
+	return b.String()
+}
+
+func (a *App) ensurePairingQRCodeLocked(ch relay.PairChallenge) *qrcode.QRCode {
+	uri := buildPairingQRURI(ch)
+	if a.pairQRKey == uri && a.pairQRCode != nil {
+		return a.pairQRCode
+	}
+	qr, err := qrcode.New(uri, qrcode.Medium)
+	if err != nil {
+		return nil
+	}
+	qr.DisableBorder = true
+	a.pairQRKey = uri
+	a.pairQRCode = qr
+	return qr
+}
+
+func drawQRCodeBox(c *ui.Context, qr *qrcode.QRCode, size float32) {
+	if qr == nil {
+		return
+	}
+	bm := qr.Bitmap()
+	n := len(bm)
+	if n == 0 {
+		return
+	}
+	ui.Box(c).Size(size, size).Shrink(0).Radius(10).Background(ui.RGB(255, 255, 255)).Border(1, ui.RGB(224, 224, 224)).Padding(8).Children(func() {
+		inner := size - 16
+		ui.Box(c).Size(inner, inner).Draw(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(r, ui.RGB(255, 255, 255), 0)
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			cell := r.W / float32(n)
+			ink := ui.RGB(17, 17, 17)
+			for row := 0; row < n; row++ {
+				line := bm[row]
+				for col := 0; col < len(line); col++ {
+					if !line[col] {
+						continue
+					}
+					x0 := r.X + float32(col)*cell
+					y0 := r.Y + float32(row)*cell
+					x1 := r.X + float32(col+1)*cell
+					y1 := r.Y + float32(row+1)*cell
+					pt.Fill(ui.Rect{X: x0, Y: y0, W: x1 - x0 + 0.35, H: y1 - y0 + 0.35}, ink, 0)
+				}
+			}
+		})
+	})
 }
 
 func (a *App) revokePairedDeviceLocked(deviceID string) error {
@@ -335,44 +425,97 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 			remSec := ch.ExpiresAt - time.Now().Unix()
 			if remSec <= 0 {
 				a.pairActiveChallenge = nil
+				a.pairQRKey = ""
+				a.pairQRCode = nil
 			} else {
-				ui.Column(c).FillWidth().Padding(10, 14).Gap(8).Radius(10).Background(p.PrimaryContainer).Children(func() {
-					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Text(c, ch.Code).FontSize(22).Bold().TextColor(p.OnPrimaryContainer)
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, ch.HostName).FontSize(12).Bold().TextColor(p.OnPrimaryContainer)
-							ui.Textf(c, "剩余 %d 分 %02d 秒有效", remSec/60, remSec%60).FontSize(11).TextColor(p.OnPrimaryContainer)
+				qr := a.ensurePairingQRCodeLocked(*ch)
+				ui.Row(c).FillWidth().Padding(14).Gap(16).Radius(10).Background(p.PrimaryContainer).AlignItems(ui.Center).Wrap().Children(func() {
+					if qr != nil {
+						ui.Column(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+							drawQRCodeBox(c, qr, 156)
+							ui.Text(c, "手机云取扫码配对").FontSize(11).Bold().TextColor(p.OnPrimaryContainer)
 						})
-						if OutlinedBtn(c.Key("pair-copy-json"), p, "复制配对信息").Padding(5, 10).Clicked() {
-							payload, _ := json.Marshal(map[string]string{
-								"endpoint":        ch.LANURL,
-								"lanUrl":          ch.LANURL,
-								"code":            ch.Code,
-								"certFingerprint": ch.CertFingerprint,
-								"hostName":        ch.HostName,
+					}
+					ui.Column(c).Grow(1).MinWidth(200).Gap(6).Children(func() {
+						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, ch.Code).FontSize(26).Bold().TextColor(p.OnPrimaryContainer)
+							ui.Column(c).Grow(1).Gap(2).Children(func() {
+								ui.Text(c, ch.HostName).FontSize(12.5).Bold().TextColor(p.OnPrimaryContainer)
+								ui.Textf(c, "剩余 %d 分 %02d 秒有效", remSec/60, remSec%60).FontSize(11.5).TextColor(p.OnPrimaryContainer)
 							})
-							mygo.Clipboard.WriteText(string(payload))
-							a.setToastLocked("已复制局域网 TLS 配对信息（手机端可直接粘贴或扫码配对）")
+						})
+						if ch.LANURL != "" {
+							ui.Text(c, "局域网 TLS 地址："+ch.LANURL).FontSize(11.5).TextColor(p.OnPrimaryContainer)
 						}
+						if ch.CertFingerprint != "" {
+							shortFP := ch.CertFingerprint
+							if len(shortFP) > 28 {
+								shortFP = shortFP[:28] + "…"
+							}
+							ui.Text(c, "证书指纹 (SHA-256)："+shortFP).FontSize(11).TextColor(p.OnPrimaryContainer)
+						}
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							if OutlinedBtn(c.Key("pair-copy-json"), p, "复制配对信息").Padding(6, 12).Clicked() {
+								mygo.Clipboard.WriteText(formatReadablePairingCopy(*ch))
+								a.setToastLocked("已复制可读配对信息，手机端可直接粘贴或扫码配对")
+							}
+						})
 					})
-					if ch.LANURL != "" {
-						ui.Text(c, "局域网 TLS 地址："+ch.LANURL).FontSize(11).TextColor(p.OnPrimaryContainer)
-					}
-					if ch.CertFingerprint != "" {
-						shortFP := ch.CertFingerprint
-						if len(shortFP) > 24 {
-							shortFP = shortFP[:24] + "…"
-						}
-						ui.Text(c, "证书指纹 (SHA-256)："+shortFP).FontSize(10.5).TextColor(p.OnPrimaryContainer)
-					}
 				})
 			}
 		}
 
 		HDivider(c, p)
 
+		ui.Box(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Surface).Border(1, p.OutlineVariant).Children(func() {
+			ui.Text(c, "配对后怎么用：1) 手机解析或浏览网盘时点「推送到电脑」直接走电脑高速下载；2) 手机端可在「跨设备配对」直接把本地文件局域网免流发到电脑；3) 点击下方「发送本地文件给手机」即可把电脑文件推送到手机免流取回。").FontSize(11.5).TextColor(p.OnSurfaceVariant)
+		})
+
 		devices := a.pairingMgr.ListDevices()
-		ui.Textf(c, "已配对设备（%d）", len(devices)).FontSize(13).Bold().TextColor(p.OnSurface)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Textf(c, "已配对设备（%d）", len(devices)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
+			if len(devices) > 0 {
+				if PrimaryBtn(c.Key("pair-send-file-btn"), p, "发送本地文件给手机").Padding(6, 12).Clicked() {
+					win := a.win
+					devs := append([]relay.PairedDevice(nil), devices...)
+					go func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Parent: win,
+							Title:  "选择要发送给已配对手机的本地文件",
+						})
+						if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+							return
+						}
+						filePath := strings.TrimSpace(paths[0])
+						a.mu.Lock()
+						a.ensurePairingMgrLocked()
+						var lastErr error
+						sent := 0
+						for _, dev := range devs {
+							if _, rerr := a.pairingMgr.RegisterLocalFileForFetch(dev.ID, filePath); rerr != nil {
+								lastErr = rerr
+							} else {
+								sent++
+							}
+						}
+						if sent > 0 {
+							a.setToastLocked(fmt.Sprintf("已将 %s 共享给已配对手机，在手机「跨设备配对」刷新即可局域网免流取回", filepath.Base(filePath)))
+						} else if lastErr != nil {
+							a.setToastLocked("共享失败：" + lastErr.Error())
+						}
+						a.mu.Unlock()
+						a.invalidate()
+					}()
+				}
+			}
+			if OutlinedBtn(c.Key("pair-open-mobile-dir"), p, "打开来自手机目录").Padding(6, 12).Clicked() {
+				dir := filepath.Join(a.store.Settings().DownloadDir, "来自手机")
+				_ = os.MkdirAll(dir, 0o755)
+				if err := platform.OpenFolder(dir); err != nil {
+					a.setToastLocked("打开目录失败：" + err.Error())
+				}
+			}
+		})
 		if len(devices) == 0 {
 			ui.Text(c, "暂无已配对设备").FontSize(12).TextColor(p.OnSurfaceVariant)
 		} else {

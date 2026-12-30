@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/extkernel"
 	"github.com/jiayuxuan123/yunget-mygo/internal/parser"
 	"github.com/jiayuxuan123/yunget-mygo/internal/plugin"
 	"github.com/jiayuxuan123/yunget-mygo/internal/provider"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/wasmrt"
 )
 
 // reloadPluginsLocked 统一按 modMgr 安全模式、加载顺序、隔离状态与分项授权重载 Goja 运行态插件，
@@ -23,6 +25,13 @@ func (a *App) reloadPluginsLocked() {
 	a.plugins.UnloadAll()
 	if a.providers != nil {
 		a.providers = provider.NewRegistry()
+	}
+
+	if a.wasmSanitizerMod != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_ = a.wasmSanitizerMod.Close(ctx)
+		cancel()
+		a.wasmSanitizerMod = nil
 	}
 
 	// 安全模式开启时，强制停用全部第三方/已安装插件
@@ -69,6 +78,24 @@ func (a *App) reloadPluginsLocked() {
 		if err != nil || len(raw) == 0 {
 			if a.store != nil && err != nil {
 				a.store.AddLog("ERROR", "plugin", fmt.Sprintf("跳过未通过完整性校验的插件 [%s]: %v", id, err))
+			}
+			continue
+		}
+		if plugin.IsWasmRecord(rec) || plugin.IsWasmBinary(raw) {
+			if rec.ID == "wasm.filename-sanitizer" {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				mod, werr := wasmrt.LoadModule(ctx, rec.ID, raw, extkernel.NewCapabilityGranter(), nil, wasmrt.Config{})
+				cancel()
+				if werr != nil {
+					if a.store != nil {
+						a.store.AddLog("ERROR", "plugin", fmt.Sprintf("WASM 模块加载失败 [%s]: %v", rec.ID, werr))
+					}
+				} else {
+					a.wasmSanitizerMod = mod
+					loadedCount++
+				}
+			} else {
+				loadedCount++
 			}
 			continue
 		}
@@ -283,6 +310,7 @@ func (a *App) listShareDirViaPlugin(ctx context.Context, dir parser.ResolvedItem
 		return nil, false, nil
 	}
 	sec, _ := a.resolveDriveSecretWithPlugin(spec.ID)
+	pwd := strings.TrimSpace(a.passcode)
 	payload := map[string]any{
 		"url":        dir.URL,
 		"input":      dir.URL,
@@ -292,6 +320,10 @@ func (a *App) listShareDirViaPlugin(ctx context.Context, dir parser.ResolvedItem
 		"path":       dir.Path,
 		"shareId":    dir.ShareID,
 		"shareToken": dir.ShareToken,
+		"stoken":     dir.ShareToken,
+		"password":   pwd,
+		"passcode":   pwd,
+		"pwd":        pwd,
 		"fidToken":   dir.FIDToken,
 		"userId":     dir.UserID,
 		"cookie":     sec,

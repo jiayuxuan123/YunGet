@@ -110,7 +110,7 @@ func ApplyDeltaPatch(oldPath, patchPath, outPath string) error {
 		return err
 	}
 	if uint64(oldInfo.Size()) != hdr.OldSize {
-		return fmt.Errorf("旧包体积不匹配: 本地 %d B, 补丁要求 %d B", oldInfo.Size(), hdr.OldSize)
+		return fmt.Errorf("检测到当前安装包与官方基线不同，已自动切换完整安装包更新（本地 %d B / 基线 %d B）", oldInfo.Size(), hdr.OldSize)
 	}
 	if hdr.NewSize > 512<<20 {
 		return fmt.Errorf("目标新包体积异常过大: %d B", hdr.NewSize)

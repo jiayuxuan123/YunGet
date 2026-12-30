@@ -429,6 +429,71 @@ func (pm *PairingManager) ListReceipts(deviceID string) []DeliveryReceipt {
 	return out
 }
 
+// RegisterLocalFileForFetch registers a readable local file so a paired device can pull it over LAN
+// (with HTTP Range resume and SHA-256 integrity header) using its authenticated device token.
+func (pm *PairingManager) RegisterLocalFileForFetch(deviceID, localPath string) (DeliveryReceipt, error) {
+	clean := filepath.Clean(strings.TrimSpace(localPath))
+	if clean == "" {
+		return DeliveryReceipt{}, errors.New("文件路径为空")
+	}
+	st, err := os.Stat(clean)
+	if err != nil {
+		return DeliveryReceipt{}, fmt.Errorf("读取文件失败: %w", err)
+	}
+	if st.IsDir() {
+		return DeliveryReceipt{}, errors.New("暂不支持直接发送文件夹，请先压缩后发送")
+	}
+	digest := fileSHA256(clean)
+	if digest == "" {
+		return DeliveryReceipt{}, errors.New("计算文件校验和失败")
+	}
+	did := "pc-" + randomHex(8)
+	rec := DeliveryReceipt{
+		DeliveryID: did,
+		DeviceID:   strings.TrimSpace(deviceID),
+		Title:      "来自电脑：" + filepath.Base(clean),
+		FileName:   filepath.Base(clean),
+		Status:     "completed",
+		Progress:   100,
+		TotalBytes: st.Size(),
+		SHA256:     digest,
+		LocalPath:  clean,
+		FetchReady: true,
+		UpdatedAt:  time.Now().Unix(),
+	}
+	pm.mu.Lock()
+	pm.receipts[did] = rec
+	pm.saveReceiptsLocked()
+	pm.mu.Unlock()
+	return rec, nil
+}
+
+// RecordIncomingUpload persists a completed LAN file upload received from a paired mobile device.
+func (pm *PairingManager) RecordIncomingUpload(deliveryID, deviceID, fileName, localPath, shaHex string, size int64) DeliveryReceipt {
+	did := strings.TrimSpace(deliveryID)
+	if did == "" {
+		did = "up-" + randomHex(8)
+	}
+	rec := DeliveryReceipt{
+		DeliveryID: did,
+		DeviceID:   strings.TrimSpace(deviceID),
+		Title:      "来自手机：" + fileName,
+		FileName:   fileName,
+		Status:     "completed",
+		Progress:   100,
+		TotalBytes: size,
+		SHA256:     strings.ToLower(strings.TrimSpace(shaHex)),
+		LocalPath:  filepath.Clean(localPath),
+		FetchReady: false,
+		UpdatedAt:  time.Now().Unix(),
+	}
+	pm.mu.Lock()
+	pm.receipts[did] = rec
+	pm.saveReceiptsLocked()
+	pm.mu.Unlock()
+	return rec
+}
+
 // ServeFetch streams a completed, receipt-registered file over LAN using standard http.ServeFile
 // (supporting HTTP Range resume) after authenticating the paired device token.
 func (pm *PairingManager) ServeFetch(w http.ResponseWriter, r *http.Request) {

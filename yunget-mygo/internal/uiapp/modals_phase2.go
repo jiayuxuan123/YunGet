@@ -185,7 +185,10 @@ func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []p
 		return
 	}
 	a.marketBusy = true
+	a.marketProgressDone = 0
+	a.marketProgressTotal = len(items)
 	a.marketStatus = fmt.Sprintf("正在批量校验并安装 0/%d …", len(items))
+	a.setToastLocked(a.marketStatus)
 	sm := src.MirrorPrefix
 	tl := src.TrustLevel
 	go func() {
@@ -198,6 +201,7 @@ func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []p
 				continue
 			}
 			a.mu.Lock()
+			a.marketProgressDone = idx
 			a.marketStatus = fmt.Sprintf("正在批量校验并安装 %d/%d：%s…", idx+1, len(items), pl.Name)
 			a.mu.Unlock()
 			a.invalidate()
@@ -214,6 +218,8 @@ func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []p
 		}
 		a.mu.Lock()
 		a.marketBusy = false
+		a.marketProgressDone = len(items)
+		a.marketProgressTotal = len(items)
 		syncInstalledToModMgr(a.pluginRepo, a.modMgr)
 		a.reloadPluginsLocked()
 		a.marketSelectedIDs = map[string]bool{}
@@ -223,6 +229,7 @@ func (a *App) batchInstallMarketPluginsLocked(src plugin.PluginSource, items []p
 		} else {
 			a.marketStatus = fmt.Sprintf("批量安装完成：成功 %d 个，失败 %d 个（%s）", okCount, failCount, lastErr)
 		}
+		a.setToastLocked(a.marketStatus)
 		a.mu.Unlock()
 		a.invalidate()
 	}()
@@ -944,7 +951,13 @@ func (a *App) renderPhase2Modals(c *ui.Context, p Palette, cfg store.Settings) b
 					a.highlightSettingBorder(instHeader, p, "plugins_grants").Children(func() {
 						ui.Textf(c, "已安装扩展（%d）", len(installed)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
 						if OutlinedBtn(c.Key("mk-open-dir"), p, "打开目录").Padding(4, 10).Clicked() {
-							a.marketStatus = "已定位扩展目录"
+							dir := filepath.Join(a.store.DataDir(), "plugins")
+							_ = os.MkdirAll(dir, 0o755)
+							if err := platform.OpenFolder(dir); err != nil {
+								a.marketStatus = "打开目录失败：" + err.Error()
+							} else {
+								a.marketStatus = "已打开扩展目录"
+							}
 							a.setToastLocked(a.marketStatus)
 						}
 						if OutlinedBtn(c.Key("mk-from-file"), p, "从文件安装").Padding(4, 10).Clicked() {

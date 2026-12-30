@@ -20,6 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/command"
+	qrcode "github.com/skip2/go-qrcode"
 	mobile "github.com/jiayuxuan123/yunget-mygo/internal/mygomobile"
 	ui "github.com/jiayuxuan123/yunget-mygo/internal/mygoui"
 
@@ -424,11 +425,15 @@ type App struct {
 	communityBusy      bool
 	communityErr       string
 	communityPosts     []community.Post
-	showPluginMarket   bool
-	marketBusy         bool
-	marketStatus       string
-	marketSrcNameInput string
-	marketSrcURLInput  string
+	showPluginMarket    bool
+	marketBusy          bool
+	marketStatus        string
+	marketProgressDone  int
+	marketProgressTotal int
+	marketAutoFetched   bool
+	marketInstallingID  string
+	marketSrcNameInput  string
+	marketSrcURLInput   string
 	marketIndexes      map[string]*plugin.MarketIndex
 	openPluginPanelID  string
 	pluginPanelNodes   map[string][]YunIRNode
@@ -523,8 +528,12 @@ type App struct {
 	highlightUntil      time.Time
 
 	// M6 跨设备配对状态
-	pairActiveChallenge *relay.PairChallenge
-	pairStatusText      string
+	pairActiveChallenge    *relay.PairChallenge
+	pairStatusText         string
+	pairQRKey              string
+	pairQRCode             *qrcode.QRCode
+	lastPairedDevCount     int
+	lastPairedReceiptCount int
 
 	// 零轮询剪贴板与系统栏状态去重 + 移动端新增交互状态
 	lastClipCheckAt       time.Time
@@ -1152,6 +1161,27 @@ func (a *App) syncRelayServer(cfg store.Settings) {
 	a.relaySrv.SetOnExternalSync(func(reason string) {
 		go a.syncExternalChanges(reason, true)
 	})
+	a.relaySrv.SetUploadHandler(func() string {
+		if a.store == nil {
+			return ""
+		}
+		return a.store.Settings().DownloadDir
+	}, func(rec relay.DeliveryReceipt) {
+		savedDir := filepath.Dir(rec.LocalPath)
+		go func() {
+			a.mu.Lock()
+			a.setToastActionLocked(
+				fmt.Sprintf("已收到手机文件：%s（局域网免流）", rec.FileName),
+				"打开目录",
+				func() { _ = platform.OpenFolder(savedDir) },
+			)
+			a.mu.Unlock()
+			if a.store != nil {
+				a.store.AddLog("INFO", "relay", "收到手机局域网文件："+rec.LocalPath)
+			}
+			a.invalidate()
+		}()
+	})
 	if err := a.relaySrv.Start(); err != nil {
 		a.store.AddLog("ERROR", "relay", fmt.Sprintf("中继服务启动失败（端口 %d）：%v", cfg.RelayPort, err))
 		a.notify(fmt.Sprintf("扩展/手机推送监听端口 %d 启动失败：%v", cfg.RelayPort, err))
@@ -1253,6 +1283,7 @@ func (a *App) pollLoop() {
 	var lastScheduleCheck time.Time
 	var lastWatchdogCheck time.Time
 	var lastExternalSync time.Time
+	var lastPairTick time.Time
 	var fgNotif *mygo.Notification
 	for {
 		var now time.Time
@@ -1296,6 +1327,7 @@ func (a *App) pollLoop() {
 		}
 		var autoRefreshIdx []int
 		var rangeFallbackIdx []int
+		var completedNames []string
 		for _, tid := range taskOrder {
 			snap := latestByTask[tid]
 			if pf, pending := a.pendingForget[tid]; pending && isTerminalState(snap.State) {
@@ -1358,6 +1390,7 @@ func (a *App) pollLoop() {
 						delete(a.autoStallRecovered, a.tasks[i].ID)
 						if prevState != turbodl.StateCompleted {
 							a.hadCompletionSinceActive = true
+							completedNames = append(completedNames, a.tasks[i].FileName)
 							if a.store.Settings().AutoExtractZip {
 								a.maybeAutoExtractZipLocked(a.tasks[i])
 							}
@@ -1554,8 +1587,39 @@ func (a *App) pollLoop() {
 			}
 		}
 
+		// 同步跨设备配对倒计时（每秒刷新一次）与已配对设备/推送回执变更
+		if now.Sub(lastPairTick) >= 1*time.Second {
+			lastPairTick = now
+			if a.pairActiveChallenge != nil {
+				if now.Unix() >= a.pairActiveChallenge.ExpiresAt {
+					a.pairActiveChallenge = nil
+					a.pairQRKey = ""
+					a.pairQRCode = nil
+					a.pairStatusText = "配对码已过期，请重新生成"
+				}
+				changed = true
+			}
+			if a.pairingMgr != nil {
+				dc := len(a.pairingMgr.ListDevices())
+				rc := len(a.pairingMgr.ListReceipts(""))
+				if dc != a.lastPairedDevCount || rc != a.lastPairedReceiptCount {
+					a.lastPairedDevCount = dc
+					a.lastPairedReceiptCount = rc
+					changed = true
+				}
+			}
+		}
+
 		active, _, _, totalSpd := a.activeStatsLocked()
 		cfg := a.store.Settings()
+		if len(completedNames) > 0 && active > 0 {
+			name := completedNames[len(completedNames)-1]
+			dlDir := cfg.DownloadDir
+			a.setToastActionLocked("已完成下载："+name, "打开目录", func() {
+				_ = platform.OpenFolder(dlDir)
+			})
+			changed = true
+		}
 		a.syncTaskbarProgressLocked()
 		if a.win != nil {
 			if active != a.lastBadgeCount {

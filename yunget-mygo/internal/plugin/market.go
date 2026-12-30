@@ -22,8 +22,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jiayuxuan123/yunget-mygo/internal/extkernel"
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/wasmrt"
 )
+
+// IsWasmBinary reports whether raw starts with the standard WebAssembly binary magic header.
+func IsWasmBinary(raw []byte) bool {
+	return len(raw) >= 8 && raw[0] == 0x00 && raw[1] == 0x61 && raw[2] == 0x73 && raw[3] == 0x6d
+}
+
+// IsWasmRecord reports whether rec points to a .wasm module rather than a JS script.
+func IsWasmRecord(rec InstalledRecord) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(rec.ScriptPath)), ".wasm") ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(rec.ID)), "wasm.")
+}
 
 const SupportedMarketSchema = 2
 
@@ -618,6 +631,9 @@ func (r *Repository) bootEnabledPlugins() {
 			if err := verifyScriptSHA256(b, rec.ScriptSHA256); err != nil {
 				continue
 			}
+			if IsWasmRecord(rec) || IsWasmBinary(b) {
+				continue
+			}
 			eff := effectiveGrants(rec.ApprovedGrants)
 			r.manager.SetPluginGrants(rec.ID, eff)
 			_, _ = r.manager.LoadScriptWithGrants(rec.ID, rec.SourceURI, string(b), eff)
@@ -906,9 +922,14 @@ func (r *Repository) InstallScript(id, name, version, script, sourceKind, source
 	var approved []string
 	if prev, ok := r.installed[id]; ok {
 		approved = mergePermissions(nil, prev.ApprovedGrants)
-	} else if (sourceKind == "local-studio" || sourceKind == "modpack") && len(perms) > 0 {
-		// 本地制作工坊或用户已预览确认的整合包，按用户确认的能力初始化单插件白名单；
-		// 其他来源（如插件市场）仍严格保持最小默认权限 {http, crypto, log, time}
+	}
+	if sourceKind == "market-official" && len(perms) > 0 {
+		// 官方源且已通过 Ed25519 签名校验的安装/升级自动合并其声明能力（避免 v2.0→v2.1 新增 storage/ui 拒载）；
+		// 第三方/未签名/本地粘贴源仍严格保持最小默认权限 {http, crypto, log, time}。
+		approved = mergePermissions(approved, perms)
+		sourceKind = "market"
+	} else if (sourceKind == "local-studio" || sourceKind == "modpack") && len(perms) > 0 && len(approved) == 0 {
+		// 本地制作工坊或用户已预览确认的整合包，按用户确认的能力初始化单插件白名单
 		approved = mergePermissions(nil, perms)
 	}
 	eff := effectiveGrants(approved)
@@ -1058,13 +1079,93 @@ func (r *Repository) InstallFromMarketWithPublicKey(ctx context.Context, p Marke
 	if pub == "" {
 		pub = r.lookupSourcePublicKey(p, sourceMirror)
 	}
+	verifiedEd25519 := false
 	if sig != "" && pub != "" {
 		if err := VerifyEd25519Signature(fetched, sig, pub); err != nil {
 			return InstalledRecord{}, fmt.Errorf("安全校验失败：Ed25519 签名验证未通过: %w", err)
 		}
+		verifiedEd25519 = true
 	}
 	perms := mergePermissions(v.Permissions, p.Permissions)
-	return r.InstallScript(p.ID, p.Name, v.Version, string(fetched), "market", scriptURL, trustLevel, perms)
+	if IsWasmBinary(fetched) || strings.HasSuffix(strings.ToLower(scriptURL), ".wasm") || strings.HasPrefix(strings.ToLower(p.ID), "wasm.") {
+		return r.InstallWasm(p.ID, p.Name, v.Version, fetched, "market", scriptURL, trustLevel, perms)
+	}
+	installSourceKind := "market"
+	if verifiedEd25519 && strings.EqualFold(strings.TrimSpace(trustLevel), "official") {
+		installSourceKind = "market-official"
+	}
+	return r.InstallScript(p.ID, p.Name, v.Version, string(fetched), installSourceKind, scriptURL, trustLevel, perms)
+}
+
+// InstallWasm validates a WebAssembly binary in wasmrt, writes it to scripts/<id>_<sha8>.wasm,
+// records a single-generation rollback snapshot, and persists its InstalledRecord without passing it to moejs.
+func (r *Repository) InstallWasm(id, name, version string, wasmBytes []byte, sourceKind, sourceURI, trustLevel string, perms []string) (InstalledRecord, error) {
+	id = strings.TrimSpace(id)
+	if !validPluginID(id) {
+		return InstalledRecord{}, fmt.Errorf("插件 ID 不合法：%q", id)
+	}
+	if !IsWasmBinary(wasmBytes) {
+		return InstalledRecord{}, fmt.Errorf("WASM 模块格式无效（缺少 \\x00asm 魔数）")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	mod, err := wasmrt.LoadModule(ctx, id, wasmBytes, extkernel.NewCapabilityGranter(), nil, wasmrt.Config{})
+	if err != nil {
+		return InstalledRecord{}, fmt.Errorf("WASM 沙盒校验失败: %w", err)
+	}
+	if _, merr := mod.Manifest(ctx); merr != nil {
+		_ = mod.Close(ctx)
+		return InstalledRecord{}, fmt.Errorf("WASM 清单读取失败: %w", merr)
+	}
+	_ = mod.Close(ctx)
+
+	sum := sha256.Sum256(wasmBytes)
+	shaHex := hex.EncodeToString(sum[:])
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var approved []string
+	if prev, ok := r.installed[id]; ok {
+		approved = mergePermissions(nil, prev.ApprovedGrants)
+	}
+	scriptPath := filepath.Join(r.rootDir, "scripts", fmt.Sprintf("%s_%s.wasm", sanitizeIDForFile(id), shaHex[:8]))
+	if err := os.WriteFile(scriptPath, wasmBytes, 0o644); err != nil {
+		return InstalledRecord{}, err
+	}
+	if prev, ok := r.installed[id]; ok && prev.ScriptPath != "" && prev.ScriptPath != scriptPath {
+		r.saveRollbackLocked(RollbackSnapshot{
+			ID:             prev.ID,
+			Name:           prev.Name,
+			Version:        prev.Version,
+			ScriptPath:     prev.ScriptPath,
+			ScriptSHA256:   prev.ScriptSHA256,
+			SourceKind:     prev.SourceKind,
+			SourceURI:      prev.SourceURI,
+			TrustLevel:     prev.TrustLevel,
+			Permissions:    prev.Permissions,
+			ApprovedGrants: prev.ApprovedGrants,
+			SavedAt:        time.Now().UnixMilli(),
+		})
+	}
+	rec := InstalledRecord{
+		ID:             id,
+		Name:           nonEmpty(name, id),
+		Version:        nonEmpty(version, "1.0.0"),
+		Enabled:        true,
+		ScriptPath:     scriptPath,
+		ScriptSHA256:   shaHex,
+		SourceKind:     nonEmpty(sourceKind, "market"),
+		SourceURI:      sourceURI,
+		TrustLevel:     nonEmpty(trustLevel, "official"),
+		Permissions:    mergePermissions(nil, perms),
+		ApprovedGrants: approved,
+		InstalledAt:    time.Now().UnixMilli(),
+	}
+	r.installed[id] = rec
+	r.saveInstalledLocked()
+	r.cleanupOrphanScriptsLocked()
+	return rec, nil
 }
 
 func (r *Repository) lookupSourcePublicKey(p MarketPlugin, sourceMirror string) string {
@@ -1245,7 +1346,8 @@ func (r *Repository) Rollback(id string) (InstalledRecord, error) {
 		return InstalledRecord{}, fmt.Errorf("回滚脚本完整性校验失败: %w", err)
 	}
 	approved := mergePermissions(nil, snap.ApprovedGrants)
-	if r.manager != nil {
+	isWasm := strings.HasSuffix(strings.ToLower(snap.ScriptPath), ".wasm") || IsWasmBinary(scriptBytes)
+	if r.manager != nil && !isWasm {
 		eff := effectiveGrants(approved)
 		prevNeeded := r.installed[id].ApprovedGrants
 		tmpRec := r.installed[id]
@@ -1301,7 +1403,7 @@ func (r *Repository) SetPluginGrants(id string, grants []string) error {
 	}
 	eff := effectiveGrants(rec.ApprovedGrants)
 	r.manager.SetPluginGrants(rec.ID, eff)
-	if !rec.Enabled {
+	if !rec.Enabled || IsWasmRecord(rec) {
 		return nil
 	}
 	b, err := os.ReadFile(rec.ScriptPath)
@@ -1324,7 +1426,7 @@ func (r *Repository) SetEnabled(id string, enabled bool) error {
 	if !ok {
 		return fmt.Errorf("插件不存在")
 	}
-	if enabled && r.manager != nil {
+	if enabled && r.manager != nil && !IsWasmRecord(rec) {
 		b, err := os.ReadFile(rec.ScriptPath)
 		if err != nil {
 			return fmt.Errorf("读取插件脚本失败: %w", err)
@@ -1394,7 +1496,7 @@ func (r *Repository) cleanupOrphanScriptsLocked() {
 	scriptsDir := filepath.Join(r.rootDir, "scripts")
 	if entries, err := os.ReadDir(scriptsDir); err == nil {
 		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".js") {
+			if ent.IsDir() || (!strings.HasSuffix(ent.Name(), ".js") && !strings.HasSuffix(ent.Name(), ".wasm")) {
 				continue
 			}
 			full := filepath.Clean(filepath.Join(scriptsDir, ent.Name()))

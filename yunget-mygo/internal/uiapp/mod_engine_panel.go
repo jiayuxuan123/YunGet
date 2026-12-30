@@ -527,7 +527,7 @@ func (a *App) renderModOrderAndProfilesPanelLocked(c *ui.Context, p Palette) {
 							DesktopPillColors(c, "已隔离", p.ErrorContainer, p.OnErrorContainer)
 						} else {
 							enabled := m.Enabled
-							if ui.Switch(c.Key("mod-en-"+m.ID), &enabled).Label("启用 " + m.Name).Changed() {
+							if CompactSwitch(c, p, "mod-en-"+m.ID, &enabled, "启用 "+m.Name) {
 								if err := a.modMgr.SetEnabled(m.ID, enabled); err != nil {
 									a.modStatusText = "切换失败：" + err.Error()
 								} else {

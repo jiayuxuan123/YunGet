@@ -3,8 +3,10 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,9 +25,10 @@ import (
 )
 
 const (
-	defaultRelayPort = 17890
-	maxRelayBodySize = 1 << 20
-	maxRelayURLLen   = 16384
+	defaultRelayPort  = 17890
+	maxRelayBodySize  = 1 << 20
+	maxRelayUploadLen = 4 << 30 // 4 GiB streaming LAN file transfer cap
+	maxRelayURLLen    = 16384
 )
 
 var (
@@ -74,7 +79,61 @@ type Server struct {
 	running        bool
 	onLink         func(IncomingLink)
 	onExternalSync func(reason string)
+	uploadDirFn    func() string
+	onUploaded     func(DeliveryReceipt)
 	pairing        *PairingManager
+}
+
+// SetUploadHandler configures where LAN files sent from paired mobile devices are saved
+// and the callback invoked after a file is fully written and SHA-256 verified.
+func (s *Server) SetUploadHandler(saveDir func() string, onUploaded func(DeliveryReceipt)) {
+	s.mu.Lock()
+	s.uploadDirFn = saveDir
+	s.onUploaded = onUploaded
+	s.mu.Unlock()
+}
+
+func sanitizeUploadFileName(raw string) string {
+	name := strings.TrimSpace(raw)
+	if dec, err := url.QueryUnescape(name); err == nil && dec != "" {
+		name = dec
+	}
+	name = strings.ReplaceAll(name, "\\", "/")
+	if idx := strings.LastIndex(name, "/"); idx >= 0 {
+		name = name[idx+1:]
+	}
+	var b strings.Builder
+	for _, r := range name {
+		if r < 32 || r == 127 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.Trim(b.String(), ". ")
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return fmt.Sprintf("mobile-file-%d.bin", time.Now().Unix())
+	}
+	if rs := []rune(cleaned); len(rs) > 160 {
+		cleaned = string(rs[:160])
+	}
+	return cleaned
+}
+
+func uniqueDestPath(dir, fileName string) string {
+	cand := filepath.Join(dir, fileName)
+	if _, err := os.Stat(cand); os.IsNotExist(err) {
+		return cand
+	}
+	ext := filepath.Ext(fileName)
+	stem := strings.TrimSuffix(fileName, ext)
+	for i := 1; i < 1000; i++ {
+		next := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+		if _, err := os.Stat(next); os.IsNotExist(err) {
+			return next
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, time.Now().UnixNano(), ext))
 }
 
 // SetOnExternalSync registers a callback invoked when a local authenticated process
@@ -528,6 +587,116 @@ func (s *Server) handler() http.Handler {
 			return
 		}
 		s.pairing.ServeFetch(w, r)
+	})
+	mux.HandleFunc("/api/v1/upload", func(w http.ResponseWriter, r *http.Request) {
+		if !applyCORS(w, r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		loopback := isLoopbackRemote(r.RemoteAddr)
+		if !loopback && (!s.lanEnabled || s.lanToken == "") {
+			http.Error(w, "lan relay disabled", http.StatusForbidden)
+			return
+		}
+		gotToken := extractHeaderToken(r)
+		var pairedDeviceID string
+		if s.pairing != nil {
+			if dev, ok := s.pairing.Authenticate(gotToken); ok {
+				pairedDeviceID = dev.ID
+			}
+		}
+		if !loopback && pairedDeviceID == "" && !constantTimeTokenEqual(gotToken, s.lanToken) {
+			http.Error(w, "unauthorized device", http.StatusUnauthorized)
+			return
+		}
+		s.mu.Lock()
+		dirFn := s.uploadDirFn
+		cb := s.onUploaded
+		s.mu.Unlock()
+		if dirFn == nil {
+			http.Error(w, "upload storage unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		baseDir := strings.TrimSpace(dirFn())
+		if baseDir == "" {
+			http.Error(w, "upload directory empty", http.StatusInternalServerError)
+			return
+		}
+		targetDir := filepath.Join(baseDir, "来自手机")
+		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+			http.Error(w, "failed to create upload dir", http.StatusInternalServerError)
+			return
+		}
+		rawName := r.Header.Get("X-YunGet-FileName")
+		if rawName == "" {
+			rawName = r.URL.Query().Get("fileName")
+		}
+		safeName := sanitizeUploadFileName(rawName)
+		finalPath := uniqueDestPath(targetDir, safeName)
+		partPath := finalPath + ".part"
+		f, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			http.Error(w, "failed to create temp file", http.StatusInternalServerError)
+			return
+		}
+		h := sha256.New()
+		written, copyErr := io.Copy(io.MultiWriter(f, h), http.MaxBytesReader(w, r.Body, maxRelayUploadLen))
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if copyErr != nil || syncErr != nil || closeErr != nil {
+			_ = os.Remove(partPath)
+			http.Error(w, "upload write failed", http.StatusBadRequest)
+			return
+		}
+		gotSHA := hex.EncodeToString(h.Sum(nil))
+		wantSHA := strings.ToLower(strings.TrimSpace(r.Header.Get("X-YunGet-SHA256")))
+		if wantSHA != "" && wantSHA != gotSHA {
+			_ = os.Remove(partPath)
+			http.Error(w, "sha256 mismatch", http.StatusBadRequest)
+			return
+		}
+		if err := os.Rename(partPath, finalPath); err != nil {
+			_ = os.Remove(partPath)
+			http.Error(w, "failed to finalize file", http.StatusInternalServerError)
+			return
+		}
+		deliveryID := strings.TrimSpace(r.Header.Get("X-YunGet-Delivery-Id"))
+		var rec DeliveryReceipt
+		if s.pairing != nil {
+			rec = s.pairing.RecordIncomingUpload(deliveryID, pairedDeviceID, filepath.Base(finalPath), finalPath, gotSHA, written)
+		} else {
+			rec = DeliveryReceipt{
+				DeliveryID: deliveryID,
+				DeviceID:   pairedDeviceID,
+				Title:      "来自手机：" + filepath.Base(finalPath),
+				FileName:   filepath.Base(finalPath),
+				Status:     "completed",
+				Progress:   100,
+				TotalBytes: written,
+				SHA256:     gotSHA,
+				LocalPath:  finalPath,
+				UpdatedAt:  time.Now().Unix(),
+			}
+		}
+		if cb != nil {
+			cb(rec)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":         true,
+			"deliveryId": rec.DeliveryID,
+			"fileName":   rec.FileName,
+			"size":       written,
+			"sha256":     gotSHA,
+		})
 	})
 	mux.HandleFunc("/api/v1/internal/sync", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

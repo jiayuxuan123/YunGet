@@ -344,7 +344,9 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 		}
 		ui.Column(c).Width(listWidth).Shrink(0).FillHeight().Padding(24, 12).Gap(12).Background(p.SurfaceContainer).Children(func() {
 			ui.Text(c, "我的网盘").FontSize(18).Bold().TextColor(p.OnSurface).Padding(0, 6)
-			SearchPillInput(c, p, "drv-list-search", &a.driveSearch, "搜索网盘…", 0)
+			ui.Row(c).FillWidth().Height(34).Shrink(0).AlignItems(ui.Center).Children(func() {
+				SearchPillInput(c, p, "drv-list-search", &a.driveSearch, "搜索网盘…", 0)
+			})
 			term := strings.ToLower(strings.TrimSpace(a.driveSearch))
 
 			ui.Scroll(c.Key("drv-nav-scroll")).Grow(1).FillWidth().Children(func() {

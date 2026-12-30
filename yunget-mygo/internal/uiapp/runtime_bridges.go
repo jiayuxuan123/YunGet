@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,11 +41,20 @@ func (a *App) SanitizeFileNameWithWasm(raw string) string {
 	if a != nil && a.wasmSanitizerMod != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
-		payload := fmt.Sprintf(`{"name":%q}`, raw)
-		if res, err := a.wasmSanitizerMod.Invoke(ctx, "sanitize_filename", payload); err == nil {
-			cleaned := strings.TrimSpace(res)
-			if cleaned != "" {
-				return sanitizeDownloadFileName(cleaned)
+		payloadBytes, _ := json.Marshal(map[string]string{"name": raw})
+		if res, err := a.wasmSanitizerMod.Invoke(ctx, "sanitizeFilename", string(payloadBytes)); err == nil {
+			trimmed := strings.TrimSpace(res)
+			if trimmed != "" {
+				var out struct {
+					OK        bool   `json:"ok"`
+					Sanitized string `json:"sanitized"`
+				}
+				if json.Unmarshal([]byte(trimmed), &out) == nil && out.OK && strings.TrimSpace(out.Sanitized) != "" {
+					return sanitizeDownloadFileName(out.Sanitized)
+				}
+				if !strings.HasPrefix(trimmed, "{") {
+					return sanitizeDownloadFileName(trimmed)
+				}
 			}
 		}
 	}

@@ -1,8 +1,13 @@
 package com.yunget.app.ui.screens
 
+import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +27,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunget.app.data.download.LanTlsPinning
+import com.yunget.app.data.download.PcRelayClient
 import com.yunget.app.data.security.AndroidKeystoreCredentialCipher
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.scanner.rememberQrScanLauncher
@@ -67,13 +77,16 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,7 +94,7 @@ import java.util.UUID
 
 private const val PAIRING_CIPHER_PURPOSE = "device_pairing"
 
-private data class PairedHost(
+internal data class PairedHost(
     val baseUrl: String,
     val deviceId: String,
     val deviceName: String,
@@ -104,7 +117,7 @@ private data class DeliveryReceiptItem(
     val updatedAt: Long,
 )
 
-private object PairedHostStore {
+internal object PairedHostStore {
     private fun file(context: Context): File = File(context.applicationContext.filesDir, "paired_host.json")
     private fun receiptsFile(context: Context): File = File(context.applicationContext.filesDir, "paired_receipts.json")
 
@@ -222,28 +235,50 @@ private fun parsePairingQrOrText(raw: String): ParsedPairingPayload? {
         }
         return null
     }
-    if (trimmed.startsWith("yunget-pair://", ignoreCase = true)) {
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
-        val params = mutableMapOf<String, String>()
-        uri.rawQuery.orEmpty().split("&").forEach { seg ->
-            val idx = seg.indexOf('=')
-            if (idx > 0) {
-                val k = runCatching { URLDecoder.decode(seg.substring(0, idx), "UTF-8") }.getOrNull()
-                val v = runCatching { URLDecoder.decode(seg.substring(idx + 1), "UTF-8") }.getOrNull()
-                if (!k.isNullOrEmpty() && v != null) {
-                    params[k] = v
+    // Extract embedded yunget-pair:// URI from single-line QR or multi-line readable copy text.
+    val embeddedUri = Regex("yunget-pair://\\S+", RegexOption.IGNORE_CASE).find(trimmed)?.value
+    if (embeddedUri != null) {
+        val uri = runCatching { URI(embeddedUri) }.getOrNull()
+        if (uri != null) {
+            val params = mutableMapOf<String, String>()
+            uri.rawQuery.orEmpty().split("&").forEach { seg ->
+                val idx = seg.indexOf('=')
+                if (idx > 0) {
+                    val k = runCatching { URLDecoder.decode(seg.substring(0, idx), "UTF-8") }.getOrNull()
+                    val v = runCatching { URLDecoder.decode(seg.substring(idx + 1), "UTF-8") }.getOrNull()
+                    if (!k.isNullOrEmpty() && v != null) {
+                        params[k] = v
+                    }
                 }
             }
+            val url = params["endpoint"].orEmpty()
+                .ifBlank { params["lanUrl"].orEmpty() }
+                .ifBlank { params["url"].orEmpty() }
+                .trim()
+            val code = params["code"].orEmpty().filter(Char::isDigit).take(6)
+            val fp = LanTlsPinning.normalizeFingerprint(params["fp"].orEmpty().ifBlank { params["certFingerprint"].orEmpty() })
+            if (url.isNotEmpty() || code.isNotEmpty()) {
+                return ParsedPairingPayload(url = url, code = code, certFingerprint = fp)
+            }
         }
-        val url = params["endpoint"].orEmpty()
-            .ifBlank { params["lanUrl"].orEmpty() }
-            .ifBlank { params["url"].orEmpty() }
-            .trim()
-        val code = params["code"].orEmpty().filter(Char::isDigit).take(6)
-        val fp = LanTlsPinning.normalizeFingerprint(params["fp"].orEmpty().ifBlank { params["certFingerprint"].orEmpty() })
-        if (url.isNotEmpty() || code.isNotEmpty()) {
-            return ParsedPairingPayload(url = url, code = code, certFingerprint = fp)
+    }
+    // Fallback: parse labeled Chinese multi-line pairing summary.
+    var url = ""
+    var code = ""
+    var fp = ""
+    trimmed.lines().forEach { line ->
+        val l = line.trim()
+        when {
+            l.startsWith("局域网地址：") || l.startsWith("局域网地址:") ->
+                url = l.substringAfter("：").substringAfter(":").trim()
+            l.startsWith("6 位配对码：") || l.startsWith("配对码：") ->
+                code = l.substringAfter("：").filter(Char::isDigit).take(6)
+            l.startsWith("证书指纹：") || l.startsWith("证书指纹:") ->
+                fp = LanTlsPinning.normalizeFingerprint(l.substringAfter("：").substringAfter(":").trim())
         }
+    }
+    if (url.isNotEmpty() || code.isNotEmpty()) {
+        return ParsedPairingPayload(url = url, code = code, certFingerprint = fp)
     }
     return null
 }
@@ -287,6 +322,11 @@ fun DevicePairingScreen(
     var receipts by remember { mutableStateOf<List<DeliveryReceiptItem>>(emptyList()) }
     var statusError by remember { mutableStateOf<String?>(null) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
+    var pushLinkInput by remember { mutableStateOf("") }
+    var pushLinkMode by remember { mutableStateOf("download") }
+    var pushingLink by remember { mutableStateOf(false) }
+    var uploadingName by remember { mutableStateOf<String?>(null) }
+    var uploadProgress by remember { mutableStateOf(0f) }
 
     LaunchedEffect(Unit) {
         val (loadedHost, loadedReceipts) = withContext(Dispatchers.IO) {
@@ -300,8 +340,8 @@ fun DevicePairingScreen(
         }
     }
 
-    val launchQrScan = rememberQrScanLauncher { scanned ->
-        val parsed = parsePairingQrOrText(scanned)
+    val applyParsedPayload: (String, String) -> Unit = { raw, sourceLabel ->
+        val parsed = parsePairingQrOrText(raw)
         if (parsed != null) {
             if (parsed.url.isNotEmpty()) hostInput = parsed.url
             if (parsed.code.isNotEmpty()) codeInput = parsed.code
@@ -310,11 +350,15 @@ fun DevicePairingScreen(
             if (parsed.url.isEmpty()) {
                 SnackbarController.show("已识别配对码，但未包含电脑局域网地址，请确认电脑端已开启局域网协作")
             } else {
-                SnackbarController.show("已识别电脑端配对信息与 TLS 证书指纹")
+                SnackbarController.show("已通过${sourceLabel}填入配对信息与 TLS 证书指纹")
             }
         } else {
-            SnackbarController.show("未识别到有效的云取配对二维码")
+            SnackbarController.show("未识别到有效的云取配对信息")
         }
+    }
+
+    val launchQrScan = rememberQrScanLauncher { scanned ->
+        applyParsedPayload(scanned, "扫码")
     }
 
     fun refreshReceipts(host: PairedHost) {
@@ -352,6 +396,107 @@ fun DevicePairingScreen(
 
     LaunchedEffect(pairedHost?.baseUrl, pairedHost?.deviceToken) {
         pairedHost?.let { refreshReceipts(it) }
+    }
+
+    val pickLocalFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val host = pairedHost ?: return@rememberLauncherForActivityResult
+        if (uri == null || uploadingName != null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val fileMeta = withContext(Dispatchers.IO) {
+                var name = "mobile-file"
+                var size = -1L
+                runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) {
+                            val nameIdx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0) {
+                                cur.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                            }
+                            val sizeIdx = cur.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIdx >= 0 && !cur.isNull(sizeIdx)) {
+                                size = cur.getLong(sizeIdx)
+                            }
+                        }
+                    }
+                }
+                name to size
+            }
+            val displayName = fileMeta.first
+            val totalSize = fileMeta.second
+            uploadingName = displayName
+            uploadProgress = 0f
+            statusError = null
+            val uploadRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    // Pass 1: compute SHA-256 digest for end-to-end integrity check on PC.
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var computedLen = 0L
+                    val buf = ByteArray(64 * 1024)
+                    val in1 = context.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+                    in1.use { s ->
+                        while (true) {
+                            val n = s.read(buf)
+                            if (n <= 0) break
+                            digest.update(buf, 0, n)
+                            computedLen += n
+                        }
+                    }
+                    val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+                    val knownLen = if (totalSize > 0L) totalSize else computedLen
+                    val deliveryId = "mob-${UUID.randomUUID().toString().take(12)}"
+                    val encodedName = URLEncoder.encode(displayName, "UTF-8").replace("+", "%20")
+                    val body = object : RequestBody() {
+                        override fun contentType() = "application/octet-stream".toMediaType()
+                        override fun contentLength(): Long = if (knownLen > 0L) knownLen else -1L
+                        override fun writeTo(sink: BufferedSink) {
+                            val in2 = context.contentResolver.openInputStream(uri) ?: error("无法打开文件流")
+                            var sent = 0L
+                            var lastReport = 0L
+                            val sendBuf = ByteArray(64 * 1024)
+                            in2.use { s ->
+                                while (true) {
+                                    val n = s.read(sendBuf)
+                                    if (n <= 0) break
+                                    sink.write(sendBuf, 0, n)
+                                    sent += n
+                                    val now = System.currentTimeMillis()
+                                    if (knownLen > 0L && (now - lastReport >= 120L || sent >= knownLen)) {
+                                        lastReport = now
+                                        val frac = (sent.toFloat() / knownLen.toFloat()).coerceIn(0f, 1f)
+                                        uploadProgress = frac
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val req = Request.Builder()
+                        .url("${host.baseUrl}/api/v1/upload")
+                        .header("X-YunGet-Token", host.deviceToken)
+                        .header("X-YunGet-FileName", encodedName)
+                        .header("X-YunGet-Delivery-Id", deliveryId)
+                        .header("X-YunGet-SHA256", shaHex)
+                        .post(body)
+                        .build()
+                    val client = LanTlsPinning.clientFor(host.certFingerprint)
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.code == 401) error("配对已失效，请重新配对")
+                        check(resp.isSuccessful) { "电脑端接收失败：HTTP ${resp.code}" }
+                    }
+                    displayName
+                }
+            }
+            uploadingName = null
+            uploadProgress = 0f
+            uploadRes.onSuccess { name ->
+                SnackbarController.show("已发送 $name 到电脑（下载目录/来自手机）")
+                refreshReceipts(host)
+            }.onFailure { err ->
+                statusError = err.message ?: "发送文件失败"
+                SnackbarController.show("发送失败：${err.message.orEmpty()}")
+            }
+        }
     }
 
     Scaffold(
@@ -417,10 +562,26 @@ fun DevicePairingScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                            if (text.isBlank()) {
+                                                SnackbarController.show("剪贴板为空")
+                                            } else {
+                                                applyParsedPayload(text, "粘贴")
+                                            }
+                                        },
+                                        enabled = !pairing,
+                                    ) {
+                                        Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("粘贴")
+                                    }
                                     FilledTonalButton(onClick = launchQrScan, enabled = !pairing) {
                                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("扫码填入")
+                                        Text("扫码")
                                     }
                                 }
                                 Text(
@@ -430,7 +591,18 @@ fun DevicePairingScreen(
                                 )
                                 OutlinedTextField(
                                     value = hostInput,
-                                    onValueChange = { hostInput = it; statusError = null },
+                                    onValueChange = { incoming ->
+                                        val maybeParsed = parsePairingQrOrText(incoming)
+                                        if (maybeParsed != null && (maybeParsed.code.isNotEmpty() || maybeParsed.certFingerprint.isNotEmpty())) {
+                                            if (maybeParsed.url.isNotEmpty()) hostInput = maybeParsed.url
+                                            if (maybeParsed.code.isNotEmpty()) codeInput = maybeParsed.code
+                                            if (maybeParsed.certFingerprint.isNotEmpty()) certFingerprintInput = maybeParsed.certFingerprint
+                                            SnackbarController.show("已自动解析粘贴的配对信息")
+                                        } else {
+                                            hostInput = incoming
+                                        }
+                                        statusError = null
+                                    },
                                     label = { Text("电脑局域网 HTTPS 地址") },
                                     placeholder = { Text("https://192.168.1.10:17891") },
                                     singleLine = true,
@@ -567,6 +739,11 @@ fun DevicePairingScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                Text(
+                                    text = "现在可以在任意解析结果点「推送到电脑」，或在下方直接推链接、局域网免流发本地文件到电脑；电脑发来的文件会在下方回执中出现，点「取回文件」免流下载。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 statusError?.let { err ->
                                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
@@ -591,6 +768,126 @@ fun DevicePairingScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text("解除配对")
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "push_link_card") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "推送链接到电脑",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                OutlinedTextField(
+                                    value = pushLinkInput,
+                                    onValueChange = { pushLinkInput = it },
+                                    label = { Text("分享链接或下载直链") },
+                                    placeholder = { Text("粘贴网盘分享口令或 HTTP/HTTPS 直链") },
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = pushLinkMode == "download",
+                                        onClick = { pushLinkMode = "download" },
+                                        label = { Text("下载到电脑") },
+                                    )
+                                    FilterChip(
+                                        selected = pushLinkMode == "resolve",
+                                        onClick = { pushLinkMode = "resolve" },
+                                        label = { Text("仅解析") },
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Button(
+                                        enabled = !pushingLink && pushLinkInput.isNotBlank(),
+                                        onClick = {
+                                            val rawUrl = pushLinkInput.trim()
+                                            pushingLink = true
+                                            scope.launch {
+                                                val res = PcRelayClient.push(
+                                                    endpoint = host.baseUrl,
+                                                    token = host.deviceToken,
+                                                    url = rawUrl,
+                                                    mode = pushLinkMode,
+                                                    certFingerprint = host.certFingerprint,
+                                                )
+                                                pushingLink = false
+                                                res.onSuccess { msg ->
+                                                    pushLinkInput = ""
+                                                    SnackbarController.show(msg)
+                                                    refreshReceipts(host)
+                                                }.onFailure { err ->
+                                                    SnackbarController.show("推送失败：${err.message.orEmpty()}")
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (pushingLink) "推送中…" else "推送")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "lan_file_upload_card") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "发送本地文件到电脑（局域网免流）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "通过同一局域网 TLS 加密直传到电脑「下载目录/来自手机」，不消耗移动流量，并自动完成 SHA-256 完整性校验。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                uploadingName?.let { upName ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "正在发送：$upName（${(uploadProgress * 100).toInt()}%）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { uploadProgress },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                                Button(
+                                    enabled = uploadingName == null,
+                                    onClick = { pickLocalFileLauncher.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                                ) {
+                                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (uploadingName != null) "局域网传输中…" else "选择文件发送到电脑")
                                 }
                             }
                         }
