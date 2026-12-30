@@ -104,7 +104,7 @@ internal data class PairedHost(
     val pairedAt: Long,
 )
 
-private data class DeliveryReceiptItem(
+internal data class DeliveryReceiptItem(
     val deliveryId: String,
     val title: String,
     val fileName: String,
