@@ -8,8 +8,15 @@ import (
 	"testing"
 )
 
+func resolveOfficialPluginsRoot() string {
+	if root := strings.TrimSpace(os.Getenv("YUNGET_PLUGINS_DIR")); root != "" {
+		return filepath.Join(root, "plugins")
+	}
+	return filepath.Join("..", "..", "..", "..", "YunGet-Plugins", "plugins")
+}
+
 func TestP4AllPluginsContractAndParityMatrix(t *testing.T) {
-	pluginsRoot := filepath.Join("..", "..", "..", "..", "YunGet-Plugins", "plugins")
+	pluginsRoot := resolveOfficialPluginsRoot()
 	entries, err := os.ReadDir(pluginsRoot)
 	if err != nil {
 		t.Fatalf("read YunGet-Plugins/plugins: %v", err)

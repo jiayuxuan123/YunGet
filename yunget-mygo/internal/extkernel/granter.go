@@ -98,6 +98,30 @@ func (g *CapabilityGranter) CheckHTTP(pluginID, rawURL string) error {
 	return fmt.Errorf("capability denied: plugin %q is not granted http host %q", pluginID, host)
 }
 
+// resolveExistingPrefix walks up from path until it finds an existing ancestor,
+// evaluates symlinks (and Windows 8.3 short names such as RUNNER~1) on that prefix,
+// and re-joins any non-existent trailing path segments.
+func resolveExistingPrefix(path string) string {
+	cleaned := filepath.Clean(path)
+	cur := cleaned
+	var missing []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := resolved
+			for i := len(missing) - 1; i >= 0; i-- {
+				out = filepath.Join(out, missing[i])
+			}
+			return out
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 // CheckFS verifies that targetPath stays strictly within one of the plugin's granted directories.
 func (g *CapabilityGranter) CheckFS(pluginID, targetPath string) error {
 	p, ok := g.GetPolicy(pluginID)
@@ -108,19 +132,13 @@ func (g *CapabilityGranter) CheckFS(pluginID, targetPath string) error {
 	if err != nil {
 		return fmt.Errorf("capability denied: invalid path %q: %w", targetPath, err)
 	}
-	if resolved, rerr := filepath.EvalSymlinks(absTarget); rerr == nil {
-		absTarget = resolved
-	} else if parentResolved, perr := filepath.EvalSymlinks(filepath.Dir(absTarget)); perr == nil {
-		absTarget = filepath.Join(parentResolved, filepath.Base(absTarget))
-	}
+	absTarget = resolveExistingPrefix(absTarget)
 	for _, root := range p.AllowedFSPaths {
 		absRoot, err := filepath.Abs(strings.TrimSpace(root))
 		if err != nil {
 			continue
 		}
-		if resolvedRoot, rerr := filepath.EvalSymlinks(absRoot); rerr == nil {
-			absRoot = resolvedRoot
-		}
+		absRoot = resolveExistingPrefix(absRoot)
 		rel, err := filepath.Rel(absRoot, absTarget)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 			return nil

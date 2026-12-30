@@ -118,9 +118,15 @@ func TestCapabilityGranterRevocationAndAliasIsolation(t *testing.T) {
 	if err := g.CheckHTTP("provider.quark", "http://169.254.169.254/latest/meta-data"); err == nil {
 		t.Fatal("expected link-local metadata IP denied")
 	}
-	// FS checks
+	// FS checks (including multi-level non-existent subdirectories and parent escape)
 	if err := g.CheckFS("provider.quark", filepath.Join(allowedDir, "sub", "a.txt")); err != nil {
 		t.Fatalf("expected inside fs allowed: %v", err)
+	}
+	if err := g.CheckFS("provider.quark", filepath.Join(allowedDir, "sub", "deep", "nested", "b.txt")); err != nil {
+		t.Fatalf("expected multi-level nested fs allowed: %v", err)
+	}
+	if err := g.CheckFS("provider.quark", filepath.Join(allowedDir, "sub", "..", "..", "escape.txt")); err == nil {
+		t.Fatal("expected parent escape fs denied")
 	}
 	if err := g.CheckFS("provider.quark", filepath.Join(outsideDir, "secret.txt")); err == nil {
 		t.Fatal("expected outside fs denied")

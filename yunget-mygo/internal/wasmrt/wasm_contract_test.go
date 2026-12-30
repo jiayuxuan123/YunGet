@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/extkernel"
@@ -12,7 +13,11 @@ import (
 
 func loadOfficialWasm(t *testing.T, pluginDir string) []byte {
 	t.Helper()
-	p := filepath.Join("..", "..", "..", "..", "YunGet-Plugins", "plugins", pluginDir, "plugin.wasm")
+	base := filepath.Join("..", "..", "..", "..", "YunGet-Plugins", "plugins")
+	if root := strings.TrimSpace(os.Getenv("YUNGET_PLUGINS_DIR")); root != "" {
+		base = filepath.Join(root, "plugins")
+	}
+	p := filepath.Join(base, pluginDir, "plugin.wasm")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatalf("read official wasm %s: %v", p, err)

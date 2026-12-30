@@ -94,6 +94,14 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Checkout YunGet-Plugins for cross-repo contract & WASM tests
+        shell: pwsh
+        run: |
+          $pluginsDir = Join-Path $env:RUNNER_TEMP "YunGet-Plugins"
+          if (Test-Path $pluginsDir) { Remove-Item -Recurse -Force $pluginsDir }
+          git clone --depth 1 https://github.com/jiayuxuan123/YunGet-Plugins.git $pluginsDir
+          "YUNGET_PLUGINS_DIR=$pluginsDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Download TurboDL Windows x64 native DLLs
         shell: pwsh
         env:
@@ -316,6 +324,139 @@ jobs:
         with:
           path: release-stage
           merge-multiple: true
+
+      - name: Generate YGDP v1 delta patches (from recent stable releases)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VER="${{ needs.prepare.outputs.version }}"
+          REPO="${{ github.repository }}"
+
+          python3 - "$TAG" "$VER" "$REPO" <<'PY'
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+          import zipfile
+
+          tag, ver, repo = sys.argv[1], sys.argv[2], sys.argv[3]
+          stage = pathlib.Path("release-stage")
+          tmp_root = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "yunget-delta"
+          if tmp_root.exists():
+              shutil.rmtree(tmp_root)
+          tmp_root.mkdir(parents=True, exist_ok=True)
+
+          def extract_exe_from_portable(dir_path: pathlib.Path) -> bool:
+              zips = sorted(dir_path.glob("*portable*.zip"))
+              if not zips:
+                  return False
+              with zipfile.ZipFile(zips[0], "r") as zf:
+                  for info in zf.infolist():
+                      base = info.filename.replace("\\", "/").rsplit("/", 1)[-1]
+                      if base.lower() == "yunget.exe" and not info.is_dir():
+                          (dir_path / "YunGet.exe").write_bytes(zf.read(info.filename))
+                          return True
+              return False
+
+          # Fetch up to 2 recent stable baseline releases (excluding current tag)
+          try:
+              raw = subprocess.check_output(
+                  [
+                      "gh", "release", "list",
+                      "--repo", repo,
+                      "--exclude-drafts",
+                      "--exclude-pre-releases",
+                      "--limit", "10",
+                      "--json", "tagName",
+                  ],
+                  text=True,
+              )
+              releases = json.loads(raw)
+          except Exception as exc:
+              print(f"::warning::Failed to list historical releases for delta patches: {exc}")
+              sys.exit(0)
+
+          baselines = [
+              r["tagName"] for r in releases
+              if r.get("tagName") and r["tagName"] != tag
+          ][:2]
+          if not baselines:
+              print("No previous stable release found; skipping delta patch generation.")
+              sys.exit(0)
+
+          new_dir = tmp_root / "new"
+          new_dir.mkdir(parents=True, exist_ok=True)
+          for p in list(stage.glob("*.apk")) + list(stage.glob("*portable*.zip")):
+              shutil.copy2(p, new_dir / p.name)
+          has_new_exe = extract_exe_from_portable(new_dir)
+          print(f"Delta baselines={baselines} has_new_exe={has_new_exe}")
+
+          all_entries = []
+          used_bases = []
+          for base_tag in baselines:
+              base_ver = base_tag.lstrip("vV")
+              old_dir = tmp_root / f"old-{base_ver}"
+              old_dir.mkdir(parents=True, exist_ok=True)
+              dl = subprocess.run(
+                  [
+                      "gh", "release", "download", base_tag,
+                      "--repo", repo,
+                      "-p", "*.apk",
+                      "-p", "*portable*.zip",
+                      "--dir", str(old_dir),
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              if dl.returncode != 0:
+                  print(f"::warning::Skipping delta baseline {base_tag}: download failed ({dl.stderr.strip()})")
+                  continue
+              extract_exe_from_portable(old_dir)
+              base_manifest = tmp_root / f"delta-manifest-{base_ver}.json"
+              gen = subprocess.run(
+                  [
+                      sys.executable, "scripts/make_delta_patch.py",
+                      "--from-dir", str(old_dir),
+                      "--to-dir", str(new_dir),
+                      "--from-version", base_ver,
+                      "--to-version", ver,
+                      "--out-dir", str(stage),
+                      "--manifest", str(base_manifest),
+                      "--max-ratio", "0.80",
+                  ],
+                  text=True,
+              )
+              if gen.returncode != 0:
+                  print(f"::warning::Skipping delta baseline {base_tag}: patch generation exited {gen.returncode}")
+                  continue
+              if base_manifest.is_file():
+                  data = json.loads(base_manifest.read_text(encoding="utf-8"))
+                  used_bases.append(base_ver)
+                  for entry in data.get("entries", []):
+                      entry["base_version"] = base_ver
+                      all_entries.append(entry)
+
+          if all_entries:
+              merged = {
+                  "schema": "yunget.delta-manifest.v1",
+                  "version": ver,
+                  "base_version": used_bases[0],
+                  "base_versions": used_bases,
+                  "max_ratio": 0.80,
+                  "entries": all_entries,
+              }
+              manifest_out = stage / "delta-manifest.json"
+              manifest_out.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              emitted = sum(1 for e in all_entries if e.get("emitted"))
+              print(f"Wrote {manifest_out} ({emitted}/{len(all_entries)} patches emitted across {used_bases})")
+          else:
+              print("No delta patches emitted.")
+          PY
 
       - name: Generate unified SHA256SUMS.txt and sync release notes
         shell: bash
