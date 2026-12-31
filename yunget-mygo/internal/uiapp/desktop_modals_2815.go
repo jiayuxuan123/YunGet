@@ -175,7 +175,10 @@ func (a *App) renderWhatsNewModal(c *ui.Context, p Palette) {
 				case "plugins":
 					return func() {
 						a.closeWhatsNewLocked()
-						a.showPluginMarket = true
+						a.showPluginMarket = false
+						a.currentTab = TabPlugins
+						a.pluginModalTab = 0
+						a.pluginMarketSubTab = 1
 					}
 				case "collections":
 					return func() {

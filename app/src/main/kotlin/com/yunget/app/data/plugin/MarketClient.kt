@@ -152,6 +152,12 @@ class MarketClient(private val context: Context) {
             // 中途源被改了也不该让前半段走镜像、后半段走直连。
             val sourceMirror = sourceMirror(sourceId)
             val bytes = fetchAndVerify(plugin, version, index, sourceMirror, MAX_SCRIPT_BYTES)
+            val verifiedByBuiltinOfficialKey = PluginTrust.builtinPublicKey(version.keyId) != null
+            val effectiveTrust = if (verifiedByBuiltinOfficialKey) {
+                com.yunget.app.data.db.PluginInstalledEntity.TRUST_OFFICIAL
+            } else {
+                trustLevel
+            }
             val isWasm = version.entryLanguage.equals("wasm", ignoreCase = true) ||
                 version.downloadUrl.substringBefore('?').endsWith(".wasm", ignoreCase = true)
 
@@ -165,7 +171,7 @@ class MarketClient(private val context: Context) {
                     sha256 = version.sha256,
                     sourceId = sourceId,
                     sourceUri = version.downloadUrl,
-                    trustLevel = trustLevel,
+                    trustLevel = effectiveTrust,
                     declaredPermissions = version.permissions.joinToString(","),
                     manifestJson = manifestJson,
                 ).getOrThrow()
@@ -175,6 +181,14 @@ class MarketClient(private val context: Context) {
             // ---- 关 5：脚本自报 id 与版本必须与索引一致 ----
             verifySelfReportedIdentity(script, plugin.id, version.version)
 
+            val scriptPerms = runCatching {
+                PluginIds.stringListField(PluginIds.requiresBody(script), "permissions")
+            }.getOrDefault(emptyList())
+            val mergedPerms = (version.permissions + scriptPerms)
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
             // ---- 关 6：清单（可选，但有就必须一致） ----
             // 索引里的 manifestUrl 指到插件自带的 turbodl-plugin.json。它**不在签名覆盖范围内**
             // （签名只覆盖脚本字节），所以它只能当"辅助信息"用：拿它对一下 id/version 是否与
@@ -183,7 +197,7 @@ class MarketClient(private val context: Context) {
             val manifestJson = fetchAndCheckManifest(plugin, version, sourceMirror)
 
             // ---- 落盘 + 入库（更新 = 同一条路，只是版本号变了） ----
-            repo.installMarketPlugin(
+            val installed = repo.installMarketPlugin(
                 id = plugin.id,
                 name = plugin.name,
                 version = version.version,
@@ -191,10 +205,23 @@ class MarketClient(private val context: Context) {
                 sha256 = version.sha256,
                 sourceId = sourceId,
                 sourceUri = version.downloadUrl,
-                trustLevel = trustLevel,
-                declaredPermissions = version.permissions.joinToString(","),
+                trustLevel = effectiveTrust,
+                declaredPermissions = mergedPerms.joinToString(","),
                 manifestJson = manifestJson,
             ).getOrThrow()
+            // 通过随 App 内置官方 Ed25519 公钥（official-2026）验签的市场安装/升级（包括从用户手动添加的镜像源安装），
+            // 自动合入索引与脚本内声明的扩展能力（如 storage/account/ui）；非官方公钥来源仍严格维持最小默认授权。
+            if (verifiedByBuiltinOfficialKey && mergedPerms.isNotEmpty()) {
+                val grantStore = PluginGrantStore(context)
+                val optIns = mergedPerms
+                    .mapNotNull { PluginGrantStore.parseCapability(it) }
+                    .filter { it in PluginGrantStore.OPT_IN_CAPABILITIES }
+                    .toSet()
+                if (optIns.isNotEmpty()) {
+                    grantStore.setApprovedOptInGrants(plugin.id, grantStore.approvedOptInGrants(plugin.id) + optIns)
+                }
+            }
+            installed
         }.onFailure {
             DiagLog.i(context, TAG, "安装/更新失败（${plugin.id} ${version.version}）：${it.message.orEmpty()}")
         }

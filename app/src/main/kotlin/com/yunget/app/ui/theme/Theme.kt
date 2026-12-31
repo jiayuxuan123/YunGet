@@ -325,9 +325,7 @@ fun ComposeEmptyActivityTheme(
     } else {
         AppUiStyle.MODERN
     }
-    val activeSeasonalSkin = remember(seasonalSkinOverride, SeasonalThemeGate.remoteForcedSkin, SeasonalThemeGate.userOptedOutForSession) {
-        SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
-    }
+    val activeSeasonalSkin = SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
     // 实时采样系统动态取色种子，确保系统壁纸 / Monet 主题切换时立即刷新缓存而不停留在旧色或云取蓝
     val dynamicAccentKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !inspecting) {
         runCatching { context.getColor(android.R.color.system_accent1_500) }.getOrDefault(0)
@@ -400,7 +398,7 @@ fun ComposeEmptyActivityTheme(
         activeSeasonalSkin,
         isDark,
     ) {
-        if (activeSeasonalSkin == SeasonalSkin.NEW_YEAR || dynamicActive || ThemeController.colorMode == 2) {
+        if (activeSeasonalSkin != SeasonalSkin.NONE || dynamicActive || ThemeController.colorMode == 2) {
             YunUiThemeRegistry.paletteFromColorScheme(colorScheme, isDark)
         } else {
             val base = YunUiThemeRegistry.resolvePalette(
@@ -481,6 +479,9 @@ internal fun resolveAppColorScheme(
     dynamicSeedProvider: (Boolean) -> Long,
     seedSchemeBuilder: (Long, Boolean, Int) -> androidx.compose.material3.ColorScheme = ::buildSeedColorScheme,
 ): androidx.compose.material3.ColorScheme {
+    if (seasonalSkin == SeasonalSkin.NEW_YEAR_DAY) {
+        return if (isDark) NewYearDayFestiveTokens.DarkColorScheme else NewYearDayFestiveTokens.LightColorScheme
+    }
     if (seasonalSkin == SeasonalSkin.NEW_YEAR) {
         return if (isDark) NewYearFestiveTokens.DarkColorScheme else NewYearFestiveTokens.LightColorScheme
     }

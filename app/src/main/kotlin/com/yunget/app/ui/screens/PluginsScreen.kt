@@ -64,12 +64,15 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -98,6 +101,7 @@ import com.yunget.app.data.plugin.JsEngineProbe
 import com.yunget.app.data.plugin.ModpackManager
 import com.yunget.app.data.plugin.PluginGrantStore
 import com.yunget.app.data.plugin.PluginRepository
+import com.yunget.app.data.plugin.PluginUpdateChecker
 import com.yunget.app.data.plugin.sharedPluginRuntime
 import com.yunget.app.ui.SnackbarController
 import com.yunget.app.ui.ModalSnackbarBox
@@ -167,6 +171,8 @@ fun PluginsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { PluginRepository(context) }
+    val updateChecker = remember { PluginUpdateChecker(context) }
+    val grantStore = remember { PluginGrantStore(context) }
     // 运行时复用**进程内唯一**那一个（理由见 [sharedPluginRuntime] 的注释）；
     // remember 保证同一次组合里也只取一次
     val runtime = remember { sharedPluginRuntime(context) }
@@ -339,7 +345,111 @@ fun PluginsScreen(
     // 详情跟着库里那一行走：卸载后记录没了，详情自己就关了
     val detailPlugin = detailId?.let { id -> installed.firstOrNull { it.id == id } }
     var searchQuery by remember { mutableStateOf("") }
+    var updateReport by remember { mutableStateOf<PluginUpdateChecker.Report?>(null) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var updatingIds by remember { mutableStateOf(emptySet<String>()) }
+    var updateProgressText by remember { mutableStateOf<String?>(null) }
+    var autoCheckedUpdates by remember { mutableStateOf(false) }
+    var grantingAll by remember { mutableStateOf(false) }
+    var grantRefreshNonce by remember { mutableStateOf(0) }
     val uniqueInstalled = remember(installed) { installed.distinctBy { it.id } }
+    val pendingGrantsByPlugin = remember(uniqueInstalled, grantRefreshNonce) {
+        uniqueInstalled.mapNotNull { pl ->
+            val declared = pl.entity.declaredPermissions.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val missing = grantStore.pendingCapabilities(pl.id, declared)
+            if (missing.isNotEmpty()) pl to missing else null
+        }
+    }
+    val updatesById = remember(updateReport) {
+        updateReport?.updates.orEmpty().distinctBy { it.installedId }.associateBy { it.installedId }
+    }
+    val installableUpdates = remember(updateReport) {
+        updateReport?.updates.orEmpty().distinctBy { it.installedId }.filter { !it.requiresNewerApp }
+    }
+
+    val runUpdateCheck: (Boolean) -> Unit = { announce ->
+        if (!checkingUpdates) {
+            checkingUpdates = true
+            scope.launch {
+                val res = runCatching { updateChecker.check() }
+                checkingUpdates = false
+                res.onSuccess { report ->
+                    updateReport = report
+                    if (announce) {
+                        SnackbarController.show(
+                            when {
+                                report.updates.isNotEmpty() -> "发现 ${report.updates.size} 个插件可更新"
+                                report.sourceErrors.isNotEmpty() -> "部分插件源拉取失败，未能完成全部检查"
+                                else -> "已装插件均为最新版本（已检查 ${report.checkedCount} 项）"
+                            }
+                        )
+                    }
+                }.onFailure { t ->
+                    if (announce) {
+                        SnackbarController.show("检查插件更新失败：${t.message ?: t.javaClass.simpleName}")
+                    }
+                }
+            }
+        }
+    }
+
+    val applySingleUpdate: (PluginUpdateChecker.Available) -> Unit = { item ->
+        if (item.installedId !in updatingIds && !item.requiresNewerApp) {
+            updatingIds = updatingIds + item.installedId
+            scope.launch {
+                val res = updateChecker.apply(item)
+                updatingIds = updatingIds - item.installedId
+                res.onSuccess { newVer ->
+                    updateReport = updateReport?.let { cur ->
+                        cur.copy(updates = cur.updates.filterNot { it.installedId == item.installedId })
+                    }
+                    refreshLive()
+                    SnackbarController.show("已更新「${item.plugin.name}」至 v$newVer")
+                }.onFailure { t ->
+                    SnackbarController.show("更新「${item.plugin.name}」失败：${t.message ?: t.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    val applyAllUpdates: () -> Unit = {
+        val list = installableUpdates
+        if (list.isNotEmpty() && updatingIds.isEmpty()) {
+            scope.launch {
+                var ok = 0
+                val failures = mutableListOf<String>()
+                for ((idx, item) in list.withIndex()) {
+                    updateProgressText = "正在更新 ${idx + 1}/${list.size}：${item.plugin.name}…"
+                    updatingIds = updatingIds + item.installedId
+                    updateChecker.apply(item).fold(
+                        onSuccess = {
+                            ok++
+                            updateReport = updateReport?.let { cur ->
+                                cur.copy(updates = cur.updates.filterNot { u -> u.installedId == item.installedId })
+                            }
+                        },
+                        onFailure = { t ->
+                            failures.add("${item.plugin.name}：${t.message ?: t.javaClass.simpleName}")
+                        }
+                    )
+                    updatingIds = updatingIds - item.installedId
+                }
+                updateProgressText = null
+                refreshLive()
+                SnackbarController.show(
+                    if (failures.isEmpty()) "全部更新完成：已更新 $ok 个插件"
+                    else "已更新 $ok 个，${failures.size} 个失败：${failures.joinToString("；")}"
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(uniqueInstalled.isNotEmpty()) {
+        if (uniqueInstalled.isNotEmpty() && !autoCheckedUpdates) {
+            autoCheckedUpdates = true
+            runUpdateCheck(false)
+        }
+    }
     val filteredInstalled = remember(uniqueInstalled, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) uniqueInstalled
@@ -373,6 +483,20 @@ fun PluginsScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (uniqueInstalled.isNotEmpty()) {
+                        IconButton(
+                            enabled = !checkingUpdates && updatingIds.isEmpty(),
+                            onClick = { runUpdateCheck(true) },
+                        ) {
+                            if (checkingUpdates) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.Update, contentDescription = "检查插件更新")
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -418,6 +542,110 @@ fun PluginsScreen(
             }
 
             if (uniqueInstalled.isNotEmpty()) {
+                item(key = "updates_card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "插件更新管理",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val curReport = updateReport
+                            val summary = when {
+                                checkingUpdates -> "正在从已启用插件源检查更新…"
+                                curReport == null -> "点击「检查更新」对比已启用插件源的最新版本"
+                                curReport.updates.isNotEmpty() -> "发现 ${curReport.updates.size} 个插件可更新（已检查 ${curReport.checkedCount} 项）"
+                                curReport.sourceErrors.isNotEmpty() -> "已检查 ${curReport.checkedCount} 项，${curReport.sourceErrors.size} 个源拉取失败"
+                                else -> "已装插件均为最新版本（已检查 ${curReport.checkedCount} 项）"
+                            }
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (curReport?.updates?.isNotEmpty() == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            updateProgressText?.let { prog ->
+                                Text(
+                                    text = prog,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { runUpdateCheck(true) },
+                                    enabled = !checkingUpdates && updatingIds.isEmpty(),
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (checkingUpdates) "检查中…" else "检查更新", maxLines = 1, softWrap = false)
+                                }
+                                if (installableUpdates.isNotEmpty()) {
+                                    Button(
+                                        onClick = applyAllUpdates,
+                                        enabled = updatingIds.isEmpty() && !checkingUpdates,
+                                        modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Icon(Icons.Outlined.Update, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (updatingIds.isNotEmpty()) "更新中…" else "全部更新 (${installableUpdates.size})",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                            if (pendingGrantsByPlugin.isNotEmpty()) {
+                                FilledTonalButton(
+                                    enabled = !grantingAll && updatingIds.isEmpty(),
+                                    onClick = {
+                                        grantingAll = true
+                                        val snapshot = pendingGrantsByPlugin
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                for ((pl, missing) in snapshot) {
+                                                    grantStore.setApprovedOptInGrants(pl.id, grantStore.approvedOptInGrants(pl.id) + missing)
+                                                }
+                                            }
+                                            for ((pl, _) in snapshot) {
+                                                if (pl.enabled) runtime.load(pl.id)
+                                            }
+                                            grantRefreshNonce++
+                                            grantingAll = false
+                                            refreshLive()
+                                            SnackbarController.show("已一键补齐 ${snapshot.size} 个插件的声明权限并重载")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text(
+                                        if (grantingAll) "正在补齐权限…" else "一键补齐权限 (${pendingGrantsByPlugin.size} 个插件)",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item(key = "search") {
                     OutlinedTextField(
                         value = searchQuery,
@@ -466,6 +694,9 @@ fun PluginsScreen(
                     plugin = plugin,
                     live = livePlugins.firstOrNull { it.id == plugin.id },
                     busy = plugin.id in busyIds,
+                    availableUpdate = updatesById[plugin.id],
+                    updating = plugin.id in updatingIds,
+                    onUpdate = { updatesById[plugin.id]?.let(applySingleUpdate) },
                     onOpen = { detailId = plugin.id },
                     onToggle = { enabled -> togglePlugin(plugin, enabled) }
                 )
@@ -904,6 +1135,9 @@ private fun PluginRow(
     plugin: InstalledPlugin,
     live: JsScriptPlugin.Info?,
     busy: Boolean,
+    availableUpdate: PluginUpdateChecker.Available? = null,
+    updating: Boolean = false,
+    onUpdate: () -> Unit = {},
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit
 ) {
@@ -950,6 +1184,35 @@ private fun PluginRow(
 
             Spacer(Modifier.height(6.dp))
             PluginRunState(plugin = plugin, live = live)
+
+            if (availableUpdate != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (availableUpdate.requiresNewerApp) {
+                            "可更新至 v${availableUpdate.version.version}（需先升级云取至 v${availableUpdate.minHostVersion}）"
+                        } else {
+                            "发现新版本 v${availableUpdate.version.version}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = onUpdate,
+                        enabled = !updating && !availableUpdate.requiresNewerApp,
+                        modifier = Modifier.heightIn(min = 34.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(if (updating) "更新中…" else "更新", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
 
             if (plugin.entity.lastError.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))

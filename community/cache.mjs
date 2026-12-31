@@ -1,4 +1,5 @@
 const memoryPolicies = new WeakMap();
+const memoryRemoteConfigs = new WeakMap();
 
 export function getEdgeCache(env) {
   const candidate = env?.RESPONSE_CACHE || globalThis.caches?.default || null;
@@ -105,4 +106,25 @@ export function setMemoryPolicy(db, value, ttlMs = 15_000, nowMs = Date.now()) {
 export function clearMemoryPolicy(db) {
   if (!db || (typeof db !== 'object' && typeof db !== 'function')) return;
   memoryPolicies.delete(db);
+}
+
+export function getMemoryRemoteConfig(db, nowMs = Date.now()) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) return null;
+  const entry = memoryRemoteConfigs.get(db);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs) {
+    memoryRemoteConfigs.delete(db);
+    return null;
+  }
+  return entry.value;
+}
+
+export function setMemoryRemoteConfig(db, value, ttlMs = 30_000, nowMs = Date.now()) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) return;
+  memoryRemoteConfigs.set(db, {value, expiresAt: nowMs + ttlMs});
+}
+
+export function clearMemoryRemoteConfig(db) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) return;
+  memoryRemoteConfigs.delete(db);
 }

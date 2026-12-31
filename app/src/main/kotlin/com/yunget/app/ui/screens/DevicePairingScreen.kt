@@ -480,17 +480,22 @@ fun DevicePairingScreen(
                         .post(body)
                         .build()
                     val client = LanTlsPinning.clientFor(host.certFingerprint)
-                    client.newCall(req).execute().use { resp ->
+                    val savedPath = client.newCall(req).execute().use { resp ->
                         if (resp.code == 401) error("配对已失效，请重新配对")
                         check(resp.isSuccessful) { "电脑端接收失败：HTTP ${resp.code}" }
+                        runCatching { JSONObject(resp.body?.string().orEmpty()).optString("savedPath").trim() }.getOrDefault("")
                     }
-                    displayName
+                    displayName to savedPath
                 }
             }
             uploadingName = null
             uploadProgress = 0f
-            uploadRes.onSuccess { name ->
-                SnackbarController.show("已发送 $name 到电脑（下载目录/来自手机）")
+            uploadRes.onSuccess { (name, savedPath) ->
+                if (savedPath.isNotBlank()) {
+                    SnackbarController.show("已发送到电脑：$savedPath")
+                } else {
+                    SnackbarController.show("已发送 $name 到电脑（下载目录/来自手机）")
+                }
                 refreshReceipts(host)
             }.onFailure { err ->
                 statusError = err.message ?: "发送文件失败"

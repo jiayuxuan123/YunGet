@@ -443,6 +443,28 @@ class PluginRuntime(private val context: Context) {
         runCatching { host.uninstall(p.id) }
 
         return runCatching {
+            // 官方验签插件升级或旧版本留存记录若新增了声明权限（如 storage/account/ui），
+            // 加载前自动补齐，避免升级后仍要求用户逐个手动点进详情页开开关。
+            if (p.entity.trustLevel.equals(com.yunget.app.data.db.PluginInstalledEntity.TRUST_OFFICIAL, ignoreCase = true)) {
+                val declared = buildSet {
+                    p.entity.declaredPermissions.split(',').forEach {
+                        val v = it.trim().lowercase()
+                        if (v.isNotEmpty()) add(v)
+                    }
+                    if (file.extension.equals("js", ignoreCase = true)) {
+                        runCatching {
+                            PluginIds.stringListField(PluginIds.requiresBody(file.readText(Charsets.UTF_8)), "permissions")
+                        }.getOrDefault(emptyList()).forEach {
+                            val v = it.trim().lowercase()
+                            if (v.isNotEmpty()) add(v)
+                        }
+                    }
+                }
+                val missing = grantStore.pendingCapabilities(p.id, declared)
+                if (missing.isNotEmpty()) {
+                    grantStore.setApprovedOptInGrants(p.id, grantStore.approvedOptInGrants(p.id) + missing)
+                }
+            }
             val effectiveGrants = grantStore.effectiveGrants(p.id)
                 .joinToString(",") { it.jsName }
             host.loadSource(

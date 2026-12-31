@@ -24,6 +24,11 @@ on:
         type: boolean
         required: false
         default: true
+      draft:
+        description: 'Create or keep GitHub Release as draft without publishing or deploying site'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -42,6 +47,7 @@ jobs:
       turbodl_version: ${{ steps.meta.outputs.turbodl_version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       deploy_site: ${{ steps.meta.outputs.deploy_site }}
+      draft: ${{ steps.meta.outputs.draft }}
     steps:
       - uses: actions/checkout@v4
       - id: meta
@@ -53,11 +59,16 @@ jobs:
             TDL_VER="${{ github.event.inputs.turbodl_version }}"
             PRE="${{ github.event.inputs.prerelease }}"
             DEPLOY="${{ github.event.inputs.deploy_site }}"
+            DRAFT="${{ github.event.inputs.draft }}"
           else
             VER="${GITHUB_REF_NAME#v}"
             TDL_VER="0.8.3"
             PRE="false"
             DEPLOY="true"
+            DRAFT="false"
+          fi
+          if [[ "$DRAFT" == "true" ]]; then
+            DEPLOY="false"
           fi
           if [[ -z "$VER" ]]; then
             VER="$(grep -E '^yungetVersion=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '[:space:]')"
@@ -74,7 +85,8 @@ jobs:
           echo "turbodl_version=$TDL_VER" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
           echo "deploy_site=$DEPLOY" >> "$GITHUB_OUTPUT"
-          echo "Resolved release: tag=v$VER version=$VER turbodl=$TDL_VER prerelease=$PRE deploy_site=$DEPLOY"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=v$VER version=$VER turbodl=$TDL_VER prerelease=$PRE deploy_site=$DEPLOY draft=$DRAFT"
 
   build-windows:
     name: Build Windows x64 (Setup + Portable + Extension)
@@ -479,20 +491,32 @@ jobs:
           TAG="${{ needs.prepare.outputs.tag }}"
           VER="${{ needs.prepare.outputs.version }}"
           PRE="${{ needs.prepare.outputs.prerelease }}"
+          DRAFT="${{ needs.prepare.outputs.draft }}"
           FLAGS=()
           if [[ "$PRE" == "true" ]]; then
             FLAGS+=(--prerelease)
           fi
+          if [[ "$DRAFT" == "true" ]]; then
+            FLAGS+=(--draft --target "${{ github.sha }}")
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-stage/* --clobber
-            gh release edit "$TAG" --title "YunGet $TAG" --notes-file changelog/RELEASE_NOTES.md
+            if [[ "$DRAFT" == "true" ]]; then
+              gh release edit "$TAG" --title "YunGet $TAG" --notes-file changelog/RELEASE_NOTES.md --draft
+            else
+              gh release edit "$TAG" --title "YunGet $TAG" --notes-file changelog/RELEASE_NOTES.md
+            fi
           else
             gh release create "$TAG" release-stage/* \
               --title "YunGet $TAG" \
               --notes-file changelog/RELEASE_NOTES.md \
               "${FLAGS[@]}"
           fi
-          echo "Published Release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          if [[ "$DRAFT" == "true" ]]; then
+            echo "Saved Draft Release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          else
+            echo "Published Release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          fi
 
       - name: Deploy yunget-site to Cloudflare Pages (optional)
         if: ${{ needs.prepare.outputs.deploy_site == 'true' }}

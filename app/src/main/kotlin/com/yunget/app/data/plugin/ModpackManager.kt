@@ -67,12 +67,33 @@ class ModpackManager(private val context: Context) {
         try {
             for (item in preview.compatiblePlugins) {
                 val existed = item.id in existingIds
-                val res = repo.installFromText(item.content, "${item.id}.js")
-                res.getOrThrow()
+                val isOfficialSigned = preview.signatureValid && preview.trustTier.equals("official", ignoreCase = true)
+                val scriptPerms = runCatching {
+                    PluginIds.stringListField(PluginIds.requiresBody(item.content), "permissions")
+                }.getOrDefault(emptyList())
+                val mergedPerms = (item.capabilities + scriptPerms)
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                if (isOfficialSigned) {
+                    repo.installMarketPlugin(
+                        id = item.id,
+                        name = item.name,
+                        version = item.version,
+                        script = item.content,
+                        sha256 = item.sha256,
+                        sourceId = "modpack:${preview.id}",
+                        sourceUri = "modpack://${preview.id}/${item.entryFile}",
+                        trustLevel = com.yunget.app.data.db.PluginInstalledEntity.TRUST_OFFICIAL,
+                        declaredPermissions = mergedPerms.joinToString(","),
+                    ).getOrThrow()
+                } else {
+                    repo.installFromText(item.content, "${item.id}.js").getOrThrow()
+                }
                 if (existed) updatedIds.add(item.id) else addedIds.add(item.id)
-                // 仅官方验签整合包自动继承白名单内扩展能力；未签名包严格遵守最小权限
-                if (preview.signatureValid && preview.trustTier.equals("official", ignoreCase = true) && item.capabilities.isNotEmpty()) {
-                    val optIns = item.capabilities
+                // 仅官方验签整合包自动继承白名单内扩展能力（含 lock.json 与脚本内 requires 声明）；未签名包严格遵守最小权限
+                if (isOfficialSigned && mergedPerms.isNotEmpty()) {
+                    val optIns = mergedPerms
                         .mapNotNull { PluginGrantStore.parseCapability(it) }
                         .filter { it in PluginGrantStore.OPT_IN_CAPABILITIES }
                         .toSet()

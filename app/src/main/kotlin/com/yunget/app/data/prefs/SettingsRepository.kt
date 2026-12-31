@@ -142,6 +142,13 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("app_icon_variant", value.coerceIn(0, 2)).apply()
         }
 
+    /** 接收云端热修复补丁与云控配置（默认开启，关闭后立刻恢复本地默认）。 */
+    var remoteConfigEnabled: Boolean
+        get() = prefs.getBoolean("remote_config_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("remote_config_enabled", value).apply()
+        }
+
     /** 忽略 SSL 证书校验（抓包调试用，隐藏菜单开启；默认关闭） */
     var ignoreSslCert: Boolean
         get() = prefs.getBoolean("ignore_ssl_cert", false)

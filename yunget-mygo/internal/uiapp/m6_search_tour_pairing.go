@@ -472,6 +472,7 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 		})
 
 		devices := a.pairingMgr.ListDevices()
+		mobileRecvDir := filepath.Join(a.store.Settings().DownloadDir, "来自手机")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Textf(c, "已配对设备（%d）", len(devices)).FontSize(13).Bold().TextColor(p.OnSurface).Grow(1)
 			if len(devices) > 0 {
@@ -509,13 +510,13 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 				}
 			}
 			if OutlinedBtn(c.Key("pair-open-mobile-dir"), p, "打开来自手机目录").Padding(6, 12).Clicked() {
-				dir := filepath.Join(a.store.Settings().DownloadDir, "来自手机")
-				_ = os.MkdirAll(dir, 0o755)
-				if err := platform.OpenFolder(dir); err != nil {
+				_ = os.MkdirAll(mobileRecvDir, 0o755)
+				if err := platform.OpenFolder(mobileRecvDir); err != nil {
 					a.setToastLocked("打开目录失败：" + err.Error())
 				}
 			}
 		})
+		ui.Text(c, "手机传来的文件自动保存至："+mobileRecvDir).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).TooltipTruncated()
 		if len(devices) == 0 {
 			ui.Text(c, "暂无已配对设备").FontSize(12).TextColor(p.OnSurfaceVariant)
 		} else {
@@ -564,14 +565,24 @@ func (a *App) renderDevicePairingCard(c *ui.Context, p Palette) {
 				}
 				lbl, bg, fg := receiptStatusLabel(p, r.Status)
 				ui.Row(c.Key("pair-rec-"+r.DeliveryID)).FillWidth().Padding(7, 10).Radius(8).Background(p.Surface).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, title).FontSize(12.5).Bold().TextColor(p.OnSurface)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, title).FontSize(12.5).Bold().TextColor(p.OnSurface).MaxLines(1).TooltipTruncated()
 						if r.Error != "" {
 							ui.Text(c, r.Error).FontSize(11).TextColor(p.Error)
+						} else if strings.TrimSpace(r.LocalPath) != "" {
+							ui.Text(c, "保存位置："+r.LocalPath).FontSize(11).TextColor(p.OnSurfaceVariant).MaxLines(1).TooltipTruncated()
 						} else if r.Progress > 0 {
 							ui.Textf(c, "进度 %d%%", r.Progress).FontSize(11).TextColor(p.OnSurfaceVariant)
 						}
 					})
+					if strings.TrimSpace(r.LocalPath) != "" {
+						targetDir := filepath.Dir(r.LocalPath)
+						if OutlinedBtn(c.Key("pair-rec-open-"+r.DeliveryID), p, "打开目录").Padding(4, 10).Clicked() {
+							if err := platform.OpenFolder(targetDir); err != nil {
+								a.setToastLocked("打开目录失败：" + err.Error())
+							}
+						}
+					}
 					DesktopPillColors(c, lbl, bg, fg)
 				})
 			}

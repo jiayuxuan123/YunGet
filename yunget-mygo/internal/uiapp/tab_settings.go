@@ -902,16 +902,20 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 								ui.Text(c, "也可直接点击左侧导航栏「插件」随时打开，支持关键词搜索与分类筛选").FontSize(11.5).TextColor(p.OnSurfaceVariant)
 							}
 						})
-						if PrimaryBtn(c.Key("pl-open-market"), p, "打开插件与模组").Disabled(plDisabled).Clicked() {
-							a.showPluginMarket = true
+						if PrimaryBtn(c.Key("pl-open-market"), p, "打开扩展中心").Disabled(plDisabled).Clicked() {
+							a.showPluginMarket = false
+							a.currentTab = TabPlugins
 							a.pluginModalTab = 0
+							a.pluginMarketSubTab = 1
 						}
 						if TonalButton(c.Key("pl-open-pack"), p, "整合包").Disabled(plDisabled).Clicked() {
-							a.showPluginMarket = true
+							a.showPluginMarket = false
+							a.currentTab = TabPlugins
 							a.pluginModalTab = 2
 						}
 						if OutlinedBtn(c.Key("pl-open-author"), p, "制作插件").Disabled(plDisabled).Clicked() {
-							a.showPluginMarket = true
+							a.showPluginMarket = false
+							a.currentTab = TabPlugins
 							a.pluginModalTab = 3
 						}
 					})
@@ -1107,6 +1111,33 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					preUpd := cfg.AcceptPrereleaseUpdate
 					if ToggleRow(c, p, "cfg-pre-upd", "接收测试版 / 预发布更新", "退出说明：关闭本开关无需卸载，下个更高版本号的正式版发布时将自动平滑切回正式通道", &preUpd) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AcceptPrereleaseUpdate = preUpd })
+					}
+					HDivider(c, p)
+					rcEnabled := !cfg.RemoteConfigDisabled
+					if ToggleRow(c, p, "cfg-remote-cfg", "接收云端热修复补丁与云控配置", "仅在云端下发小体积修复补丁、节日主题或镜像兜底时按需同步；关闭后立即恢复纯本地默认", &rcEnabled) {
+						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RemoteConfigDisabled = !rcEnabled })
+						if !rcEnabled {
+							a.remoteConfig = nil
+							a.setToastLocked("已关闭云端热修复与云控接收")
+						} else {
+							a.checkRemoteConfigLocked(true)
+						}
+					}
+					if rcEnabled {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							rcHint := "云控未同步（将自动在后台静默检查）"
+							if a.remoteConfig != nil {
+								rcHint = fmt.Sprintf("已同步云控 rev #%d", a.remoteConfig.Revision)
+							}
+							ui.Text(c, rcHint).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+							rcBtnLbl := "立即刷新云控"
+							if a.remoteConfigBusy {
+								rcBtnLbl = "同步中…"
+							}
+							if OutlinedBtn(c.Key("cfg-rc-refresh"), p, rcBtnLbl).Disabled(a.remoteConfigBusy).Clicked() {
+								a.checkRemoteConfigLocked(true)
+							}
+						})
 					}
 					if cfg.IgnoredUpdateVersion != "" {
 						HDivider(c, p)

@@ -696,6 +696,7 @@ func (s *Server) handler() http.Handler {
 			"fileName":   rec.FileName,
 			"size":       written,
 			"sha256":     gotSHA,
+			"savedPath":  finalPath,
 		})
 	})
 	mux.HandleFunc("/api/v1/internal/sync", func(w http.ResponseWriter, r *http.Request) {

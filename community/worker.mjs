@@ -1,10 +1,13 @@
 import {createAdminVerifier} from './auth.mjs';
 import {
   clearMemoryPolicy,
+  clearMemoryRemoteConfig,
   getMemoryPolicy,
+  getMemoryRemoteConfig,
   purgeCachedKeys,
   readCachedJson,
   setMemoryPolicy,
+  setMemoryRemoteConfig,
   writeCachedJson,
 } from './cache.mjs';
 import {html, style, script} from './web.mjs';
@@ -34,6 +37,14 @@ import {
   validatePolicyId,
   validatePolicyInput,
 } from './version-policy.mjs';
+import {
+  evaluateRemoteConfig,
+  listRemoteConfigHistory,
+  loadRemoteConfigState,
+  RemoteConfigValidationError,
+  rollbackRemoteConfigRevision,
+  saveRemoteConfigState,
+} from './remote-config.mjs';
 
 const statuses = new Set(['new', 'planned', 'working', 'resolved', 'closed']);
 const categories = new Set(['bug', 'idea', 'question', 'other']);
@@ -75,7 +86,7 @@ async function hmacHash(value, secret) {
   const bytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
-async function readJson(request) {
+async function readJson(request, maxBytes = 32768) {
   if (!request.headers.get('Content-Type')?.startsWith('application/json')) fail(415, '请使用 JSON 提交');
   const reader = request.body?.getReader();
   if (!reader) fail(400, '请求内容为空');
@@ -85,7 +96,7 @@ async function readJson(request) {
     const {done, value} = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > 32768) { await reader.cancel(); fail(413, '提交内容过大'); }
+    if (total > maxBytes) { await reader.cancel(); fail(413, '提交内容过大'); }
     chunks.push(value);
   }
   try {
@@ -179,6 +190,24 @@ async function loadCachedPolicyState(env) {
   if (!state.degraded) {
     setMemoryPolicy(env.DB, state, 60_000);
     await writeCachedJson(env, 'version-policy-enabled', state, 300);
+  }
+  return state;
+}
+
+const REMOTE_CONFIG_CACHE_KEY = 'remote-config-active';
+
+async function loadCachedRemoteConfigState(env) {
+  const mem = getMemoryRemoteConfig(env.DB);
+  if (mem) return mem;
+  const cached = await readCachedJson(env, REMOTE_CONFIG_CACHE_KEY);
+  if (cached && cached.config && typeof cached.config === 'object') {
+    setMemoryRemoteConfig(env.DB, cached, 30_000);
+    return cached;
+  }
+  const state = await loadRemoteConfigState(env.DB, {createIfMissing: false});
+  if (!state.degraded) {
+    setMemoryRemoteConfig(env.DB, state, 30_000);
+    await writeCachedJson(env, REMOTE_CONFIG_CACHE_KEY, state, 120);
   }
   return state;
 }
@@ -437,6 +466,14 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         });
         return secureResponse(verdict, 200, {'Cache-Control': 'no-store'});
       }
+      if (request.method === 'GET' && path === '/api/remote-config') {
+        const platform = url.searchParams.get('platform') || request.headers.get('X-YunGet-Platform') || 'all';
+        const version = url.searchParams.get('version') || request.headers.get('X-YunGet-Version') || '';
+        const seed = url.searchParams.get('seed') || request.headers.get('X-YunGet-Seed') || '';
+        const state = await loadCachedRemoteConfigState(env);
+        const result = evaluateRemoteConfig(state, {platform, version, seed});
+        return secureResponse(result, 200, {'Cache-Control': 'no-store'});
+      }
       if (request.method === 'POST' && path === '/api/analytics') {
         checkAnalyticsRateLimit(request, env);
         const body = await readJson(request);
@@ -451,6 +488,62 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
         return secureResponse({accepted, provider: 'cloudflare-analytics-engine'}, 202);
       }
       if (request.method === 'GET' && path === '/admin/api/session') return secureResponse({developer: true});
+      if (request.method === 'GET' && path === '/admin/api/remote-config') {
+        const [state, history] = await Promise.all([
+          loadRemoteConfigState(env.DB, {createIfMissing: true}),
+          listRemoteConfigHistory(env.DB, 20),
+        ]);
+        return secureResponse({
+          revision: state.revision,
+          updatedAt: state.updatedAt,
+          updatedBy: state.updatedBy,
+          config: state.config,
+          history,
+        });
+      }
+      if (request.method === 'POST' && path === '/admin/api/remote-config') {
+        const body = await readJson(request, 65536);
+        const cfgPayload = body.config && typeof body.config === 'object' ? body.config : body;
+        const note = typeof body.note === 'string' ? body.note : '';
+        const saved = await saveRemoteConfigState(env.DB, cfgPayload, {note, updatedBy: 'admin'});
+        clearMemoryRemoteConfig(env.DB);
+        await purgeCachedKeys(env, [REMOTE_CONFIG_CACHE_KEY]);
+        const history = await listRemoteConfigHistory(env.DB, 20);
+        return secureResponse({ok: true, revision: saved.revision, updatedAt: saved.updatedAt, config: saved.config, history});
+      }
+      if (request.method === 'PATCH' && path === '/admin/api/remote-config/kill-switch') {
+        const body = await readJson(request);
+        if (typeof body.enabled !== 'boolean') fail(422, '开关值无效');
+        const cur = await loadRemoteConfigState(env.DB, {createIfMissing: true});
+        const nextCfg = {...cur.config, killSwitch: body.enabled};
+        const saved = await saveRemoteConfigState(env.DB, nextCfg, {
+          note: body.enabled ? '紧急总闸：关闭全部云控' : '恢复云控生效',
+          updatedBy: 'admin',
+        });
+        clearMemoryRemoteConfig(env.DB);
+        await purgeCachedKeys(env, [REMOTE_CONFIG_CACHE_KEY]);
+        return secureResponse({ok: true, killSwitch: body.enabled, revision: saved.revision});
+      }
+      if (request.method === 'POST' && path === '/admin/api/remote-config/rollback') {
+        const body = await readJson(request);
+        const saved = await rollbackRemoteConfigRevision(env.DB, body.revision, {updatedBy: 'admin'});
+        clearMemoryRemoteConfig(env.DB);
+        await purgeCachedKeys(env, [REMOTE_CONFIG_CACHE_KEY]);
+        const history = await listRemoteConfigHistory(env.DB, 20);
+        return secureResponse({ok: true, revision: saved.revision, config: saved.config, history});
+      }
+      if (request.method === 'POST' && path === '/admin/api/remote-config/simulate') {
+        const body = await readJson(request, 65536);
+        const platform = normalizePlatform(body.platform || 'windows');
+        if (!['all', 'android', 'windows'].includes(platform)) fail(422, '平台选项无效');
+        const version = typeof body.version === 'string' ? body.version.trim() : '';
+        const seed = typeof body.seed === 'string' ? body.seed.trim() : '';
+        const state = await loadRemoteConfigState(env.DB, {createIfMissing: true});
+        const target = body.config && typeof body.config === 'object'
+          ? {revision: state.revision, updatedAt: Date.now(), config: body.config}
+          : state;
+        return secureResponse(evaluateRemoteConfig(target, {platform, version, seed}));
+      }
       if (request.method === 'GET' && path === '/admin/api/version-policies') {
         const state = await loadPolicyState(env.DB, {onlyEnabled: false, createIfMissing: true});
         return secureResponse({
@@ -742,7 +835,7 @@ export function createHandler({fetchRemote = fetch, verifyAdmin = createAdminVer
       }
       fail(404, '页面不存在');
     } catch (error) {
-      if (error instanceof HttpError || error instanceof PolicyValidationError) return secureResponse({error: error.message}, error.status);
+      if (error instanceof HttpError || error instanceof PolicyValidationError || error instanceof RemoteConfigValidationError) return secureResponse({error: error.message}, error.status);
       console.error(JSON.stringify({event: 'community_request_failed', path, requestId: crypto.randomUUID()}));
       return secureResponse({error: '服务暂时不可用，请稍后重试'}, 503);
     }

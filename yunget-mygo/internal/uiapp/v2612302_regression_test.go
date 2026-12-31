@@ -262,6 +262,20 @@ func TestV2612302_PairingQRAndReadableCopyFormat(t *testing.T) {
 	}
 }
 
+func TestV2612302_NewYearFestivePalettePreservedOverCustomThemeColor(t *testing.T) {
+	cfg := store.Settings{UIStyle: "modern", ThemeColor: "blue"}
+	light := desktopPalette(LightPalette, cfg, SeasonalSkinNewYear)
+	wantLight := ui.RGB(NewYearFestiveLightTokens.Accent.R, NewYearFestiveLightTokens.Accent.G, NewYearFestiveLightTokens.Accent.B)
+	if light.Primary != wantLight || light.ActionPrimary != wantLight {
+		t.Fatalf("expected light New Year accent %+v preserved over ThemeColor=blue, got Primary=%+v ActionPrimary=%+v", wantLight, light.Primary, light.ActionPrimary)
+	}
+	dark := desktopPalette(DarkPalette, cfg, SeasonalSkinNewYear)
+	wantDark := ui.RGB(NewYearFestiveDarkTokens.Accent.R, NewYearFestiveDarkTokens.Accent.G, NewYearFestiveDarkTokens.Accent.B)
+	if dark.Primary != wantDark || dark.ActionPrimary != wantDark {
+		t.Fatalf("expected dark New Year accent %+v preserved over ThemeColor=blue, got Primary=%+v ActionPrimary=%+v", wantDark, dark.Primary, dark.ActionPrimary)
+	}
+}
+
 func TestV2612302_RenderAllFixedPreviews(t *testing.T) {
 	dir := os.Getenv("YUNGET_V2612302_PREVIEWS")
 	if dir == "" {
@@ -388,6 +402,7 @@ func TestV2612302_RenderAllFixedPreviews(t *testing.T) {
 	a.pairActiveChallenge = &ch
 	a.pairStatusText = "已生成 6 位配对码（5 分钟内有效，单次使用 · TLS 加密通道）"
 	_, _ = a.pairingMgr.CompletePair(ch.Code, "phone-pja110", "PJA110")
+	a.pairingMgr.RecordIncomingUpload("up-demo-1", "phone-pja110", "Screenshot_2026-12-30.jpg", `D:\Downloads\来自手机\Screenshot_2026-12-30.jpg`, "abcdef012345", 204800)
 	a.pairActiveChallenge = &ch
 	save("fix_settings_pairing_qr_light", 1240, 920, false)
 
@@ -406,4 +421,17 @@ func TestV2612302_RenderAllFixedPreviews(t *testing.T) {
 	if err := png.Encode(qf, qrImg); err != nil {
 		t.Fatal(err)
 	}
+
+	// Render New Year festive theme (light & dark) to verify visual integrity even with custom ThemeColor set.
+	a.currentTab = TabDownload
+	a.seasonalPreviewOverride = SeasonalSkinNewYear
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.ThemeColor = "blue"
+	})
+	save("fix_newyear_downloads_light", 1240, 800, false)
+	save("fix_newyear_downloads_dark", 1240, 800, true)
+	a.seasonalPreviewOverride = ""
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.ThemeColor = ""
+	})
 }

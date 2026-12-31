@@ -546,6 +546,7 @@ func SlidingTabBar(c *ui.Context, p Palette, matchKey any, items []SlidingTabIte
 		activeBorder = ui.RGB(66, 69, 76)
 	}
 	ui.Row(c).Padding(3).Gap(2).Radius(9).Background(trackBg).AlignItems(ui.Center).Children(func() {
+		pillEmitted := false
 		for _, item := range items {
 			it := item
 			btn := ui.ButtonBase(c.Key(it.Key)).Height(28).Padding(0, 12).Radius(6.5).
@@ -554,7 +555,8 @@ func SlidingTabBar(c *ui.Context, p Palette, matchKey any, items []SlidingTabIte
 				btn.HoverBackground(ui.RGBA(p.OnSurface.R, p.OnSurface.G, p.OnSurface.B, 0.045))
 			}
 			if btn.Children(func() {
-				if it.Active {
+				if it.Active && !pillEmitted {
+					pillEmitted = true
 					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(6.5).
 						Background(activeBg).Border(1, activeBorder).
 						Match(matchKey, 200*time.Millisecond)

@@ -5,6 +5,7 @@ export const script = String.raw`const state = {
   chat: [], chatBusy: false, chatDraft: '', unread: 0, chatTimer: null, chatFollow: true, resizingChat: false,
   replyDrafts: new Map(), announcements: [], adminAnnouncements: [], announcementDraft: null,
   adminPolicies: [], policyKillSwitch: false, policySimResult: null, policySimDraft: {platform:'android', version:'', seed:''},
+  remoteConfig: null, remoteConfigRevision: 0, remoteConfigHistory: [], remoteConfigSimResult: null, remoteConfigSimDraft: {platform:'windows', version:'27.01.01', seed:'demo'},
   modalRevision: 0, modalBack: null, widget: null, challenge: null, challengeRevision: 0, theme: 'system',
 };
 const app = document.getElementById('app');
@@ -442,13 +443,222 @@ function renderPolicyItem(item) {
     +(item.internal_note?'<p class="form-note"><strong>内部备注：</strong>'+esc(item.internal_note)+'</p>':'')
     +'<div class="policy-actions"><button type="button" class="button" data-toggle-policy="'+esc(item.id)+'">'+(item.enabled?'停用':'启用')+'</button><button type="button" class="button" data-edit-policy="'+esc(item.id)+'">编辑</button><button type="button" class="button button-danger" data-delete-policy="'+esc(item.id)+'">删除</button></div></article>';
 }
+function defaultRemoteConfigDraft() {
+  return {
+    killSwitch: false, ttlSeconds: 1800,
+    festiveSkin: {mode:'auto', startYmd:0, endYmd:0, badgeText:''},
+    banner: {enabled:false, id:'', tone:'info', title:'', message:'', actionLabel:'', actionUrl:'', dismissible:true, platforms:['all'], minVersion:'', maxVersion:''},
+    otaHotfix: {enabled:false, id:'', title:'', notes:'', rolloutPercent:100, silentCheck:true,
+      windows:{baseVersion:'', targetVersion:'', deltaUrl:'', deltaSha256:'', deltaSize:0, targetSha256:'', targetSize:0, fullUrl:''},
+      android:{baseVersion:'', targetVersion:'', deltaUrl:'', deltaSha256:'', deltaSize:0, targetSha256:'', targetSize:0, fullUrl:''}},
+    mirrors: {githubPrefixes:[], pluginIndexMirror:''},
+    providerTuning: {defaultThreads:0, retryMax:0, disabledProviders:[]},
+    cloudTheme: {enabled:false, lightJson:'', darkJson:''},
+  };
+}
+function renderRemoteConfigPanel() {
+  const rc = state.remoteConfig || defaultRemoteConfigDraft();
+  const fs = rc.festiveSkin || {};
+  const bn = rc.banner || {};
+  const hf = rc.otaHotfix || {};
+  const hw = hf.windows || {};
+  const ha = hf.android || {};
+  const mr = rc.mirrors || {};
+  const pt = rc.providerTuning || {};
+  const ct = rc.cloudTheme || {};
+  const histHtml = (state.remoteConfigHistory || []).length
+    ? '<ul class="rc-history">'+state.remoteConfigHistory.map(h=>'<li><span><strong>rev #'+esc(h.revision)+'</strong> · '+esc(h.note || '常规保存')+' · '+esc(policyDateText(h.createdAt))+(h.killSwitch?' · <span class="status status-warn">总闸关闭</span>':'')+' · 节日:'+esc(h.festiveMode)+' · 热修:'+(h.hotfixEnabled?'开':'关')+'</span><button type="button" class="button" data-rc-rollback="'+esc(h.revision)+'">一键回滚</button></li>').join('')+'</ul>'
+    : '<p class="form-note">暂无历史记录（首次保存后自动生成可回滚快照）。</p>';
+  return '<section class="admin-panel rc-panel"><h2>云控中心与 OTA 热补丁 <span class="status">rev #'+esc(state.remoteConfigRevision)+'</span></h2>'
+    +'<div class="policy-toolbar '+(rc.killSwitch?'is-kill-active':'')+'"><div class="policy-toolbar-copy"><strong>'+(rc.killSwitch?'全局总闸已开启：所有云控与热补丁已暂停':'云控正常运行中（Fail-Open 安全兜底）')+'</strong><p class="form-note">'+(rc.killSwitch?'客户端将立即退回默认本地行为，不展示横幅或热补丁。':'点选下方一键模板即可自动填好表单，无需手写 JSON；保存后约 30–120 秒内全端生效。')+'</p></div><button type="button" class="button '+(rc.killSwitch?'button-primary':'button-danger')+'" data-action="rc-toggle-kill">'+(rc.killSwitch?'恢复云控生效':'一键总闸关闭全部云控')+'</button></div>'
+    +'<div class="rc-preset-row"><button type="button" class="button" data-rc-preset="newyear_day">🎆 2027 元旦限定</button><button type="button" class="button" data-rc-preset="spring">🧧 2027 春节限定</button><button type="button" class="button" data-rc-preset="auto">✨ 恢复节日自动</button><button type="button" class="button" data-rc-preset="hotfix_tpl">🩹 OTA 热补丁模板</button></div>'
+    +'<form id="rc-form">'
+    +'<div class="rc-section"><h3>1. 节日主题装扮</h3><div class="rc-grid">'
+    +'<div class="field"><label for="rc-fest-mode">装扮模式</label><select id="rc-fest-mode" name="festMode"><option value="auto">自动（元旦/春节窗口自动切换）</option><option value="force_newyear_day">强制开启 · 2027 元旦（晨曦曜蓝·香槟金）</option><option value="force_newyear">强制开启 · 2027 春节（故宫朱砂·鎏金）</option><option value="force_off">强制关闭全部节日主题</option></select></div>'
+    +'<div class="field"><label for="rc-fest-badge">徽章文字（留空用默认）</label><input id="rc-fest-badge" name="festBadge" maxlength="24" placeholder="如 2027 元旦 / 岁启新春" value="'+esc(fs.badgeText || '')+'"></div>'
+    +'<div class="field"><label for="rc-fest-start">自定义开始日期（YYYYMMDD，0=默认）</label><input id="rc-fest-start" name="festStart" type="number" min="0" max="29991231" value="'+esc(fs.startYmd || 0)+'"></div>'
+    +'<div class="field"><label for="rc-fest-end">自定义结束日期（YYYYMMDD，0=默认）</label><input id="rc-fest-end" name="festEnd" type="number" min="0" max="29991231" value="'+esc(fs.endYmd || 0)+'"></div>'
+    +'</div></div>'
+    +'<div class="rc-section"><h3>2. 客户端顶部公告横幅</h3><div class="rc-grid">'
+    +'<label class="check-row"><input id="rc-bn-enabled" name="bnEnabled" type="checkbox" '+(bn.enabled?'checked':'')+'>启用顶部横幅</label>'
+    +'<label class="check-row"><input id="rc-bn-dismiss" name="bnDismiss" type="checkbox" '+(bn.dismissible!==false?'checked':'')+'>允许用户点击关闭</label>'
+    +'<div class="field"><label for="rc-bn-id">横幅 ID（改 ID 后已关闭用户会重新看到）</label><input id="rc-bn-id" name="bnId" maxlength="64" placeholder="如 bn_newyear_2027" value="'+esc(bn.id || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-tone">视觉风格</label><select id="rc-bn-tone" name="bnTone"><option value="info">普通提示（蓝/灰）</option><option value="festive">节日庆典（香槟金）</option><option value="warn">重要提醒（琥珀黄）</option></select></div>'
+    +'<div class="field"><label for="rc-bn-title">横幅标题</label><input id="rc-bn-title" name="bnTitle" maxlength="80" placeholder="如 2027 元旦快乐" value="'+esc(bn.title || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-platform">目标平台</label><select id="rc-bn-platform" name="bnPlatform"><option value="all">全部平台</option><option value="windows">仅 Windows</option><option value="android">仅 Android</option></select></div>'
+    +'<div class="field full"><label for="rc-bn-msg">横幅正文</label><input id="rc-bn-msg" name="bnMsg" maxlength="300" placeholder="简短一句说明（不超过 300 字）" value="'+esc(bn.message || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-act-label">按钮文案（可选）</label><input id="rc-bn-act-label" name="bnActLabel" maxlength="24" placeholder="如 查看详情" value="'+esc(bn.actionLabel || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-act-url">跳转地址（仅 https:// 公网域名）</label><input id="rc-bn-act-url" name="bnActUrl" maxlength="500" placeholder="https://yunget.yunl.us.ci/" value="'+esc(bn.actionUrl || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-min">最低适用版本（可选）</label><input id="rc-bn-min" name="bnMin" maxlength="32" value="'+esc(bn.minVersion || '')+'"></div>'
+    +'<div class="field"><label for="rc-bn-max">最高适用版本（可选）</label><input id="rc-bn-max" name="bnMax" maxlength="32" value="'+esc(bn.maxVersion || '')+'"></div>'
+    +'</div></div>'
+    +'<div class="rc-section"><h3>3. OTA 差分热补丁（复用现有 .ygdp 差分替换链路）</h3><div class="rc-grid">'
+    +'<label class="check-row"><input id="rc-hf-enabled" name="hfEnabled" type="checkbox" '+(hf.enabled?'checked':'')+'>启用 OTA 热补丁下发</label>'
+    +'<label class="check-row"><input id="rc-hf-silent" name="hfSilent" type="checkbox" '+(hf.silentCheck!==false?'checked':'')+'>静默后台检测（不打断下载）</label>'
+    +'<div class="field"><label for="rc-hf-id">热补丁 ID</label><input id="rc-hf-id" name="hfId" maxlength="64" placeholder="如 hf_270101_a" value="'+esc(hf.id || '')+'"></div>'
+    +'<div class="field"><label for="rc-hf-rollout">灰度放量比例（0–100%）</label><input id="rc-hf-rollout" name="hfRollout" type="number" min="0" max="100" value="'+esc(hf.rolloutPercent ?? 100)+'"></div>'
+    +'<div class="field full"><label for="rc-hf-title">用户可见标题</label><input id="rc-hf-title" name="hfTitle" maxlength="100" placeholder="如 修复解析偶发超时问题（小补丁）" value="'+esc(hf.title || '')+'"></div>'
+    +'<div class="field full"><label for="rc-hf-notes">修复说明</label><textarea id="rc-hf-notes" name="hfNotes" maxlength="1000" placeholder="一句话告诉用户修了什么">'+esc(hf.notes || '')+'</textarea></div>'
+    +'<div class="rc-subbox"><h4>Windows 热补丁包</h4><div class="rc-grid">'
+    +'<div class="field"><label>基线版本（精确匹配）</label><input name="hwBase" maxlength="32" placeholder="27.01.01" value="'+esc(hw.baseVersion || '')+'"></div>'
+    +'<div class="field"><label>目标版本</label><input name="hwTarget" maxlength="32" placeholder="27.01.02" value="'+esc(hw.targetVersion || '')+'"></div>'
+    +'<div class="field full"><label>差分包 HTTPS 地址</label><input name="hwDeltaUrl" maxlength="500" value="'+esc(hw.deltaUrl || '')+'"></div>'
+    +'<div class="field full"><label>差分包 SHA-256（64位小写 hex）</label><input name="hwDeltaSha" maxlength="64" value="'+esc(hw.deltaSha256 || '')+'"></div>'
+    +'<div class="field"><label>差分包字节数</label><input name="hwDeltaSize" type="number" min="0" value="'+esc(hw.deltaSize || 0)+'"></div>'
+    +'<div class="field"><label>目标文件字节数</label><input name="hwTargetSize" type="number" min="0" value="'+esc(hw.targetSize || 0)+'"></div>'
+    +'<div class="field full"><label>目标文件 SHA-256（可选）</label><input name="hwTargetSha" maxlength="64" value="'+esc(hw.targetSha256 || '')+'"></div>'
+    +'<div class="field full"><label>全量回退 HTTPS 地址（可选）</label><input name="hwFullUrl" maxlength="500" value="'+esc(hw.fullUrl || '')+'"></div>'
+    +'</div></div>'
+    +'<div class="rc-subbox"><h4>Android 热补丁包</h4><div class="rc-grid">'
+    +'<div class="field"><label>基线版本（精确匹配）</label><input name="haBase" maxlength="32" placeholder="27.01.01" value="'+esc(ha.baseVersion || '')+'"></div>'
+    +'<div class="field"><label>目标版本</label><input name="haTarget" maxlength="32" placeholder="27.01.02" value="'+esc(ha.targetVersion || '')+'"></div>'
+    +'<div class="field full"><label>差分包 HTTPS 地址</label><input name="haDeltaUrl" maxlength="500" value="'+esc(ha.deltaUrl || '')+'"></div>'
+    +'<div class="field full"><label>差分包 SHA-256（64位小写 hex）</label><input name="haDeltaSha" maxlength="64" value="'+esc(ha.deltaSha256 || '')+'"></div>'
+    +'<div class="field"><label>差分包字节数</label><input name="haDeltaSize" type="number" min="0" value="'+esc(ha.deltaSize || 0)+'"></div>'
+    +'<div class="field"><label>目标文件字节数</label><input name="haTargetSize" type="number" min="0" value="'+esc(ha.targetSize || 0)+'"></div>'
+    +'<div class="field full"><label>目标文件 SHA-256（可选）</label><input name="haTargetSha" maxlength="64" value="'+esc(ha.targetSha256 || '')+'"></div>'
+    +'<div class="field full"><label>全量回退 HTTPS 地址（可选）</label><input name="haFullUrl" maxlength="500" value="'+esc(ha.fullUrl || '')+'"></div>'
+    +'</div></div></div></div>'
+    +'<div class="rc-section"><h3>4. 镜像加速与默认调度</h3><div class="rc-grid">'
+    +'<div class="field full"><label for="rc-mr-prefixes">GitHub 加速前缀（每行一个公网 https:// 地址）</label><textarea id="rc-mr-prefixes" name="mrPrefixes" rows="2" placeholder="https://ghfast.top/">'+esc((mr.githubPrefixes || []).join('\n'))+'</textarea></div>'
+    +'<div class="field"><label for="rc-mr-plugin">插件索引镜像地址（可选）</label><input id="rc-mr-plugin" name="mrPlugin" maxlength="500" value="'+esc(mr.pluginIndexMirror || '')+'"></div>'
+    +'<div class="field"><label for="rc-ttl">客户端缓存 TTL（秒，60–86400）</label><input id="rc-ttl" name="ttlSeconds" type="number" min="60" max="86400" value="'+esc(rc.ttlSeconds || 1800)+'"></div>'
+    +'<div class="field"><label for="rc-pt-threads">默认下载线程数（0=不覆盖）</label><input id="rc-pt-threads" name="ptThreads" type="number" min="0" max="64" value="'+esc(pt.defaultThreads || 0)+'"></div>'
+    +'<div class="field"><label for="rc-pt-retry">默认最大重试（0=不覆盖）</label><input id="rc-pt-retry" name="ptRetry" type="number" min="0" max="10" value="'+esc(pt.retryMax || 0)+'"></div>'
+    +'<div class="field full"><label for="rc-pt-disabled">临时熔断停用的网盘标识（逗号分隔，如 provider.demo）</label><input id="rc-pt-disabled" name="ptDisabled" maxlength="500" value="'+esc((pt.disabledProviders || []).join(', '))+'"></div>'
+    +'</div></div>'
+    +'<details class="rc-details"><summary>5. 高级选填：云端日常主题微调（JSON，仅非节日且用户未自定义时生效）</summary><div class="rc-grid">'
+    +'<label class="check-row full"><input name="ctEnabled" type="checkbox" '+(ct.enabled?'checked':'')+'>启用云端主题 JSON 覆写</label>'
+    +'<div class="field"><label>浅色令牌 JSON</label><textarea name="ctLight" rows="4" placeholder="{}">'+esc(ct.lightJson || '')+'</textarea></div>'
+    +'<div class="field"><label>深色令牌 JSON</label><textarea name="ctDark" rows="4" placeholder="{}">'+esc(ct.darkJson || '')+'</textarea></div>'
+    +'</div></details>'
+    +'<div class="rc-save-bar"><input id="rc-note" name="note" maxlength="200" placeholder="变更备注（如：开启 2027 元旦限定主题）"><button type="button" class="button" data-action="rc-simulate">模拟客户端下发</button><button type="submit" class="button button-primary">保存并立即生效</button></div>'
+    +'</form>'
+    +'<div id="rc-sim-output">'+(state.remoteConfigSimResult?'<pre class="rc-pre">'+esc(JSON.stringify(state.remoteConfigSimResult,null,2))+'</pre>':'')+'</div>'
+    +'<div class="rc-section"><h3>历史版本与一键回滚</h3>'+histHtml+'</div>'
+    +'</section>';
+}
+function readRemoteConfigForm(form) {
+  const f = name => form.elements.namedItem(name);
+  return {
+    killSwitch: Boolean(state.remoteConfig?.killSwitch),
+    ttlSeconds: Number(f('ttlSeconds').value || 1800),
+    festiveSkin: {
+      mode: f('festMode').value,
+      startYmd: Number(f('festStart').value || 0),
+      endYmd: Number(f('festEnd').value || 0),
+      badgeText: f('festBadge').value.trim(),
+    },
+    banner: {
+      enabled: f('bnEnabled').checked,
+      id: f('bnId').value.trim(),
+      tone: f('bnTone').value,
+      title: f('bnTitle').value.trim(),
+      message: f('bnMsg').value.trim(),
+      actionLabel: f('bnActLabel').value.trim(),
+      actionUrl: f('bnActUrl').value.trim(),
+      dismissible: f('bnDismiss').checked,
+      platforms: [f('bnPlatform').value],
+      minVersion: f('bnMin').value.trim(),
+      maxVersion: f('bnMax').value.trim(),
+    },
+    otaHotfix: {
+      enabled: f('hfEnabled').checked,
+      id: f('hfId').value.trim(),
+      title: f('hfTitle').value.trim(),
+      notes: f('hfNotes').value.trim(),
+      rolloutPercent: Number(f('hfRollout').value || 0),
+      silentCheck: f('hfSilent').checked,
+      windows: {
+        baseVersion: f('hwBase').value.trim(), targetVersion: f('hwTarget').value.trim(),
+        deltaUrl: f('hwDeltaUrl').value.trim(), deltaSha256: f('hwDeltaSha').value.trim(),
+        deltaSize: Number(f('hwDeltaSize').value || 0), targetSize: Number(f('hwTargetSize').value || 0),
+        targetSha256: f('hwTargetSha').value.trim(), fullUrl: f('hwFullUrl').value.trim(),
+      },
+      android: {
+        baseVersion: f('haBase').value.trim(), targetVersion: f('haTarget').value.trim(),
+        deltaUrl: f('haDeltaUrl').value.trim(), deltaSha256: f('haDeltaSha').value.trim(),
+        deltaSize: Number(f('haDeltaSize').value || 0), targetSize: Number(f('haTargetSize').value || 0),
+        targetSha256: f('haTargetSha').value.trim(), fullUrl: f('haFullUrl').value.trim(),
+      },
+    },
+    mirrors: {
+      githubPrefixes: f('mrPrefixes').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
+      pluginIndexMirror: f('mrPlugin').value.trim(),
+    },
+    providerTuning: {
+      defaultThreads: Number(f('ptThreads').value || 0),
+      retryMax: Number(f('ptRetry').value || 0),
+      disabledProviders: f('ptDisabled').value.split(/[,\s]+/).map(s=>s.trim()).filter(Boolean),
+    },
+    cloudTheme: {
+      enabled: f('ctEnabled').checked,
+      lightJson: f('ctLight').value.trim(),
+      darkJson: f('ctDark').value.trim(),
+    },
+  };
+}
+function applyRemoteConfigPreset(preset) {
+  const form = document.getElementById('rc-form');
+  if (!form) return;
+  const f = name => form.elements.namedItem(name);
+  const note = document.getElementById('rc-note');
+  if (preset === 'newyear_day') {
+    f('festMode').value = 'force_newyear_day';
+    f('festBadge').value = '2027 元旦';
+    f('bnEnabled').checked = true;
+    f('bnId').value = 'bn_newyear_day_2027';
+    f('bnTone').value = 'festive';
+    f('bnTitle').value = '2027 元旦快乐';
+    f('bnMsg').value = '新年限定「晨曦曜蓝 · 香槟鎏金」主题已开启，可在设置中随时切换回默认外观。';
+    if (note) note.value = '一键切换：2027 元旦限定主题与贺卡横幅';
+    toast('已填入 2027 元旦模板，点「保存并立即生效」即可发布');
+  } else if (preset === 'spring') {
+    f('festMode').value = 'force_newyear';
+    f('festBadge').value = '岁启新春';
+    f('bnEnabled').checked = true;
+    f('bnId').value = 'bn_spring_2027';
+    f('bnTone').value = 'festive';
+    f('bnTitle').value = '新春佳节快乐';
+    f('bnMsg').value = '春节限定「故宫朱砂 · 鎏金宣纸」主题已开启，祝你新年下载顺遂。';
+    if (note) note.value = '一键切换：2027 春节限定主题';
+    toast('已填入 2027 春节模板，点「保存并立即生效」即可发布');
+  } else if (preset === 'auto') {
+    f('festMode').value = 'auto';
+    f('festBadge').value = '';
+    f('festStart').value = '0';
+    f('festEnd').value = '0';
+    f('bnEnabled').checked = false;
+    if (note) note.value = '恢复节日自动窗口并关闭横幅';
+    toast('已恢复自动模式，点「保存并立即生效」即可发布');
+  } else if (preset === 'hotfix_tpl') {
+    f('hfEnabled').checked = true;
+    f('hfId').value = 'hf_270101_a';
+    f('hfRollout').value = '10';
+    f('hfTitle').value = '发现快速热修复补丁';
+    f('hfNotes').value = '修复偶发稳定性问题，建议升级（支持差分秒级替换）。';
+    if (!f('hwBase').value) f('hwBase').value = '27.01.01';
+    if (!f('haBase').value) f('haBase').value = '27.01.01';
+    if (note) note.value = '预填 OTA 热补丁模板（10% 灰度）';
+    f('hwDeltaUrl').focus();
+    toast('已预填热补丁模板，请补全补丁 URL、SHA-256 与字节大小后保存');
+  }
+}
 async function loadAdmin() {
   const revision=state.revision;
-  const [feedback,announcements,messages,policies]=await Promise.all([request('/admin/api/feedback'),request('/admin/api/announcements'),request('/admin/api/chat'),request('/admin/api/version-policies')]);
+  const [feedback,announcements,messages,policies,rcState]=await Promise.all([
+    request('/admin/api/feedback'),request('/admin/api/announcements'),request('/admin/api/chat'),
+    request('/admin/api/version-policies'),request('/admin/api/remote-config').catch(()=>null),
+  ]);
   if(revision!==state.revision)return;
   state.adminAnnouncements=announcements.items;
   state.adminPolicies=policies.items || [];
   state.policyKillSwitch=Boolean(policies.globalKillSwitch);
+  if(rcState){
+    state.remoteConfig=rcState.config || defaultRemoteConfigDraft();
+    state.remoteConfigRevision=Number(rcState.revision || 0);
+    state.remoteConfigHistory=rcState.history || [];
+  }
   const policyHtml='<section class="admin-panel policy-panel"><h2>版本策略</h2>'
     +'<div class="policy-toolbar '+(state.policyKillSwitch?'is-kill-active':'')+'"><div class="policy-toolbar-copy"><strong>'+(state.policyKillSwitch?'全局放行已开启（紧急回滚模式）':'策略引擎正常运行中')+'</strong><p class="form-note">'+(state.policyKillSwitch?'所有客户端版本直接返回 ok（TTL 300s），服务端拦截已暂停。':'开启后将立即绕过所有版本策略并放行全部客户端。')+'</p></div><button type="button" class="button '+(state.policyKillSwitch?'button-primary':'button-danger')+'" data-action="toggle-kill-switch">'+(state.policyKillSwitch?'关闭全局放行（恢复策略）':'开启全局放行（紧急回滚）')+'</button></div>'
     +'<form id="policy-sim-form" class="policy-sim"><div class="field"><label for="sim-platform">模拟平台</label><select id="sim-platform" name="platform"><option value="android" '+(state.policySimDraft.platform==='android'?'selected':'')+'>Android</option><option value="windows" '+(state.policySimDraft.platform==='windows'?'selected':'')+'>Windows</option><option value="all" '+(state.policySimDraft.platform==='all'?'selected':'')+'>全部平台</option></select></div><div class="field"><label for="sim-version">版本号</label><input id="sim-version" name="version" required maxlength="32" placeholder="如 2.7.50" value="'+esc(state.policySimDraft.version)+'"></div><div class="field"><label for="sim-seed">灰度 Seed（选填）</label><input id="sim-seed" name="seed" maxlength="64" placeholder="设备匿名标识" value="'+esc(state.policySimDraft.seed)+'"></div><button class="button" type="submit">模拟试跑</button></form>'
@@ -456,7 +666,24 @@ async function loadAdmin() {
     +'<div class="policy-actions"><button class="button button-primary" type="button" data-action="new-policy">'+icon('plus')+'新建策略</button></div>'
     +(state.adminPolicies.length?state.adminPolicies.map(renderPolicyItem).join(''):'<p class="form-note">暂无版本策略规则。</p>')
     +'</section>';
-  app.innerHTML=viewHead('开发者后台','管理社区、反馈与公告。','<div class="admin-tools"><a class="button" href="#feed">社区与帖子</a><a class="button" href="/admin/analytics">匿名统计</a><a class="button" href="#chat">旧闲聊</a><a class="button" href="/">公开社区</a></div>')+'<div class="admin-grid">'+policyHtml+'<section class="admin-panel"><h2>反馈队列</h2>'+(feedback.items.length?feedback.items.map(feedbackRow).join(''):'<p class="form-note">暂无反馈。</p>')+'</section><section class="admin-panel"><h2>公告管理</h2><button class="button button-primary" data-action="new-announcement">'+icon('plus')+'新建公告</button>'+announcements.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.title)+'</strong><span>'+esc(item.date)+'</span></header><p class="form-note">'+(item.published?'已发布':'草稿')+(item.pinned?' · 置顶':'')+'</p><button class="button" data-edit-announcement="'+esc(item.id)+'">编辑</button></article>').join('')+'</section><section class="admin-panel"><h2>闲聊管理</h2>'+messages.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.nickname)+'</strong><time>'+dateText(item.created_at)+'</time></header><p class="thread-body">'+esc(item.body)+'</p><button type="button" class="button" data-moderate-message="'+esc(item.id)+'" data-hidden="'+String(Boolean(item.hidden))+'">'+(item.hidden?'恢复显示':'隐藏消息')+'</button></article>').join('')+'</section></div>';
+  app.innerHTML=viewHead('开发者后台','管理云控、热补丁、版本策略、社区与公告。','<div class="admin-tools"><a class="button" href="#feed">社区与帖子</a><a class="button" href="/admin/analytics">匿名统计</a><a class="button" href="#chat">旧闲聊</a><a class="button" href="/">公开社区</a></div>')+'<div class="admin-grid">'+renderRemoteConfigPanel()+policyHtml+'<section class="admin-panel"><h2>反馈队列</h2>'+(feedback.items.length?feedback.items.map(feedbackRow).join(''):'<p class="form-note">暂无反馈。</p>')+'</section><section class="admin-panel"><h2>公告管理</h2><button class="button button-primary" data-action="new-announcement">'+icon('plus')+'新建公告</button>'+announcements.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.title)+'</strong><span>'+esc(item.date)+'</span></header><p class="form-note">'+(item.published?'已发布':'草稿')+(item.pinned?' · 置顶':'')+'</p><button class="button" data-edit-announcement="'+esc(item.id)+'">编辑</button></article>').join('')+'</section><section class="admin-panel"><h2>闲聊管理</h2>'+messages.items.map(item=>'<article class="admin-item"><header><strong>'+esc(item.nickname)+'</strong><time>'+dateText(item.created_at)+'</time></header><p class="thread-body">'+esc(item.body)+'</p><button type="button" class="button" data-moderate-message="'+esc(item.id)+'" data-hidden="'+String(Boolean(item.hidden))+'">'+(item.hidden?'恢复显示':'隐藏消息')+'</button></article>').join('')+'</section></div>';
+  const rcForm=document.getElementById('rc-form');
+  if(rcForm){
+    const rcCur=state.remoteConfig || defaultRemoteConfigDraft();
+    rcForm.elements.namedItem('festMode').value=rcCur.festiveSkin?.mode || 'auto';
+    rcForm.elements.namedItem('bnTone').value=rcCur.banner?.tone || 'info';
+    rcForm.elements.namedItem('bnPlatform').value=(rcCur.banner?.platforms && rcCur.banner.platforms[0]) || 'all';
+    rcForm.onsubmit=async event=>{
+      event.preventDefault();
+      const btn=rcForm.querySelector('[type=submit]');btn.disabled=true;
+      try{
+        const payload={config:readRemoteConfigForm(rcForm),note:(document.getElementById('rc-note')?.value || '').trim()};
+        const res=await write('/admin/api/remote-config',payload);
+        state.remoteConfig=res.config;state.remoteConfigRevision=res.revision;state.remoteConfigHistory=res.history || [];
+        await loadAdmin();toast('云控配置已保存（rev #'+res.revision+'）');
+      }catch(error){toast(error.message);}finally{btn.disabled=false;}
+    };
+  }
   const simForm=document.getElementById('policy-sim-form');
   if(simForm){
     simForm.oninput=simForm.onchange=()=>{state.policySimDraft={platform:simForm.elements.namedItem('platform').value,version:simForm.elements.namedItem('version').value,seed:simForm.elements.namedItem('seed').value};};
@@ -575,8 +802,34 @@ app.addEventListener('click',async event=>{
       try{await request('/admin/api/version-policies/'+encodeURIComponent(id),{method:'DELETE'});await loadAdmin();toast('策略已删除');}finally{target.disabled=false;}
       return;
     }
+    if(target.hasAttribute('data-rc-preset')){applyRemoteConfigPreset(target.dataset.rcPreset);return;}
+    if(target.hasAttribute('data-rc-rollback')){
+      const rev=Number(target.dataset.rcRollback);
+      if(!confirm('确认将云控配置回滚至 rev #'+rev+'？'))return;
+      target.disabled=true;
+      try{await write('/admin/api/remote-config/rollback',{revision:rev});await loadAdmin();toast('已回滚至 rev #'+rev);}finally{target.disabled=false;}
+      return;
+    }
     if(target.hasAttribute('data-moderate-message')){target.disabled=true;try{await write('/admin/api/messages/'+target.dataset.moderateMessage,{hidden:target.dataset.hidden!=='true'},undefined,'PATCH');await loadAdmin();}finally{target.disabled=false;}return;}
     const action=target.dataset.action;
+    if(action==='rc-toggle-kill'){
+      target.disabled=true;
+      try{const next=!Boolean(state.remoteConfig?.killSwitch);await write('/admin/api/remote-config/kill-switch',{enabled:next},undefined,'PATCH');await loadAdmin();toast(next?'已开启云控全局总闸（全部暂停）':'已恢复云控生效');}finally{target.disabled=false;}
+      return;
+    }
+    if(action==='rc-simulate'){
+      const form=document.getElementById('rc-form');if(!form)return;
+      const platform=prompt('模拟平台（windows / android / all）',state.remoteConfigSimDraft.platform || 'windows');if(!platform)return;
+      const version=prompt('模拟客户端版本号（如 27.01.01）',state.remoteConfigSimDraft.version || '27.01.01') || '';
+      const seed=prompt('模拟灰度 Seed（可选）',state.remoteConfigSimDraft.seed || 'demo') || '';
+      state.remoteConfigSimDraft={platform,version,seed};
+      target.disabled=true;
+      try{
+        state.remoteConfigSimResult=await write('/admin/api/remote-config/simulate',{platform,version,seed,config:readRemoteConfigForm(form)});
+        document.getElementById('rc-sim-output').innerHTML='<pre class="rc-pre">'+esc(JSON.stringify(state.remoteConfigSimResult,null,2))+'</pre>';
+      }finally{target.disabled=false;}
+      return;
+    }
     if(action==='compose')withFaqGate('提交反馈',openFeedbackComposer);
     if(action==='faq-quiz')openFaqQuizModal();
     if(action==='refresh')await switchView(state.view);

@@ -1184,6 +1184,33 @@ fun SettingsScreen(
                         }
                     )
                     SettingsDivider()
+                    var remoteConfigEnabled by remember {
+                        mutableStateOf(SettingsRepository(context).remoteConfigEnabled)
+                    }
+                    SettingsItem(
+                        icon = Icons.Outlined.Tune,
+                        title = "接收云端热修复补丁与云控配置",
+                        description = "仅在云端下发小体积修复补丁、节日装扮或镜像兜底时按需同步；关闭后立即恢复纯本地默认",
+                        onClick = {
+                            val next = !remoteConfigEnabled
+                            remoteConfigEnabled = next
+                            SettingsRepository(context).remoteConfigEnabled = next
+                            if (!next) {
+                                com.yunget.app.ui.theme.SeasonalThemeGate.resetRemoteOverrides()
+                                SnackbarController.show("已关闭云端热修复与云控接收")
+                            } else {
+                                SnackbarController.show("已开启云端热修复与云控接收")
+                            }
+                        },
+                        checked = remoteConfigEnabled,
+                        trailing = {
+                            Switch(
+                                checked = remoteConfigEnabled,
+                                onCheckedChange = null,
+                            )
+                        },
+                    )
+                    SettingsDivider()
                     SettingsItem(
                         icon = Icons.Outlined.Analytics,
                         title = "匿名使用统计",

@@ -472,7 +472,8 @@ func (a *App) renderDriveTab(c *ui.Context, p Palette, _ store.Settings) {
 							ui.Text(c, "纯净宿主模式 · 尚未安装网盘插件").FontSize(12).Bold().TextColor(p.OnSurface)
 							ui.Text(c, "安装网盘插件或导入 .ygpack 整合包后即可在此登录与管理网盘。").FontSize(11).TextColor(p.OnSurfaceVariant)
 							if PrimaryBtn(c.Key("pure-open-pl"), p, "安装网盘插件").FillWidth().Clicked() {
-								a.showPluginMarket = true
+								a.showPluginMarket = false
+								a.currentTab = TabPlugins
 								a.pluginModalTab = 0
 								a.pluginMarketSubTab = 0
 							}
@@ -530,7 +531,8 @@ func (a *App) renderDriveDetailPane(c *ui.Context, p Palette) {
 				"当前构建不包含任何硬编码网盘。前往「插件与模组」一键安装官方全量整合包或单个网盘插件即可使用。",
 				"前往安装网盘插件",
 				func() {
-					a.showPluginMarket = true
+					a.showPluginMarket = false
+					a.currentTab = TabPlugins
 					a.pluginModalTab = 0
 					a.pluginMarketSubTab = 0
 				},

@@ -76,6 +76,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -102,6 +103,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yunget.app.data.backup.AndroidWebDavSync
 import com.yunget.app.data.security.CredentialStore
 import com.yunget.app.data.community.CommunityApi
+import com.yunget.app.data.update.RemoteConfigClient
 import com.yunget.app.data.update.VersionPolicyClient
 import com.yunget.app.data.update.VersionPolicyStatus
 import com.yunget.app.data.update.VersionPolicyVerdict
@@ -294,6 +296,11 @@ fun MainScreen(
     var showUpdateDialog by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     var policyVerdict by remember { mutableStateOf(VersionPolicyVerdict()) }
+    var remoteConfig by remember { mutableStateOf(RemoteConfigClient.defaultPayload()) }
+    var lastRemoteConfigAtMs by remember { mutableStateOf(0L) }
+    var remoteConfigChecking by remember { mutableStateOf(false) }
+    var dismissedRemoteBannerId by remember { mutableStateOf("") }
+    var dismissedHotfixId by remember { mutableStateOf("") }
     var lastPolicyCheckAtMs by remember { mutableStateOf(0L) }
     var policyChecking by remember { mutableStateOf(false) }
     var warnDismissedInSession by remember { mutableStateOf(false) }
@@ -330,8 +337,40 @@ fun MainScreen(
         }
     }
 
+    fun refreshRemoteConfig(force: Boolean = false) {
+        val repo = SettingsRepository(context)
+        if (!repo.remoteConfigEnabled) {
+            remoteConfig = RemoteConfigClient.defaultPayload()
+            com.yunget.app.ui.theme.SeasonalThemeGate.resetRemoteOverrides()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val ttlMs = remoteConfig.ttlSeconds * 1000L
+        if (!force && lastRemoteConfigAtMs > 0L && now - lastRemoteConfigAtMs < ttlMs) return
+        if (remoteConfigChecking) return
+        scope.launch {
+            remoteConfigChecking = true
+            val next = RemoteConfigClient.fetch(context)
+            remoteConfigChecking = false
+            if (!SettingsRepository(context).remoteConfigEnabled) return@launch
+            remoteConfig = next
+            lastRemoteConfigAtMs = System.currentTimeMillis()
+            if (next.killSwitch) {
+                com.yunget.app.ui.theme.SeasonalThemeGate.resetRemoteOverrides()
+            } else {
+                com.yunget.app.ui.theme.SeasonalThemeGate.applyRemoteFestive(
+                    mode = next.festiveSkin.mode,
+                    startYmd = next.festiveSkin.startYmd,
+                    endYmd = next.festiveSkin.endYmd,
+                    badgeText = next.festiveSkin.badgeText,
+                )
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         refreshVersionPolicy(force = true)
+        refreshRemoteConfig(force = true)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -339,6 +378,7 @@ fun MainScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshVersionPolicy(force = false)
+                refreshRemoteConfig(force = false)
             } else if (event == Lifecycle.Event.ON_STOP) {
                 com.yunget.app.data.analytics.AnonymousAnalytics.flushNow()
             }
@@ -1428,6 +1468,87 @@ fun MainScreen(
                 onUpgrade = ::triggerSecurityUpgrade,
                 onDismiss = { warnDismissedInSession = true },
             )
+        }
+        val hf = remoteConfig.activeHotfix
+        if (!remoteConfig.killSwitch && hf != null && (hf.id.isEmpty() || dismissedHotfixId != hf.id)) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = hf.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                    )
+                    TextButton(onClick = {
+                        val url = hf.fullUrl.ifBlank { hf.deltaUrl }
+                        if (url.isNotBlank() && RemoteConfigClient.isPublicHttpsUrl(url)) {
+                            triggerSecurityUpgrade()
+                        }
+                    }) {
+                        Text("一键热修", fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { dismissedHotfixId = hf.id }) {
+                        Text("稍后")
+                    }
+                }
+            }
+        }
+        val bn = remoteConfig.banner
+        if (!remoteConfig.killSwitch && bn != null && (bn.id.isEmpty() || dismissedRemoteBannerId != bn.id)) {
+            val isFestiveTone = bn.tone.equals("festive", ignoreCase = true)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isFestiveTone) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (isFestiveTone) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = listOf(bn.title, bn.message).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isFestiveTone) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                    )
+                    if (bn.actionLabel.isNotBlank() && bn.actionUrl.isNotBlank() && RemoteConfigClient.isPublicHttpsUrl(bn.actionUrl)) {
+                        TextButton(onClick = { openExternalDownloadPage(bn.actionUrl) }) {
+                            Text(bn.actionLabel)
+                        }
+                    }
+                    if (bn.dismissible) {
+                        TextButton(onClick = { dismissedRemoteBannerId = bn.id }) {
+                            Text("关闭")
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3311,9 +3432,16 @@ internal fun MainAppBar(
         }
         Spacer(Modifier.size(12.dp))
     }
-    val isFestiveNewYear = com.yunget.app.ui.theme.LocalSeasonalSkin.current == com.yunget.app.ui.theme.SeasonalSkin.NEW_YEAR
+    val seasonalSkin = com.yunget.app.ui.theme.LocalSeasonalSkin.current
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    if (isFestiveNewYear && LocalAppUiStyle.current != AppUiStyle.CLASSIC) {
+    if (seasonalSkin == com.yunget.app.ui.theme.SeasonalSkin.NEW_YEAR_DAY && LocalAppUiStyle.current != AppUiStyle.CLASSIC) {
+        com.yunget.app.ui.theme.FestiveNewYearDayAppBar(
+            title = title,
+            showGreetingBadge = tab == MainTab.Resolve,
+            isDark = isDarkSurface,
+            actions = actions,
+        )
+    } else if (seasonalSkin == com.yunget.app.ui.theme.SeasonalSkin.NEW_YEAR && LocalAppUiStyle.current != AppUiStyle.CLASSIC) {
         com.yunget.app.ui.theme.FestiveNewYearAppBar(
             title = title,
             showGreetingBadge = tab == MainTab.Resolve,

@@ -132,12 +132,20 @@ func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette 
 		return applyDesktopThemeColor(p, cfg.ThemeColor, cfg.CustomSeedHex, p.Dark)
 	}
 	var tk YunUIPaletteTokens
+	isNewYearDay := seasonalSkin == SeasonalSkinNewYearDay
 	isNewYear := seasonalSkin == SeasonalSkinNewYear
+	isFestive := isNewYearDay || isNewYear
 	themeID := cfg.YunUIThemeID
 	if themeID == "" {
 		themeID = YunUIDefaultThemeID
 	}
-	if isNewYear {
+	if isNewYearDay {
+		if p.Dark {
+			tk = NewYearDayFestiveDarkTokens
+		} else {
+			tk = NewYearDayFestiveLightTokens
+		}
+	} else if isNewYear {
 		if p.Dark {
 			tk = NewYearFestiveDarkTokens
 		} else {
@@ -147,16 +155,21 @@ func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette 
 		tk = ResolveYunUITokens(themeID, cfg.CustomYunUIThemeJSON, p.Dark)
 	}
 	p = paletteFromYunUI(tk, st, p.Dark)
-	if isNewYear {
+	if isNewYearDay {
+		if p.Dark {
+			p.OnPrimaryContainer = ui.RGB(252, 231, 184)
+		} else {
+			p.OnPrimaryContainer = ui.RGB(154, 93, 18)
+		}
+	} else if isNewYear {
 		if p.Dark {
 			p.OnPrimaryContainer = ui.RGB(252, 228, 196)
 		} else {
 			p.OnPrimaryContainer = ui.RGB(140, 35, 24)
 		}
 	}
-	// 显式选择的主题强调色优先级最高：无论处于何种 YunUI 皮肤（或经典风格），立即覆盖 Primary 色组。
-	// 切换皮肤、导入 JSON 或从工作室保存时会自动清空 ThemeColor 以跟随皮肤原色。
-	if strings.TrimSpace(cfg.ThemeColor) != "" {
+	// 显式选择的主题强调色在常规皮肤下优先级最高；节日限定皮肤（元旦/春节）保持专属高规格配色。
+	if !isFestive && strings.TrimSpace(cfg.ThemeColor) != "" {
 		p = applyDesktopThemeColor(p, cfg.ThemeColor, cfg.CustomSeedHex, p.Dark)
 	}
 	return p
@@ -242,15 +255,45 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 	// Transparent over outer mica/graphite shell so the floating canvas pops cleanly.
 	rail.Background(ui.Transparent)
 	rail.Children(func() {
-		isNewYear := a.activeSeasonalSkinLocked(cfg) == SeasonalSkinNewYear
+		seasonalSkin := a.activeSeasonalSkinLocked(cfg)
+		badgeText := a.seasonalBadgeTextLocked(cfg, seasonalSkin)
 		ui.Row(c).FillWidth().Padding(2, 8, 16, 8).Gap(10).AlignItems(ui.Center).Children(func() {
 			RenderAppMark(c, ResolveMobileScheme(cfg, p.Dark), 28)
 			if !narrow {
-				ui.Column(c).Gap(1).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "云取").Bold().FontSize(15).TextColor(p.OnSurface)
-						if isNewYear {
-							ui.Text(c, "新春").FontSize(10).Bold().TextColor(p.Primary)
+						if badgeText != "" {
+							badgeBg := p.PrimaryContainer
+							badgeBorder := ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.35)
+							badgeFg := p.Primary
+							badgeIcon := svgFestiveLantern
+							if seasonalSkin == SeasonalSkinNewYearDay {
+								badgeIcon = svgFestiveFirework
+								if p.Dark {
+									badgeBg = ui.RGB(47, 41, 32)
+									badgeBorder = ui.RGB(204, 158, 72)
+									badgeFg = ui.RGB(244, 200, 108)
+								} else {
+									badgeBg = ui.RGB(255, 241, 220)
+									badgeBorder = ui.RGB(224, 174, 90)
+									badgeFg = ui.RGB(154, 93, 18)
+								}
+							} else if seasonalSkin == SeasonalSkinNewYear {
+								if p.Dark {
+									badgeBg = ui.RGB(48, 28, 24)
+									badgeBorder = ui.RGB(196, 150, 74)
+									badgeFg = ui.RGB(252, 224, 156)
+								} else {
+									badgeBg = ui.RGB(252, 239, 224)
+									badgeBorder = ui.RGB(224, 178, 102)
+									badgeFg = ui.RGB(156, 36, 26)
+								}
+							}
+							ui.Row(c).Padding(1.5, 6).Gap(3).Radius(999).Background(badgeBg).Border(1, badgeBorder).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, badgeIcon).Size(10, 10).TextColor(badgeFg)
+								ui.Text(c, badgeText).FontSize(9.5).Bold().TextColor(badgeFg)
+							})
 						}
 					})
 					ui.Text(c, "YunGet").FontSize(10.5).TextColor(p.OnSurfaceVariant)
@@ -261,6 +304,11 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			ui.Text(c, "工作台").FontSize(10.5).TextColor(p.OnSurfaceVariant).Padding(2, 10, 4, 10)
 		}
 		pillBg := p.SurfaceContainerHigh
+		activeNavKey := fmt.Sprintf("rail-%d", a.currentTab)
+		if a.currentTab == TabPlugins || a.showPluginMarket {
+			activeNavKey = "rail-plugins"
+		}
+		pillEmitted := false
 		nav := func(key string, icon *ui.SVG, title, hint string, chosen bool, badge string) bool {
 			fg, iconFg := p.OnSurfaceVariant, p.OnSurfaceVariant
 			if chosen {
@@ -281,7 +329,8 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 			return button.Children(func() {
 				// Pure flat neutral sliding capsule (zero side bar strip, zero blue glow).
-				if chosen {
+				if chosen && !pillEmitted {
+					pillEmitted = true
 					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(navR).
 						Background(pillBg).Match(navPillMatchKey{}, motionPillMatchDur)
 				}
@@ -331,7 +380,9 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			if tab.id == TabSettings && a.hasUnreadUpdateLocked(cfg) {
 				badge = "更新"
 			}
-			if nav(fmt.Sprintf("rail-%d", tab.id), tab.icon, tab.name, fmt.Sprintf("%s  Ctrl+%d", tab.name, tab.shortcut), tab.id == a.currentTab, badge) {
+			navKey := fmt.Sprintf("rail-%d", tab.id)
+			if nav(navKey, tab.icon, tab.name, fmt.Sprintf("%s  Ctrl+%d", tab.name, tab.shortcut), navKey == activeNavKey, badge) {
+				a.showPluginMarket = false
 				a.currentTab = tab.id
 			}
 		}
@@ -357,7 +408,7 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 				plBox.Border(1.5, p.Outline)
 			}
 			plBox.Children(func() {
-				if nav("rail-plugins", deskPuzzle, "扩展中心", "管理网盘扩展、整合包与创作工具", a.currentTab == TabPlugins || a.showPluginMarket || plHighlight, plBadge) {
+				if nav("rail-plugins", deskPuzzle, "扩展中心", "管理网盘扩展、整合包与创作工具", activeNavKey == "rail-plugins", plBadge) {
 					a.showPluginMarket = false
 					a.currentTab = TabPlugins
 					if plHighlight {
@@ -382,6 +433,44 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 		}
 		ui.Box(c).Grow(1)
+		if !narrow && h >= 660 && isAnySeasonalFestive(seasonalSkin) {
+			cardBg := p.PrimaryContainer
+			cardBorder := ui.RGBA(p.Warn.R, p.Warn.G, p.Warn.B, 0.42)
+			cardFg := p.OnPrimaryContainer
+			cardIcon := svgFestiveLantern
+			cardTitle := "2027 岁启新春"
+			cardSub := "春节限定装扮生效中"
+			if seasonalSkin == SeasonalSkinNewYearDay {
+				cardIcon = svgFestiveFirework
+				cardTitle = "2027 新岁启封"
+				cardSub = "元旦限定装扮生效中"
+				if p.Dark {
+					cardBg = ui.RGB(30, 34, 52)
+					cardBorder = ui.RGB(196, 152, 74)
+					cardFg = ui.RGB(252, 231, 184)
+				} else {
+					cardBg = ui.RGB(255, 245, 230)
+					cardBorder = ui.RGB(232, 188, 114)
+					cardFg = ui.RGB(146, 84, 16)
+				}
+			} else if p.Dark {
+				cardBg = ui.RGB(44, 26, 22)
+				cardBorder = ui.RGB(196, 148, 74)
+				cardFg = ui.RGB(252, 224, 168)
+			}
+			ui.Row(c.Key("rail-festive-card")).FillWidth().Height(46).Padding(0, 10).Gap(8).Radius(10).
+				Background(cardBg).Border(1, cardBorder).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(26, 26).Radius(13).Background(ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.14)).
+					Center().Children(func() {
+					ui.Icon(c, cardIcon).Size(14, 14).TextColor(p.Primary)
+				})
+				ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, cardTitle).FontSize(11.5).Bold().TextColor(cardFg).MaxLines(1)
+					ui.Text(c, cardSub).FontSize(9.5).TextColor(p.OnSurfaceVariant).MaxLines(1)
+				})
+			})
+			ui.Box(c).Height(6)
+		}
 		if nav("rail-cmdk", deskCommand, "命令面板", "打开命令面板  Ctrl+K", false, "Ctrl+K") {
 			a.openCommandPaletteLocked()
 		}

@@ -461,7 +461,10 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 						{Key: "wb-tab-1-0", Label: "方案", Active: a.pluginModalTab == 1, OnSelect: func() {
 							a.pluginModalTab = 1
 						}},
-						{Key: "wb-tab-4-0", Label: "创作", Active: a.pluginModalTab == 4, OnSelect: func() {
+						{Key: "wb-tab-3-0", Label: "制作", Active: a.pluginModalTab == 3, OnSelect: func() {
+							a.pluginModalTab = 3
+						}},
+						{Key: "wb-tab-4-0", Label: "MCP 开发", Active: a.pluginModalTab == 4, OnSelect: func() {
 							a.pluginModalTab = 4
 						}},
 					})
@@ -536,6 +539,8 @@ func (a *App) renderPluginsWorkbenchTab(c *ui.Context, p Palette, cfg store.Sett
 							a.renderModAndPackSection(c, p)
 						case a.pluginModalTab == 1:
 							a.renderModOrderAndProfilesPanelLocked(c, p)
+						case a.pluginModalTab == 3:
+							a.renderModAuthorStudioLocked(c, p)
 						case a.pluginModalTab == 4:
 							a.renderMCPAndDocsPanelLocked(c, p, cfg)
 						default:

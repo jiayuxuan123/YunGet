@@ -132,6 +132,7 @@ type Settings struct {
 	CustomSeedHex             string             `json:"customSeedHex,omitempty"`
 	AutoCheckUpdate           bool               `json:"autoCheckUpdate"`
 	AcceptPrereleaseUpdate    bool               `json:"acceptPrereleaseUpdate,omitempty"`
+	RemoteConfigDisabled      bool               `json:"remoteConfigDisabled,omitempty"`
 	IgnoredUpdateVersion      string             `json:"ignoredUpdateVersion,omitempty"`
 	SettingsSchemaVer         int                `json:"settingsSchemaVer,omitempty"`
 	AutoCategorizeDownloads   bool               `json:"autoCategorizeDownloads,omitempty"`

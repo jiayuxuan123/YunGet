@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -549,7 +550,7 @@ func (a *App) refreshContributorsAsync(manual bool) {
 }
 
 func (a *App) prefetchAvatarsAsync(bundle *contributorsCacheBundle) {
-	if bundle == nil {
+	if bundle == nil || testing.Testing() {
 		return
 	}
 	var all []contributorItem
