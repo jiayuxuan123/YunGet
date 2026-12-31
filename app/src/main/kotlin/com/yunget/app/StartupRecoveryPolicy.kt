@@ -1,14 +1,13 @@
 package com.yunget.app
 
 /**
- * Temporary recovery candidate for 27.01.01, after two launch-crash reports.
- * Isolate the new automatic startup paths without rewriting preferences, files,
- * download state or plugin records. Re-enable individual paths only after a
- * cold-launch comparison of the signed release APK.
+ * Recovery feature gates retained for 27.01.01 troubleshooting.
+ * 138 enabled these gates and was confirmed to launch on an Android 16 phone.
+ * 139 restores the Android features without R8 optimization; physical launch testing remains required.
  */
 object StartupRecoveryPolicy {
-    const val ISOLATE_SEASONAL_THEME = true
-    const val ISOLATE_REMOTE_CONFIG = true
-    const val ISOLATE_PLUGIN_AUTOSTART = true
-    const val ISOLATE_AUTOMATIC_WHATS_NEW = true
+    const val ISOLATE_SEASONAL_THEME = false
+    const val ISOLATE_REMOTE_CONFIG = false
+    const val ISOLATE_PLUGIN_AUTOSTART = false
+    const val ISOLATE_AUTOMATIC_WHATS_NEW = false
 }

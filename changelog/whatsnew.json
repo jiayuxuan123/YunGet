@@ -1,15 +1,15 @@
 {
   "version": "27.01.01",
-  "versionCode": 138,
+  "versionCode": 139,
   "engineVersion": "0.8.3",
   "date": "2027-01-01",
-  "headline": "元旦发布抢修候选：优先恢复启动，暂时隔离新增自动节日装扮、云控及启动插件自动装载；保留本地用户数据。需真机确认后才可正式发布。",
+  "headline": "元旦验证候选：Android 恢复元旦装扮、云控与插件正常启动，暂时禁用发布包的 R8 优化以避开已确认的无效 DEX 字节码；Windows 保持抢修门控，需真机验收。",
   "items": [
     {
       "id": "v270101-startup-recovery",
       "icon": "bug",
-      "title": "启动抢修与本地崩溃诊断",
-      "description": "暂时隔离双端新增自动启动路径；Android 使用独立原生崩溃页和本地进程退出报告，版本代码升为 138，以便覆盖旧草稿，不删数据。",
+      "title": "启动修复、版本 139 与本地崩溃诊断",
+      "description": "138 已通过用户 Android 16 启动验证。旧包的无效 DEX 指令被确认；139 暂时关闭压缩优化和资源裁剪，恢复 Android 功能，保留独立原生崩溃页及本地退出报告。需重新验收。",
       "platforms": [
         "windows",
         "android"
@@ -18,8 +18,8 @@
     {
       "id": "v270101-newyear-theme",
       "icon": "sparkles",
-      "title": "元旦装扮暂时隔离（抢修候选）",
-      "description": "装扮源码仍保留，暂时使用原有常规主题和导航，待真机验证后逐项恢复，不修改原有装扮偏好。",
+      "title": "元旦装扮恢复验证（Android）",
+      "description": "Android 元旦装扮恢复正常门控和可关闭偏好，Windows 仍保留启动隔离，所有用户原有主题偏好保持不变。",
       "platforms": [
         "windows",
         "android"
@@ -28,8 +28,8 @@
     {
       "id": "v270101-ota-remote-config",
       "icon": "bolt",
-      "title": "云控与热修提示暂时隔离",
-      "description": "暂停新的自动云控接收及热修提示，既有普通更新机制保留，云控设置不会被重置。",
+      "title": "云控与热修提示恢复验证（Android）",
+      "description": "恢复 Android 云控接收，异常回落本地；总闸暂停时不重新激活节日装扮。Windows 仍暂停自动同步，普通更新机制保留。",
       "platforms": [
         "windows",
         "android"
@@ -39,7 +39,7 @@
       "id": "v270101-android-plugin-updates",
       "icon": "tune",
       "title": "插件批量更新",
-      "description": "插件页可以检查更新、查看全部更新进度，并一键补齐权限。通过官方签名验证的扩展会自动获得声明的权限，从镜像源安装也能识别。 抢修候选暂时阻止 Android 启动自动装载，保留插件记录；启动不再自动补授权。",
+      "description": "插件页可以检查更新、查看批量更新进度。恢复 Android 已启用插件自动装载，保留原有授权；启动不自动追加新权限，手动授权入口不变。",
       "platforms": [
         "android"
       ],
@@ -107,7 +107,7 @@
         "android"
       ],
       "title": "公告和热修提示",
-      "description": "修复部分公告点「关闭」、热修提示点「稍后」仍然显示的问题。关闭云控后，安卓会清除相关提示，Windows 会恢复本地镜像设置。 抢修候选暂不显示自动云控提示。"
+      "description": "修复部分公告点「关闭」、热修提示点「稍后」仍然显示的问题。关闭云控后，安卓会清除相关提示，Windows 会恢复本地镜像设置。 Android 恢复云控提示，Windows 暂停自动云控。"
     },
     {
       "id": "support",

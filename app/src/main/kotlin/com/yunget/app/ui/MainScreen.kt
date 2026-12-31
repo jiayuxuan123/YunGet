@@ -301,11 +301,11 @@ fun MainScreen(
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     var policyVerdict by remember { mutableStateOf(VersionPolicyVerdict()) }
     var remoteConfig by remember { mutableStateOf(com.yunget.app.data.update.RemoteConfigPayload()) }
-    var lastRemoteConfigAtMs by remember { mutableStateOf(0L) }
+    var lastRemoteConfigAtMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var remoteConfigChecking by remember { mutableStateOf(false) }
     var dismissedRemoteBannerId by rememberSaveable { mutableStateOf("") }
     var dismissedHotfixId by rememberSaveable { mutableStateOf("") }
-    var lastPolicyCheckAtMs by remember { mutableStateOf(0L) }
+    var lastPolicyCheckAtMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var policyChecking by remember { mutableStateOf(false) }
     var warnDismissedInSession by remember { mutableStateOf(false) }
     var checkingSecurityUpgrade by remember { mutableStateOf(false) }
@@ -371,6 +371,10 @@ fun MainScreen(
             lastRemoteConfigAtMs = System.currentTimeMillis()
             if (next.killSwitch) {
                 com.yunget.app.ui.theme.SeasonalThemeGate.resetRemoteOverrides()
+                // A remote kill switch must not immediately reactivate the local calendar theme.
+                com.yunget.app.ui.theme.SeasonalThemeGate.applyRemoteFestive(
+                    mode = "force_off", startYmd = 0, endYmd = 0, badgeText = "",
+                )
             } else {
                 com.yunget.app.ui.theme.SeasonalThemeGate.applyRemoteFestive(
                     mode = next.festiveSkin.mode,
