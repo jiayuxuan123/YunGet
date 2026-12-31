@@ -199,7 +199,7 @@ func (a *App) activeSeasonalSkinLocked(cfg store.Settings) string {
 	if a.seasonalPreviewOverride != "" {
 		return a.seasonalPreviewOverride
 	}
-	if a.seasonalOptOut || cfg.UIStyle == "classic" {
+	if a.seasonalOptOut || cfg.SeasonalSkinDisabled || cfg.UIStyle == "classic" {
 		return SeasonalSkinNone
 	}
 	now := time.Now()
@@ -231,7 +231,10 @@ func (a *App) activeSeasonalSkinLocked(cfg store.Settings) string {
 }
 
 func (a *App) seasonalBadgeTextLocked(cfg store.Settings, skin string) string {
-	if !cfg.RemoteConfigDisabled && a.remoteConfig != nil {
+	if !isAnySeasonalFestive(skin) {
+		return ""
+	}
+	if !cfg.RemoteConfigDisabled && a.remoteConfig != nil && !a.remoteConfig.KillSwitch {
 		if custom := strings.TrimSpace(a.remoteConfig.FestiveSkin.BadgeText); custom != "" {
 			return custom
 		}
@@ -243,6 +246,16 @@ func (a *App) seasonalBadgeTextLocked(cfg store.Settings, skin string) string {
 		return "新春"
 	default:
 		return ""
+	}
+}
+
+func (a *App) setSeasonalEnabledLocked(enabled bool) {
+	a.seasonalPreviewOverride = ""
+	a.seasonalOptOut = !enabled
+	if err := a.store.UpdateSettings(func(s *store.Settings) { s.SeasonalSkinDisabled = !enabled }); err != nil {
+		a.setToastLocked("节日装扮偏好保存失败")
+	} else if !enabled {
+		a.setToastLocked("已切换回常规主题，可在设置中恢复节日装扮")
 	}
 }
 
@@ -392,9 +405,7 @@ func (a *App) renderFestiveHeaderBanner(c *ui.Context, p Palette, cfg store.Sett
 				PressScale(0.97).Label("常规皮肤").Children(func() {
 				ui.Text(c, "常规皮肤").FontSize(11.5).Bold().TextColor(ui.RGB(255, 248, 232))
 			}).Clicked() {
-				a.seasonalOptOut = true
-				a.seasonalPreviewOverride = ""
-				a.setToastLocked("已切换回常规主题（重启或云控可重新开启）")
+				a.setSeasonalEnabledLocked(false)
 			}
 		})
 	})

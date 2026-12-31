@@ -79,6 +79,14 @@ func TestV270101_RemoteConfigFestiveOverrideAndOptOut(t *testing.T) {
 		t.Fatalf("expected user opt-out to suppress seasonal skin, got %q", got)
 	}
 	a.seasonalOptOut = false
+	cfg.SeasonalSkinDisabled = true
+	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
+		t.Fatal("stored opt-out must suppress forced skin after restart")
+	}
+	if got := a.seasonalBadgeTextLocked(cfg, SeasonalSkinNone); got != "" {
+		t.Fatal("inactive skin must not display remote badge")
+	}
+	cfg.SeasonalSkinDisabled = false
 
 	// RemoteConfigDisabled ignores remote force_newyear.
 	cfg.RemoteConfigDisabled = true

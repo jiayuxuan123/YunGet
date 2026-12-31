@@ -265,13 +265,36 @@ func FetchRemoteConfig(ctx context.Context, client *http.Client, baseURL, curren
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return DefaultRemoteConfig()
 	}
-	return sanitizeRemoteConfig(parsed)
+	rc := sanitizeRemoteConfig(parsed)
+	rc.ActiveHotfix = compatibleHotfix(currentVersion, rc.ActiveHotfix)
+	return rc
+}
+
+func compatibleHotfix(current string, hf *RemoteHotfix) *RemoteHotfix {
+	if hf == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(hf.Platform)) {
+	case "", "windows", "win", "win32", "win64", "all", "*":
+	default:
+		return nil
+	}
+	h := *hf
+	h.TargetVersion = strings.TrimSpace(h.TargetVersion)
+	if h.TargetVersion == "" || CompareVersion(h.TargetVersion, current) <= 0 {
+		return nil
+	}
+	if strings.TrimSpace(h.BaseVersion) != "" && CompareVersion(h.BaseVersion, current) != 0 {
+		return nil
+	}
+	return &h
 }
 
 // BuildHotfixCheckResult 将云控 activeHotfix 转换为现有 CheckResult 结构，
 // 直接复用 DownloadAndMergeDelta -> InstallModeSingleExe 原子热替换链路。
 func BuildHotfixCheckResult(currentVersion string, hf *RemoteHotfix) *CheckResult {
-	if hf == nil || strings.TrimSpace(hf.TargetVersion) == "" {
+	hf = compatibleHotfix(currentVersion, hf)
+	if hf == nil {
 		return nil
 	}
 	hasDelta := hf.DeltaURL != "" && ValidatePublicHTTPSURL(hf.DeltaURL) && hex64Pattern.MatchString(strings.ToLower(hf.DeltaSHA256)) && hf.DeltaSize > 0

@@ -299,8 +299,8 @@ fun MainScreen(
     var remoteConfig by remember { mutableStateOf(RemoteConfigClient.defaultPayload()) }
     var lastRemoteConfigAtMs by remember { mutableStateOf(0L) }
     var remoteConfigChecking by remember { mutableStateOf(false) }
-    var dismissedRemoteBannerId by remember { mutableStateOf("") }
-    var dismissedHotfixId by remember { mutableStateOf("") }
+    var dismissedRemoteBannerId by rememberSaveable { mutableStateOf("") }
+    var dismissedHotfixId by rememberSaveable { mutableStateOf("") }
     var lastPolicyCheckAtMs by remember { mutableStateOf(0L) }
     var policyChecking by remember { mutableStateOf(false) }
     var warnDismissedInSession by remember { mutableStateOf(false) }
@@ -340,6 +340,7 @@ fun MainScreen(
     fun refreshRemoteConfig(force: Boolean = false) {
         val repo = SettingsRepository(context)
         if (!repo.remoteConfigEnabled) {
+            lastRemoteConfigAtMs = 0L
             remoteConfig = RemoteConfigClient.defaultPayload()
             com.yunget.app.ui.theme.SeasonalThemeGate.resetRemoteOverrides()
             return
@@ -348,10 +349,13 @@ fun MainScreen(
         val ttlMs = remoteConfig.ttlSeconds * 1000L
         if (!force && lastRemoteConfigAtMs > 0L && now - lastRemoteConfigAtMs < ttlMs) return
         if (remoteConfigChecking) return
+        remoteConfigChecking = true
         scope.launch {
-            remoteConfigChecking = true
-            val next = RemoteConfigClient.fetch(context)
-            remoteConfigChecking = false
+            val next = try {
+                RemoteConfigClient.fetch(context)
+            } finally {
+                remoteConfigChecking = false
+            }
             if (!SettingsRepository(context).remoteConfigEnabled) return@launch
             remoteConfig = next
             lastRemoteConfigAtMs = System.currentTimeMillis()
@@ -371,6 +375,15 @@ fun MainScreen(
     LaunchedEffect(Unit) {
         refreshVersionPolicy(force = true)
         refreshRemoteConfig(force = true)
+    }
+
+    DisposableEffect(context) {
+        val prefs = context.applicationContext.getSharedPreferences("yunget_settings", Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "remote_config_enabled" || key == null) refreshRemoteConfig(force = true)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1479,7 +1492,8 @@ fun MainScreen(
             )
         }
         val hf = remoteConfig.activeHotfix
-        if (!remoteConfig.killSwitch && hf != null && (hf.id.isEmpty() || dismissedHotfixId != hf.id)) {
+        val hotfixKey = hf?.let { "${it.id}:${it.targetVersion}" }.orEmpty()
+        if (!remoteConfig.killSwitch && hf != null && dismissedHotfixId != hotfixKey) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1511,14 +1525,18 @@ fun MainScreen(
                     }) {
                         Text("一键热修", fontWeight = FontWeight.SemiBold)
                     }
-                    TextButton(onClick = { dismissedHotfixId = hf.id }) {
+                    TextButton(onClick = { dismissedHotfixId = hotfixKey }) {
                         Text("稍后")
                     }
                 }
             }
         }
         val bn = remoteConfig.banner
-        if (!remoteConfig.killSwitch && bn != null && (bn.id.isEmpty() || dismissedRemoteBannerId != bn.id)) {
+        val bannerKey = bn?.let {
+            if (it.id.isNotBlank()) "id:${it.id}"
+            else "content:${it.title}\u0000${it.message}\u0000${it.actionUrl}"
+        }.orEmpty()
+        if (!remoteConfig.killSwitch && bn != null && dismissedRemoteBannerId != bannerKey) {
             val isFestiveTone = bn.tone.equals("festive", ignoreCase = true)
             Surface(
                 modifier = Modifier
@@ -1552,7 +1570,7 @@ fun MainScreen(
                         }
                     }
                     if (bn.dismissible) {
-                        TextButton(onClick = { dismissedRemoteBannerId = bn.id }) {
+                        TextButton(onClick = { dismissedRemoteBannerId = bannerKey }) {
                             Text("关闭")
                         }
                     }

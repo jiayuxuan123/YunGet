@@ -87,4 +87,14 @@ func TestFetchRemoteConfigFailOpenAndSanitize(t *testing.T) {
 	if chk == nil || !chk.HasUpdate || chk.DeltaAsset == nil || chk.DeltaAsset.SHA256 != sha || chk.InstallMode != InstallModeSingleExe {
 		t.Fatalf("unexpected CheckResult from hotfix: %+v", chk)
 	}
+	for _, current := range []string{"26.12.31", "27.01.02", "27.01.03"} {
+		if BuildHotfixCheckResult(current, rc.ActiveHotfix) != nil {
+			t.Fatalf("unexpected hotfix for %s", current)
+		}
+	}
+	wrongPlatform := *rc.ActiveHotfix
+	wrongPlatform.Platform = "android"
+	if BuildHotfixCheckResult("27.01.01", &wrongPlatform) != nil {
+		t.Fatal("Android hotfix offered on Windows")
+	}
 }

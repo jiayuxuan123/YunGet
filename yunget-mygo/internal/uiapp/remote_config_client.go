@@ -29,10 +29,27 @@ func (a *App) remoteConfigTTLDurationLocked() time.Duration {
 	return d
 }
 
+func (a *App) syncMirrorPrefixLocked(cfg store.Settings) {
+	if a.resolver == nil {
+		return
+	}
+	prefix := strings.TrimSpace(cfg.GitHubMirrorPrefix)
+	if rc := a.remoteConfig; prefix == "" && !cfg.RemoteConfigDisabled && rc != nil && !rc.KillSwitch && len(rc.Mirrors.GitHubPrefixes) > 0 {
+		prefix = rc.Mirrors.GitHubPrefixes[0]
+	}
+	a.resolver.GitHubMirrorPrefix = prefix
+}
+
+func (a *App) clearRemoteConfigLocked() {
+	a.remoteConfig = nil
+	a.remoteConfigFetchedAt = time.Time{}
+	a.syncMirrorPrefixLocked(a.store.Settings())
+}
+
 func (a *App) checkRemoteConfigLocked(force bool) {
 	cfg := a.store.Settings()
 	if cfg.RemoteConfigDisabled {
-		a.remoteConfig = nil
+		a.clearRemoteConfigLocked()
 		if force {
 			a.setToastLocked("已关闭云控与热补丁接收")
 		}
@@ -58,7 +75,7 @@ func (a *App) checkRemoteConfigLocked(force bool) {
 		a.mu.Lock()
 		// 若拉取期间用户已关闭云控开关，丢弃结果。
 		if a.store.Settings().RemoteConfigDisabled {
-			a.remoteConfig = nil
+			a.clearRemoteConfigLocked()
 			a.remoteConfigBusy = false
 			a.mu.Unlock()
 			return
@@ -67,9 +84,7 @@ func (a *App) checkRemoteConfigLocked(force bool) {
 		a.remoteConfigFetchedAt = time.Now()
 		a.remoteConfigBusy = false
 		// 仅在用户未手动配置镜像前缀时，用云控首个镜像作为默认兜底。
-		if strings.TrimSpace(a.store.Settings().GitHubMirrorPrefix) == "" && len(rc.Mirrors.GitHubPrefixes) > 0 {
-			a.resolver.GitHubMirrorPrefix = rc.Mirrors.GitHubPrefixes[0]
-		}
+		a.syncMirrorPrefixLocked(a.store.Settings())
 		if force {
 			if rc.KillSwitch {
 				a.setToastLocked("已刷新云控：云端当前处于安全暂停态")
@@ -103,7 +118,8 @@ func (a *App) renderHotfixBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 		return
 	}
 	hf := a.remoteConfig.ActiveHotfix
-	if hf.ID != "" && a.dismissedHotfixID == hf.ID {
+	key := fmt.Sprintf("hotfix:%q:%q", hf.ID, hf.TargetVersion)
+	if a.dismissedHotfixID == key {
 		return
 	}
 	bg := p.PrimaryContainer
@@ -126,7 +142,7 @@ func (a *App) renderHotfixBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 				a.triggerRemoteHotfixLocked()
 			}
 			if OutlinedBtn(c.Key("rc-hf-later"), p, "稍后").Clicked() {
-				a.dismissedHotfixID = hf.ID
+				a.dismissedHotfixID = key
 			}
 		})
 	})
@@ -137,7 +153,11 @@ func (a *App) renderRemoteBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 		return
 	}
 	bn := a.remoteConfig.Banner
-	if bn.ID != "" && a.dismissedRemoteBannerID == bn.ID {
+	key := "id:" + bn.ID
+	if bn.ID == "" {
+		key = fmt.Sprintf("content:%q:%q:%q", bn.Title, bn.Message, bn.ActionURL)
+	}
+	if a.dismissedRemoteBannerID == key {
 		return
 	}
 	bg := p.Surface
@@ -170,7 +190,7 @@ func (a *App) renderRemoteBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 	}
 	ui.Box(c.Key("rc-info-banner")).FillWidth().Padding(8, 16, 0, 16).Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 14).Gap(10).Radius(10).Background(bg).Border(1, borderCol).AlignItems(ui.Center).Children(func() {
-			if bn.Tone == "festive" {
+			if strings.EqualFold(bn.Tone, "festive") {
 				ui.Icon(c, svgFestiveSparkle).Size(15, 15).TextColor(accent)
 			} else {
 				ui.Icon(c, deskInfo).Size(15, 15).TextColor(accent)
@@ -190,7 +210,7 @@ func (a *App) renderRemoteBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 			}
 			if bn.Dismissible {
 				if OutlinedBtn(c.Key("rc-bn-close"), p, "关闭").Clicked() {
-					a.dismissedRemoteBannerID = bn.ID
+					a.dismissedRemoteBannerID = key
 				}
 			}
 		})

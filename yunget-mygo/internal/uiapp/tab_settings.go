@@ -28,7 +28,7 @@ func (a *App) syncResolverNetworkLocked(cfg store.Settings) error {
 	if a.resolver == nil {
 		return nil
 	}
-	a.resolver.GitHubMirrorPrefix = strings.TrimSpace(cfg.GitHubMirrorPrefix)
+	a.syncMirrorPrefixLocked(cfg)
 	proxyStr := strings.TrimSpace(cfg.ProxyURL)
 	var proxyFn func(*http.Request) (*url.URL, error)
 	if proxyStr == "" {
@@ -618,6 +618,13 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 							}},
 						})
 					})
+					if cfg.UIStyle != "classic" {
+						HDivider(c, p)
+						enabled := !cfg.SeasonalSkinDisabled && !a.seasonalOptOut
+						if ToggleRow(c, p, "cfg-seasonal-skin", "启用节日装扮", "在节日期间自动切换主题", &enabled) {
+							a.setSeasonalEnabledLocked(enabled)
+						}
+					}
 					HDivider(c, p)
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -1117,7 +1124,7 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					if ToggleRow(c, p, "cfg-remote-cfg", "接收云端热修复补丁与云控配置", "仅在云端下发小体积修复补丁、节日主题或镜像兜底时按需同步；关闭后立即恢复纯本地默认", &rcEnabled) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RemoteConfigDisabled = !rcEnabled })
 						if !rcEnabled {
-							a.remoteConfig = nil
+							a.clearRemoteConfigLocked()
 							a.setToastLocked("已关闭云端热修复与云控接收")
 						} else {
 							a.checkRemoteConfigLocked(true)

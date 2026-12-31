@@ -179,6 +179,17 @@ class UpdateVersionTest {
     )
 
     @Test
+    fun hotfixMustMatchDeviceAndInstalledVersion() {
+        val fix = RemoteHotfix(baseVersion = "27.01.01", targetVersion = "27.01.02")
+        with(RemoteConfigClient) {
+            assertEquals(fix, fix.forDevice("v27.01.01"))
+            assertNull(fix.forDevice("26.12.31"))
+            assertNull(fix.forDevice("27.01.02"))
+            assertNull(fix.copy(platform = "windows").forDevice("27.01.01"))
+        }
+    }
+
+    @Test
     fun shortAbiNamesNeverMatchLongerVariants() {
         for ((short, long) in listOf("x86" to "x86_64", "armeabi" to "armeabi-v7a")) {
             val incompatible = "app-$long-release.apk"

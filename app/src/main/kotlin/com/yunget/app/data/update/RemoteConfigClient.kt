@@ -102,11 +102,20 @@ object RemoteConfigClient {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching defaultPayload()
                 val body = resp.body ?: return@runCatching defaultPayload()
-                val bytes = body.byteStream().use { it.readNBytes(MAX_PAYLOAD_BYTES + 1) }
-                if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return@runCatching defaultPayload()
-                parsePayload(String(bytes, Charsets.UTF_8))
+                // Avoid InputStream.readNBytes on older Android releases.
+                val source = body.source()
+                if (source.request(MAX_PAYLOAD_BYTES + 1L)) return@runCatching defaultPayload()
+                val payload = parsePayload(source.readUtf8())
+                payload.copy(activeHotfix = payload.activeHotfix?.forDevice(versionName))
             }
         }.getOrElse { defaultPayload() }
+    }
+
+    internal fun RemoteHotfix.forDevice(current: String): RemoteHotfix? {
+        if (platform.lowercase() !in setOf("android", "all", "*")) return null
+        if (UpdateChecker.compareVersions(targetVersion, current) <= 0) return null
+        if (baseVersion.isBlank() || UpdateChecker.compareVersions(baseVersion, current) == 0) return this
+        return null
     }
 
     internal fun parsePayload(raw: String?): RemoteConfigPayload {
