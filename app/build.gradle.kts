@@ -52,7 +52,7 @@ android {
         // Android 7.0 发布于 2016 年，覆盖率早已 >99%。
         minSdk = 24
         targetSdk = 34
-        versionCode = 139
+        versionCode = 140
         versionName = providers.gradleProperty("yungetVersion").get()
         val resolvedTurboDlVersion = providers.gradleProperty("yungetTurboDlVersion")
             .orNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -156,11 +156,10 @@ android {
         release {
             // 有 keystore 配置时使用固定发布签名；否则回退默认（仅本机调试）
             signingConfig = signingConfigs.findByName("release")
-            // 27.01.01 emergency: Android 16 rejected an optimized DEX instruction
-            // in the previous signed APK (Long reference used as an int operand).
-            // Avoid the R8 optimizer/shrinker until a cold-launch tested build proves it safe.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Keep release-wide shrinking, obfuscation and optimization enabled.
+            // The MainScreen-specific verifier workaround lives in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

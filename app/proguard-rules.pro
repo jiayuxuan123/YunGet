@@ -58,3 +58,12 @@
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+
+# Android 16 startup verifier regression (27.01.01, build 137): the optimized
+# MainScreen composable contained or-int with a boxed Long reference. Build 139
+# also replaced both boxed timestamp states with primitive MutableLongState.
+# Exclude only this Kotlin file facade and its generated lambdas from optimization;
+# allow dead-code removal, keep diagnostic names, and leave all other R8 work on.
+# Remove only after a signed, optimized build has passed cold launches on Android 16.
+-keep,allowshrinking class com.yunget.app.ui.MainScreenKt { *; }
+-keep,allowshrinking class com.yunget.app.ui.MainScreenKt$** { *; }
