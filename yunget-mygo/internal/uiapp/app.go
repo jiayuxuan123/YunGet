@@ -403,6 +403,13 @@ type App struct {
 	versionPolicyDismissed  string
 	policyAutoUpdatePending bool
 
+	// 服务端精简云控与 OTA 热补丁（仅内存态，Fail-Open）
+	remoteConfig            *updater.RemoteConfig
+	remoteConfigFetchedAt   time.Time
+	remoteConfigBusy        bool
+	dismissedRemoteBannerID string
+	dismissedHotfixID       string
+
 	// Phase 2 modals: bookmarks / announcements / community / plugin market
 	showBookmarks      bool
 	bmCategoryFilter   string
@@ -980,6 +987,7 @@ func NewApp() *App {
 			}
 			a.mu.Lock()
 			a.checkVersionPolicyLocked(false)
+			a.checkRemoteConfigLocked(false)
 			a.mu.Unlock()
 		}()
 	}
@@ -1681,6 +1689,7 @@ func (a *App) pollLoop() {
 				a.checkVersionPolicyLocked(false)
 			}
 		}
+		a.scheduleRemoteConfigPollLocked()
 
 		a.persistPolledTasksLocked(now, changed, saveTasksNow)
 		toastExpired := a.toastText != "" && now.After(a.toastUntil)
@@ -2168,10 +2177,12 @@ func (a *App) view(c *ui.Context) {
 							pane.Shadow(ui.BoxShadow{Y: 2, Blur: 10, Color: ui.ToStyleColor(ui.RGBA(0, 0, 0, 0.035))})
 						}
 						pane.Children(func() {
-							if seasonalSkin == SeasonalSkinNewYear {
-								a.renderFestiveHeaderRibbon(c, p)
+							if isAnySeasonalFestive(seasonalSkin) {
+								a.renderFestiveHeaderBanner(c, p, cfg, seasonalSkin)
 							}
 							a.renderVersionPolicyBanner(c, p, cfg, false)
+							a.renderHotfixBannerLocked(c, p, cfg)
+							a.renderRemoteBannerLocked(c, p, cfg, seasonalSkin)
 							a.renderUpdateBanner(c, p, cfg)
 							if !blockedByPolicy {
 								a.renderClipboardBanner(c, p)
@@ -2186,10 +2197,12 @@ func (a *App) view(c *ui.Context) {
 			})
 		} else {
 			ui.Column(c).Fill().Children(func() {
-				if seasonalSkin == SeasonalSkinNewYear {
-					a.renderFestiveHeaderRibbon(c, p)
+				if isAnySeasonalFestive(seasonalSkin) {
+					a.renderFestiveHeaderBanner(c, p, cfg, seasonalSkin)
 				}
 				a.renderVersionPolicyBanner(c, p, cfg, false)
+				a.renderHotfixBannerLocked(c, p, cfg)
+				a.renderRemoteBannerLocked(c, p, cfg, seasonalSkin)
 				a.renderUpdateBanner(c, p, cfg)
 				if !blockedByPolicy {
 					a.renderClipboardBanner(c, p)
