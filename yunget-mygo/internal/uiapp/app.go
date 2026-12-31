@@ -1014,7 +1014,7 @@ func NewApp() *App {
 	a.mu.Lock()
 	a.reloadPluginsLocked()
 	// 首次进入 3.0 且尚未安装任何插件（且未跳过装插件引导、未展示更新弹窗）时，自动启动可跳过的装插件交互引导
-	if runtime.GOOS == "windows" && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" &&
+	if !startupOptionalFeaturesDisabled && runtime.GOOS == "windows" && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" &&
 		!a.showWhatsNew && a.pluginRepo != nil && len(a.pluginRepo.ListInstalled()) == 0 &&
 		a.tourCtrl != nil && !a.tourCtrl.IsCompleted("tour_v3_plugins") {
 		a.startTourLocked("tour_v3_plugins")
