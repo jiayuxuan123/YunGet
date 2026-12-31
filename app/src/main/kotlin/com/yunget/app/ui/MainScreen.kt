@@ -1026,7 +1026,16 @@ fun MainScreen(
     // 用 exitUntilCollapsed（默认实现，含松手吸附）：滚动时标题先收起再滚内容；
     // 向上滚动回顶部过程中标题保持收起，只有列表到达最顶部后继续下拉（overscroll）才重新展开
     val topAppBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
+    // Festive app bars have a fixed height and do not update the Material3
+    // heightOffsetLimit. A collapsing connection would consume list drags
+    // against an unmeasured app bar, especially when scrolling back.
+    val festiveFixedBar = com.yunget.app.ui.theme.LocalSeasonalSkin.current !=
+        com.yunget.app.ui.theme.SeasonalSkin.NONE && LocalAppUiStyle.current != AppUiStyle.CLASSIC
+    val scrollBehavior = if (festiveFixedBar) {
+        TopAppBarDefaults.pinnedScrollBehavior(topAppBarState)
+    } else {
+        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
+    }
 
     // 全局 Snackbar 宿主（Material3，替换原 Toast 提示）
     val snackbarHostState = rememberGlobalSnackbarHostState()
