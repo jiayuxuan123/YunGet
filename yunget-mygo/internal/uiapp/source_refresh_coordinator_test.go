@@ -10,7 +10,24 @@ import (
 	"time"
 
 	"github.com/jiayuxuan123/yunget-mygo/internal/store"
+	"github.com/jiayuxuan123/yunget-mygo/internal/turbodl"
 )
+
+func TestQueuedPauseDropsPendingRefresh(t *testing.T) {
+	a := &App{tasks: []store.DownloadRecord{{ID: "queue", State: turbodl.StateQueued}}}
+	coord := a.ensureRefreshCoord()
+	gen := coord.CurrentGeneration("queue")
+	if !a.pauseDownloadAtLocked(0) || a.tasks[0].State != turbodl.StatePaused {
+		t.Fatal("queued task without engine handle should pause locally")
+	}
+	if coord.CanApplyResult("queue", gen) || a.pauseDownloadAtLocked(0) {
+		t.Fatal("late refresh or duplicate pause accepted")
+	}
+	a.tasks[0].State = turbodl.StateVerifying
+	if a.pauseDownloadAtLocked(0) {
+		t.Fatal("verification interrupted")
+	}
+}
 
 type fakeRefreshPluginAccess struct {
 	mu          sync.Mutex

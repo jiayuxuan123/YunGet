@@ -1,8 +1,6 @@
 package com.yunget.app.ui.classic
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import com.yunget.app.ui.copyDownloadText
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -90,16 +88,13 @@ fun DownloadLinkDialog(
     }
 
     val copyLink: () -> Unit = {
-        copyToClipboard(context, link.downloadUrl)
-        SnackbarController.show("下载链接已复制")
+        copyDownloadText(context, link.downloadUrl, "下载链接已复制")
     }
     val copyCurl: () -> Unit = {
-        copyToClipboard(context, DirectLinkExport.toCurlCommand(link.downloadUrl, resolvedName, effectiveHeaders))
-        SnackbarController.show(if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 curl 命令" else "已复制 curl 命令")
+        copyDownloadText(context, DirectLinkExport.toCurlCommand(link.downloadUrl, resolvedName, effectiveHeaders), if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 curl 命令" else "已复制 curl 命令")
     }
     val copyAria2: () -> Unit = {
-        copyToClipboard(context, DirectLinkExport.toAria2Command(link.downloadUrl, resolvedName, effectiveHeaders))
-        SnackbarController.show(if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 aria2c 命令" else "已复制 aria2c 命令")
+        copyDownloadText(context, DirectLinkExport.toAria2Command(link.downloadUrl, resolvedName, effectiveHeaders), if (effectiveHeaders.isNotEmpty()) "已复制含请求头的 aria2c 命令" else "已复制 aria2c 命令")
     }
     val triggerPcPush: (String, String, String?) -> Unit = { endpoint, token, fp ->
         pushingToPc = true
@@ -272,9 +267,4 @@ fun DownloadLinkDialog(
         },
         modifier = modifier
     )
-}
-
-private fun copyToClipboard(context: Context, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("download_url", text))
 }

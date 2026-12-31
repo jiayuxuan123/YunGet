@@ -685,19 +685,102 @@ func uniqueFilePath(path string, occupied map[string]struct{}) (string, error) {
 	return fmt.Sprintf("%s (%d)%s", base, time.Now().UnixNano(), ext), nil
 }
 
+// Explicit retries must clear the pause generation without bypassing server backoff.
+func (a *App) retrySourceFromMenuLocked(idx int) {
+	if idx < 0 || idx >= len(a.tasks) {
+		return
+	}
+	rec := a.tasks[idx]
+	switch rec.State {
+	case turbodl.StatePaused, turbodl.StateFailed, turbodl.StateCancelled:
+	default:
+		return
+	}
+	if remaining := rec.RetryAfterUnix - time.Now().Unix(); remaining > 0 {
+		a.setToastLocked(fmt.Sprintf("请在 %d 秒后重试", remaining))
+		return
+	}
+	a.ensureRefreshCoord().MarkUserResumed(rec.ID)
+	a.refreshAndResumeTaskLocked(idx)
+}
+
+// Keep single-task and bulk pauses in sync with automatic link refresh.
+func (a *App) pauseDownloadAtLocked(idx int) bool {
+	if idx < 0 || idx >= len(a.tasks) {
+		return false
+	}
+	rec := &a.tasks[idx]
+	switch rec.State {
+	case turbodl.StateQueued, turbodl.StateTransferring, turbodl.StateProbing:
+	default:
+		return false
+	}
+	if rec.EngineTaskID > 0 {
+		if err := a.engine.Control(rec.EngineTaskID, turbodl.CmdPause); err != nil {
+			return false
+		}
+	} else {
+		rec.State = turbodl.StatePaused
+	}
+	a.ensureRefreshCoord().MarkUserPaused(rec.ID)
+	return true
+}
+
 func (a *App) pauseAllLocked() {
 	a.hadCompletionSinceActive = false
+	failed, requested := 0, 0
 	for i := range a.tasks {
-		if a.tasks[i].State == turbodl.StateQueued || a.tasks[i].State == turbodl.StateTransferring || a.tasks[i].State == turbodl.StateProbing {
-			a.ensureRefreshCoord().MarkUserPaused(a.tasks[i].ID)
-			if a.tasks[i].EngineTaskID > 0 {
-				_ = a.engine.Control(a.tasks[i].EngineTaskID, turbodl.CmdPause)
-			} else {
-				a.tasks[i].State = turbodl.StatePaused
+		switch a.tasks[i].State {
+		case turbodl.StateQueued, turbodl.StateTransferring, turbodl.StateProbing:
+			requested++
+			if !a.pauseDownloadAtLocked(i) {
+				failed++
 			}
 		}
 	}
-	a.setToastLocked("已暂停全部任务")
+	switch {
+	case requested == 0:
+		a.setToastLocked("没有可暂停的任务")
+	case failed > 0:
+		a.setToastLocked(fmt.Sprintf("有 %d 个任务未能暂停，请重试", failed))
+	default:
+		a.setToastLocked("已请求暂停全部任务")
+	}
+}
+
+func (a *App) copyTaskSourceLocked(raw string) {
+	link := strings.TrimSpace(raw)
+	if link == "" {
+		a.setToastLocked("此任务没有可复制的源地址")
+		return
+	}
+	mygo.Clipboard.WriteText(link)
+	a.setToastLocked("已复制任务源地址")
+}
+
+func (a *App) openDownloadTarget(path string, reveal bool) {
+	go func() {
+		var message string
+		if strings.TrimSpace(path) == "" {
+			message = "任务没有保存路径"
+		} else if _, err := os.Stat(path); os.IsNotExist(err) {
+			message = "文件已移动或删除，请检查保存位置"
+		} else if err != nil {
+			message = "无法访问保存位置，请检查权限或磁盘连接"
+		} else if reveal {
+			if platform.RevealInExplorer(path) != nil {
+				message = "无法在资源管理器中定位文件"
+			}
+		} else if platform.OpenFile(path) != nil {
+			message = "无法打开文件，请检查默认应用"
+		}
+		if message != "" {
+			a.mu.Lock()
+			a.setToastLocked(message)
+			a.mu.Unlock()
+			a.invalidate()
+		}
+	}()
 }
 
 // resumeTaskLocked 统一恢复单个任务：先尝试原生 CmdResume，若引擎句柄失效（如重启后）则以原 StableKey 自动重新接续断点。
@@ -903,7 +986,9 @@ func (a *App) renderDownloadsTab(c *ui.Context, p Palette, cfg store.Settings) {
 				}
 			}
 			if GhostBtn(c.Key("dl-opendir"), p, IconFolder, "下载目录").Clicked() {
-				_ = platform.OpenFolder(cfg.DownloadDir)
+				if err := platform.OpenFolder(cfg.DownloadDir); err != nil {
+					a.setToastLocked("无法打开下载目录，请检查目录设置与权限")
+				}
 			}
 			if desktopButton(c.Key("dl-new"), p, deskPlus, "新建任务", true).Clicked() {
 				a.showNewDownload = true
@@ -1130,11 +1215,13 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 				switch row.State {
 				case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
 					if deskAction(c.Key("tpause-"+row.ID), p, deskPause, "暂停", true).Clicked() {
-						_ = a.engine.Control(row.EngineTaskID, turbodl.CmdPause)
+						if !a.pauseDownloadAtLocked(idx) {
+							a.setToastLocked("未能暂停任务，请重试")
+						}
 					}
 				case turbodl.StateCompleted:
 					if deskAction(c.Key("topen-"+row.ID), p, deskOpen, "打开文件", true).Clicked() {
-						_ = platform.OpenFile(row.SavePath)
+						a.openDownloadTarget(row.SavePath, false)
 					}
 				case turbodl.StatePausing, turbodl.StateVerifying:
 					ui.Box(c).Width(34)
@@ -1234,7 +1321,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 			ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				if row.State == turbodl.StateCompleted {
 					if OutlinedBtn(c.Key("treveal-"+row.ID), p, "定位目录").Clicked() {
-						_ = platform.RevealInExplorer(row.SavePath)
+						a.openDownloadTarget(row.SavePath, true)
 					}
 					if OutlinedBtn(c.Key("thash-"+row.ID), p, "校验哈希").Clicked() {
 						a.openHashVerifyLocked(row)
@@ -1244,12 +1331,11 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 					}
 				} else if len(row.SourceMeta) > 0 && (row.State == turbodl.StatePaused || row.State == turbodl.StateFailed || row.State == turbodl.StateCancelled) {
 					if OutlinedBtn(c.Key("trefresh-"+row.ID), p, "刷新直链重试").Clicked() {
-						a.refreshAndResumeTaskLocked(idx)
+						a.retrySourceFromMenuLocked(idx)
 					}
 				}
 				if OutlinedBtn(c.Key("tcopy-"+row.ID), p, "复制链接").Clicked() {
-					mygo.Clipboard.WriteText(row.URL)
-					a.setToastLocked("已复制任务源地址")
+					a.copyTaskSourceLocked(row.URL)
 				}
 				if DangerBtn(c.Key("tdel-"+row.ID), p, "移除").Clicked() {
 					a.removeTaskID = row.ID
@@ -1264,22 +1350,18 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 		case turbodl.StateTransferring, turbodl.StateQueued, turbodl.StateProbing:
 			m.Item("暂停任务").OnClick(func() {
 				a.mu.Lock()
-				tid := recCopy.EngineTaskID
-				if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
-					tid = a.tasks[curIdx].EngineTaskID
-				}
-				if tid > 0 {
-					_ = a.engine.Control(tid, turbodl.CmdPause)
+				if !a.pauseDownloadAtLocked(a.findTaskIndexByIDLocked(recCopy.ID)) {
+					a.setToastLocked("未能暂停任务，请检查任务状态")
 				}
 				a.mu.Unlock()
 				a.invalidate()
 			})
 		case turbodl.StateCompleted:
 			m.Item("打开文件").Trailing(FormatBytes(recCopy.TotalBytes)).OnClick(func() {
-				_ = platform.OpenFile(recCopy.SavePath)
+				a.openDownloadTarget(recCopy.SavePath, false)
 			})
 			m.Item("在资源管理器中定位").OnClick(func() {
-				_ = platform.RevealInExplorer(recCopy.SavePath)
+				a.openDownloadTarget(recCopy.SavePath, true)
 			})
 			m.Item("校验文件哈希…").OnClick(func() {
 				a.mu.Lock()
@@ -1293,10 +1375,12 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 				a.mu.Unlock()
 				a.invalidate()
 			})
+		case turbodl.StatePausing, turbodl.StateVerifying:
+			// No resume or repair while the engine is still processing this task.
 		default:
 			m.Item("继续 / 重试").OnClick(func() {
 				a.mu.Lock()
-				if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
+				if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 && a.tasks[curIdx].State == recCopy.State {
 					a.resumeTaskLocked(curIdx)
 				}
 				a.mu.Unlock()
@@ -1306,7 +1390,7 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 				m.Item("刷新过期直链并续传").OnClick(func() {
 					a.mu.Lock()
 					if curIdx := a.findTaskIndexByIDLocked(recCopy.ID); curIdx >= 0 {
-						a.refreshAndResumeTaskLocked(curIdx)
+						a.retrySourceFromMenuLocked(curIdx)
 					}
 					a.mu.Unlock()
 					a.invalidate()
@@ -1326,9 +1410,8 @@ func (a *App) renderTaskCard(c *ui.Context, p Palette, compact bool, idx int, ro
 			a.invalidate()
 		})
 		m.Item("复制下载链接").OnClick(func() {
-			mygo.Clipboard.WriteText(recCopy.URL)
 			a.mu.Lock()
-			a.setToastLocked("已复制任务源地址")
+			a.copyTaskSourceLocked(recCopy.URL)
 			a.mu.Unlock()
 			a.invalidate()
 		})

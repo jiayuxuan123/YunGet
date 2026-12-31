@@ -18,9 +18,7 @@
 
 package com.yunget.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import com.yunget.app.ui.copyDownloadText
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -263,8 +261,7 @@ fun BookmarkScreen(
             },
             onCopy = {
                 menuBookmark = null
-                copyToClipboard(context, bookmark.link)
-                com.yunget.app.ui.SnackbarController.show("链接已复制")
+                copyDownloadText(context, bookmark.link, "链接已复制")
             },
             onEdit = {
                 menuBookmark = null
@@ -952,9 +949,4 @@ internal fun bookmarkPlatformLabel(platform: String): String = when (platform) {
     "CTFILE" -> "城通网盘"
     "GITHUB" -> "GitHub"
     else -> "网盘"
-}
-
-private fun copyToClipboard(context: Context, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("yunget_bookmark", text))
 }
