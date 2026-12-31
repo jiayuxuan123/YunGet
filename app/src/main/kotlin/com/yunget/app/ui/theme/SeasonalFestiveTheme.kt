@@ -119,9 +119,10 @@ object SeasonalThemeGate {
     fun resolveActiveSkin(
         nowMillis: Long = System.currentTimeMillis(),
         override: SeasonalSkin? = null,
+        ignoreUserOptOut: Boolean = false,
     ): SeasonalSkin {
         if (override != null) return override
-        if (userOptedOutForSession) return SeasonalSkin.NONE
+        if (!ignoreUserOptOut && userOptedOutForSession) return SeasonalSkin.NONE
         when (remoteMode) {
             "force_off" -> return SeasonalSkin.NONE
             "force_newyear_day" -> return SeasonalSkin.NEW_YEAR_DAY

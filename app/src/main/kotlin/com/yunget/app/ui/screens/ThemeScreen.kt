@@ -197,6 +197,20 @@ fun ThemeScreen(
                         SettingsDescriptionsToggle(horizontalPadding = 0.dp)
                     }
                 }
+                if (com.yunget.app.ui.theme.SeasonalThemeGate.resolveActiveSkin(ignoreUserOptOut = true) !=
+                    com.yunget.app.ui.theme.SeasonalSkin.NONE
+                ) {
+                    item(key = "seasonal_skin") {
+                        ThemePanel("节日装扮") {
+                            ThemeSwitchRow(
+                                title = "启用节日装扮",
+                                description = "关闭后恢复原主题，云控不会覆盖此选择。",
+                                checked = !com.yunget.app.ui.theme.SeasonalThemeGate.userOptedOutForSession,
+                                onCheckedChange = { ThemeController.setSeasonalSkinEnabled(context, it) },
+                            )
+                        }
+                    }
+                }
                 item(key = "yunui_skins") {
                     ThemePanel(title = "YunUI 皮肤") {
                         if (effectiveColorMode == 0) {
