@@ -11,13 +11,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +44,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
@@ -377,7 +373,12 @@ object NewYearFestiveTokens {
     )
 }
 
-/** Keep the animation in the gap between the title and the actual action row. */
+/**
+ * 沉浸式 2027 元旦限定顶栏（与春节顶栏同水准）：
+ * - 浅色海蓝，深色夜湾；
+ * - 原生 Canvas 矢量晨曦彩带弧线 + 双簇抗锯齿绽放礼花（带柔和微光呼吸，遵循减弱动效）+ 四芒星芒；
+ * - 左侧主标题 + 磨砂香槟金「2027 元旦」胶囊（支持云控覆写）。
+ */
 @Composable
 fun FestiveNewYearDayAppBar(
     title: String,
@@ -386,91 +387,178 @@ fun FestiveNewYearDayAppBar(
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = NewYearDayFestiveTokens
-    val stops = if (isDark) {
-        listOf(colors.DarkHeaderStart, colors.DarkHeaderMid, colors.DarkHeaderEnd)
+    val reduceMotion = ThemeController.motionLevel == 2
+    val shimmerAlpha = if (reduceMotion) {
+        0.92f
     } else {
-        listOf(colors.LightHeaderStart, colors.LightHeaderMid, colors.LightHeaderEnd)
+        val transition = rememberInfiniteTransition(label = "nydShimmer")
+        val anim by transition.animateFloat(
+            initialValue = 0.68f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "sparkAlpha",
+        )
+        anim
     }
-    val badge = SeasonalThemeGate.effectiveBadgeText(SeasonalSkin.NEW_YEAR_DAY)
-    val gold = if (isDark) colors.DarkHeaderGoldTrim else colors.LightHeaderGoldTrim
-    Row(
-        modifier = modifier.fillMaxWidth().background(Brush.horizontalGradient(stops))
-            .statusBarsPadding().height(64.dp).padding(start = 18.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+
+    val headerBrush = Brush.horizontalGradient(
+        colors = if (isDark) {
+            listOf(
+                NewYearDayFestiveTokens.DarkHeaderStart,
+                NewYearDayFestiveTokens.DarkHeaderMid,
+                NewYearDayFestiveTokens.DarkHeaderEnd,
+            )
+        } else {
+            listOf(
+                NewYearDayFestiveTokens.LightHeaderStart,
+                NewYearDayFestiveTokens.LightHeaderMid,
+                NewYearDayFestiveTokens.LightHeaderEnd,
+            )
+        }
+    )
+    val goldTrim = if (isDark) NewYearDayFestiveTokens.DarkHeaderGoldTrim else NewYearDayFestiveTokens.LightHeaderGoldTrim
+    val badgeLabel = SeasonalThemeGate.effectiveBadgeText(SeasonalSkin.NEW_YEAR_DAY)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(headerBrush)
+            .statusBarsPadding(),
     ) {
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val wide = maxWidth >= 256.dp
-            val showDate = maxWidth >= 238.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.2f
-            val showArt = maxWidth >= 136.dp
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp),
+        ) {
+            drawNewYearConfettiRibbons(goldTrim.copy(alpha = if (isDark) 0.24f else 0.30f))
+            drawRadialFirework(
+                center = Offset(size.width * 0.59f, size.height * 0.42f),
+                outerRadius = 22.dp.toPx(),
+                rays = 16,
+                rayColor = goldTrim.copy(alpha = 0.90f * shimmerAlpha),
+                tipColor = Color(0xFFFFF8E4).copy(alpha = shimmerAlpha),
+            )
+            drawRadialFirework(
+                center = Offset(size.width * 0.72f, size.height * 0.60f),
+                outerRadius = 15.dp.toPx(),
+                rays = 12,
+                rayColor = Color(0xFFFFBC94).copy(alpha = 0.86f),
+                tipColor = Color(0xFFFFEAC0),
+            )
+            drawGoldSparkles(Color(0xFFFFF1C6).copy(alpha = 0.80f * shimmerAlpha))
+            drawLine(
+                color = goldTrim.copy(alpha = 0.80f),
+                start = Offset(0f, size.height - 1f),
+                end = Offset(size.width, size.height - 1f),
+                strokeWidth = 1.6f,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+                .padding(start = 18.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
                 Text(
                     text = title,
-                    modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = Color(0xFFFFFDF7),
                 )
-                if (showDate && showGreetingBadge && badge.isNotBlank()) {
-                    Text(
-                        text = badge,
-                        modifier = Modifier.padding(start = 10.dp).widthIn(max = 78.dp),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = gold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (showArt) {
-                    HarborFireworks(wide, gold)
+                if (showGreetingBadge && badgeLabel.isNotBlank()) {
+                    Surface(
+                        color = Color(0x381A1008),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.9.dp, goldTrim.copy(alpha = 0.82f)),
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFFEAB0),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
-        }
-        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides Color(0xFFFFF8EE),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
         }
     }
 }
 
-@Composable
-private fun HarborFireworks(wide: Boolean, gold: Color) {
-    val cycle = if (ThemeController.motionLevel == 2) null else {
-        rememberInfiniteTransition(label = "harbor").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(6400, easing = LinearEasing)),
-            label = "fireworks",
+private fun DrawScope.drawNewYearConfettiRibbons(color: Color) {
+    val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+    val leftRibbon = Path().apply {
+        moveTo(-10f, size.height * 0.78f)
+        cubicTo(
+            size.width * 0.12f, size.height * 0.42f,
+            size.width * 0.24f, size.height * 0.94f,
+            size.width * 0.40f, size.height * 0.64f,
         )
     }
-    Canvas(Modifier.padding(horizontal = 8.dp).width(if (wide) 78.dp else 44.dp).height(56.dp)) {
-        // Read the clock during drawing so the toolbar does not recompose each frame.
-        val time = cycle?.value
-        repeat(if (wide) 2 else 1) { index ->
-            val t = if (time == null) 0.28f else (time + 0.28f + index * 0.55f) % 1f
-            val radius = (if (index == 0) 19.dp else 11.dp).toPx()
-            val cx = if (!wide) size.width / 2 else size.width * (if (index == 0) 0.29f else 0.79f)
-            val cy = size.height * (if (index == 0) 0.43f else 0.61f)
-            val alpha = (t * 9f).coerceAtMost(1f) * ((0.74f - t) * 2.2f).coerceIn(0f, 1f)
-            if (alpha <= 0f) return@repeat
-            val remaining = 1f - t
-            val spread = 1f - remaining * remaining * remaining * remaining
-            val color = if (index == 0) gold else Color(0xFFBAE7EC)
-            repeat(if (index == 0) 24 else 16) { i ->
-                val angle = i * PI / (if (index == 0) 12 else 8)
-                val ray = radius * spread * (1f - (i % 3) * 0.13f)
-                val dx = cos(angle).toFloat() * ray
-                val dy = sin(angle).toFloat() * ray
-                val fall = radius * t * t
-                val start = Offset(cx + dx * 0.38f, cy + dy * 0.38f + fall * 0.5f)
-                val end = Offset(cx + dx, cy + dy + fall)
-                drawLine(color.copy(alpha = alpha * 0.72f), start, end, 0.85.dp.toPx(), StrokeCap.Round)
-                drawCircle(color.copy(alpha = alpha), 1.dp.toPx(), end)
-            }
-        }
+    drawPath(leftRibbon, color = color, style = stroke)
+    val rightRibbon = Path().apply {
+        moveTo(size.width * 0.48f, size.height * 0.22f)
+        cubicTo(
+            size.width * 0.60f, size.height * 0.72f,
+            size.width * 0.76f, size.height * 0.16f,
+            size.width + 8f, size.height * 0.56f,
+        )
     }
+    drawPath(rightRibbon, color = color.copy(alpha = color.alpha * 0.85f), style = stroke)
+    // 点缀金箔小圆点
+    drawCircle(color = color.copy(alpha = 0.65f), radius = 2.2.dp.toPx(), center = Offset(size.width * 0.44f, size.height * 0.26f))
+    drawCircle(color = color.copy(alpha = 0.55f), radius = 1.8.dp.toPx(), center = Offset(size.width * 0.50f, size.height * 0.72f))
+    drawCircle(color = color.copy(alpha = 0.62f), radius = 2.0.dp.toPx(), center = Offset(size.width * 0.80f, size.height * 0.28f))
+}
+
+private fun DrawScope.drawRadialFirework(
+    center: Offset,
+    outerRadius: Float,
+    rays: Int,
+    rayColor: Color,
+    tipColor: Color,
+) {
+    drawCircle(color = rayColor.copy(alpha = 0.16f), radius = outerRadius * 0.46f, center = center)
+    for (i in 0 until rays) {
+        val angle = i * (2.0 * PI / rays)
+        val inner = if (i % 2 == 0) outerRadius * 0.22f else outerRadius * 0.16f
+        val reach = if (i % 2 == 0) outerRadius else outerRadius * 0.64f
+        val cosA = cos(angle).toFloat()
+        val sinA = sin(angle).toFloat()
+        val start = Offset(center.x + cosA * inner, center.y + sinA * inner)
+        val end = Offset(center.x + cosA * reach, center.y + sinA * reach)
+        drawLine(
+            color = if (i % 2 == 0) rayColor else tipColor.copy(alpha = tipColor.alpha * 0.8f),
+            start = start,
+            end = end,
+            strokeWidth = if (i % 2 == 0) 1.3.dp.toPx() else 0.9.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = tipColor,
+            radius = if (i % 2 == 0) 1.7.dp.toPx() else 1.1.dp.toPx(),
+            center = end,
+        )
+    }
+    drawCircle(color = Color.White, radius = 2.0.dp.toPx(), center = center)
 }
 
 /**
@@ -488,10 +576,10 @@ fun FestiveNewYearAppBar(
 ) {
     val reduceMotion = ThemeController.motionLevel == 2
     val swayAngle = if (reduceMotion) {
-        null
+        0f
     } else {
         val transition = rememberInfiniteTransition(label = "lanternSway")
-        transition.animateFloat(
+        val anim by transition.animateFloat(
             initialValue = -2.4f,
             targetValue = 2.4f,
             animationSpec = infiniteRepeatable(
@@ -500,6 +588,7 @@ fun FestiveNewYearAppBar(
             ),
             label = "swayDeg",
         )
+        anim
     }
 
     val headerBrush = Brush.horizontalGradient(
@@ -533,6 +622,24 @@ fun FestiveNewYearAppBar(
         ) {
             drawAuspiciousClouds(goldTrim.copy(alpha = if (isDark) 0.16f else 0.22f))
             drawGoldSparkles(goldTrim.copy(alpha = if (isDark) 0.55f else 0.70f))
+            drawPalaceLantern(
+                anchor = Offset(size.width * 0.58f, 0f),
+                cordLength = size.height * 0.20f,
+                bodyWidth = 22.dp.toPx(),
+                bodyHeight = 26.dp.toPx(),
+                swayDegrees = swayAngle,
+                gold = goldTrim,
+                isDark = isDark,
+            )
+            drawPalaceLantern(
+                anchor = Offset(size.width * 0.67f, 0f),
+                cordLength = size.height * 0.34f,
+                bodyWidth = 17.dp.toPx(),
+                bodyHeight = 20.dp.toPx(),
+                swayDegrees = -swayAngle * 0.8f,
+                gold = goldTrim,
+                isDark = isDark,
+            )
             drawLine(
                 color = goldTrim.copy(alpha = 0.65f),
                 start = Offset(0f, size.height - 1f),
@@ -548,62 +655,30 @@ fun FestiveNewYearAppBar(
                 .padding(start = 18.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val showPair = maxWidth >= 154.dp
-                val showBadge = maxWidth >= 258.dp && showGreetingBadge &&
-                    badgeLabel.isNotBlank() && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.2f
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = title,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFFAF2),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (showBadge) {
-                        Surface(
-                            modifier = Modifier.widthIn(max = 86.dp),
-                            color = Color(0x33240605),
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(0.8.dp, goldTrim.copy(alpha = 0.72f)),
-                        ) {
-                            Text(
-                                text = badgeLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFFFE5A3),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    if (showPair) {
-                        Canvas(Modifier.width(62.dp).height(68.dp)) {
-                            drawPalaceLantern(
-                                anchor = Offset(size.width * 0.26f, 0f),
-                                cordLength = size.height * 0.20f,
-                                bodyWidth = 22.dp.toPx(),
-                                bodyHeight = 26.dp.toPx(),
-                                swayDegrees = swayAngle?.value ?: 0f,
-                                gold = goldTrim,
-                                isDark = isDark,
-                            )
-                            drawPalaceLantern(
-                                anchor = Offset(size.width * 0.76f, 0f),
-                                cordLength = size.height * 0.34f,
-                                bodyWidth = 17.dp.toPx(),
-                                bodyHeight = 20.dp.toPx(),
-                                swayDegrees = (swayAngle?.value ?: 0f) * -0.8f,
-                                gold = goldTrim,
-                                isDark = isDark,
-                            )
-                        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFFFAF2),
+                )
+                if (showGreetingBadge && badgeLabel.isNotBlank()) {
+                    Surface(
+                        color = Color(0x33240605),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.8.dp, goldTrim.copy(alpha = 0.72f)),
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFFE5A3),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }

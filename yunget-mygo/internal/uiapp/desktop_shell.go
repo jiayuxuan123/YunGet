@@ -157,9 +157,9 @@ func desktopPalette(p Palette, cfg store.Settings, seasonalSkin string) Palette 
 	p = paletteFromYunUI(tk, st, p.Dark)
 	if isNewYearDay {
 		if p.Dark {
-			p.OnPrimaryContainer = ui.RGB(198, 235, 244)
+			p.OnPrimaryContainer = ui.RGB(252, 231, 184)
 		} else {
-			p.OnPrimaryContainer = ui.RGB(21, 76, 96)
+			p.OnPrimaryContainer = ui.RGB(154, 93, 18)
 		}
 	} else if isNewYear {
 		if p.Dark {
@@ -270,6 +270,15 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 							badgeIcon := svgFestiveLantern
 							if seasonalSkin == SeasonalSkinNewYearDay {
 								badgeIcon = svgFestiveFirework
+								if p.Dark {
+									badgeBg = ui.RGB(47, 41, 32)
+									badgeBorder = ui.RGB(204, 158, 72)
+									badgeFg = ui.RGB(244, 200, 108)
+								} else {
+									badgeBg = ui.RGB(255, 241, 220)
+									badgeBorder = ui.RGB(224, 174, 90)
+									badgeFg = ui.RGB(154, 93, 18)
+								}
 							} else if seasonalSkin == SeasonalSkinNewYear {
 								if p.Dark {
 									badgeBg = ui.RGB(48, 28, 24)
@@ -424,6 +433,44 @@ func (a *App) renderNavRail(c *ui.Context, p Palette, useGlass, vibrant bool, ac
 			}
 		}
 		ui.Box(c).Grow(1)
+		if !narrow && h >= 660 && isAnySeasonalFestive(seasonalSkin) {
+			cardBg := p.PrimaryContainer
+			cardBorder := ui.RGBA(p.Warn.R, p.Warn.G, p.Warn.B, 0.42)
+			cardFg := p.OnPrimaryContainer
+			cardIcon := svgFestiveLantern
+			cardTitle := "2027 岁启新春"
+			cardSub := "春节限定装扮生效中"
+			if seasonalSkin == SeasonalSkinNewYearDay {
+				cardIcon = svgFestiveFirework
+				cardTitle = "2027 新岁启封"
+				cardSub = "元旦限定装扮生效中"
+				if p.Dark {
+					cardBg = ui.RGB(30, 34, 52)
+					cardBorder = ui.RGB(196, 152, 74)
+					cardFg = ui.RGB(252, 231, 184)
+				} else {
+					cardBg = ui.RGB(255, 245, 230)
+					cardBorder = ui.RGB(232, 188, 114)
+					cardFg = ui.RGB(146, 84, 16)
+				}
+			} else if p.Dark {
+				cardBg = ui.RGB(44, 26, 22)
+				cardBorder = ui.RGB(196, 148, 74)
+				cardFg = ui.RGB(252, 224, 168)
+			}
+			ui.Row(c.Key("rail-festive-card")).FillWidth().Height(46).Padding(0, 10).Gap(8).Radius(10).
+				Background(cardBg).Border(1, cardBorder).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(26, 26).Radius(13).Background(ui.RGBA(p.Primary.R, p.Primary.G, p.Primary.B, 0.14)).
+					Center().Children(func() {
+					ui.Icon(c, cardIcon).Size(14, 14).TextColor(p.Primary)
+				})
+				ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, cardTitle).FontSize(11.5).Bold().TextColor(cardFg).MaxLines(1)
+					ui.Text(c, cardSub).FontSize(9.5).TextColor(p.OnSurfaceVariant).MaxLines(1)
+				})
+			})
+			ui.Box(c).Height(6)
+		}
 		if nav("rail-cmdk", deskCommand, "命令面板", "打开命令面板  Ctrl+K", false, "Ctrl+K") {
 			a.openCommandPaletteLocked()
 		}
