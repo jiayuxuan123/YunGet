@@ -1,0 +1,4480 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T09:58:33Z",
+  "source": {
+    "id": "official-yunget",
+    "name": "YunGet 官方插件源",
+    "trustLevel": "official",
+    "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins",
+    "publicKeyUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/keys/official-2026.pub",
+    "keyIds": [
+      "official-2026"
+    ]
+  },
+  "verification": {
+    "algorithm": "ed25519",
+    "payload": "raw-script-bytes",
+    "keyIdField": "keyId",
+    "signatureField": "signature",
+    "publicKeyUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/keys/official-2026.pub",
+    "doc": "对下载到的脚本**原始字节**验签；sha256 与 signature 覆盖同一串字节；另需比对脚本自报 defineMeta({id,version}) 与索引条目相等"
+  },
+  "plugins": [
+    {
+      "id": "engine.aria2-bridge",
+      "level": "js",
+      "name": "aria2 引擎桥接",
+      "summary": "Windows 外部 aria2 JSON-RPC 2.0 桥接与连接参数配置",
+      "description": "## 功能\n\n- 提供 aria2 JSON-RPC 2.0 桥接配置与 `aria2.getVersion` 连通性检测。\n- 可配置 RPC 端点（默认 `http://127.0.0.1:6800/jsonrpc`）、Secret 令牌与最大连接数（1–16）。\n- 令牌仅在 RPC 请求体中以 `token:` 前缀传递，不写入日志。\n- 在宿主授予 `ui` 权限时提供 YunUI 0.7.0 原生配置面板。\n\n## 权限\n\n仅申请 `http` 权限用于访问用户配置的 aria2 RPC 端点。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-backend",
+      "protocols": [
+        "http",
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.engine.aria2-bridge"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "Windows",
+        "aria2",
+        "JSON-RPC",
+        "外部引擎",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.aria2-bridge",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.aria2-bridge",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.aria2-bridge/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.aria2-bridge/engine.aria2-bridge.js",
+          "sha256": "5e39289b3f78423266176ef5c2064918eb4d399ac32f5c1b83f9329b1fa0a041",
+          "sizeBytes": 10458,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "log",
+            "ui",
+            "storage",
+            "secrets"
+          ],
+          "signature": "xcyy98sAA4G0azVmTaTKNhLyawz68J5ATJAZm+LeOcfRMiYB7UV1wwweZ4gsIRse/0ca8GcI0Hax0h4jp4QOAA==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "engine.aria2-bridge",
+            "name": "aria2 引擎桥接",
+            "description": "Windows 外部引擎 aria2 JSON-RPC 2.0 桥接插件：配置 RPC 端点、密钥令牌与最大连接数。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.aria2-bridge",
+            "license": "MIT",
+            "category": "turbodl-backend",
+            "capabilities": [
+              "dev.turbodl.cap.engine.aria2-bridge"
+            ],
+            "protocols": [
+              "http",
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "log",
+              "ui",
+              "storage",
+              "secrets"
+            ],
+            "platforms": [
+              "windows"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "engine.aria2-bridge.js"
+            },
+            "extensionPoints": [
+              "turbo.engineBridge",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.aria2-bridge/engine.aria2-bridge.js",
+          "sha256": "f5c4e93c771d2229ad34ede5cfa3d3832b5eb62e271e81f7a00da6bc680fdc62",
+          "sizeBytes": 7789,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "log"
+          ],
+          "signature": "VxTB7k9pL6VDMjBUgiyc3MK0NuCLLDmnCjqABg1UPsGRJmnwque5fp9JOVkVvyxCxRTvSaaVUAVl85uhf8tgBQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：aria2 JSON-RPC 2.0 配置面板、连通性测试与连接参数构造。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "engine.aria2-bridge",
+            "name": "aria2 引擎桥接",
+            "description": "Windows 外部引擎 aria2 JSON-RPC 2.0 桥接插件：配置 RPC 端点、密钥令牌与最大连接数。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.aria2-bridge",
+            "license": "MIT",
+            "category": "turbodl-backend",
+            "capabilities": [
+              "dev.turbodl.cap.engine.aria2-bridge"
+            ],
+            "protocols": [
+              "http",
+              "https"
+            ],
+            "platforms": [
+              "windows"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "engine.aria2-bridge.js"
+            },
+            "extensionPoints": [
+              "turbo.engineBridge",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "engine.ytdlp-bridge",
+      "level": "js",
+      "name": "yt-dlp 引擎桥接",
+      "summary": "Windows 外部 yt-dlp 桥接与画质/容器/字幕参数预设",
+      "description": "## 功能\n\n- 管理 Windows 端 yt-dlp 桥接参数：格式表达式、封装容器（`mp4`/`mkv`/`webm`/`m4a`）、字幕下载与内嵌、语言优先级、元数据与并发分片数。\n- 所有参数通过白名单校验并以结构化数组构造，不做 shell 拼接。\n- 在宿主授予 `ui` 权限时提供 YunUI 0.7.0 原生配置面板。\n\n## 权限\n\n纯配置与参数校验，无需网络、存储或账号权限（`permissions: []`）。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-backend",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.engine.ytdlp-bridge"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "Windows",
+        "yt-dlp",
+        "视频下载",
+        "外部引擎",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.ytdlp-bridge",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.ytdlp-bridge",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.ytdlp-bridge/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.ytdlp-bridge/engine.ytdlp-bridge.js",
+          "sha256": "1e186b6f59fd0e37be234ea91a3251c7d1234d3eac3ee92db3a4b96d8db7ab07",
+          "sizeBytes": 10688,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "log",
+            "ui",
+            "storage"
+          ],
+          "signature": "KmyPr3VZS1wiPJF1I61JyYyx0I/sHOrIJMUlT9GYhOr0Jx5nTP1uSCyn+vhUtDe4p51S+QGpLfTzoioNvcU6DQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "engine.ytdlp-bridge",
+            "name": "yt-dlp 引擎桥接",
+            "description": "Windows 外部引擎 yt-dlp 桥接插件：配置首选画质格式、封装容器、字幕语言与并发分片数。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.ytdlp-bridge",
+            "license": "MIT",
+            "category": "turbodl-backend",
+            "capabilities": [
+              "dev.turbodl.cap.engine.ytdlp-bridge"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "log",
+              "ui",
+              "storage"
+            ],
+            "platforms": [
+              "windows"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "engine.ytdlp-bridge.js"
+            },
+            "extensionPoints": [
+              "turbo.engineBridge",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/engine.ytdlp-bridge/engine.ytdlp-bridge.js",
+          "sha256": "665b979ecc9d299e4177ba7ec18c5f63e422aa9857efd372cb2b4449d014e731",
+          "sizeBytes": 8589,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "log"
+          ],
+          "signature": "Zy1NXCb55Npq6dCqy1/kQmZ1AMAfGwkE02asygzOhpLGcRkm3W0Cjcp0L9FvYc8GSTEBu/pYCy1GG3Bbm3IQCA==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：yt-dlp 画质/容器/字幕预设、结构化参数校验与 RenderIR 配置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "engine.ytdlp-bridge",
+            "name": "yt-dlp 引擎桥接",
+            "description": "Windows 外部引擎 yt-dlp 桥接插件：配置首选画质格式、封装容器、字幕语言与并发分片数。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/engine.ytdlp-bridge",
+            "license": "MIT",
+            "category": "turbodl-backend",
+            "capabilities": [
+              "dev.turbodl.cap.engine.ytdlp-bridge"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "platforms": [
+              "windows"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "engine.ytdlp-bridge.js"
+            },
+            "extensionPoints": [
+              "turbo.engineBridge",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "parser.example-cloud",
+      "level": "js",
+      "name": "Example Cloud Parser",
+      "summary": "示例插件：example:// 链接 → 一条 https 下载请求（含权限声明、文件名清洗、签名样例）",
+      "description": "## 这是什么\n\n一个**能跑通全流程**的示例 JS 插件，用来演示云取插件市场的每一项校验。它把 `example://` 开头的链接解析成一条（且只有一条）可下载的 https 请求。\n\n`example` 不是真实协议，`example.com` 是 IANA 的文档域名，所以它不会真的下载到东西 —— 它的用处是**可读**：从声明权限、自报版本、清洗不可信文件名，到返回请求描述符，整条链路都在一个文件里。\n\n## 支持的写法\n\n| 输入 | 结果 |\n|---|---|\n| `example://share/hello.bin` | `https://example.com/share/hello.bin` |\n| `example://share/hello.bin?name=片子.mp4` | 同上，保存为 `片子.mp4` |\n| `example://share/hello.bin?resolve=1` | 先向「供应商 API」要直链，失败则回退到上面的固定 URL |\n\n## 为什么值得当模板看\n\n- **权限声明**：只声明真正会用的 `http` + `crypto`，对象字面量保持扁平（宿主用一个小扫描器读它，嵌套对象会让权限预览看不到）。\n- **自报版本**：脚本里的 `defineMeta({ id, version })` 必须与 `turbodl-plugin.json`、以及 `plugins.json` 里的版本号逐字相等 —— 这是「版本号受签名保护」的落点：脚本字节被签名覆盖，索引就没法把旧脚本标成新版本。\n- **不可信输入**：文件名来自链接，丢掉路径分隔符、`<>:\"|?*`、控制字符、首尾点/空格与 `..`，但保留中文/空格/括号（用白名单只留 `[A-Za-z0-9._-]` 会把 `片子.mp4` 洗成 `mp4`）；返回的是**文件名而不是路径**（落盘目录由宿主决定）。\n- **边界**：`resolve=1` 的网络请求限制在 3 秒 / 64 KiB，任何异常都回退，不会让一次解析卡住。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-parser",
+      "protocols": [
+        "example"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.parser.example"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 1,
+      "tags": [
+        "示例",
+        "解析",
+        "JS 插件",
+        "模板"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.example-cloud",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.example-cloud",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.example-cloud/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "1.0.1",
+          "releasedAt": "2026-10-09T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.example-cloud/parser.example-cloud.js",
+          "sha256": "82d829ee6e86c965eca09567c84d0ef4cb78e575eec82e66f1637609c08816ae",
+          "sizeBytes": 8411,
+          "minHostVersion": "2.6.22",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "Mc1q2IqV/BnpHNgW3Hh1fqD1D2Chd5nmhgMr7CHu41ZYhPrVcR5cueyEftdcDV0FtYB1P915LiLgFrqX5eKKDw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "1.0",
+            "id": "parser.example-cloud",
+            "name": "Example Cloud Parser",
+            "description": "演示用 JS 插件：把 example:// 链接解析成一条可下载的 https 请求，包含权限声明、文件名清洗与签名校验样例。",
+            "version": "1.0.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.example-cloud",
+            "license": "MIT",
+            "category": "turbodl-parser",
+            "capabilities": [
+              "dev.turbodl.cap.parser.example"
+            ],
+            "protocols": [
+              "example"
+            ],
+            "permissions": [
+              "crypto",
+              "log"
+            ],
+            "turbodl": {
+              "apiMajor": 1,
+              "requiredApiVersion": "1.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "parser.example-cloud.js"
+            },
+            "extensionPoints": [
+              "turbo.linkParser"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "1.0.0",
+          "releasedAt": "2026-10-09T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.example-cloud/parser.example-cloud.js",
+          "sha256": "f9cf6a06218e77caffaa6c1f888e889d0e07634f416b7630a7cbf7c13b409350",
+          "sizeBytes": 8310,
+          "minHostVersion": "2.6.22",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "HW55GQTCwj1i/es1pJ0CmeR8R64Ix1aYJtNiiZ4Jx8wXnem1S2zGr16v85ZmZxa1OsA2IdLs/t/ZjJc8+q9uDg==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：example:// 链接解析、文件名清洗、stableKey 去重、可选 ?resolve=1 直链解析。",
+          "manifest": {
+            "manifestVersion": "1.0",
+            "id": "parser.example-cloud",
+            "name": "Example Cloud Parser",
+            "description": "演示用 JS 插件：把 example:// 链接解析成一条可下载的 https 请求，包含权限声明、文件名清洗与签名校验样例。",
+            "version": "1.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.example-cloud",
+            "license": "MIT",
+            "category": "turbodl-parser",
+            "capabilities": [
+              "dev.turbodl.cap.parser.example"
+            ],
+            "protocols": [
+              "example"
+            ],
+            "turbodl": {
+              "apiMajor": 1,
+              "requiredApiVersion": "1.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "parser.example-cloud.js"
+            },
+            "extensionPoints": [
+              "turbo.linkParser"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "parser.github-mirror-accelerator",
+      "level": "js",
+      "name": "GitHub 镜像加速",
+      "summary": "重写 GitHub Releases 与 raw.githubusercontent.com 到自定义 HTTPS 镜像并支持源站回退",
+      "description": "## 功能\n\n- 同时注册 `ResolverLayer` 与 `RequestLayer`，覆盖 `https://github.com/*/releases/download/*` 与 `https://raw.githubusercontent.com/*`。\n- 支持主镜像前缀与备用镜像前缀配置，镜像返回异常或重试时自动回退到 GitHub 源地址。\n- 仅接受公网 `https://` 镜像前缀，拒绝回环/私有/保留地址。\n- 在宿主授予 `ui` 权限时提供 YunUI 0.7.0 原生配置面板。\n\n## 权限\n\n声明 `http` 权限以兼容宿主请求加速层能力；UI 面板按宿主实际授权自动启用。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-parser",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.parser.github-mirror-accelerator"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "GitHub",
+        "镜像加速",
+        "ResolverLayer",
+        "RequestLayer",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.github-mirror-accelerator",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.github-mirror-accelerator",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.github-mirror-accelerator/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.github-mirror-accelerator/parser.github-mirror-accelerator.js",
+          "sha256": "14eb59c9e476d68447315e207e747772e25461b71f5a2911f712e43712c89c9e",
+          "sizeBytes": 12035,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "log",
+            "strategy",
+            "ui",
+            "storage"
+          ],
+          "signature": "BAPUNSy3nvBKQPDoWTWz5bCp06oAVG4a56Bxj9Pl/bmZAdRIVFkwXNw9gnZ/Zg5M8UPuY66lH2/WbJOdHzFsAQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "parser.github-mirror-accelerator",
+            "name": "GitHub 镜像加速",
+            "description": "ResolverLayer + RequestLayer 插件：将 GitHub Releases 与 raw.githubusercontent.com 链接重写到可配置的 HTTPS 镜像前缀，失败自动回退源地址。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.github-mirror-accelerator",
+            "license": "MIT",
+            "category": "turbodl-parser",
+            "capabilities": [
+              "dev.turbodl.cap.parser.github-mirror-accelerator"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "log",
+              "strategy",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "parser.github-mirror-accelerator.js"
+            },
+            "extensionPoints": [
+              "turbo.resolverLayer",
+              "turbo.requestLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/parser.github-mirror-accelerator/parser.github-mirror-accelerator.js",
+          "sha256": "d990a30bf5114893c477bc0565dca972d482730bfb6939901712c016b4c6a252",
+          "sizeBytes": 10587,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "log"
+          ],
+          "signature": "lRgstmGObMOKO9eH/xgq17gE8tqhvCTcFm0TWaJxV2l12bnfUuEPV0RxZeA3RJFNay9Q2So6seHAQXraXfRRDw==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：GitHub Release/Raw 镜像重写、备用镜像与源地址回退及 RenderIR 配置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "parser.github-mirror-accelerator",
+            "name": "GitHub 镜像加速",
+            "description": "ResolverLayer + RequestLayer 插件：将 GitHub Releases 与 raw.githubusercontent.com 链接重写到可配置的 HTTPS 镜像前缀，失败自动回退源地址。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/parser.github-mirror-accelerator",
+            "license": "MIT",
+            "category": "turbodl-parser",
+            "capabilities": [
+              "dev.turbodl.cap.parser.github-mirror-accelerator"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "parser.github-mirror-accelerator.js"
+            },
+            "extensionPoints": [
+              "turbo.resolverLayer",
+              "turbo.requestLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "postprocess.auto-organizer",
+      "level": "js",
+      "name": "自动分类整理",
+      "summary": "完成后自动按文件类型归类到相对目录并剥离末尾追踪后缀",
+      "description": "## 功能\n\n- 按扩展名归类到 `Videos`、`Audio`、`Archives`、`Documents`、`Installers` 五个相对子目录。\n- 自动剥离文件名末尾常见的 `_download`、`_tracking`、`_utm_*` 等追踪后缀并清洗非法字符。\n- 在宿主授予 `ui` 权限时提供 YunUI 0.7.0 原生开关面板。\n\n## 权限\n\n纯数据规则计算，无需网络、存储或账号权限（`permissions: []`）。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-hook",
+      "protocols": [],
+      "capabilities": [
+        "dev.turbodl.cap.postprocess.auto-organizer"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "后处理",
+        "分类整理",
+        "重命名",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/postprocess.auto-organizer",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/postprocess.auto-organizer",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/postprocess.auto-organizer/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/postprocess.auto-organizer/postprocess.auto-organizer.js",
+          "sha256": "c91aad2fa5a3d9e14423c09de0e178551e1fe39beee048d71497a1d4b325b2fa",
+          "sizeBytes": 12205,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "log",
+            "strategy",
+            "fs",
+            "ui",
+            "storage"
+          ],
+          "signature": "eLH1tBRJFzuwDnGZ2SkjDp7HukJW3+3Xl/E0ZeFdSGmuA/iSreFO46mWH8mbutVUk/XUwbWiszC01gvJiHLeBQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "postprocess.auto-organizer",
+            "name": "自动分类整理",
+            "description": "PostProcessLayer 后处理插件：将下载完成文件归类至 Videos/Audio/Archives/Documents/Installers 相对目录并清理追踪后缀。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/postprocess.auto-organizer",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [
+              "dev.turbodl.cap.postprocess.auto-organizer"
+            ],
+            "protocols": [],
+            "permissions": [
+              "log",
+              "strategy",
+              "fs",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "postprocess.auto-organizer.js"
+            },
+            "extensionPoints": [
+              "turbo.postProcessLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/postprocess.auto-organizer/postprocess.auto-organizer.js",
+          "sha256": "4e03f9862635517b2a11d2966a2e35e1fcfe673fd44eeaacd5b2438c2c2a80c2",
+          "sizeBytes": 10180,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "log"
+          ],
+          "signature": "zA/RvuVyZRbQfrNc3wcArE1Qd6AoRSPBslacFZt4rsdEMk2JFjHFxkUDv0W2YhXd4UB98xpv6xQVheeb6mggCg==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：五类目录自动归档、追踪后缀清洗与 RenderIR 设置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "postprocess.auto-organizer",
+            "name": "自动分类整理",
+            "description": "PostProcessLayer 后处理插件：将下载完成文件归类至 Videos/Audio/Archives/Documents/Installers 相对目录并清理追踪后缀。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/postprocess.auto-organizer",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [
+              "dev.turbodl.cap.postprocess.auto-organizer"
+            ],
+            "protocols": [],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "postprocess.auto-organizer.js"
+            },
+            "extensionPoints": [
+              "turbo.postProcessLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.aliyun",
+      "level": "js",
+      "name": "阿里云盘",
+      "summary": "阿里云盘 ABI v2 提供者：Token 刷新、个人网盘文件取链与账号验活",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方阿里云盘接口：auth.aliyundrive.com/v2/account/token 刷新、user.alipan.com/v2/user/get 验活、api.alipan.com/adrive/v3/file/list 列目录、api.alipan.com/v2/file/get_download_url 与 /v2/file/get 双通道取链。注：设备会话 secp256k1 签名可由宿主传入 signature/pubKey。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.aliyun"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "阿里云盘",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.aliyun",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.aliyun",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.aliyun/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.aliyun/provider.aliyun.js",
+          "sha256": "50bab8cd6f1e8f1d563528ada4c999cabb49e48d2ef43ce4a04179750cbccb61",
+          "sizeBytes": 20216,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "xb00nuDePtuvFL4kb41CU/n3JfuVM91rukIC/ZpSpY6Xvbh37zAwcRtQc5+vOeNC20hAf122JJ20BKXZobyoBw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.aliyun",
+            "name": "阿里云盘",
+            "description": "阿里云盘 ABI v2 跨平台提供者插件：支持 Token 自动刷新、个人盘取链（get_download_url / get）与账号验活。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.aliyun",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.aliyun"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.aliyun.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.aliyun/provider.aliyun.js",
+          "sha256": "c2e1ff0f8f0bd24fd1b2256b6115595a7701f5e66595cb250ed7081b24f5f33c",
+          "sizeBytes": 17840,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "ybg4iXdzGMktpTLV9uMlnFHNn7EfSj6e3wFl1j+G57KrdIiodCpSDlk6yQt3FOmEvmuvS1auxlVgJwlJTbMjCQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，新增 Canary 通道选项面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.aliyun",
+            "name": "阿里云盘",
+            "description": "阿里云盘 ABI v2 跨平台提供者插件：支持 Token 自动刷新、个人盘取链（get_download_url / get）与账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.aliyun",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.aliyun"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.aliyun.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.baidu",
+      "level": "js",
+      "name": "百度网盘",
+      "summary": "百度网盘 ABI v2 提供者：分享列表解析、临时转存与三级动态取链（SAPI RC4 + PCS locatedownload + filemetas）",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方百度网盘接口：支持提取码校验与分享目录翻页解析、/YunGet_Temp 临时转存与清理、三级动态取链（SAPI getuinfo + report/user RC4 + SHA-1 locatedownload -> 普通 locatedownload -> filemetas dlink），以及 BDUSS 配额验活。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.baidu"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "百度",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.baidu",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.baidu",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.baidu/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.1",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.baidu/provider.baidu.js",
+          "sha256": "cd9c4bdd76e7b5b8ffc8772c6d05ca521c974c64db4e52b1aed10712c0cfa78c",
+          "sizeBytes": 38684,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "LH2yzC817hh92DLIQCypw3MsVegs4hUO+jRdLP1k/cjbmO8w1uA9M1ziHxL9RoOi1G54cihtQDxQcTfk6WRnCw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.baidu",
+            "name": "百度网盘",
+            "description": "百度网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存、三级动态取链与账号验活。",
+            "version": "2.1.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.baidu",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.baidu"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.baidu.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.baidu/provider.baidu.js",
+          "sha256": "adc9a8a969a7bb01f9a5f8118f2d51a161cb72dbc7ec78d1f720236095437760",
+          "sizeBytes": 38662,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "aqkkY23mNQD4ItMQ+tLlY6dtKCrg4gwTqRUAvdQWFAySqtgvs58N0iXuBGA5CBhZ5XfXSif7AXpPc4VqKhC/DQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.baidu",
+            "name": "百度网盘",
+            "description": "百度网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存、三级动态取链与账号验活。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.baidu",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.baidu"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.baidu.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.baidu/provider.baidu.js",
+          "sha256": "0324f9a18a96b27ed2a53e61e54d9fb37967fa5532eaf08b7ce6db7140b9e9d5",
+          "sizeBytes": 33616,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "Xvh+FAk6UgrvGz7yAMjmWfw/rpoZVp/+zbQgcUoXBL84Qh4erbuiRGjIlc40oSPFG2Z/4652kKq3f6CJLh1KCA==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，新增安全并发上限与预览通道配置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.baidu",
+            "name": "百度网盘",
+            "description": "百度网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存、三级动态取链与账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.baidu",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.baidu"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.baidu.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.ctfile",
+      "level": "js",
+      "name": "城通网盘",
+      "summary": "城通网盘 ABI v2 提供者：公开单文件解析、Web v4 token 交换与目录直链、OpenAPI v1 回退",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。支持公开单文件分享（webapi.ctfile.com/getfile.php 与 get_down_url.php，验证码明确报错）、新版 Web v4（api.ctfile.com/v4/user/auth/exchange-token、workspace/manage/list、file/browse/list、file/browse/fetch-url）以及旧版 OpenAPI v1 回退。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.ctfile"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "城通网盘",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ctfile",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ctfile",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.ctfile/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-29T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.ctfile/provider.ctfile.js",
+          "sha256": "f2003480834aba3876b7f9dfb474c46f4cdea906d153fc7321172c090beaef24",
+          "sizeBytes": 26331,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "71Xse3+Tp36nmXMdIIFdNIo5mi9wHRC9VaBq/fx7COegB2l415lVhWfO+GVurM/CsXkcJbHPRN479RhakatcCQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 Go 解析器完整移植为跨平台 ABI v2 CloudProvider 插件，新增持久化 RenderIR 面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.ctfile",
+            "name": "城通网盘",
+            "description": "城通网盘 ABI v2 跨平台提供者插件：支持公开单文件分享解析（含验证码提示）、Web v4（ctfile_session）空间/目录/直链与 OpenAPI v1 回退。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ctfile",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.ctfile"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.ctfile.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.feijipan",
+      "level": "js",
+      "name": "小飞机网盘",
+      "summary": "小飞机网盘 ABI v2 提供者：AES-128-ECB 纯 JS 加解密、分享解析与子目录浏览、直链解密、账号验活",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。内置纯 JS AES-128-ECB + PKCS7（Hex 输出，Key=dingHao-disk-app），对接 api.feijipan.com 官方接口：支持 /ws/getUuid、/ws/recommend/list（含子目录与提取码）、/ws/file/download 解密 downloadUrl、/app/user/account/map 账号验活与配额提取。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.feijipan"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "小飞机网盘",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.feijipan",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.feijipan",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.feijipan/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-29T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.feijipan/provider.feijipan.js",
+          "sha256": "a0200a7f711d1029a343ae2e48ee9d972df19042c3a324dc391e16e5774eeff1",
+          "sizeBytes": 29351,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "LWVC42ty5o8GNnjoM8TODftpyLnjxnozmODj4+WgO1eRICRhlmuawkfVvzv7rXvsibZNJ2hTFgLInJ8ZmXhPCA==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 Go 解析器完整移植为跨平台 ABI v2 CloudProvider 插件，内置纯 JS AES-128-ECB 加解密与持久化 RenderIR 面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.feijipan",
+            "name": "小飞机网盘",
+            "description": "小飞机网盘 ABI v2 跨平台提供者插件：内置纯 JS AES-128-ECB 加解密，支持分享解析（含子目录）、提取码、直链解密、账号验活与容量查询。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.feijipan",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.feijipan"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.feijipan.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.gdrive",
+      "level": "js",
+      "name": "Google Drive",
+      "summary": "Google Drive 公开文件直链与大文件确认页解析",
+      "description": "支持 `drive.google.com/file/d/*` 与 `open?id=*` 链接解析，自动提取大文件确认页参数，并在已授权账号 OAuth Token 时启用 Drive API v3 文件夹列举。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.gdrive"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "Google Drive",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.gdrive",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.gdrive",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.gdrive/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.gdrive/provider.gdrive.js",
+          "sha256": "f2961976b3b88bdaf4278627a5c23b34be364337b71241e5bd6a207e2832bcf6",
+          "sizeBytes": 24955,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "hXAHzeSo2w/JR51HmpyB3yrtmOed/KrCN8DJfsrOcv5vSuyPcbgiVqG1VINlupZcnJDXmyDI/4Kwa99hBu+bCg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.gdrive",
+            "name": "Google Drive",
+            "description": "Google Drive 跨平台 ABI v2 网盘适配器，支持公开文件直链、确认页表单提取与可选 API v3。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.gdrive",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.gdrive"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.gdrive.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.gdrive/provider.gdrive.js",
+          "sha256": "98b94bcbe8f3527f8dba95716443fb446f386025e931769b44090d769c5e7002",
+          "sizeBytes": 22097,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "vXjKrt7AG+wy901ye+YyWwUZYAQLBCaU0OyI8DnupY5w/RIWG4cimZzrnRyzGgWSLAspsk46OPlFAiVepLZDDg==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.gdrive",
+            "name": "Google Drive",
+            "description": "Google Drive 跨平台 ABI v2 网盘适配器，支持公开文件直链、确认页表单提取与可选 API v3。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.gdrive",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.gdrive"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.gdrive.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.guangya",
+      "level": "js",
+      "name": "光鸭网盘",
+      "summary": "光鸭网盘分享解析与直链获取",
+      "description": "支持 `guangyapan.com/s/*` 分享链接解析，调用官方 `userres/v1` 接口完成令牌换取、目录浏览与签名直链下载。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.guangya"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "光鸭网盘",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.guangya",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.guangya",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.guangya/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.guangya/provider.guangya.js",
+          "sha256": "5772309907301ae07b39cb2945919df19e256313786b88f0f437adb51dd21538",
+          "sizeBytes": 22985,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account"
+          ],
+          "signature": "RiAO8g3SPW0r4UIl48j3XDzUapFB0klG+uQIlESJag2hWDNLiujIcMpjwgQzibHsR9I8SfczTKCBKti2zF5qBg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.guangya",
+            "name": "光鸭网盘",
+            "description": "光鸭网盘跨平台 ABI v2 网盘适配器，支持分享目录解析与免登直链获取。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.guangya",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.guangya"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.guangya.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.guangya/provider.guangya.js",
+          "sha256": "aad192432df850b81aaec93c697729d527e6c5ddb278b9af8ab370d65ad0783c",
+          "sizeBytes": 20835,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "m2Mj3TWRYCzPUroc55oFyy7lRoFkurzaEtduHeRBo52vRmHRwNqUdTzlgls2XEY41kMOQje/KlBpqdDxsRAQBQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.guangya",
+            "name": "光鸭网盘",
+            "description": "光鸭网盘跨平台 ABI v2 网盘适配器，支持分享目录解析与免登直链获取。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.guangya",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.guangya"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.guangya.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.ilanzou",
+      "level": "js",
+      "name": "蓝奏优享",
+      "summary": "蓝奏优享 ABI v2 提供者：AES-128-ECB 纯 JS 加密、分享解析与子目录、302 直链跳转、账号验活与移动",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。内置纯 JS AES-128-ECB + PKCS7（Hex 输出，Key=lanZouY-disk-app），对接 apix.ilanzou.com 与 apis.ilanzou.com 官方接口：支持 /unproved/share/list（含子目录）、/unproved/file/redirect（跟随 302 或读 Location）、/proved/user/account/map 账号验活及 /proved/file/folder/move 文件移动。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.ilanzou"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "蓝奏优享",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ilanzou",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ilanzou",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.ilanzou/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-29T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.ilanzou/provider.ilanzou.js",
+          "sha256": "3505aceb5bc1a78bf79e97ef1bec99d43e8fc4131b630834a63278ee930a7db2",
+          "sizeBytes": 25370,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "wXmM7W4ptp6mmP0/jP7ZvVH8N79bWUVZkWQ4Ksfjiqk/8jsNNZhsHoChzASZ6SJXrGpQJ+Kk5NZ+CAJ6F+ksAQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 Go 解析器完整移植为跨平台 ABI v2 CloudProvider 插件，内置纯 JS AES-128-ECB 与持久化 RenderIR 面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.ilanzou",
+            "name": "蓝奏优享",
+            "description": "蓝奏优享 ABI v2 跨平台提供者插件：内置纯 JS AES-128-ECB 加解密，支持分享解析（含子目录）、302 直链重定向、账号验活与文件移动。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.ilanzou",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.ilanzou"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.ilanzou.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.jianguoyun",
+      "level": "js",
+      "name": "坚果云",
+      "summary": "坚果云公开分享与 WebDAV 地址解析",
+      "description": "支持 `jianguoyun.com/p/*` 分享链接与 `dav.jianguoyun.com/dav/*` WebDAV 直链解析，支持可选账号 Basic Auth 注入。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.jianguoyun"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "坚果云",
+        "WebDAV",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.jianguoyun",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.jianguoyun",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.jianguoyun/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.jianguoyun/provider.jianguoyun.js",
+          "sha256": "3105564201d0067172749e6e088e09edb38ff71fbbec5ef3b0206ce8fd3500f4",
+          "sizeBytes": 26653,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account"
+          ],
+          "signature": "HkwzcLqhnMy6NM5AfSiMAszz+fgPvjb5PSTGfdvYmLtKftL/+kIxu9p7wXi5uPriRd8PPKPO6gnkzNGBz8StCw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.jianguoyun",
+            "name": "坚果云",
+            "description": "坚果云跨平台 ABI v2 网盘适配器，支持公开分享页直链提取与 WebDAV 地址解析。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.jianguoyun",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.jianguoyun"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.jianguoyun.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.jianguoyun/provider.jianguoyun.js",
+          "sha256": "8a728377577ced1b1272092a7c9634208280c641bc022486f547f1d7be6e3a11",
+          "sizeBytes": 25006,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "fU+OyHih/BRdZdLIu3jHonRZgPkx1XS3h39YoyUbqfQ1AAxSxBXjgn9X+sit9Ze7bXQoNdXCKmWUT3Xr/WXYBA==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.jianguoyun",
+            "name": "坚果云",
+            "description": "坚果云跨平台 ABI v2 网盘适配器，支持公开分享页直链提取与 WebDAV 地址解析。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.jianguoyun",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.jianguoyun"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.jianguoyun.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.lanzou",
+      "level": "js",
+      "name": "蓝奏云",
+      "summary": "蓝奏云分享解析与免登直链获取（支持 acw_sc__v2、嵌套子目录与重定向跟随）",
+      "description": "支持蓝奏云单文件与多页文件夹分享链接解析，内置逐跳重定向 URL 追踪、分主机 CookieJar、`acw_sc__v2` 挑战解算与嵌套 `<div class=\"foldername\">` 子目录解析。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.lanzou"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "蓝奏云",
+        "网盘",
+        "直链",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.lanzou",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.lanzou",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.lanzou/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.lanzou/provider.lanzou.js",
+          "sha256": "2d87e1eb30551676b28430af23281df07b6a405bf449fd10b8ab4e8d24f56838",
+          "sizeBytes": 57266,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account"
+          ],
+          "signature": "W66i3/fD5VUMbYz794JVDucSILCrsfhzeWTY78RVd8hbsp0eksDv8jyZipUKiTaXweJskpeQaCO6hjpPFP+9CQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.lanzou",
+            "name": "蓝奏云",
+            "description": "蓝奏云跨平台 ABI v2 网盘适配器，支持重定向跟随、acw_sc__v2 挑战自动解算、嵌套子目录与直链探测。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.lanzou",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.lanzou"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.lanzou.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.lanzou/provider.lanzou.js",
+          "sha256": "99fa8c75b1cbdc478ee6ed18aea57843bd920027fbcd1249665b70df13a0a79c",
+          "sizeBytes": 54082,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "foCakVJwFSiBGyiFGXSkbltfIG23JolaMmVHyploGQk9bHZyajtLSztnIMKMvx3qB3OnutrcN/azihqViwzkBg==",
+          "keyId": "official-2026",
+          "changelog": "升级至跨平台 ABI v2 JS CloudProvider 插件，完整对齐 Go 端重定向跟随、acw_sc__v2 与子目录解析修复。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.lanzou",
+            "name": "蓝奏云",
+            "description": "蓝奏云跨平台 ABI v2 网盘适配器，支持重定向跟随、acw_sc__v2 挑战自动解算、嵌套子目录与直链探测。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.lanzou",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.lanzou"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.lanzou.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.mega",
+      "level": "js",
+      "name": "MEGA",
+      "summary": "MEGA 单文件/文件夹节点解析与加密流地址获取",
+      "description": "支持 `mega.nz/file/*#*`、`mega.nz/folder/*#*` 与旧版 `mega.co.nz/#!*` 链接解析，调用官方 `g.api.mega.co.nz/cs` 接口返回节点信息、密文下载地址与片段密钥。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.mega"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "MEGA",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mega",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mega",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mega/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mega/provider.mega.js",
+          "sha256": "52d2aae54f88396b627cf12115246261c912085d25589ddb4cfa896eef829edb",
+          "sizeBytes": 18967,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "78Kk3boyCKAAjC6Phc1J1qMkuacwSmhe/nC92luN9xJV/DTO7dT97p0gsI/oKTnVhLfaYI+oe9XIgAOqcYN9Cw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.mega",
+            "name": "MEGA",
+            "description": "MEGA 跨平台 ABI v2 网盘适配器，基于 g.api.mega.co.nz JSON-RPC 解析分享节点与加密流地址。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mega",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.mega"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.mega.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mega/provider.mega.js",
+          "sha256": "8ed678b18985ac22dd4681f24090f9d5c3bccfb474d9078e73acd5a21831ecda",
+          "sizeBytes": 16107,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "ZNFQMvdTJdIEv+qjiNF1CyQliqzR35dWETOxr347zIxsBQ8noCOS325rVgapAak3Bj8DJUpOx5JZtt3mnpWRAw==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.mega",
+            "name": "MEGA",
+            "description": "MEGA 跨平台 ABI v2 网盘适配器，基于 g.api.mega.co.nz JSON-RPC 解析分享节点与加密流地址。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mega",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.mega"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.mega.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.mobile139",
+      "level": "js",
+      "name": "中国移动云盘",
+      "summary": "中国移动云盘（139）分享解析与免登直链获取",
+      "description": "支持 `yun.139.com` / `caiyun.139.com` / `mcloud.139.com` 分享链接解析与直链获取，内置 AES-128-CBC 加解密与 `mcloud-sign` MD5 签名。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.mobile139"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "移动云盘",
+        "139",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mobile139",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mobile139",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mobile139/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mobile139/provider.mobile139.js",
+          "sha256": "751d700eac9fa248c1bd22be3f675f6da653966e9af60ca5986490d756c9679d",
+          "sizeBytes": 30192,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account"
+          ],
+          "signature": "HuyKbxK6iDojf+05xUrr+7usk84lD/A2nJ3WmRGHDGqwyGT3VmgTkOZnbJdip7mr+UxnAvSMzGfi9TiTudogCw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.mobile139",
+            "name": "中国移动云盘",
+            "description": "中国移动云盘（139）跨平台 ABI v2 网盘适配器，内置 AES-128-CBC 协议与 mcloud-sign 签名取链。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mobile139",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.mobile139"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.mobile139.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.mobile139/provider.mobile139.js",
+          "sha256": "82da84f1fd3721114a1f428d9f5349d01918648462ac68af094456cbb38d3f63",
+          "sizeBytes": 28242,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "DoEZV98qPhpBfGSCCpeAbuEXHRrLJaB1dnT+LOReYwdWPq/bL8vhdRQgg27vcta+3g23L247TGIewaLmNsXYCQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.mobile139",
+            "name": "中国移动云盘",
+            "description": "中国移动云盘（139）跨平台 ABI v2 网盘适配器，内置 AES-128-CBC 协议与 mcloud-sign 签名取链。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.mobile139",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.mobile139"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.mobile139.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.onedrive",
+      "level": "js",
+      "name": "OneDrive",
+      "summary": "OneDrive 分享解析与直链获取（支持 1drv.ms 与 SharePoint）",
+      "description": "支持 `1drv.ms`、`onedrive.live.com` 与 `*.sharepoint.com` 分享链接解析，基于 OneDrive Shares API v1.0 提取直链与子项。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.onedrive"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "OneDrive",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.onedrive",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.onedrive",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.onedrive/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.onedrive/provider.onedrive.js",
+          "sha256": "434039a1f488ee30f6757def83d671d6f5df4bd26b56ad80cf1cc98674dcdfe6",
+          "sizeBytes": 25148,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "QFii+kX8GVN8NkFK6dWZNays8nzHgbw4s6wJ91n3fs+IUv011cgfD9y4JZxl3P5jmfjajhunzO+Im+Sc0yeFAw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.onedrive",
+            "name": "OneDrive",
+            "description": "OneDrive 跨平台 ABI v2 网盘适配器，支持 1drv.ms 展开、Shares API 目录解析与 SharePoint 回退。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.onedrive",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.onedrive"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.onedrive.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.onedrive/provider.onedrive.js",
+          "sha256": "b4a0acabc7a7b15d89843fea62393d1d0c78ac1cf074dbe64227d7d435972831",
+          "sizeBytes": 20983,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "IaRoUoSQDOe2/yHpJvp0FaUT0ZITdXBWA93F+Acy7aL+ZezcAgMQKt+Ni0ZMPK6RbbS75ksntr67KG3h5EyPBA==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.onedrive",
+            "name": "OneDrive",
+            "description": "OneDrive 跨平台 ABI v2 网盘适配器，支持 1drv.ms 展开、Shares API 目录解析与 SharePoint 回退。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.onedrive",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.onedrive"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.onedrive.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.pan115",
+      "level": "js",
+      "name": "115网盘",
+      "summary": "115网盘 ABI v2 提供者：分享与口令解析、PC/分享加密直链与 UID/CID/SEID 验活",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方 115 接口：webapi.115.com/share/snap 解析分享与口令、纯 ES5 实现 Pan115 RSA-1024 + XOR 编解码调用 proapi.115.com/app/share/downurl 与 /app/chrome/downurl 取直链，并支持 my.115.com/?ct=ajax&ac=nav 验活。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.pan115"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "115",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan115",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan115",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan115/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.1",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan115/provider.pan115.js",
+          "sha256": "e2c3e1abf5380d2df74d70d3c35808846402766c394be004aceade6afd06a1f7",
+          "sizeBytes": 31378,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "WpVQqKW6ffWiTfPjm/zcJEeeMUaoSDyBJ0IHzDykh0fe6zKqzwtNZ/qgFmqduQ1kiXfYynMw52W7oQyhDW+cBw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan115",
+            "name": "115网盘",
+            "description": "115网盘 ABI v2 跨平台提供者插件：支持分享链接/口令解析、RSA+XOR 加密协议取链与账号验活。",
+            "version": "2.1.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan115",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan115"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan115.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan115/provider.pan115.js",
+          "sha256": "2d36fdbbd7d9a151a7237ab813f4a7fdcd38ce854e27edfad485749243554285",
+          "sizeBytes": 31359,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "f22d05l3vnd7KZR+l8tArfC+tD8sOVsRh7d2MJYGw11kFrHbzS/Te12q3hGEiAvcesjMCCyrE36yydFd9gqRAQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan115",
+            "name": "115网盘",
+            "description": "115网盘 ABI v2 跨平台提供者插件：支持分享链接/口令解析、RSA+XOR 加密协议取链与账号验活。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan115",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan115"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan115.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan115/provider.pan115.js",
+          "sha256": "367dc52efb7921105b7aac9d160b9de9127fc9eecef5a0de1bb067895a5f13bb",
+          "sizeBytes": 28252,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "NCMVhL4oPk3y2rFEH14GZWub9kekPowRakGP6cB2tNSkn3X2iIpuZy7uM3QDsuvWqQxid7p87NH+S0bZ2GmoCA==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，内置纯 ES5 Pan115 加密取链与配置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan115",
+            "name": "115网盘",
+            "description": "115网盘 ABI v2 跨平台提供者插件：支持分享链接/口令解析、RSA+XOR 加密协议取链与账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan115",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan115"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan115.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.pan123",
+      "level": "js",
+      "name": "123云盘",
+      "summary": "123云盘 ABI v2 提供者：分享解析、CRC32 签名直链、download-v2 解码与 Bearer Token 验活",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方 yun.123pan.cn 接口：/b/api/share/get 分享列表解析、纯 ES5 IEEE CRC32 签名调用 /b/api/share/download/info 与 /api/file/download_info 取链、download-v2 Base64 参数解码与 auto_redirect 跟随，以及 /b/api/user/info 验活。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.pan123"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "123云盘",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan123",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan123",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan123/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.1",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan123/provider.pan123.js",
+          "sha256": "e9c58ac6878eff2788e252efa316e4c18af0a64a5cd543b60414aec3417aa976",
+          "sizeBytes": 23295,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "nTbGB+DruRPTsaHrdmebAh7nPF5XEdPSZdQSa1SnTUceDkWf+hX+7FVdMiupfMysO7/ql3dp69xsUM55BTmhBg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan123",
+            "name": "123云盘",
+            "description": "123云盘 ABI v2 跨平台提供者插件：支持分享链接解析、CRC32 签名取链、download-v2 解码与账号验活。",
+            "version": "2.1.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan123",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan123"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan123.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan123/provider.pan123.js",
+          "sha256": "91510b377af96d74874131ca2ac4909394d41aa53969396c7a5c4f2591ee2e72",
+          "sizeBytes": 23256,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "kPmyD+soJ5Q5luR0VPZ3MBa1lEdbq4Jd4g0mJaUjO6qJ1xXKcq4AXEn4oeoDFjg/xcikpovaMfxmx/LTS826Cg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan123",
+            "name": "123云盘",
+            "description": "123云盘 ABI v2 跨平台提供者插件：支持分享链接解析、CRC32 签名取链、download-v2 解码与账号验活。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan123",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan123"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan123.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pan123/provider.pan123.js",
+          "sha256": "8661e8b85cc5567459e90fba40b6b4dd25fda1c0bbb12a0bd47fa66592c2c9e7",
+          "sizeBytes": 20065,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "ICGu/pogdQdOl6c74YMBsIeDOKR21AZjtAQAjU03IObFTavUJDpeXEdlktB2Uh4YvnQsvrgPZ6j4nQTd2f7eBw==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，新增自动跟随重定向选项面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pan123",
+            "name": "123云盘",
+            "description": "123云盘 ABI v2 跨平台提供者插件：支持分享链接解析、CRC32 签名取链、download-v2 解码与账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pan123",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pan123"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pan123.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.pikpak",
+      "level": "js",
+      "name": "PikPak",
+      "summary": "PikPak 分享解析与原文件直链获取（支持 captcha_sign 与 Token 自动刷新）",
+      "description": "支持 `mypikpak.com/s/*` 与 `pikpakapp.com/s/*` 分享链接解析，内置 Web/App 双端多盐 MD5 `captcha_sign` 与 Token 刷新逻辑。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.pikpak"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "PikPak",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pikpak",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pikpak",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pikpak/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pikpak/provider.pikpak.js",
+          "sha256": "6e78022ec2ce93926d6ad87e92eda219a8128f04b95d7e88daafc13117501725",
+          "sizeBytes": 27087,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "l65ZtWoI+YjjZ5/IHIZH/OBL+YB2AKuSE5MjqwSur7oVxVkjlAfCBL7prBff2YV4421cB/Y+QpjCvOXrCG6cBg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pikpak",
+            "name": "PikPak",
+            "description": "PikPak 跨平台 ABI v2 网盘适配器，内置多盐 captcha_sign、Token 刷新、分享解析与原文件取链。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pikpak",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pikpak"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pikpak.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.pikpak/provider.pikpak.js",
+          "sha256": "72d4ecdc3c5135ade2ce672f9d6f0c9bb4212a51ee2a91bfd8d1e9a99bb151fe",
+          "sizeBytes": 23861,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "/3MC4uiJhRHzvmGwtLjSySw2N57vMqVpmMXzAzu88MBJONe18mgOWq0IKiEMCaDJ69BtZjiLAXgUcnyB/YPBDQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.pikpak",
+            "name": "PikPak",
+            "description": "PikPak 跨平台 ABI v2 网盘适配器，内置多盐 captcha_sign、Token 刷新、分享解析与原文件取链。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.pikpak",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.pikpak"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.pikpak.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.quark",
+      "level": "js",
+      "name": "夸克网盘",
+      "summary": "夸克网盘 ABI v2 提供者：分享解析、免保存直链、临时转存自动清理与游客小文件取链",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方夸克 Web/PC 接口：支持分享链接解析、登录态优先免保存直链（服务端拒绝时自动回退至 YunGet临时转存 并在取链后清理）、游客模式 ≤50MB 直链与 __pugs Cookie 提取，以及账号验活。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.quark"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "夸克",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.quark",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.quark",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.quark/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.1",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.quark/provider.quark.js",
+          "sha256": "a2ec87784435e22d5b805b6ddb0975e7f041f12a34c676b7a0fe9bb1309741bc",
+          "sizeBytes": 37002,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "Kx92O93GTC40kqOI281eWVHdIIVNAseBDsAddFI2UexTcEKTTbRhQmblYJl3krz9+2alf/6oFXpmRR0PwZFGCA==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.quark",
+            "name": "夸克网盘",
+            "description": "夸克网盘 ABI v2 跨平台提供者插件：支持分享链接解析、登录态免保存直链、临时转存回退清理与游客小文件直链。",
+            "version": "2.1.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.quark",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.quark"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.quark.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.quark/provider.quark.js",
+          "sha256": "60d78bf7124b5eae873ae53b36459bb933dee27bb274a03dcfc516b549a5748b",
+          "sizeBytes": 36373,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "Lvq40+NU6kYOZp4J+hpK3iYtC/5egZxT6oM8s7fNDNPglqgApBsjqRmWc+WDlQorm34wmUCO5xeFZ2t2d9rdBQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.quark",
+            "name": "夸克网盘",
+            "description": "夸克网盘 ABI v2 跨平台提供者插件：支持分享链接解析、登录态免保存直链、临时转存回退清理与游客小文件直链。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.quark",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.quark"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.quark.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.quark/provider.quark.js",
+          "sha256": "228ff2b5552e2715b4736d3c39bf5b475387a79d95b5dfb9cd2cf79c266616e7",
+          "sizeBytes": 28035,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "gShuDgMf8xbTTb6Sws9DhSLakAEDD0GeN2baPFkmZypoNxt+kfcoMjeFgY5rrq32ehIWqfxh6lilgBSWa3g3CQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，新增免保存直链开关与 RenderIR 配置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.quark",
+            "name": "夸克网盘",
+            "description": "夸克网盘 ABI v2 跨平台提供者插件：支持分享链接解析、登录态免保存直链、临时转存回退清理与游客小文件直链。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.quark",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.quark"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.quark.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.terabox",
+      "level": "js",
+      "name": "TeraBox",
+      "summary": "TeraBox 分享解析与直链获取（支持多镜像域名）",
+      "description": "支持 `terabox.com`、`teraboxapp.com`、`1024terabox.com`、`1024tera.com`、`nephobox.com` 等域名分享链接解析，内置 `jsToken` 提取、提取码校验与 `share/list` / `shorturlinfo` 回退。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.terabox"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "TeraBox",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.terabox",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.terabox",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.terabox/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.terabox/provider.terabox.js",
+          "sha256": "d2fc12614f3a59ba68b89d1c7c6ab524e03ce315279583fea555917261cc2fb7",
+          "sizeBytes": 25121,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "NBqsV4nKKs9LpUsceId6MP0i6Qp015ClAlRUBeColekN9Sp1ZBdl85BqCdhHIJ+NS3bdAsh5d2u7NHrwOmCoCg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.terabox",
+            "name": "TeraBox",
+            "description": "TeraBox 跨平台 ABI v2 网盘适配器，支持多镜像域名、jsToken 提取、提取码校验与直链获取。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.terabox",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.terabox"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.terabox.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.terabox/provider.terabox.js",
+          "sha256": "5695f679c0bd1be577e64585be34db60954221f4de88258079500c2d7e1e9807",
+          "sizeBytes": 21986,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "log"
+          ],
+          "signature": "c7JnDyWvcTApWibX3J3E5k0j8z93gL4XJFsWJLpS8//YfSp9zf3pMzKY45qhlbkWzj1ztLcxgthBV1yyaMFiDA==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.terabox",
+            "name": "TeraBox",
+            "description": "TeraBox 跨平台 ABI v2 网盘适配器，支持多镜像域名、jsToken 提取、提取码校验与直链获取。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.terabox",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.terabox"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.terabox.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.tianyi",
+      "level": "js",
+      "name": "天翼云盘",
+      "summary": "天翼云盘分享解析与直链获取（支持 FileTooLarge H5 签名降级）",
+      "description": "支持 `cloud.189.cn/t/*` 与 `h5.cloud.189.cn` 分享链接解析，内置 Open189 接口与 `AppKey=600100422` H5 MD5 签名大文件下载降级。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.tianyi"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "天翼云盘",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.tianyi",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.tianyi",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.tianyi/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.tianyi/provider.tianyi.js",
+          "sha256": "7eaacafea854daa0ef7f9e3e4aa5d8308766005818763295c34ba995470bb4db",
+          "sizeBytes": 26599,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account"
+          ],
+          "signature": "jejADfkEuCmU2WCiO9y1vGuqOc//sYePiyurp/brDwUY3eACmq6lmKSHsFwx0T59KgiIkLWpndhYvTfptYixCQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.tianyi",
+            "name": "天翼云盘",
+            "description": "天翼云盘跨平台 ABI v2 网盘适配器，支持分享目录解析、直链获取与大文件 H5 签名降级。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.tianyi",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.tianyi"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.tianyi.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.tianyi/provider.tianyi.js",
+          "sha256": "36d6fdfccca8cd8f39d0e8be8f75a54879c9c601f7003796b591825c83fc1c01",
+          "sizeBytes": 19664,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "7GzeYwSnMsb0cKJKdUDiZjgzCX8QdAxrJx+dQrhbarSo+cUFA2aYO1ET0CeiMGu+gmOJ5esJ1RpJb0PbGweNCg==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.tianyi",
+            "name": "天翼云盘",
+            "description": "天翼云盘跨平台 ABI v2 网盘适配器，支持分享目录解析、直链获取与大文件 H5 签名降级。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.tianyi",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.tianyi"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.tianyi.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.uc",
+      "level": "js",
+      "name": "UC网盘",
+      "summary": "UC网盘 ABI v2 提供者：分享解析、临时转存直链与自动清理、账号验活",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用官方 UC 网盘 pc-api.uc.cn 接口：支持 sharepage/token + transfer_share/detail 分享列表解析、YunGet临时转存 自动转存并轮询取直链、失败/完成后清理临时目录，以及 __pus/__puus 账号验活。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.uc"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "UC",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.uc",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.uc",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.uc/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.1",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.uc/provider.uc.js",
+          "sha256": "83d9d45ae102f7b924312d45b1464cf4f5720ca14ab43432f67ae9c0c34d396c",
+          "sizeBytes": 32572,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "ZhlZB/VvrIlcWvfIKYdbW+bBmY9MalRGB/Vhfe1rZCr7QCk7OiH3oErtHprIdkcBn96AcOxPV3D7Fbd+pNGVDg==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.uc",
+            "name": "UC网盘",
+            "description": "UC网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存取链与自动清理、账号验活。",
+            "version": "2.1.1",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.uc",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.uc"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.uc.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.uc/provider.uc.js",
+          "sha256": "5d4c38302a404bee6ff8a75e61e9c40cf4dfc2e36f2d4cc644621181a2cc4bae",
+          "sizeBytes": 31884,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "cXaAgdWPx28p3lc7w0drhIVVlStxbfVlTdQNX9FrS8GgD3+6/fs+tOSDEsCejxF2ltTTrCW1QFMAC4BZg3VCDA==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.uc",
+            "name": "UC网盘",
+            "description": "UC网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存取链与自动清理、账号验活。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.uc",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.uc"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.uc.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.uc/provider.uc.js",
+          "sha256": "4fd718d511e02bd7eaee21a30e8cd68e98436dba83a613bcc5aea0dac9f1fb1e",
+          "sizeBytes": 25904,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "eHRYnMEID+xXEqFspjgZS5OKGrXqu/COq+sMHKetcV+3gQrNOTYYYlS5D285UKPq/8JZH2Igu4RoTByYaabiDQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 ABI v2 重构为跨平台 CloudProvider 插件，支持临时转存清理选项面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.uc",
+            "name": "UC网盘",
+            "description": "UC网盘 ABI v2 跨平台提供者插件：支持分享链接解析、临时转存取链与自动清理、账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.uc",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.uc"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.uc.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.weiyun",
+      "level": "js",
+      "name": "腾讯微云",
+      "summary": "腾讯微云 ABI v2 提供者：纯 JS DJB2 g_tk、3 种 Cookie 登录态、目录浏览与 https_download_url 直链",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。内置纯 JS DJB2 g_tk 计算，兼容 QQ/微信 OpenID、OAuth openid+access_token 与传统 p_skey 3 种 Cookie 登录态，对接 www.weiyun.com/webapp/json/{protocol}/{name}（DiskUserInfoGet、DiskDirList、DiskFileBatchDownload）。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.weiyun"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "腾讯微云",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.weiyun",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.weiyun",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.weiyun/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-29T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.weiyun/provider.weiyun.js",
+          "sha256": "2eceee02dedd6cc16ef4ada164f99824a7372414945ff0a60469553e447ab20c",
+          "sizeBytes": 16536,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "4NVfGVaGR8iULcfL3EjObzkkfpxz4mw4B6PTOUWk7utvGciSZjKKQwIJ5WR6W2mwYrxeuF4CJgw2uw24jcSLCg==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 Go 解析器完整移植为跨平台 ABI v2 CloudProvider 插件，新增持久化 RenderIR 面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.weiyun",
+            "name": "腾讯微云",
+            "description": "腾讯微云 ABI v2 跨平台提供者插件：内置纯 JS DJB2 g_tk 算法，兼容 3 种 Cookie 登录态，支持账号验活、目录分页浏览与批量下载直链获取。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.weiyun",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.weiyun"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.weiyun.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.wopan",
+      "level": "js",
+      "name": "联通沃盘",
+      "summary": "联通沃盘 ABI v2 提供者：AES-128-CBC + MD5 签名、令牌自动续期、个人网盘浏览与直链获取",
+      "description": "跨平台 JS CloudProvider 插件（Windows / Android）。复用 host.crypto.aesCbcEncrypt/Decrypt 与 MD5 签名对接 panservice.mail.wo.cn/{channel}/dispatcher（AppQueryUser、AppRefreshToken、QueryAllFiles、GetDownloadUrlV2/GetDownloadUrl），兼容 H5 1001000035 与 App 1001000021 双端协议。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.wopan"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "网盘",
+        "联通沃盘",
+        "CloudProvider",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.wopan",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.wopan",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.wopan/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-29T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.wopan/provider.wopan.js",
+          "sha256": "e8bfef5daf1f3e52751d30b61e09b76a3e19b7134487de9fcd35de64090fbc32",
+          "sizeBytes": 23020,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account",
+            "ui",
+            "storage"
+          ],
+          "signature": "IW02Z7Z1YEd6T/vt6sh78poaLQ2DQabE0ILMq1bJlItfPAr1IB07CRFlufclV3QZPQpmSH6FFaOlwW6e2/I4AQ==",
+          "keyId": "official-2026",
+          "changelog": "2.0.0：基于 Go 解析器完整移植为跨平台 ABI v2 CloudProvider 插件，新增持久化 RenderIR 面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.wopan",
+            "name": "联通沃盘",
+            "description": "联通沃盘 ABI v2 跨平台提供者插件：支持 AES-128-CBC + MD5 签名通信、AppRefreshToken 自动续期、目录浏览、直链获取与账号验活。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.wopan",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.wopan"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.wopan.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.uiPanel"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "provider.xunlei",
+      "level": "js",
+      "name": "迅雷云盘",
+      "summary": "迅雷云盘分享解析与直链获取（内置 10 盐 captcha_sign）",
+      "description": "支持 `pan.xunlei.com/s/*` 分享链接解析，内置 10 盐 MD5 `captcha_sign` 初始化、`share/restore` 转存与 `_magic=2021` 原文件取链。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https",
+        "http"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.provider.xunlei"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "迅雷云盘",
+        "网盘",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.xunlei",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.xunlei",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.xunlei/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.xunlei/provider.xunlei.js",
+          "sha256": "25526f2e04dac45d0e22748243e5c7e118f3ef29525d7bb855586b60790a7314",
+          "sizeBytes": 32684,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log",
+            "account"
+          ],
+          "signature": "QJFgKDXYsp2xuet9YqM9LT83GgTxnL+5khH/GT0XJLb9uBX1re2jS1/7lKh0nc/0a+a9SbR9/oiXRR5+gyBRDw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.xunlei",
+            "name": "迅雷云盘",
+            "description": "迅雷云盘跨平台 ABI v2 网盘适配器，内置 10 盐 captcha_sign 签名、分享解析与自动转存取链。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.xunlei",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.xunlei"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "permissions": [
+              "http",
+              "crypto",
+              "time",
+              "log",
+              "account"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.xunlei.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/provider.xunlei/provider.xunlei.js",
+          "sha256": "1963fb18c97ea40fd2ccdeaa932c757ecabc3968402233d1d8fc1cf92ce2e229",
+          "sizeBytes": 30856,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "http",
+            "crypto",
+            "time",
+            "log"
+          ],
+          "signature": "ADwLBLEjCT0G4+JH8K9kh99x9ddcPZ3ZSQ0V2ZGb4BXc6Xt9O5gkfAuo1O2RQpe9EDifoCOFTzfq9rf+FXyRBg==",
+          "keyId": "official-2026",
+          "changelog": "首次发布跨平台 ABI v2 JS CloudProvider 插件。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "provider.xunlei",
+            "name": "迅雷云盘",
+            "description": "迅雷云盘跨平台 ABI v2 网盘适配器，内置 10 盐 captcha_sign 签名、分享解析与自动转存取链。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/provider.xunlei",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.provider.xunlei"
+            ],
+            "protocols": [
+              "https",
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "provider.xunlei.js"
+            },
+            "extensionPoints": [
+              "turbo.providerAdapter",
+              "turbo.linkParser"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "strategy.smart-cloud-tuning",
+      "level": "js",
+      "name": "智能云调优策略",
+      "summary": "HTTP 429/503 自动降并发、尾片停滞回收与按域名 HTTP/1.1 切换",
+      "description": "## 功能\n\n- 遇到 HTTP 429 或 503 时自动减半并发连接并施加退避延迟，避免触发持续限流。\n- 在 `slow_tail` 阶段下发 `tailReclaimMs`，在高速段接近完成但尾片缓慢时温和收拢并发。\n- 支持按域名（含 `*.example.com` 通配）强制切换 HTTP/1.1。\n- 在宿主授予 `ui` 权限时提供 YunUI 0.7.0 原生配置面板。\n\n## 权限\n\n仅申请 `strategy` 权限；UI 面板按宿主实际授权自动启用。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-hook",
+      "protocols": [],
+      "capabilities": [
+        "dev.turbodl.cap.strategy.smart-cloud-tuning"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "策略",
+        "限流调优",
+        "尾片回收",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/strategy.smart-cloud-tuning",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/strategy.smart-cloud-tuning",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/strategy.smart-cloud-tuning/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/strategy.smart-cloud-tuning/strategy.smart-cloud-tuning.js",
+          "sha256": "5d2435b49663cc2c272ce0361b92e1413b9128cdd7ad34f0393412770be66aa1",
+          "sizeBytes": 11198,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "strategy",
+            "log",
+            "ui",
+            "storage"
+          ],
+          "signature": "nLXGNk4l3aA7o5s6t4SsaXZKltVeWGjDnd5UXX3+EV3yEohlIq4/cNFLGPHdigtg09UWn+n/9jNz//bJRRM+Dw==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "strategy.smart-cloud-tuning",
+            "name": "智能云调优策略",
+            "description": "StrategyLayer 调优插件：在 HTTP 429/503 时自动降并发与退避重试，尾片停滞自动回收，支持按域名强制 HTTP/1.1。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/strategy.smart-cloud-tuning",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [
+              "dev.turbodl.cap.strategy.smart-cloud-tuning"
+            ],
+            "protocols": [],
+            "permissions": [
+              "strategy",
+              "log",
+              "ui",
+              "storage"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "strategy.smart-cloud-tuning.js"
+            },
+            "extensionPoints": [
+              "turbo.strategyLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/strategy.smart-cloud-tuning/strategy.smart-cloud-tuning.js",
+          "sha256": "55587d649b73fd3dd3024bb32d27c6ce98981b6eb10498e7239d88abd4b39dfc",
+          "sizeBytes": 9583,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "strategy",
+            "log"
+          ],
+          "signature": "7j9zzDun+AEPeh0aoVzY7P7jz51R5TXbYn0c4g4Iy/vB19aOSBcZ5CDCfeulP1azTDT8v9tG8AHD9o/7+L0vAA==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：StrategyLayer 自动降并发、尾片停滞回收、按域名 HTTP/1.1 开关与 RenderIR 设置面板。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "strategy.smart-cloud-tuning",
+            "name": "智能云调优策略",
+            "description": "StrategyLayer 调优插件：在 HTTP 429/503 时自动降并发与退避重试，尾片停滞自动回收，支持按域名强制 HTTP/1.1。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/strategy.smart-cloud-tuning",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [
+              "dev.turbodl.cap.strategy.smart-cloud-tuning"
+            ],
+            "protocols": [],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "strategy.smart-cloud-tuning.js"
+            },
+            "extensionPoints": [
+              "turbo.strategyLayer",
+              "turbo.uiPanel"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "support.official",
+      "level": "js",
+      "name": "官方支持入口",
+      "summary": "官方支持入口：赞赏方式与项目链接（P7 支持页插件化的第一个真实用例）",
+      "description": "## 这是什么\n\n「支持开发」页的内容提供者。安装并启用后，支持页显示本插件声明的内容（说明文字、微信赞赏码、项目主页链接）；卸载后回到应用内置的兜底内容。\n\n## 它本身不提供下载能力\n\n它的价值是验证 P7 的扩展点：支持页内容从写死在 App 里，变成由插件提供。装上/卸载它，就能验证支持页的插件通道是通的。\n\n## 权限\n\n不申请任何宿主能力（permissions 为空）——它只是声明数据，不执行网络或存储操作。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "yung-support",
+      "protocols": [],
+      "capabilities": [],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 1,
+      "tags": [
+        "官方",
+        "支持页",
+        "无权限"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/support.official",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/support.official",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/support.official/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "releasedAt": "2026-10-11T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/support.official/support.official.js",
+          "sha256": "52fadd0cbec54c41388b159493a86c79951be6949206a768766be1ec6dc168ba",
+          "sizeBytes": 1336,
+          "minHostVersion": "2.7.5",
+          "entryLanguage": "js",
+          "permissions": [
+            "log"
+          ],
+          "signature": "cREjkr5jOP/NDh6SL7Ne237AAcH+EcdA+UI9xlu332uaQNw8Xq+DFbMar7apV5KJGrhX259GiwL02cLrIFL+AQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：说明文字 + 微信赞赏码（远程图片）+ 项目主页链接。",
+          "manifest": {
+            "manifestVersion": "1.0",
+            "id": "support.official",
+            "name": "官方支持入口",
+            "description": "官方支持页内容：赞赏方式与项目链接。装上后「支持开发」页由本插件提供，卸载后回到应用内置兜底。",
+            "version": "1.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/support.official",
+            "license": "MIT",
+            "category": "yung-support",
+            "capabilities": [],
+            "protocols": [],
+            "permissions": [],
+            "turbodl": {
+              "apiMajor": 1,
+              "requiredApiVersion": "1.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "support.official.js"
+            },
+            "extensionPoints": [],
+            "services": [],
+            "supportEntries": [
+              {
+                "title": "关于赞赏",
+                "kind": "text",
+                "note": "",
+                "payload": "云取（YunGet）的持续维护与更新依赖大家的支持。可以选择微信赞赏，或到项目主页点一个 Star —— 两者同样感谢。"
+              },
+              {
+                "title": "微信赞赏码",
+                "kind": "image",
+                "note": "截图后在微信「扫一扫」里从相册识别即可",
+                "payload": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/support.official/assets/weixin.png"
+              },
+              {
+                "title": "项目主页",
+                "kind": "link",
+                "note": "源仓库：插件规范、签名工具与发布流程",
+                "payload": "https://github.com/jiayuxuan123/YunGet-Plugins"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "userscript.web-media-helper",
+      "level": "js",
+      "name": "网页媒体嗅探助手",
+      "summary": "在公开 HTTPS 页面采集 <video>/<source>/.m3u8/.mpd 媒体链接并安全回传",
+      "description": "## 功能\n\n- 通过受控 `registerWebViewScript` 注入（`@match: [\"https://*/*\"]`），受宿主浏览器顶层脚本开关控制。\n- 自动扫描公开页面中的 `<video>`、`<source>`、`.m3u8`、`.mpd` 链接并通过 `window.yungetBridge.postMessage` 上报。\n- 宿主回调端对 URL 进行去重并拒绝回环/私有/保留地址及 `blob:`/`data:`/`javascript:` 协议。\n\n## 权限\n\n仅申请 `webview` 权限，不申请网络请求、存储或账号能力。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-adapter",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [
+        "dev.turbodl.cap.webview.web-media-helper"
+      ],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "UserScript",
+        "WebView",
+        "媒体嗅探",
+        "ABI v2"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/userscript.web-media-helper",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/userscript.web-media-helper",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/userscript.web-media-helper/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "2.1.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/userscript.web-media-helper/userscript.web-media-helper.js",
+          "sha256": "898ef53b09b15fe6e89533a8192f3ac732ef35d73ea3f28551c5a2a5bac0498a",
+          "sizeBytes": 7998,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "webview",
+            "log"
+          ],
+          "signature": "GpocM+YWwHqOtDdAxKqr3n3L7QsT1kZbVXchofneDyPzJkWrtpNmwXh83xeS7gscxXWImdnIa/aoJzdxnvBCAQ==",
+          "keyId": "official-2026",
+          "changelog": "v26.12.29 全面精修：权限最小化与 manifest 对齐、配置面板持久化、蓝奏云/延迟转存与跨端兼容加固。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "userscript.web-media-helper",
+            "name": "网页媒体嗅探助手",
+            "description": "受控 WebView UserScript 插件：在公开 HTTPS 页面中识别 <video>/<source>/.m3u8/.mpd 媒体链接并经 bridge 回传宿主。",
+            "version": "2.1.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/userscript.web-media-helper",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.webview.web-media-helper"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "webview",
+              "log"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "userscript.web-media-helper.js"
+            },
+            "extensionPoints": [
+              "turbo.webViewScript"
+            ],
+            "services": []
+          }
+        },
+        {
+          "version": "2.0.0",
+          "releasedAt": "2026-12-28T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/userscript.web-media-helper/userscript.web-media-helper.js",
+          "sha256": "690fe2038665d2e29fe5426a766c2ba8c1c034a23a1840020f1835968d103655",
+          "sizeBytes": 7809,
+          "minHostVersion": "26.12.28",
+          "entryLanguage": "js",
+          "permissions": [
+            "webview",
+            "log"
+          ],
+          "signature": "/R/Eh0qEReaxl7Pk2VFsTO8Bqhztuf+8fvw4hYzj9FuqVEqdijFDxei3BO42BaZfSBfTY+0fEwatVUAKmmKCBQ==",
+          "keyId": "official-2026",
+          "changelog": "首次发布：WebView 媒体嗅探脚本与 onBridgeMessage URL 校验/去重处理。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "userscript.web-media-helper",
+            "name": "网页媒体嗅探助手",
+            "description": "受控 WebView UserScript 插件：在公开 HTTPS 页面中识别 <video>/<source>/.m3u8/.mpd 媒体链接并经 bridge 回传宿主。",
+            "version": "2.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/userscript.web-media-helper",
+            "license": "MIT",
+            "category": "turbodl-adapter",
+            "capabilities": [
+              "dev.turbodl.cap.webview.web-media-helper"
+            ],
+            "protocols": [
+              "https"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "js",
+              "pluginClass": "userscript.web-media-helper.js"
+            },
+            "extensionPoints": [
+              "turbo.webViewScript"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "wasm.filename-sanitizer",
+      "level": "native",
+      "name": "文件名清洗与分卷识别",
+      "summary": "纯计算 WASM 文件名清洗与分卷压缩包识别模块",
+      "description": "在受限线性内存的 WebAssembly 沙盒中安全清洗跨平台非法字符、转义 Windows 保留文件名，并识别常见 rar/7z/zip 分卷压缩包组。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-hook",
+      "protocols": [],
+      "capabilities": [],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "WASM",
+        "工具",
+        "文件名清洗",
+        "分卷识别"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.filename-sanitizer",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.filename-sanitizer",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/wasm.filename-sanitizer/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "releasedAt": "2026-12-30T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/wasm.filename-sanitizer/plugin.wasm",
+          "sha256": "c3f2f78fefb222e16a0b36b7f75964205438a181c2d0aa3aba6165923fad13e7",
+          "sizeBytes": 4814,
+          "minHostVersion": "26.12.30",
+          "entryLanguage": "wasm",
+          "permissions": [],
+          "signature": "ov8r7UeHWt51bAIhqGxHrxjaN/JQ3pk9+1NWmYcSHYY9ygXq3dsK85XkVOi3Oe6p9JLLf/MIsId5MbHAhV6aCA==",
+          "keyId": "official-2026",
+          "changelog": "正式纳入官方签名扩展索引，支持 Windows 与 Android 端一键验签安装。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "wasm.filename-sanitizer",
+            "name": "文件名清洗与分卷识别",
+            "description": "纯计算 WASM 模块：清洗跨平台非法文件名字符、转义 Windows 保留名，并识别常见分卷压缩包组。",
+            "version": "1.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.filename-sanitizer",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [],
+            "protocols": [],
+            "permissions": [],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "wasm",
+              "pluginClass": "plugin.wasm"
+            },
+            "extensionPoints": [
+              "turbo.filenameSanitizer"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "wasm.link-fingerprint",
+      "level": "native",
+      "name": "链接归一化与指纹",
+      "summary": "WASM 链接归一化与稳定去重指纹模块",
+      "description": "去除 URL 追踪参数与锚点，在受限 WebAssembly 沙盒中生成跨端一致的稳定 SHA-256 链接去重指纹。",
+      "author": "YunGet",
+      "license": "MIT",
+      "category": "turbodl-hook",
+      "protocols": [
+        "https"
+      ],
+      "capabilities": [],
+      "platforms": [
+        "windows",
+        "android"
+      ],
+      "abiMajor": 2,
+      "tags": [
+        "WASM",
+        "工具",
+        "去重",
+        "链接指纹"
+      ],
+      "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.link-fingerprint",
+      "sourceUrl": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.link-fingerprint",
+      "manifestUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/wasm.link-fingerprint/turbodl-plugin.json",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "releasedAt": "2026-12-30T00:00:00Z",
+          "downloadUrl": "https://raw.githubusercontent.com/jiayuxuan123/YunGet-Plugins/main/plugins/wasm.link-fingerprint/plugin.wasm",
+          "sha256": "b5d34513a4cd8c1b3ba6b0e00fcbc0f7648c1be24c811d9c917a4ef8891421b1",
+          "sizeBytes": 11135,
+          "minHostVersion": "26.12.30",
+          "entryLanguage": "wasm",
+          "permissions": [
+            "http"
+          ],
+          "signature": "8Eo5XEmcoYIf/t0V+2HQ9tZHbkNjkaIEixE+S3mgHDDLU4dqUDpG9BP4OiAA40QJVrZqCdJWp3dLEjxF2BHnAQ==",
+          "keyId": "official-2026",
+          "changelog": "正式纳入官方签名扩展索引，支持 Windows 与 Android 端一键验签安装。",
+          "manifest": {
+            "manifestVersion": "2.0",
+            "id": "wasm.link-fingerprint",
+            "name": "链接归一化与指纹",
+            "description": "WASM 模块：规范化 URL（剥离追踪参数与锚点）、计算稳定 SHA-256 去重指纹。",
+            "version": "1.0.0",
+            "author": "YunGet",
+            "homepage": "https://github.com/jiayuxuan123/YunGet-Plugins/tree/main/plugins/wasm.link-fingerprint",
+            "license": "MIT",
+            "category": "turbodl-hook",
+            "capabilities": [],
+            "protocols": [
+              "https"
+            ],
+            "permissions": [
+              "http"
+            ],
+            "turbodl": {
+              "apiMajor": 2,
+              "requiredApiVersion": "2.0.0"
+            },
+            "entry": {
+              "language": "wasm",
+              "pluginClass": "plugin.wasm"
+            },
+            "extensionPoints": [
+              "turbo.linkFingerprint"
+            ],
+            "platforms": [
+              "windows",
+              "android"
+            ],
+            "services": []
+          }
+        }
+      ]
+    }
+  ]
+}

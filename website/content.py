@@ -160,10 +160,14 @@ def _load_plugin_index() -> dict | None:
     或者索引正被重新生成时，这个文件都可能不在。所以这里吞掉所有读取/解析异常，
     让页面退回一句"暂时读不到插件源数据"，而不是让整站构建失败。
     """
-    try:
-        return json.loads(PLUGIN_INDEX_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    for candidate in (HERE / "data" / "plugins.json", PLUGIN_INDEX_PATH):
+        try:
+            index = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(index, dict) and isinstance(index.get("plugins"), list):
+                return index
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 PLUGIN_INDEX = _load_plugin_index()
@@ -352,13 +356,16 @@ def _resolver(src_path: str, page_href):
         target = "/".join(parts)
         doc = DOC_BY_SRC.get(target)
         if doc:
+            # GitHub and the local Markdown parser differ on this legacy numeral slug.
+            if target == "docs/CLI-MCP.md" and tail == "六22-家官方网盘插件映射表":
+                tail = "六-22-家官方网盘插件映射表"
             return page_href(doc["key"]) + (f"#{tail}" if tail else "")
         return f"{BLOB}/{target}" + (f"#{tail}" if tail else "")
 
     return link
 
 
-def _page_doc(doc: dict, lang: str, href) -> str:
+def _render_doc(doc, href):
     """渲染一篇镜像文档：标题区 + 目录侧栏 + 正文。"""
     src = doc["src"]
     if src is None:
@@ -380,6 +387,12 @@ def _page_doc(doc: dict, lang: str, href) -> str:
                 variables=DOC_VARIABLES,
             )
 
+    return body, toc, src_label
+
+
+def _page_doc(doc: dict, lang: str, href) -> str:
+    src = doc["src"]
+    body, toc, src_label = _render_doc(doc, href)
     src_url = f"{BLOB}/{src}" if src else REPO
     meta = (
         '<div class="doc-meta">'
@@ -388,33 +401,41 @@ def _page_doc(doc: dict, lang: str, href) -> str:
         f'<a class="mono small" href="{esc(src_url.replace("/blob/", "/raw/"))}">原文下载</a>'
         "</div>"
     )
-    aside = f'<aside class="doc-aside">{toc}{_doc_nav(doc, href)}</aside>'
-    return (
-        '<section class="doc-head"><div class="wrap">'
-        f'<h1>{esc(doc["title"])}</h1>'
-        f'<p class="doc-lead">{esc(doc["blurb"])}</p>'
-        + meta
-        + "</div></section>"
-        + f'<section class="doc-section"><div class="wrap doc-grid">{aside}<article class="doc-body">{body}'
-        + f'<p class="doc-back"><a href="{href("docs")}">← 返回全部文档</a></p></article></div></section>'
-    )
+    toc = toc.replace('<details class="toc" open>', '<details class="toc">', 1) if toc else ''
+    chapter = next((title for _,title,_,keys in transit.DOC_HUB_GROUPS if doc['key'] in keys), '文档')
+    title_area = ('<header class="doc-title-v4 doc-head"><p class="section-kicker">YUNGET / '+esc(chapter)+'</p>'
+                  + f'<h1>{esc(doc["title"])}</h1><p class="doc-lead">{esc(doc["blurb"])}</p>'+meta+'</header>')
+    catalog = ('<aside class="doc-aside doc-page-nav" aria-label="文档页面导航">'
+               + f'<a class="doc-overview" href="{esc(href("docs"))}">← 文档总览</a>' +_doc_nav(doc,href)+'</aside>')
+    local = '<aside class="doc-aside doc-page-toc" aria-label="本页章节">'+toc+'</aside>' if toc else ''
+    family=doc["key"].split("-",1)[0]+"-"
+    ordered=[key for _,_,_,keys in transit.DOC_HUB_GROUPS for key in keys if key.startswith(family)]
+    lookup={d["key"]:d for d in DOC_PAGES}
+    pager=""
+    if doc["key"] in ordered:
+        i=ordered.index(doc["key"])
+        links=[]
+        for title,j in (("上一篇",i-1),("下一篇",i+1)):
+            if 0<=j<len(ordered) and ordered[j] in lookup:
+                item=lookup[ordered[j]]
+                links.append(f'<a href="{esc(href(item["key"]))}"><span>{title}</span><strong>{esc(item["title"])}</strong></a>')
+        pager='<nav class="doc-pager" aria-label="相邻文档">'+''.join(links)+'</nav>' if links else ""
+    reading=('<article class="doc-body doc-reading">'+body+pager+f'<p class="doc-back"><a href="{esc(href("docs"))}">← 返回全部文档</a></p></article>')
+    return '<section class="doc-section doc-section-v4"><div class="wrap doc-grid doc-grid-v4'+(' has-local-toc' if toc else '')+'">'+title_area+catalog+local+reading+'</div></section>'
 
 
 def _doc_nav(current: dict, href) -> str:
-    """侧栏里的其它文档。"""
-    items = []
-    for d in DOC_PAGES:
-        if d["key"] == current["key"]:
-            items.append(f'<li class="cur"><span>{esc(d["title"])}</span></li>')
-        else:
-            items.append(f'<li><a href="{href(d["key"])}">{esc(d["title"])}</a></li>')
-    # 与"本页目录"同理：手机上 12 条页面链接会把正文推出屏幕，折叠成一行标题。
-    # 桌面端仍是常驻侧栏（summary 在宽屏被 site.css 隐藏）。
-    return (
-        '<details class="toc doc-nav" open><summary>全部页面</summary><ul>'
-        + "".join(items)
-        + "</ul></details>"
-    )
+    lookup={d['key']:d for d in DOC_PAGES}
+    chunks=[]
+    for _,title,_,keys in transit.DOC_HUB_GROUPS:
+        entries=[]
+        for key in keys:
+            d=lookup.get(key)
+            if not d:continue
+            label=esc(d['title'])
+            entries.append(f'<li class="cur"><span aria-current="page">{label}</span></li>' if key==current['key'] else f'<li><a href="{esc(href(key))}">{label}</a></li>')
+        if entries:chunks.append(f'<div class="doc-nav-group"><p class="doc-nav-label">{esc(title)}</p><ul>'+''.join(entries)+'</ul></div>')
+    return '<details class="toc doc-nav"><summary>所有文档</summary>'+''.join(chunks)+'</details>'
 
 
 # --------------------------------------------------------------------------- #
@@ -454,6 +475,27 @@ FACTS = {
     "doc_pages": DOC_PAGES,
 }
 
+def _doc_topics(href):
+    from html.parser import HTMLParser
+    class TocLinks(HTMLParser):
+        def __init__(self): super().__init__(); self.anchor=None; self.label=[]; self.items=[]
+        def handle_starttag(self, tag, attrs):
+            if tag=="a":
+                link=dict(attrs).get("href","")
+                if link.startswith("#"): self.anchor=link[1:]; self.label=[]
+        def handle_data(self, data):
+            if self.anchor: self.label.append(data)
+        def handle_endtag(self, tag):
+            if tag=="a" and self.anchor:
+                self.items.append((self.anchor,"".join(self.label).strip())); self.anchor=None
+    topics=[]
+    for doc in DOC_PAGES:
+        if not doc.get("src") or doc.get("raw"): continue
+        _,toc,_=_render_doc(doc,href)
+        parser=TocLinks(); parser.feed(toc)
+        topics.extend((doc["key"],doc["title"],anchor,label) for anchor,label in parser.items if label)
+    return topics
+
 
 def _page_home(lang: str, href) -> str:
     return transit.home(FACTS, href)
@@ -464,7 +506,7 @@ def _page_download(lang: str, href) -> str:
 
 
 def _page_docs(lang: str, href) -> str:
-    return transit.docs(FACTS, href)
+    return transit.docs({**FACTS, "doc_topics": _doc_topics(href)}, href)
 
 
 def _page_plugins(lang: str, href) -> str:

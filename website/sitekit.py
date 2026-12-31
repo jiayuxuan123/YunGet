@@ -24,7 +24,7 @@ def set_asset_fingerprints(assets_dir: Path) -> None:
     if not assets_dir.is_dir():
         return
     for f in sorted(assets_dir.iterdir()):
-        if f.suffix not in (".css", ".js"):
+        if f.name.startswith(".") or f.is_symlink() or not f.is_file() or f.suffix not in (".css", ".js"):
             continue
         digest = hashlib.sha256(f.read_bytes()).hexdigest()[:8]
         _ASSET_FINGERPRINTS[f.name] = f"{f.stem}.{digest}{f.suffix}"

@@ -144,7 +144,7 @@ hls                             ❌
 
 | 键 | 取值 | 说明 |
 |---|---|---|
-| `level` | `"js"` / `"native"` | 能力级别：L1（JS 沙箱，可热加载）/ L2（宿主进程内的原生代码，需重启才生效）。详见 [插件安全模型](PLUGIN-SECURITY.md#能力级别l1--l2) |
+| `level` | `"js"` / `"native"` | 能力级别：L1（JS 沙箱，可热加载）/ L2（宿主进程内的原生代码，需重启才生效）。详见 [插件安全模型](PLUGIN-SECURITY.md) |
 
 **不用手写**：`index` 子命令会从 `turbodl-plugin.json` 的 `entry.language` 推导（`js` → `"js"`，`kotlin` → `"native"`）。之所以不给作者再加一个必填字段，是因为那个字段只会与 `entry` 打架，而两处说法不一致时没人知道该信哪个。
 
