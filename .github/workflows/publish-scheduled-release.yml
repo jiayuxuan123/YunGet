@@ -2,10 +2,12 @@ name: Publish Scheduled Draft Release
 
 on:
   schedule:
-    # 2027-01-01 00:00 Beijing Time (2026-12-31 16:00 UTC)
+    # 2027-01-01 00:00 Beijing Time (2026-12-31 16:00 UTC) + staggered off-peak idempotent retries
     - cron: '0 16 31 12 *'
-    # 00:10 Beijing Time idempotent safety retry
+    - cron: '3 16 31 12 *'
     - cron: '10 16 31 12 *'
+    - cron: '25 16 31 12 *'
+    - cron: '47 16 31 12 *'
   workflow_dispatch:
     inputs:
       tag:
