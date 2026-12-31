@@ -74,7 +74,10 @@ jobs:
           # publication workflow may differ from the signed build commit.
           git diff --exit-code "$BUILD_COMMIT" "$GITHUB_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
           META=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
-          IS_DRAFT=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["id"] == 505068607 and r["tag_name"] == "v27.01.01" and not r["prerelease"]; print(str(r["draft"]).lower())' "$META")
+          # GitHub assigned the draft's temporary tag on the first promotion.
+          # Repair only this exact release ID and expected temporary tag.
+          IS_DRAFT=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["id"] == 505068607 and not r["prerelease"] and (r["tag_name"] == "v27.01.01" or (r["tag_name"] == "untagged-ed8f4065fe2d6d653b37" and not r["draft"])); print(str(r["draft"]).lower())' "$META")
+          CURRENT_TAG=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["tag_name"])' "$META")
 
           # All 19 assets must be the exact uploaded batch whose ARM64 APK was
           # cold-start tested on Android 16, never a replaced or incomplete batch.
@@ -89,25 +92,38 @@ jobs:
           '
 
           TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '[.[] | select(.ref == "refs/tags/v27.01.01")] | if length == 0 then "" elif length == 1 and .[0].object.type == "commit" then .[0].object.sha else error("Unexpected tag ref") end')
-          if [[ "$IS_DRAFT" == "true" ]]; then
-            # GITHUB_TOKEN can tag the current default branch head. Its only
-            # allowed source difference from BUILD_COMMIT is this workflow.
+          # On first publication or correction of the exact temporary release,
+          # explicitly create the intended tag and send tag_name in the PATCH.
+          if [[ "$IS_DRAFT" == "true" || "$CURRENT_TAG" != "$TAG" ]]; then
             MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
             [[ "$MAIN_SHA" == "$GITHUB_SHA" ]] || { echo "Main moved; refusing to publish"; exit 1; }
-            [[ -z "$TAG_SHA" || "$TAG_SHA" == "$GITHUB_SHA" ]] || { echo "Unexpected existing tag"; exit 1; }
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f target_commitish="$GITHUB_SHA" -F draft=true >/dev/null
-            TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.target_commitish')
-            [[ "$TARGET" == "$GITHUB_SHA" ]] || { echo "Draft target mismatch"; exit 1; }
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f target_commitish="$GITHUB_SHA" -F draft=false -f make_latest=true >/dev/null
-            TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
-            [[ "$TAG_SHA" == "$GITHUB_SHA" ]] || { echo "Published tag target mismatch"; exit 1; }
-            echo "Promoted $TAG to latest published release."
+            if [[ "$CURRENT_TAG" != "$TAG" ]]; then
+              TEMP_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$CURRENT_TAG" --jq '.object.sha')
+              [[ "$TEMP_SHA" == "bf8c5cd694851982813b8def41bcbc8d2046aee4" ]] || { echo "Unexpected temporary release tag"; exit 1; }
+              git diff --exit-code "$BUILD_COMMIT" "$TEMP_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
+            fi
+            if [[ -z "$TAG_SHA" ]]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+              TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+              [[ "$TAG_SHA" == "$GITHUB_SHA" ]] || { echo "Created tag target mismatch"; exit 1; }
+            fi
+            git diff --exit-code "$BUILD_COMMIT" "$TAG_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f tag_name="$TAG" -f target_commitish="$TAG_SHA" -F draft=false -f make_latest=true >/dev/null
+            echo "Published/retagged the original verified release."
           else
             [[ -n "$TAG_SHA" ]] || { echo "Published release is missing its tag"; exit 1; }
             git diff --exit-code "$BUILD_COMMIT" "$TAG_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
             echo "Already published; no release mutation needed."
           fi
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.draft')" == "false" ]] || { echo "Release is still a draft"; exit 1; }
+          FINAL=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["id"] == 505068607 and r["tag_name"] == "v27.01.01" and not r["draft"]; print("Verified public release tag v27.01.01")' "$FINAL"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.id')" == "$RELEASE_ID" ]] || { echo "Release is not latest"; exit 1; }
+          # Clean up only the temporary tag created by this failed promotion.
+          TEMP_TAG=untagged-ed8f4065fe2d6d653b37
+          TEMP_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TEMP_TAG" --jq '[.[] | select(.ref == "refs/tags/untagged-ed8f4065fe2d6d653b37")] | if length == 1 then .[0].object.sha else "" end')
+          if [[ "$TEMP_SHA" == "bf8c5cd694851982813b8def41bcbc8d2046aee4" ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TEMP_TAG" || echo "Temporary tag cleanup deferred."
+          fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Refresh & deploy yunget-site to Cloudflare Pages
