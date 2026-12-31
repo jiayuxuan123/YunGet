@@ -51,6 +51,17 @@ jobs:
             echo "promoted=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Block the reported crashing batch and incomplete replacement uploads.
+          if [[ "$TAG" == "v27.01.01" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/505068607/assets?per_page=100" | python3 -c '
+          import json, sys
+          old = set([978033082,978033084,978033093,978033094,978033097,978033186,978033221,978033289,978033343,978033384,978033441,978033612,978033627,978033766,978033783,978033888,978033971,978034096,978034162])
+          assets = json.load(sys.stdin)
+          ready = {a["name"] for a in assets if a["state"] == "uploaded" and a["size"] > 0}
+          if len(ready) < 19 or any(a["id"] in old for a in assets):
+              sys.exit("Publish blocked: replace the entire 16097ce draft build first.")
+          '
+          fi
           gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest
           echo "Promoted $TAG to latest published release: $URL"
           echo "promoted=true" >> "$GITHUB_OUTPUT"
