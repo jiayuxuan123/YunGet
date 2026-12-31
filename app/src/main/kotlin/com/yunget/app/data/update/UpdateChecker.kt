@@ -187,8 +187,14 @@ object UpdateChecker {
     }
 
     private fun assetHasAbi(name: String, abi: String): Boolean {
+        // 分隔符也可能是更长 ABI 的一部分，不能把 64 位包当作 x86 等短名包。
+        val suffixGuard = when (abi.lowercase()) {
+            "x86" -> "(?!_64(?:[-_.]|$))"
+            "armeabi" -> "(?!-v7a(?:[-_.]|$))"
+            else -> ""
+        }
         val token = Regex(
-            "(^|[-_.])${Regex.escape(abi.lowercase())}([-_.]|$)",
+            "(^|[-_.])${Regex.escape(abi.lowercase())}${suffixGuard}([-_.]|$)",
             RegexOption.IGNORE_CASE,
         )
         return token.containsMatchIn(name)

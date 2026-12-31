@@ -179,6 +179,19 @@ class UpdateVersionTest {
     )
 
     @Test
+    fun shortAbiNamesNeverMatchLongerVariants() {
+        for ((short, long) in listOf("x86" to "x86_64", "armeabi" to "armeabi-v7a")) {
+            val incompatible = "app-$long-release.apk"
+            val exact = "app-$short-release.apk"
+            val universal = "app-universal-release.apk"
+            val device = listOf(short)
+            assertNull(UpdateChecker.selectApk(release(incompatible), device))
+            assertEquals(exact, UpdateChecker.selectApk(release(incompatible, exact), device)?.name)
+            assertEquals(universal, UpdateChecker.selectApk(release(incompatible, universal), device)?.name)
+        }
+    }
+
+    @Test
     fun updaterNeverSelectsOptionalKernelApk() {
         val release = release(
             "YunGet-aria2-kernel-arm64-v8a.apk",
