@@ -1,6 +1,12 @@
 name: Publish Scheduled Draft Release
 
 on:
+  # One-time fallback: GitHub skipped/delayed the first scheduled runs.
+  # This triggers only for an explicit update to this publication workflow.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-scheduled-release.yml'
   schedule:
     # Wake at 23:59 Beijing time; the publish step waits until 2027-01-01 00:00.
     # Staggered retries handle delayed GitHub scheduling and transient failures.
@@ -59,7 +65,7 @@ jobs:
             (( WAIT <= 120 )) || { echo "Not yet New Year; draft retained"; exit 1; }
             sleep "$WAIT"
           fi
-          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]] && (( NOW >= START + 86400 )); then
+          if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]] && (( NOW >= START + 86400 )); then
             echo "Outside the one-time New Year release window"
             exit 1
           fi
