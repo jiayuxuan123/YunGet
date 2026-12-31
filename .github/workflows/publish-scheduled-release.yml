@@ -2,7 +2,8 @@ name: Publish Scheduled Draft Release
 
 on:
   schedule:
-    # 2026-12-31 23:59 Beijing Time (15:59 UTC) + staggered off-peak idempotent retries
+    # Wake at 23:59 Beijing time; the publish step waits until 2027-01-01 00:00.
+    # Staggered retries handle delayed GitHub scheduling and transient failures.
     - cron: '59 15 31 12 *'
     - cron: '3 16 31 12 *'
     - cron: '10 16 31 12 *'
@@ -24,52 +25,87 @@ concurrency:
 
 jobs:
   publish:
-    # Hold automatic promotion until cold-start regression is resolved.
-    if: github.event_name == 'workflow_dispatch'
     name: Publish Draft Release & Deploy Site
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Promote draft release to published latest
+      - name: Promote verified 140 draft release to published latest
         id: promote
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || 'v27.01.01' }}
         run: |
           set -euo pipefail
-          TAG="${{ github.event.inputs.tag || 'v27.01.01' }}"
-          META="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,url,tagName)"
-          IS_DRAFT="$(python3 -c 'import json,sys; print(str(bool(json.loads(sys.argv[1]).get("isDraft"))).lower())' "$META")"
-          URL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("url",""))' "$META")"
-          echo "Release $TAG isDraft=$IS_DRAFT url=$URL"
-          if [[ "$IS_DRAFT" != "true" ]]; then
-            echo "Already published; skipping promotion (idempotent)."
-            echo "promoted=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          TAG="$RELEASE_TAG"
+          RELEASE_ID=505068607
+          BUILD_COMMIT=ee0fb0d6dfaa7e5442b7487a5ba4391cab647c61
+          [[ "$TAG" == "v27.01.01" ]] || { echo "Only the verified v27.01.01 release is authorized"; exit 1; }
+
+          # Never publish early, including a manually dispatched run.
+          START=$(date -u -d '2026-12-31 16:00:00 UTC' +%s)
+          NOW=$(date -u +%s)
+          if (( NOW < START )); then
+            WAIT=$(( START - NOW ))
+            (( WAIT <= 120 )) || { echo "Not yet New Year; draft retained"; exit 1; }
+            sleep "$WAIT"
           fi
-          # Block the reported crashing batch and incomplete replacement uploads.
-          if [[ "$TAG" == "v27.01.01" ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/505068607/assets?per_page=100" | python3 -c '
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]] && (( NOW >= START + 86400 )); then
+            echo "Outside the one-time New Year release window"
+            exit 1
+          fi
+
+          # The tag must identify the tested application source. Only this
+          # publication workflow may differ from the signed build commit.
+          git diff --exit-code "$BUILD_COMMIT" "$GITHUB_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
+          META=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          IS_DRAFT=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["id"] == 505068607 and r["tag_name"] == "v27.01.01" and not r["prerelease"]; print(str(r["draft"]).lower())' "$META")
+
+          # All 19 assets must be the exact uploaded batch whose ARM64 APK was
+          # cold-start tested on Android 16, never a replaced or incomplete batch.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" | python3 -c '
           import json, sys
-          old = set([978033082,978033084,978033093,978033094,978033097,978033186,978033221,978033289,978033343,978033384,978033441,978033612,978033627,978033766,978033783,978033888,978033971,978034096,978034162])
+          expected = [["app-arm64-v8a-26.12.30.1-to-27.01.01.apk.ygdp",978312560,5969880,"sha256:3dd840958ef6446d7b53795d31385aebe34dc438cef7026ad9cd6406441a0da2"],["app-arm64-v8a-26.12.30.2-to-27.01.01.apk.ygdp",978312562,5972280,"sha256:2394931ca8b21b72fbb301167171e54001903e39f8112ba67edc511657079a2f"],["app-arm64-v8a-release.apk",978312565,12701900,"sha256:8e1249cb0f1c5a305d2fea084e5f6b2da45cd3c9db52377e09fe800e772a1ad9"],["app-armeabi-v7a-26.12.30.1-to-27.01.01.apk.ygdp",978312683,5974190,"sha256:d295fff17f61e586e92b810cb80d94fc04c6b6bf064435f8f5e0d99c0e56497d"],["app-armeabi-v7a-26.12.30.2-to-27.01.01.apk.ygdp",978312750,5962968,"sha256:15ecd03bc2a48e357a3f6708a043d70bcee8c4050d1b213e05291816482ab141"],["app-armeabi-v7a-release.apk",978312763,12220288,"sha256:1a233980d22d0fb78eee292c4d946677ac3fe2c893460399a1512ceb157bc1f5"],["app-universal-26.12.30.1-to-27.01.01.apk.ygdp",978312819,5976216,"sha256:2f54efeaf1687ad466b51bb03d6b543be1cd0bc99667c8f8429185a2f122cef9"],["app-universal-26.12.30.2-to-27.01.01.apk.ygdp",978312850,5969040,"sha256:0d67d96cc77766efda1dd1897f97eec83a91c6ffe559494ea556c3c58d83f996"],["app-universal-release.apk",978312895,29086196,"sha256:33614083e77f5d50af68309c165717e9f071f8462f7a38bd91c00c34e7369ddd"],["app-x86_64-26.12.30.1-to-27.01.01.apk.ygdp",978312987,5973987,"sha256:c581bf4de01c3a7e5ff956dd5be92703946c6b7ec29f984f5d6856fa5a621fe0"],["app-x86_64-26.12.30.2-to-27.01.01.apk.ygdp",978313587,5974004,"sha256:275680ddf7e237508dd3fb363dbcff78ce0e10905a635ee22e207797d0446aa0"],["app-x86_64-release.apk",978313776,12873752,"sha256:64b3ca3dc027a237d29cb9a322bb0340867b05fbe89de24564f6d611e7af200d"],["delta-manifest.json",978313860,7175,"sha256:be583c3a82d033db4dd4590ea6c7bc0807a25b207f4bba32877172f0c2d76e2f"],["SHA256SUMS.txt",978312351,1883,"sha256:a9007e5175a49e6898c6aa166b10b31ceb3798376aec6241ceae059878ab6589"],["YunGet-26.12.30.1-to-27.01.01-windows-x64.exe.ygdp",978312358,4438004,"sha256:f3adaa7b18db7c0df5fe3a7fd566e267de8da750cf4aad960d1fe165b9f1632d"],["YunGet-26.12.30.2-to-27.01.01-windows-x64.exe.ygdp",978312341,3473667,"sha256:79f721e9b8684ef06c0a0e2ac9414473a53c0923edef9618fc94610e486a1231"],["YunGet-27.01.01-windows-x64-portable.zip",978312346,28384900,"sha256:222b4a52868ae5ed00950275c32ba5a15c4726282c1f1027a1c86b84306d3b45"],["YunGet-27.01.01-x64-Setup.exe",978312344,20400444,"sha256:3d374fea9b3f46f33455e1f6935182eff166d012566bdf8990dffb41b2754f78"],["YunGet-Link-Helper-Extension.zip",978312464,21466,"sha256:0e576c5549b27773cfd086bc476fed1b226862c0089987511b2a196b6d101ca1"]]
           assets = json.load(sys.stdin)
-          ready = {a["name"] for a in assets if a["state"] == "uploaded" and a["size"] > 0}
-          if len(ready) < 19 or any(a["id"] in old for a in assets):
-              sys.exit("Publish blocked: replace the entire 16097ce draft build first.")
+          actual = [[a["name"], a["id"], a["size"], a.get("digest")] for a in assets]
+          if sorted(actual) != sorted(expected) or any(a["state"] != "uploaded" for a in assets):
+              sys.exit("Publish blocked: assets differ from the verified build 140 batch.")
+          print("Verified all 19 pinned release assets.")
           '
+
+          TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '[.[] | select(.ref == "refs/tags/v27.01.01")] | if length == 0 then "" elif length == 1 and .[0].object.type == "commit" then .[0].object.sha else error("Unexpected tag ref") end')
+          if [[ "$IS_DRAFT" == "true" ]]; then
+            # GITHUB_TOKEN can tag the current default branch head. Its only
+            # allowed source difference from BUILD_COMMIT is this workflow.
+            MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+            [[ "$MAIN_SHA" == "$GITHUB_SHA" ]] || { echo "Main moved; refusing to publish"; exit 1; }
+            [[ -z "$TAG_SHA" || "$TAG_SHA" == "$GITHUB_SHA" ]] || { echo "Unexpected existing tag"; exit 1; }
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f target_commitish="$GITHUB_SHA" -F draft=true >/dev/null
+            TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.target_commitish')
+            [[ "$TARGET" == "$GITHUB_SHA" ]] || { echo "Draft target mismatch"; exit 1; }
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f target_commitish="$GITHUB_SHA" -F draft=false -f make_latest=true >/dev/null
+            TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+            [[ "$TAG_SHA" == "$GITHUB_SHA" ]] || { echo "Published tag target mismatch"; exit 1; }
+            echo "Promoted $TAG to latest published release."
+          else
+            [[ -n "$TAG_SHA" ]] || { echo "Published release is missing its tag"; exit 1; }
+            git diff --exit-code "$BUILD_COMMIT" "$TAG_SHA" -- . ':(exclude).github/workflows/publish-scheduled-release.yml'
+            echo "Already published; no release mutation needed."
           fi
-          gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest
-          echo "Promoted $TAG to latest published release: $URL"
-          echo "promoted=true" >> "$GITHUB_OUTPUT"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.draft')" == "false" ]] || { echo "Release is still a draft"; exit 1; }
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Refresh & deploy yunget-site to Cloudflare Pages
-        if: ${{ steps.promote.outputs.promoted == 'true' }}
+        if: ${{ steps.promote.outputs.ready == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,8 +117,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "${CLOUDFLARE_ACCOUNT_ID:-}" | tr -d '\r\n ' | sed '1s/^\xef\xbb\xbf//')"
           export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
           if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
-            echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured; skipping yunget-site deploy."
-            exit 0
+            echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured; site deployment not complete."
+            exit 1
           fi
           python3 website/refresh_releases.py --repo "${{ github.repository }}"
           python3 website/build.py
