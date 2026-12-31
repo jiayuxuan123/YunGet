@@ -197,7 +197,8 @@ fun ThemeScreen(
                         SettingsDescriptionsToggle(horizontalPadding = 0.dp)
                     }
                 }
-                if (com.yunget.app.ui.theme.SeasonalThemeGate.resolveActiveSkin(ignoreUserOptOut = true) !=
+                if (!com.yunget.app.StartupRecoveryPolicy.ISOLATE_SEASONAL_THEME &&
+                    com.yunget.app.ui.theme.SeasonalThemeGate.resolveActiveSkin(ignoreUserOptOut = true) !=
                     com.yunget.app.ui.theme.SeasonalSkin.NONE
                 ) {
                     item(key = "seasonal_skin") {

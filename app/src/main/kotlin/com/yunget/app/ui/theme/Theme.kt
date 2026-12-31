@@ -325,7 +325,11 @@ fun ComposeEmptyActivityTheme(
     } else {
         AppUiStyle.MODERN
     }
-    val activeSeasonalSkin = SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
+    val activeSeasonalSkin = if (com.yunget.app.StartupRecoveryPolicy.ISOLATE_SEASONAL_THEME) {
+        SeasonalSkin.NONE
+    } else {
+        SeasonalThemeGate.resolveActiveSkin(override = seasonalSkinOverride)
+    }
     // 实时采样系统动态取色种子，确保系统壁纸 / Monet 主题切换时立即刷新缓存而不停留在旧色或云取蓝
     val dynamicAccentKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !inspecting) {
         runCatching { context.getColor(android.R.color.system_accent1_500) }.getOrDefault(0)

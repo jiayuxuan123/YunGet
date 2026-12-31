@@ -60,7 +60,7 @@ func TestV270101_RemoteConfigFestiveOverrideAndOptOut(t *testing.T) {
 		FestiveSkin: updater.RemoteFestiveSkin{Mode: "force_newyear_day", BadgeText: "元旦特辑"},
 	}
 	cfg := store.Settings{UIStyle: "modern"}
-	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNewYearDay {
+	if got := a.resolveSeasonalSkinLocked(cfg); got != SeasonalSkinNewYearDay {
 		t.Fatalf("expected force_newyear_day -> %q, got %q", SeasonalSkinNewYearDay, got)
 	}
 	if badge := a.seasonalBadgeTextLocked(cfg, SeasonalSkinNewYearDay); badge != "元旦特辑" {
@@ -68,19 +68,19 @@ func TestV270101_RemoteConfigFestiveOverrideAndOptOut(t *testing.T) {
 	}
 
 	a.remoteConfig.FestiveSkin.Mode = "force_off"
-	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
+	if got := a.resolveSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
 		t.Fatalf("expected force_off -> none, got %q", got)
 	}
 
 	// User opt-out disables festive override even when remote says force_newyear_day.
 	a.remoteConfig.FestiveSkin.Mode = "force_newyear_day"
 	a.seasonalOptOut = true
-	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
+	if got := a.resolveSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
 		t.Fatalf("expected user opt-out to suppress seasonal skin, got %q", got)
 	}
 	a.seasonalOptOut = false
 	cfg.SeasonalSkinDisabled = true
-	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
+	if got := a.resolveSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
 		t.Fatal("stored opt-out must suppress forced skin after restart")
 	}
 	if got := a.seasonalBadgeTextLocked(cfg, SeasonalSkinNone); got != "" {
@@ -91,12 +91,28 @@ func TestV270101_RemoteConfigFestiveOverrideAndOptOut(t *testing.T) {
 	// RemoteConfigDisabled ignores remote force_newyear.
 	cfg.RemoteConfigDisabled = true
 	a.remoteConfig.FestiveSkin.Mode = "force_newyear"
-	if got := a.activeSeasonalSkinLocked(cfg); got == SeasonalSkinNewYear {
+	if got := a.resolveSeasonalSkinLocked(cfg); got == SeasonalSkinNewYear {
 		t.Fatal("expected RemoteConfigDisabled to ignore remote force_newyear")
 	}
 }
 
+func TestStartupRecoverySuppressesAutomaticSeasonalThemeAndRemoteConfig(t *testing.T) {
+	a := &App{seasonalPreviewOverride: SeasonalSkinNewYearDay}
+	cfg := store.Settings{UIStyle: "modern"}
+	if got := a.activeSeasonalSkinLocked(cfg); got != SeasonalSkinNone {
+		t.Fatalf("recovery draft exposed seasonal skin: %q", got)
+	}
+	a.checkRemoteConfigLocked(false) // Must return before accessing even a store.
+	a.scheduleRemoteConfigPollLocked()
+	if a.remoteConfig != nil || a.remoteConfigBusy {
+		t.Fatal("recovery draft initialized remote configuration")
+	}
+}
+
 func TestV270101_RenderNewYearDayPreviews(t *testing.T) {
+	if startupOptionalFeaturesDisabled {
+		t.Skip("seasonal previews intentionally isolated by the recovery draft")
+	}
 	dir := os.Getenv("YUNGET_V270101_PREVIEWS")
 	if dir == "" {
 		t.Skip("set YUNGET_V270101_PREVIEWS to render 2027 New Year's Day theme previews")

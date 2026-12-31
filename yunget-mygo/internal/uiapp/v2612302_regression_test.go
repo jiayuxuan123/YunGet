@@ -422,6 +422,10 @@ func TestV2612302_RenderAllFixedPreviews(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Do not mislabel normal UI as festive screenshots in a recovery draft.
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	// Render New Year festive theme (light & dark) to verify visual integrity even with custom ThemeColor set.
 	a.currentTab = TabDownload
 	a.seasonalPreviewOverride = SeasonalSkinNewYear

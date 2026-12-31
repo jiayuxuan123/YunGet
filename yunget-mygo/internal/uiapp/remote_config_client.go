@@ -47,6 +47,9 @@ func (a *App) clearRemoteConfigLocked() {
 }
 
 func (a *App) checkRemoteConfigLocked(force bool) {
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	cfg := a.store.Settings()
 	if cfg.RemoteConfigDisabled {
 		a.clearRemoteConfigLocked()
@@ -100,6 +103,9 @@ func (a *App) checkRemoteConfigLocked(force bool) {
 }
 
 func (a *App) triggerRemoteHotfixLocked() {
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	if a.remoteConfig == nil || a.remoteConfig.ActiveHotfix == nil {
 		return
 	}
@@ -114,6 +120,9 @@ func (a *App) triggerRemoteHotfixLocked() {
 }
 
 func (a *App) renderHotfixBannerLocked(c *ui.Context, p Palette, cfg store.Settings) {
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	if cfg.RemoteConfigDisabled || a.remoteConfig == nil || a.remoteConfig.KillSwitch || a.remoteConfig.ActiveHotfix == nil {
 		return
 	}
@@ -149,6 +158,9 @@ func (a *App) renderHotfixBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 }
 
 func (a *App) renderRemoteBannerLocked(c *ui.Context, p Palette, cfg store.Settings, seasonalSkin string) {
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	if cfg.RemoteConfigDisabled || a.remoteConfig == nil || a.remoteConfig.KillSwitch || a.remoteConfig.Banner == nil {
 		return
 	}
@@ -218,6 +230,9 @@ func (a *App) renderRemoteBannerLocked(c *ui.Context, p Palette, cfg store.Setti
 }
 
 func (a *App) scheduleRemoteConfigPollLocked() {
+	if startupOptionalFeaturesDisabled {
+		return
+	}
 	if runtime.GOOS == "windows" && !a.remoteConfigFetchedAt.IsZero() && !a.remoteConfigBusy && !a.store.Settings().RemoteConfigDisabled {
 		if time.Since(a.remoteConfigFetchedAt) >= a.remoteConfigTTLDurationLocked() {
 			a.checkRemoteConfigLocked(false)

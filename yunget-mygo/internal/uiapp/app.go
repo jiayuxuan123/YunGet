@@ -991,7 +991,7 @@ func NewApp() *App {
 			a.mu.Unlock()
 		}()
 	}
-	if runtime.GOOS == "windows" && cfg.LastSeenWhatsNewVersion != version.Current && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" {
+	if !startupOptionalFeaturesDisabled && runtime.GOOS == "windows" && cfg.LastSeenWhatsNewVersion != version.Current && os.Getenv("YUNGET_DESKTOP_PREVIEWS") == "" {
 		a.showWhatsNew = true
 	}
 	if runtime.GOOS == "windows" && cfg.AutoCheckUpdate && store.ShouldAutoCheckUpdate(cfg, time.Now()) {

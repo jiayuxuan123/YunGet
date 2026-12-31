@@ -273,7 +273,11 @@ fun MainScreen(
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
     var showYunUiStudio by rememberSaveable { mutableStateOf(false) }
-    var showWhatsNew by rememberSaveable { mutableStateOf(false) }
+    var showWhatsNew by if (com.yunget.app.StartupRecoveryPolicy.ISOLATE_AUTOMATIC_WHATS_NEW) {
+        remember { mutableStateOf(false) }
+    } else {
+        rememberSaveable { mutableStateOf(false) }
+    }
     var showMigrationPrep by rememberSaveable { mutableStateOf(false) }
     /** 网盘链接收藏（解析页标题栏入口，独立覆盖层）。 */
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
@@ -296,7 +300,7 @@ fun MainScreen(
     var showUpdateDialog by remember { mutableStateOf(false) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     var policyVerdict by remember { mutableStateOf(VersionPolicyVerdict()) }
-    var remoteConfig by remember { mutableStateOf(RemoteConfigClient.defaultPayload()) }
+    var remoteConfig by remember { mutableStateOf(com.yunget.app.data.update.RemoteConfigPayload()) }
     var lastRemoteConfigAtMs by remember { mutableStateOf(0L) }
     var remoteConfigChecking by remember { mutableStateOf(false) }
     var dismissedRemoteBannerId by rememberSaveable { mutableStateOf("") }
@@ -338,6 +342,7 @@ fun MainScreen(
     }
 
     fun refreshRemoteConfig(force: Boolean = false) {
+        if (com.yunget.app.StartupRecoveryPolicy.ISOLATE_REMOTE_CONFIG) return
         val repo = SettingsRepository(context)
         if (!repo.remoteConfigEnabled) {
             lastRemoteConfigAtMs = 0L
@@ -353,6 +358,11 @@ fun MainScreen(
         scope.launch {
             val next = try {
                 RemoteConfigClient.fetch(context)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("YunGet", "Remote config unavailable; continuing locally", error)
+                com.yunget.app.data.update.RemoteConfigPayload()
             } finally {
                 remoteConfigChecking = false
             }
@@ -377,13 +387,15 @@ fun MainScreen(
         refreshRemoteConfig(force = true)
     }
 
-    DisposableEffect(context) {
-        val prefs = context.applicationContext.getSharedPreferences("yunget_settings", Context.MODE_PRIVATE)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "remote_config_enabled" || key == null) refreshRemoteConfig(force = true)
+    if (!com.yunget.app.StartupRecoveryPolicy.ISOLATE_REMOTE_CONFIG) {
+        DisposableEffect(context) {
+            val prefs = context.applicationContext.getSharedPreferences("yunget_settings", Context.MODE_PRIVATE)
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "remote_config_enabled" || key == null) refreshRemoteConfig(force = true)
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -428,7 +440,7 @@ fun MainScreen(
         }
     }
     LaunchedEffect(showOnboarding) {
-        if (!showOnboarding) {
+        if (!com.yunget.app.StartupRecoveryPolicy.ISOLATE_AUTOMATIC_WHATS_NEW && !showOnboarding) {
             val repo = SettingsRepository(context)
             val current = UpdateChecker.currentVersion(context)
             if (current.isNotBlank() && repo.lastSeenWhatsNewVersion != current) {

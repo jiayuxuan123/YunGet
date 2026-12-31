@@ -247,6 +247,11 @@ fun PluginsScreen(
             refreshLive()
             return@LaunchedEffect
         }
+        if (com.yunget.app.StartupRecoveryPolicy.ISOLATE_PLUGIN_AUTOSTART) {
+            refreshLive()
+            SnackbarController.show("抢修候选暂时暂停插件自动装载，已保留插件与授权记录")
+            return@LaunchedEffect
+        }
         val results = runCatching { runtime.start() }.getOrDefault(emptyMap())
         refreshLive()
         val failed = results.filterValues { it != null }

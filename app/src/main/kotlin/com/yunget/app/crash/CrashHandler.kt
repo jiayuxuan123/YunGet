@@ -20,17 +20,18 @@ import java.util.Locale
 class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandler {
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
-        val log = buildCrashLog(thread, throwable)
+        runCatching { android.util.Log.e("YunGetCrash", "Uncaught exception on " + thread.name, throwable) }
+        val log = runCatching { buildCrashLog(thread, throwable) }.getOrElse { throwable.toString() }
         saveCrashLog(log)
         // 同步进诊断日志体系（boot.log + errors.log）：否则下次启动的「日志」「导出」
         // 对这次崩溃一无所知，用户报问题附来的日志里没有崩溃现场。
-        com.yunget.app.util.DiagLog.recordCrash(context, log)
-        com.yunget.app.util.FlightRecorder.recordCrashMarker(context, throwable)
+        runCatching { com.yunget.app.util.DiagLog.recordCrash(context, log) }
+        runCatching { com.yunget.app.util.FlightRecorder.recordCrashMarker(context, throwable) }
 
         // 崩溃可能发生在主线程（主线程已终止），因此崩溃界面必须跑在独立进程
         val intent = Intent(context, CrashActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            putExtra(EXTRA_CRASH_LOG, log)
+            putExtra(EXTRA_CRASH_LOG, log.take(64_000))
         }
         runCatching { context.startActivity(intent) }
 

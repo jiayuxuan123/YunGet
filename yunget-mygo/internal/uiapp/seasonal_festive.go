@@ -21,9 +21,9 @@ var (
 	svgFestiveLantern  = navIcon(`<path d="M12 2v2"/><rect x="9" y="4" width="6" height="2" rx="1"/><ellipse cx="12" cy="11.5" rx="6" ry="5.5"/><path d="M12 6v11M9.5 6.8c-1.2 2.4-1.2 7 0 9.4M14.5 6.8c1.2 2.4 1.2 7 0 9.4"/><rect x="9.5" y="17" width="5" height="1.8" rx="0.9"/><path d="M12 19v3M10.5 19l-.8 2.4M13.5 19l.8 2.4"/>`)
 	svgFestiveCloud    = navIcon(`<path d="M3 16c1.8-3 4.2-3 6-1.2 1.6-3.2 5.4-3.8 7.5-1.2 1.4-1 3.2-.6 4.5 1.4"/>`)
 	svgFestiveSparkle  = navIcon(`<path d="M12 3l1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8Z"/>`)
-	svgFestiveFirework = navIcon(`<path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.9 2.9M16.2 16.2l2.9 2.9M19.1 4.9l-2.9 2.9M7.8 16.2l-2.9 2.9"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>`)
+	svgFestiveFirework = seasonalFireworkIcon(`<path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.9 2.9M16.2 16.2l2.9 2.9M19.1 4.9l-2.9 2.9M7.8 16.2l-2.9 2.9"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>`)
 	// 抗锯齿矢量烟花绽放 SVG（用于 68px 沉浸式头图，避免软渲染斜线锯齿）
-	svgHeroFireworkLarge = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+	svgHeroFireworkLarge = seasonalHeroSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
 <g stroke="#FFE59E" stroke-width="2.2" stroke-linecap="round">
 <line x1="60" y1="60" x2="60" y2="12"/><line x1="60" y1="60" x2="60" y2="108"/>
 <line x1="60" y1="60" x2="12" y2="60"/><line x1="60" y1="60" x2="108" y2="60"/>
@@ -46,8 +46,8 @@ var (
 <circle cx="60" cy="60" r="2.6" fill="#FFFFFF"/>
 </g>
 <circle cx="60" cy="60" r="24" fill="#FFE59E" opacity="0.14"/>
-</svg>`))
-	svgHeroFireworkCoral = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+</svg>`), svgFestiveSparkle)
+	svgHeroFireworkCoral = seasonalHeroSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
 <g stroke="#FFB894" stroke-width="2" stroke-linecap="round">
 <line x1="48" y1="48" x2="48" y2="12"/><line x1="48" y1="48" x2="48" y2="84"/>
 <line x1="48" y1="48" x2="12" y2="48"/><line x1="48" y1="48" x2="84" y2="48"/>
@@ -66,8 +66,8 @@ var (
 <circle cx="48" cy="48" r="2.6" fill="#FFFFFF"/>
 </g>
 <circle cx="48" cy="48" r="18" fill="#FFC58F" opacity="0.16"/>
-</svg>`))
-	svgHeroLanternGold = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 80" fill="none">
+</svg>`), svgFestiveSparkle)
+	svgHeroLanternGold = seasonalHeroSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 80" fill="none">
 <line x1="32" y1="0" x2="32" y2="12" stroke="#F5D07E" stroke-width="2.2" stroke-linecap="round"/>
 <rect x="21" y="11" width="22" height="5" rx="2.5" fill="#F5D07E"/>
 <ellipse cx="32" cy="34" rx="19" ry="18" fill="#D93B2B"/>
@@ -79,9 +79,9 @@ var (
 <line x1="32" y1="55" x2="32" y2="75" stroke="#F5D07E" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="27" y1="55" x2="24" y2="71" stroke="#FFE59E" stroke-width="1.5" stroke-linecap="round"/>
 <line x1="37" y1="55" x2="40" y2="71" stroke="#FFE59E" stroke-width="1.5" stroke-linecap="round"/>
-</svg>`))
-	svgHeroSparkleGold = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 1.5l2.3 8.2L22.5 12l-8.2 2.3L12 22.5l-2.3-8.2L1.5 12l8.2-2.3Z" fill="#FFF1C2" opacity="0.92"/></svg>`))
-	svgHeroConfetti    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 68" fill="none">
+</svg>`), svgFestiveLantern)
+	svgHeroSparkleGold = seasonalHeroSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 1.5l2.3 8.2L22.5 12l-8.2 2.3L12 22.5l-2.3-8.2L1.5 12l8.2-2.3Z" fill="#FFF1C2" opacity="0.92"/></svg>`), svgFestiveSparkle)
+	svgHeroConfetti    = seasonalHeroSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 68" fill="none">
 <path d="M18 52C38 22 56 58 78 28" stroke="#FFE6A3" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
 <path d="M132 14C152 40 168 18 192 48" stroke="#FFC499" stroke-width="1.5" stroke-linecap="round" opacity="0.38"/>
 <rect x="34" y="14" width="7" height="3" rx="1.5" fill="#FFE6A3" opacity="0.72" transform="rotate(-24 34 14)"/>
@@ -92,7 +92,7 @@ var (
 <circle cx="114" cy="16" r="1.8" fill="#FFE59E" opacity="0.7"/>
 <circle cx="170" cy="52" r="2.4" fill="#FFF4D2" opacity="0.68"/>
 <circle cx="24" cy="40" r="1.6" fill="#FFD2A1" opacity="0.62"/>
-</svg>`))
+</svg>`), svgFestiveCloud)
 )
 
 // NewYearDayFestiveLightTokens 冬夜港湾。
@@ -153,7 +153,7 @@ var NewYearFestiveLightTokens = YunUIPaletteTokens{
 	AccentSoft:    YunUIRGB{252, 239, 224}, // #FCEFE0 暖杏金胶囊（非淡粉）
 	OnAccent:      YunUIRGB{255, 255, 255},
 	Ok:            YunUIRGB{31, 111, 71},
-	Warn:          YunUIRGB{197, 143, 50},  // #C58F32 香槟鎏金
+	Warn:          YunUIRGB{197, 143, 50}, // #C58F32 香槟鎏金
 	Risk:          YunUIRGB{179, 38, 30},
 }
 
@@ -195,7 +195,32 @@ func isNewYearWindowActive(now time.Time) bool {
 	return ymd >= 20270125 && ymd <= 20270224
 }
 
+func seasonalFireworkIcon(shapes string) *ui.SVG {
+	if startupOptionalFeaturesDisabled {
+		return svgFestiveSparkle
+	}
+	return navIcon(shapes)
+}
+
+func seasonalHeroSVG(data []byte, fallback *ui.SVG) *ui.SVG {
+	if startupOptionalFeaturesDisabled {
+		return fallback
+	}
+	parsed, err := ui.ParseSVG(data)
+	if err != nil || parsed == nil {
+		return fallback
+	}
+	return parsed
+}
+
 func (a *App) activeSeasonalSkinLocked(cfg store.Settings) string {
+	if startupOptionalFeaturesDisabled {
+		return SeasonalSkinNone
+	}
+	return a.resolveSeasonalSkinLocked(cfg)
+}
+
+func (a *App) resolveSeasonalSkinLocked(cfg store.Settings) string {
 	if a.seasonalPreviewOverride != "" {
 		return a.seasonalPreviewOverride
 	}

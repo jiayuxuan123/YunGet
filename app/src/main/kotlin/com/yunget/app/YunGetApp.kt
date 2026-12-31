@@ -85,7 +85,19 @@ class YunGetApp : Application() {
         runV3LegacyMigration(this)
         // 插件健康检查（P4）：把"已启用但加载不起来"的插件在启动时就记回库里。
         // 刻意放后台线程且吞掉异常 —— 插件坏了不该影响应用启动，也不该阻塞首屏。
-        healthCheckPlugins(this)
+        if (!StartupRecoveryPolicy.ISOLATE_PLUGIN_AUTOSTART) healthCheckPlugins(this)
+        // The rescue draft records system-reported old process exits locally, after startup.
+        // This also works for native crashes for which CrashHandler cannot run.
+        if (StartupRecoveryPolicy.ISOLATE_PLUGIN_AUTOSTART) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                kotlinx.coroutines.delay(1500L)
+                runCatching {
+                    com.yunget.app.crash.PreviousExitReport.record(this@YunGetApp)
+                }.onFailure {
+                    android.util.Log.w("YunGet", "Previous process exit report unavailable", it)
+                }
+            }
+        }
         // 异步清理历史遗留的 MediaStore IS_PENDING=1 孤儿占位记录
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             com.yunget.app.data.download.DownloadSaver.purgeOwnPendingFiles(this@YunGetApp)

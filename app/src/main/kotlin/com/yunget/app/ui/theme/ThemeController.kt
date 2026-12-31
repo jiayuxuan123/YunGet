@@ -132,7 +132,9 @@ object ThemeController {
         motionLevel = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
             .getInt("ui_motion_level", 0).coerceIn(0, 2)
         val prefs = context.getSharedPreferences("yunget_prefs", Context.MODE_PRIVATE)
-        SeasonalThemeGate.userOptedOutForSession = prefs.getBoolean("seasonal_skin_disabled", false)
+        if (!com.yunget.app.StartupRecoveryPolicy.ISOLATE_SEASONAL_THEME) {
+            SeasonalThemeGate.userOptedOutForSession = prefs.getBoolean("seasonal_skin_disabled", false)
+        }
         autoUiDensity = prefs.getBoolean("ui_density_auto", true)
         uiFontScale = prefs.getFloat("ui_font_scale", 1f).coerceIn(0.85f, 1.15f)
         uiSpacingScale = prefs.getFloat("ui_spacing_scale", 0.95f).coerceIn(0.80f, 1.20f)

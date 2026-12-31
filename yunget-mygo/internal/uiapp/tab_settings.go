@@ -620,9 +620,13 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 					})
 					if cfg.UIStyle != "classic" {
 						HDivider(c, p)
-						enabled := !cfg.SeasonalSkinDisabled && !a.seasonalOptOut
-						if ToggleRow(c, p, "cfg-seasonal-skin", "启用节日装扮", "在节日期间自动切换主题", &enabled) {
-							a.setSeasonalEnabledLocked(enabled)
+						if startupOptionalFeaturesDisabled {
+							ui.Text(c, "启动抢修候选：节日装扮暂时隔离，原设置未改。").FontSize(12).TextColor(p.OnSurfaceVariant)
+						} else {
+							enabled := !cfg.SeasonalSkinDisabled && !a.seasonalOptOut
+							if ToggleRow(c, p, "cfg-seasonal-skin", "启用节日装扮", "在节日期间自动切换主题", &enabled) {
+								a.setSeasonalEnabledLocked(enabled)
+							}
 						}
 					}
 					HDivider(c, p)
@@ -1120,31 +1124,35 @@ func (a *App) renderSettingsTab(c *ui.Context, p Palette, cfg store.Settings) {
 						_ = a.store.UpdateSettings(func(s *store.Settings) { s.AcceptPrereleaseUpdate = preUpd })
 					}
 					HDivider(c, p)
-					rcEnabled := !cfg.RemoteConfigDisabled
-					if ToggleRow(c, p, "cfg-remote-cfg", "接收云端热修复补丁与云控配置", "仅在云端下发小体积修复补丁、节日主题或镜像兜底时按需同步；关闭后立即恢复纯本地默认", &rcEnabled) {
-						_ = a.store.UpdateSettings(func(s *store.Settings) { s.RemoteConfigDisabled = !rcEnabled })
-						if !rcEnabled {
-							a.clearRemoteConfigLocked()
-							a.setToastLocked("已关闭云端热修复与云控接收")
-						} else {
-							a.checkRemoteConfigLocked(true)
-						}
-					}
-					if rcEnabled {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							rcHint := "云控未同步（将自动在后台静默检查）"
-							if a.remoteConfig != nil {
-								rcHint = fmt.Sprintf("已同步云控 rev #%d", a.remoteConfig.Revision)
-							}
-							ui.Text(c, rcHint).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
-							rcBtnLbl := "立即刷新云控"
-							if a.remoteConfigBusy {
-								rcBtnLbl = "同步中…"
-							}
-							if OutlinedBtn(c.Key("cfg-rc-refresh"), p, rcBtnLbl).Disabled(a.remoteConfigBusy).Clicked() {
+					if startupOptionalFeaturesDisabled {
+						ui.Text(c, "启动抢修候选：暂时暂停云控与热补丁自动同步，设置保持不变。").FontSize(12).TextColor(p.OnSurfaceVariant)
+					} else {
+						rcEnabled := !cfg.RemoteConfigDisabled
+						if ToggleRow(c, p, "cfg-remote-cfg", "接收云端热修复补丁与云控配置", "仅在云端下发小体积修复补丁、节日主题或镜像兜底时按需同步；关闭后立即恢复纯本地默认", &rcEnabled) {
+							_ = a.store.UpdateSettings(func(s *store.Settings) { s.RemoteConfigDisabled = !rcEnabled })
+							if !rcEnabled {
+								a.clearRemoteConfigLocked()
+								a.setToastLocked("已关闭云端热修复与云控接收")
+							} else {
 								a.checkRemoteConfigLocked(true)
 							}
-						})
+						}
+						if rcEnabled {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+								rcHint := "云控未同步（将自动在后台静默检查）"
+								if a.remoteConfig != nil {
+									rcHint = fmt.Sprintf("已同步云控 rev #%d", a.remoteConfig.Revision)
+								}
+								ui.Text(c, rcHint).FontSize(12).TextColor(p.OnSurfaceVariant).Grow(1)
+								rcBtnLbl := "立即刷新云控"
+								if a.remoteConfigBusy {
+									rcBtnLbl = "同步中…"
+								}
+								if OutlinedBtn(c.Key("cfg-rc-refresh"), p, rcBtnLbl).Disabled(a.remoteConfigBusy).Clicked() {
+									a.checkRemoteConfigLocked(true)
+								}
+							})
+						}
 					}
 					if cfg.IgnoredUpdateVersion != "" {
 						HDivider(c, p)
